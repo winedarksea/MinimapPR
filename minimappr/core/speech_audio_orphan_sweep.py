@@ -123,7 +123,10 @@ async def run_speech_audio_orphan_sweep(
     grace_cutoff_ns = now_ns - int(grace_seconds * NANOSECONDS_PER_SECOND)
 
     references = await list_transcript_audio_references(storage)
-    resolved_reference_by_id = {str(ref["id"]): _resolved(ref["audio_path"]) for ref in references}
+    # Resolving touches the disk once per path: keep it off the event loop.
+    resolved_reference_by_id = await asyncio.to_thread(
+        lambda: {str(ref["id"]): _resolved(ref["audio_path"]) for ref in references}
+    )
     scan = await asyncio.to_thread(
         _scan_audio_directory,
         Path(speech_config.audio_dir),

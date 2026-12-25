@@ -1835,6 +1835,10 @@ class Settings:
 
     cleanup_interval_seconds: float = 15.0
     sqlite_maintenance_interval_seconds: float = 3600.0
+    # Snippet rows (and artifact rows) judged against the retention policy per
+    # housekeeping cycle; a full pass over 30,000 snippets then takes ~16 minutes.
+    retention_policy_rows_per_cycle: int = 500
+    snippet_orphan_sweep_interval_seconds: float = 3600.0
     node_degraded_after_seconds: float = 15.0
     node_offline_after_seconds: float = 45.0
     # Per-node GPS position Kalman filter (1-D applied independently to each ENU axis).
@@ -2375,6 +2379,10 @@ class Settings:
             raise ValueError("MINIMAPPR_CLEANUP_INTERVAL_SECONDS must be > 0")
         if self.sqlite_maintenance_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS must be > 0")
+        if self.retention_policy_rows_per_cycle < 1:
+            raise ValueError("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE must be >= 1")
+        if self.snippet_orphan_sweep_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS must be > 0")
         if self.capture_final_tracks_settle_seconds < 0.0:
             raise ValueError("MINIMAPPR_CAPTURE_FINAL_TRACKS_SETTLE_SECONDS must be >= 0")
         from minimappr.spatial_audio.profiles import PROFILES
@@ -3876,6 +3884,10 @@ class Settings:
             cleanup_interval_seconds=_env_float("MINIMAPPR_CLEANUP_INTERVAL_SECONDS", 15.0),
             sqlite_maintenance_interval_seconds=_env_float(
                 "MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS", 3600.0
+            ),
+            retention_policy_rows_per_cycle=_env_int("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE", 500),
+            snippet_orphan_sweep_interval_seconds=_env_float(
+                "MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS", 3600.0
             ),
             node_degraded_after_seconds=_env_float("MINIMAPPR_NODE_DEGRADED_AFTER_SECONDS", 15.0),
             node_offline_after_seconds=_env_float("MINIMAPPR_NODE_OFFLINE_AFTER_SECONDS", 45.0),

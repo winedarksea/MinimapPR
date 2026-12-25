@@ -26,12 +26,10 @@ async def run_effector_snapshot_retention(*, settings, storage, now_ns: int, dry
     # Clamped at 0: a huge retention would otherwise produce a cutoff below
     # SQLite's int64 range and raise OverflowError every cycle.
     cutoff_ns = max(0, now_ns - int(settings.retention_effector_snapshot_seconds) * NANOSECONDS_PER_SECOND)
-    if dry_run:
-        return {
-            "cutoff_ns": cutoff_ns,
-            "rows_deleted": await count_node_artifacts_created_before(storage, cutoff_ns),
-            "files_removed": 0,
-        }
+    expired_rows = await count_node_artifacts_created_before(storage, cutoff_ns)
+    if dry_run or not expired_rows:
+        # Nothing expired is the usual case; do not take the write lock for it.
+        return {"cutoff_ns": cutoff_ns, "rows_deleted": expired_rows, "files_removed": 0}
     expired_paths = await delete_node_artifacts_created_before(storage, cutoff_ns)
     files_removed = await unlink_artifact_files_off_loop(expired_paths, Path(settings.effector_snapshot_dir))
     return {"cutoff_ns": cutoff_ns, "rows_deleted": len(expired_paths), "files_removed": files_removed}

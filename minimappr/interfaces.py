@@ -25,6 +25,7 @@ from minimappr.models import (
 from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 if TYPE_CHECKING:
+    from minimappr.storage.retention_batching import PolicyScanProgress
     from minimappr.api.binary_ingest import BinaryIngestPayload
     from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 
@@ -412,6 +413,7 @@ class StorageBackend(Protocol):
         now_ns: int,
         policy: CleanupPolicy,
         dry_run: bool = False,
+        progress: PolicyScanProgress | None = None,
     ) -> dict[str, int]:
         ...
 

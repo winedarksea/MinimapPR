@@ -1,7 +1,7 @@
 """``source_trajectory_points`` + ``track_activity_intervals`` tables (C2).
 
 Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db`` /
-``_write_guard`` / ``_commit_if_needed``). ``Storage.initialize`` calls
+``_write_guard`` / ``_commit_if_needed`` / ``_delete_rows_in_batches``). ``Storage.initialize`` calls
 ``_ensure_source_trajectory_tables`` once. Retention runs from the housekeeping
 cycle (``recording_objects_retention.py``) with ``trajectory_retention_seconds``.
 """
@@ -193,12 +193,11 @@ class SourceTrajectoryStoreMixin:
         return [_interval_from_row(row) for row in rows]
 
     async def delete_source_trajectories_older_than(self, cutoff_ns: int) -> dict[str, int]:
-        db = self._require_db()
-        async with self._write_guard():
-            points = await db.execute("DELETE FROM source_trajectory_points WHERE time_ns < ?", (cutoff_ns,))
-            intervals = await db.execute("DELETE FROM track_activity_intervals WHERE end_ns < ?", (cutoff_ns,))
-            await self._commit_if_needed(db)
         return {
-            "source_trajectory_points_deleted": points.rowcount,
-            "track_activity_intervals_deleted": intervals.rowcount,
+            "source_trajectory_points_deleted": await self._delete_rows_in_batches(
+                "source_trajectory_points", "time_ns < ?", (cutoff_ns,)
+            ),
+            "track_activity_intervals_deleted": await self._delete_rows_in_batches(
+                "track_activity_intervals", "end_ns < ?", (cutoff_ns,)
+            ),
         }

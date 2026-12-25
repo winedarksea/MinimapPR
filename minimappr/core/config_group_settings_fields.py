@@ -240,6 +240,8 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "retention_pings_seconds",
         "cleanup_interval_seconds",
         "sqlite_maintenance_interval_seconds",
+        "retention_policy_rows_per_cycle",
+        "snippet_orphan_sweep_interval_seconds",
     ),
     "federation": (
         "federation_peers_config_path",
