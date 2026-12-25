@@ -64,6 +64,7 @@ from minimappr.api.node_audio_override import (
     persist_node_audio_overrides,
 )
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
+from minimappr.api.effector_calibration_routes import effector_calibration_router
 from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.detection_similarity_routes import detection_similarity_router
@@ -1699,6 +1700,7 @@ app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/*, /api/v1/node-artifacts/*
+app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/calibration/*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)

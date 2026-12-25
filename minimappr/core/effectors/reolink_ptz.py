@@ -4,9 +4,9 @@ Chosen with ``transport.driver = "reolink"``. It exists beside the ONVIF driver
 because ONVIF on these cameras has no position readback and only continuous
 moves, while the HTTP API reports motor positions.
 
-Aiming at a site position is refused until the camera is calibrated: motor counts
-convert to angles, but which way count 0 faces is not known. Manual moves and
-centering on a picture point need no calibration.
+Aiming at a site position needs a calibration that still applies: motor counts
+convert to angles, but only the calibration says which way count 0 faces. Manual
+moves and centering on a picture point need none.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,8 @@ from typing import Any, Callable
 
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew
+from minimappr.core.effectors.ptz_calibration_record import CameraPictureSettings, PtzCalibration
+from minimappr.core.effectors.ptz_mount_calibration import CalibrationError, direction_to
 from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
 from minimappr.core.effectors.reolink_http import (
     PtzDirection,
@@ -28,6 +31,7 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkHttpClient,
     ReolinkPosition,
 )
+from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +83,9 @@ class ReolinkPtzDriver:
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
         self._stop_failed = False
+        self._picture: CameraPictureSettings | None = None
+        self._position_m: Vec3 | None = None
+        self.calibration: PtzCalibration | None = None
 
     async def connect(self) -> None:
         await self._client.login()
@@ -86,7 +93,18 @@ class ReolinkPtzDriver:
         # this camera does not stop by itself.
         await self._client.stop()
         self._model = (await self._client.device_info()).get("model")
+        await self._check_camera_settings()
+
+    async def _check_camera_settings(self) -> None:
+        """Settings that can change in the camera's app and make moves or aims wrong."""
         await self._check_self_movement()
+        try:
+            self._picture = CameraPictureSettings(*await self._client.picture_flip_and_mirror())
+        except ReolinkCameraError as exc:
+            if exc.reason not in {"command_refused", "bad_response"}:
+                raise
+            # Only calibration needs them, and it says so.
+            self._picture = None
 
     async def _check_self_movement(self) -> None:
         sources = await self._client.self_movement_sources()
@@ -113,6 +131,57 @@ class ReolinkPtzDriver:
             extra={"model": self._model, "self_movement_sources": list(self._self_movement_sources), "manual_controls": True},
         )
 
+    # -- calibration -----------------------------------------------------
+
+    def apply_calibration(self, position_m: Vec3 | None, saved_calibration: Any) -> None:
+        self._position_m = position_m
+        self.calibration = PtzCalibration.from_config(saved_calibration)
+
+    def calibration_outdated_by(self) -> list[str]:
+        if self.calibration is None:
+            return []
+        return self.calibration.outdated_by(position_m=self._position_m, picture=self._picture)
+
+    def picture_settings(self) -> CameraPictureSettings:
+        if self._picture is None:
+            raise CalibrationError("picture_settings_unknown")
+        return self._picture
+
+    def survey_angles(self, position: ReolinkPosition, x_fraction: float, y_fraction: float) -> tuple[float, float]:
+        """Motor pan and elevation in degrees at which this picture point would be in the middle."""
+        if self._picture is not None:
+            x_fraction, y_fraction = self._picture.picture_point_as_mounted(x_fraction, y_fraction)
+        elevation_deg = self._elevation_deg(position)
+        pan_deg, tilt_deg = picture_point_offset_deg(
+            x_fraction,
+            y_fraction,
+            zoom_counts=position.zoom_counts,
+            elevation_deg=elevation_deg,
+            optics=self._optics,
+        )
+        return position.pan_counts * self._movement.degrees_per_count + pan_deg, elevation_deg + tilt_deg
+
+    def counts_facing(self, position: ReolinkPosition, x_fraction: float, y_fraction: float) -> tuple[int, int]:
+        return self._counts_at(*self.survey_angles(position, x_fraction, y_fraction))
+
+    def _counts_at(self, pan_deg: float, elevation_deg: float) -> tuple[int, int]:
+        scale = self._movement.degrees_per_count
+        return (
+            round(pan_deg / scale) % PAN_AXIS.counts_per_turn,
+            round(self._movement.zenith_tilt_counts - (90.0 - elevation_deg) / scale),
+        )
+
+    def can_reach(self, tilt_counts: int) -> bool:
+        return TILT_AXIS.is_reachable(tilt_counts)
+
+    async def turn_to_counts(self, pan_counts: int, tilt_counts: int) -> None:
+        await self._slew.slew_to(pan_counts=pan_counts, tilt_counts=tilt_counts)
+
+    async def full_still(self) -> bytes:
+        return await self._client.still_jpeg()
+
+    # -- movement --------------------------------------------------------
+
     async def arm(self, *, zone_id: str | None = None) -> bool:
         del zone_id
         self._armed = True
@@ -123,8 +192,20 @@ class ReolinkPtzDriver:
         return True
 
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
-        del command
-        return self.movement_refusal() or ExecutionResult(status="REJECTED", failure_class="not_calibrated")
+        refusal = self.movement_refusal()
+        if refusal is not None:
+            return refusal
+        if self.calibration is None:
+            return ExecutionResult(status="REJECTED", failure_class="not_calibrated")
+        outdated_by = self.calibration_outdated_by()
+        if outdated_by:
+            return ExecutionResult(status="REJECTED", failure_class=f"calibration_outdated:{outdated_by[0]}")
+        try:
+            direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
+        except CalibrationError as exc:
+            return ExecutionResult(status="REJECTED", failure_class=exc.reason)
+        await self.turn_to_counts(*self._counts_at(*self.calibration.mount.pan_and_elevation(direction)))
+        return ExecutionResult(status="COMPLETED")
 
     def movement_refusal(self) -> ExecutionResult | None:
         if self._self_movement_sources:
@@ -182,18 +263,7 @@ class ReolinkPtzDriver:
         if refusal is not None:
             return refusal
         position = await self._client.position()
-        pan_deg, tilt_deg = picture_point_offset_deg(
-            x_fraction,
-            y_fraction,
-            zoom_counts=position.zoom_counts,
-            elevation_deg=self._elevation_deg(position),
-            optics=self._optics,
-        )
-        scale = self._movement.degrees_per_count
-        await self._slew.slew_to(
-            pan_counts=round(position.pan_counts + pan_deg / scale) % PAN_AXIS.counts_per_turn,
-            tilt_counts=round(position.tilt_counts + tilt_deg / scale),
-        )
+        await self.turn_to_counts(*self.counts_facing(position, x_fraction, y_fraction))
         return ExecutionResult(status="COMPLETED")
 
     def _elevation_deg(self, position: ReolinkPosition) -> float:
@@ -204,16 +274,28 @@ class ReolinkPtzDriver:
             await self.stop()
         check_age_seconds = time.monotonic() - self._self_movement_checked_monotonic
         if check_age_seconds > self._movement.self_movement_check_interval_seconds:
-            await self._check_self_movement()
+            await self._check_camera_settings()
         position = self._client.recent_position(self._movement.status_reuse_seconds)
         if position is None:
             position = await self._client.position()
         return {
+            **self._site_direction_status(position),
             "state": "idle",
             "armed": self._armed,
             "pan_deg": round(position.pan_counts * self._movement.degrees_per_count, 1),
             "tilt_deg": round(self._elevation_deg(position), 1),
             "zoom": round(self._optics.magnification(position.zoom_counts), 2),
+        }
+
+    def _site_direction_status(self, position: ReolinkPosition) -> dict[str, float]:
+        if self.calibration is None or self.calibration_outdated_by():
+            return {}
+        east, north, up = self.calibration.mount.site_direction(
+            position.pan_counts * self._movement.degrees_per_count, self._elevation_deg(position)
+        )
+        return {
+            "bearing_deg": round(math.degrees(math.atan2(east, north)) % 360.0, 1),
+            "elevation_deg": round(math.degrees(math.atan2(up, math.hypot(east, north))), 1),
         }
 
     async def snapshot(self, *, dest_path: Path) -> Path:

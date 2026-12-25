@@ -27,6 +27,8 @@ class FakeReolinkCamera:
         self.ai_config: dict[str, Any] = {"aiTrack": 1, "bSmartTrack": 0, "trackType": {"people": 1}}
         self.patrols: list[dict[str, Any]] = [{"id": 0, "enable": 0, "running": 0}]
         self.guard: dict[str, Any] = {"benable": 0, "bexistPos": 0, "timeout": 60}
+        # Both on, as on the real camera, which stands on its base.
+        self.picture: dict[str, int] = {"rotation": 1, "mirroring": 1}
         self.refused_commands: set[str] = set()
 
     def transport(self) -> httpx.MockTransport:
@@ -65,6 +67,7 @@ class FakeReolinkCamera:
                 "GetPtzCurPos": {"PtzCurPos": self.position},
                 "GetAiCfg": self.ai_config,
                 "GetPtzPatrol": {"PtzPatrol": self.patrols},
+                "GetIsp": {"Isp": self.picture},
                 "GetPtzGuard": {"PtzGuard": self.guard},
             }.get(command, {"rspCode": 200}),
         )

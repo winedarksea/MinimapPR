@@ -31,9 +31,8 @@ class PtzManualControlMixin:
         if runtime is None:
             return
         runtime.spec = ptz_spec_from_node_row(node)
-        update_pose = getattr(runtime.driver, "update_pose", None)
-        if update_pose is not None:
-            update_pose(runtime.spec.position_m, runtime.spec.orientation)
+        if runtime.driver is not None:
+            runtime.apply_settings_to(runtime.driver)
         await self._broadcast_status(runtime.spec.id)
 
     def ground_target(self, node_id: str, east_m: float, north_m: float) -> Vec3 | str:

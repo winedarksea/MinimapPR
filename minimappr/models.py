@@ -1190,6 +1190,9 @@ class PtzStatus(BaseModel):
     state: Literal["idle", "slewing", "streaming", "error", "offline"] = "offline"
     pan_deg: float | None = None
     tilt_deg: float | None = None
+    # Where it looks in the site (clockwise from north, above the horizon), once calibrated.
+    bearing_deg: float | None = None
+    elevation_deg: float | None = None
     zoom: float | None = None
     armed: bool = False
     last_seen_ns: int | None = None

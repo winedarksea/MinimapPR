@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 
 from minimappr.core.effectors.base import EffectorCommand, ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationControlMixin
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
 from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
 from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
@@ -56,7 +57,7 @@ class EffectorManagerConfig:
     live_frame_max_age_seconds: float = 0.1
 
 
-class EffectorManager(PtzManualControlMixin):
+class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
     def __init__(
         self,
         *,

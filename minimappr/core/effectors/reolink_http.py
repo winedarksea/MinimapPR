@@ -229,6 +229,13 @@ class ReolinkHttpClient:
             return None
         return self._last_position
 
+    async def picture_flip_and_mirror(self) -> tuple[bool, bool]:
+        picture = (await self.command("GetIsp", {"channel": self._channel})).get("Isp") or {}
+        try:
+            return bool(int(picture["rotation"])), bool(int(picture["mirroring"]))
+        except (KeyError, TypeError, ValueError):
+            raise ReolinkCameraError("bad_response") from None
+
     async def self_movement_sources(self) -> list[str]:
         """Camera features that would move it on their own and fight our aiming.
 
@@ -293,6 +300,7 @@ class ReolinkHttpClient:
 
     async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
         """Start a move that runs until ``stop()``; the caller owns that Stop."""
+        self._last_position = None
         bounded_speed = max(self._config.min_speed, min(self._config.max_speed, int(speed)))
         await self.command(
             "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}
@@ -306,6 +314,8 @@ class ReolinkHttpClient:
                     {"channel": self._channel, "op": "Stop"},
                     timeout_seconds=self._config.stop_timeout_seconds,
                 )
+                # Read before the camera came to rest, so status must ask again.
+                self._last_position = None
                 return
             except ReolinkCameraError as exc:
                 if attempt == self._config.stop_attempts:

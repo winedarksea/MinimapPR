@@ -73,7 +73,7 @@ def _require_storage_state(request: Request):
     return request.app.state
 
 
-async def _require_ptz_manager(request: Request, node_id: str) -> EffectorManager:
+async def require_ptz_manager(request: Request, node_id: str) -> EffectorManager:
     state = _require_storage_state(request)
     node = await state.storage.get_node_by_id(node_id)
     if node is None:
@@ -89,7 +89,7 @@ def _execution_response(result: ExecutionResult) -> JSONResponse:
 
 @effector_router.get("/api/v1/nodes/{node_id}/effector/status")
 async def get_node_effector_status(node_id: str, request: Request) -> dict:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     status = await manager.get_status(node_id)
     return {
         "node_id": node_id,
@@ -100,19 +100,19 @@ async def get_node_effector_status(node_id: str, request: Request) -> dict:
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/arm")
 async def arm_node_effector(node_id: str, payload: _EffectorArmBody, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     return _execution_response(await manager.arm(node_id, zone_id=payload.zone_id))
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/disarm")
 async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     return _execution_response(await manager.disarm(node_id))
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/aim")
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     target_position = payload.target
     if target_position is None and payload.ground_target is not None:
         ground = manager.ground_target(node_id, *payload.ground_target)
@@ -141,7 +141,7 @@ async def stop_node_effector(node_id: str, payload: _EffectorStopBody, request: 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/move")
 async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     return _execution_response(
         await manager.hold_to_move(node_id, payload.direction, speed=payload.speed, hold_id=payload.hold_id)
     )
@@ -149,13 +149,13 @@ async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/center")
 async def center_node_effector(node_id: str, payload: _EffectorCenterBody, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     return _execution_response(await manager.center_on_picture_point(node_id, payload.x, payload.y))
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/snapshot")
 async def snapshot_node_effector(node_id: str, payload: _EffectorSnapshotBody, request: Request) -> JSONResponse:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     return _execution_response(
         await manager.capture(node_id, track_id=payload.track_id, detection_id=payload.detection_id)
     )
@@ -163,7 +163,7 @@ async def snapshot_node_effector(node_id: str, payload: _EffectorSnapshotBody, r
 
 @effector_router.get("/api/v1/nodes/{node_id}/effector/snapshot.jpg")
 async def node_effector_live_frame(node_id: str, request: Request) -> Response:
-    manager = await _require_ptz_manager(request, node_id)
+    manager = await require_ptz_manager(request, node_id)
     try:
         frame = await manager.live_frame(node_id)
     except Exception as exc:

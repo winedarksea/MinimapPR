@@ -65,6 +65,8 @@ class PtzConnectionKeeper:
             await self._close_driver(runtime, driver)
             return
         previous_driver = runtime.driver
+        # The settings may have changed while it was connecting.
+        runtime.apply_settings_to(driver)
         runtime.driver = driver
         runtime.connect_failure_reason = None
         runtime.connect_retry_delay_seconds = 0.0
@@ -103,6 +105,8 @@ class PtzConnectionKeeper:
             state=state,
             pan_deg=raw.get("pan_deg"),
             tilt_deg=raw.get("tilt_deg"),
+            bearing_deg=raw.get("bearing_deg"),
+            elevation_deg=raw.get("elevation_deg"),
             zoom=raw.get("zoom"),
             last_seen_ns=previous_seen_ns if state == "error" else time.time_ns(),
             active_track_id=raw.get("active_track_id"),

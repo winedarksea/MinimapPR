@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from minimappr.core.effectors.april_tag_survey import TagSighting
 from minimappr.core.effectors.base import Effector
+from minimappr.core.effectors.ptz_calibration_record import CALIBRATION_CONFIG_KEY
 from minimappr.core.effectors.ptz_movement import MovementState
 from minimappr.core.effectors.onvif_ptz import OnvifPtzDriver
 from minimappr.core.effectors.reolink_http import ReolinkHttpClient
@@ -63,11 +65,20 @@ class PtzRuntime:
     active_track_id: str | None = None
     home_return_task: asyncio.Task[None] | None = None
     live_frame: SharedLiveFrame | None = None
+    # Recorded for the next calibration, by tag number. A restart forgets them.
+    tag_sightings: dict[int, TagSighting] = field(default_factory=dict)
     background_tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
     @property
     def slewing(self) -> bool:
         return self.movement.is_moving
+
+    def apply_settings_to(self, driver: Effector) -> None:
+        """Give a driver the saved position, orientation and calibration."""
+        if hasattr(driver, "update_pose"):
+            driver.update_pose(self.spec.position_m, self.spec.orientation)
+        if hasattr(driver, "apply_calibration"):
+            driver.apply_calibration(self.spec.position_m, self.spec.capability_config.get(CALIBRATION_CONFIG_KEY))
 
     def cancel_home_return(self) -> None:
         task, self.home_return_task = self.home_return_task, None

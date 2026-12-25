@@ -91,6 +91,36 @@ stays `1` on this model even when tracking is off.
 - Changes to position, orientation, safety and `capability_config` reach a running camera
   at once and keep it armed. Only a `transport` change reconnects.
 
+## Calibration (Reolink driver)
+
+Until a camera is calibrated it refuses to aim at site positions (`not_calibrated`).
+Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/calibration`.
+
+| Route | What it does |
+|---|---|
+| `POST /pointed-at` `{point: [east, north]}` | Quick: point the camera at something on the map, then send where it is. Sets the heading only, taking the mount as level. |
+| `POST /survey` | Centers every AprilTag in the current picture, one after another, and records it. **Moves the camera.** |
+| `POST /fit` `{tags: [{tag_id, position_m}], relative_to_camera}` | Fits the recorded tags to their measured positions and saves the result. |
+| `GET`, `DELETE` | The calibration in use and the tags recorded so far; forget both. |
+
+- **Tags** are family 36h11. `python scripts/make_april_tag_sheets.py tags.pdf` writes sheets
+  for Letter or A4; print at 100%. Finding tags needs the `effector` extra (OpenCV).
+- **How many.** One tag gives heading and tilt offset with no error check. Three also give the
+  mount's lean. Use four to six, over at least half a circle and at different heights: then
+  each tag's `error_deg_without_itself` shows a mismeasured one.
+- **Where.** The camera looks at most 8 degrees below its base, so a tag 3 m away can be at
+  most 0.4 m lower than the camera.
+- **Measure with a tape**, to the tag's center. 10 cm at 3 m is 2 degrees, and it stays in
+  every later aim.
+- With too few or bunched tags the fit takes the mount as level and says so
+  (`level_mount_reason`). Above 3 degrees average error it saves nothing and names the
+  worst tag (`measurements_disagree:<tag>`).
+- The result is stored in `capability_config.ptz_calibration`. Changing the camera's position,
+  flip or mirror makes it outdated, and aiming is refused (`calibration_outdated:<what>`).
+- Status then also reports `bearing_deg` (clockwise from north) and `elevation_deg`.
+- The driver takes flip off to mean the camera hangs upside down. That case is tested only in
+  calculation, not on a camera.
+
 ## ONVIF driver behavior
 
 - **Move mode.** At connect, the driver picks the first move mode the camera supports, in
