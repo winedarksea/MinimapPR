@@ -57,16 +57,20 @@ class EntityAlertScene:
         label: str = COYOTE,
         range_projection_mode: str = "range_refined",
         settle: bool = True,
+        audio: np.ndarray | None = None,
+        extra_scores: dict[str, float] | None = None,
     ) -> None:
         """One classified call; no position = heard but not localized."""
         localized = position_m is not None
+        if audio is None:
+            audio = np.random.default_rng(19).normal(0.0, 0.3, SAMPLE_RATE_HZ).astype(np.float32)
         await self.fusion.ingest_localized_render(
             LocalizedClassifierRenderRequest(
                 manifest_id=f"manifest-{at_s}-{localized}",
                 node=NodeSpec(id="den-node", node_type=NodeType.SIRITH_TETRA, position_m=NODE_POSITION_M),
                 event_time_ns=seconds(at_s),
                 sample_rate_hz=SAMPLE_RATE_HZ,
-                decoded_audio=np.random.default_rng(19).normal(0.0, 0.3, SAMPLE_RATE_HZ).astype(np.float32),
+                decoded_audio=audio,
                 localization_position_m=position_m or NODE_POSITION_M,
                 localization_confidence=0.8 if localized else 0.3,
                 localization_gdop=1.0,
@@ -75,7 +79,7 @@ class EntityAlertScene:
                 localization_range_projection_mode=range_projection_mode if localized else None,
                 reporting_modality="localized" if localized else "omni",
                 authoritative_classification=ClassificationResult(
-                    label=label, confidence=confidence, scores={label: confidence}
+                    label=label, confidence=confidence, scores={label: confidence, **(extra_scores or {})}
                 ),
             )
         )
@@ -85,12 +89,14 @@ class EntityAlertScene:
     async def settle(self) -> None:
         await self.fusion._rules_queue.join()
         await self.fusion.absorbed_call_rules.join()
+        await self.fusion.alert_evidence.clips.join()
 
     async def end_grace(self) -> None:
         await asyncio.sleep(GRACE_WAIT_SECONDS)
 
     async def alerts(self, rule_id: str = COYOTE_ALERT) -> list[dict]:
         """Oldest first; the ``cop`` action only, so one firing is one row."""
+        await self.fusion.alert_evidence.clips.join()
         rows = await self.storage.list_alerts(limit=100)
         return [row for row in reversed(rows) if row["rule_id"] == rule_id and row["destination"] == "cop"]
 
