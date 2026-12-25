@@ -249,7 +249,8 @@ class Simulation:
         readings = self._readings(captured_from, captured_to)
         if self.unseen_clock_error_seconds:
             error = self.unseen_clock_error_seconds
-            readings += self._readings(captured_from - error, captured_to - error)
+            # Audio a reboot hides has no end to compare.
+            readings += self._readings(captured_from - error, captured_to - error * seen)
         if self.least_lag_seconds > self.edge_seconds:
             # It takes the node for live, so all it lost for that much later.
             lag = self.least_lag_seconds
