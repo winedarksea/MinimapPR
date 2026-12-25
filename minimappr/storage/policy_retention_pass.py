@@ -11,8 +11,10 @@ judged afresh on a later pass.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,6 +22,7 @@ from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_fo
 from minimappr.cleanup_policy import CleanupPolicy
 from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.retention_batching import RETENTION_BATCHES, SCAN_START, PolicyScanProgress
+from minimappr.storage.wal_checkpoint import checkpoint_wal_passively
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 # Operator/config-owned rows that no age-based pass may touch.
@@ -164,6 +167,13 @@ def _expired_rows(rows: list[Any], table: _ManagedFileTable, policy: CleanupPoli
 
 
 class PolicyRetentionPassMixin:
+    @contextlib.asynccontextmanager
+    async def _retention_write_batch(self) -> AsyncIterator[None]:
+        """One short transaction, then its log pages are written back off this connection."""
+        async with self.begin_batch():
+            yield
+        await asyncio.to_thread(checkpoint_wal_passively, self.db_path)
+
     async def cleanup_policy_managed_files(
         self,
         *,
@@ -259,7 +269,7 @@ class PolicyRetentionPassMixin:
             return []
         db = self._require_db()
         parameters = [row[name] for row in expired for name in table.decision_inputs]
-        async with self.begin_batch():
+        async with self._retention_write_batch():
             released = await db.execute_fetchall(table.release_sql(len(expired)), parameters)
             released_ids = {str(row["id"]) for row in released}
             if table is _SNIPPETS:

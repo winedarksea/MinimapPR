@@ -136,6 +136,25 @@ async def test_row_deletes_release_the_guard_between_batches(storage: Storage) -
 
 
 @pytest.mark.asyncio
+async def test_the_log_is_written_back_off_the_shared_connection_without_the_guard(
+    storage: Storage, tmp_path: Path, monkeypatch
+) -> None:
+    await _insert_detection_with_snippet(storage, tmp_path, "det-a", timestamp_ns=1)
+    checkpoint, seen = policy_retention_pass.checkpoint_wal_passively, []
+
+    def recording_checkpoint(db_path: Path) -> None:
+        seen.append((threading.current_thread() is threading.main_thread(), storage._write_lock.locked()))
+        checkpoint(db_path)
+
+    monkeypatch.setattr(policy_retention_pass, "checkpoint_wal_passively", recording_checkpoint)
+    await storage.cleanup_policy_managed_files(now_ns=NOW_NS, policy=_one_minute_policy())
+    assert seen == [(False, False)]
+    with sqlite3.connect(storage.db_path) as connection:
+        _busy, log_pages, written_back = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+    assert log_pages == written_back
+
+
+@pytest.mark.asyncio
 async def test_indexes_migrate_onto_an_existing_database_and_are_used(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy.db"
     first = Storage(db_path)

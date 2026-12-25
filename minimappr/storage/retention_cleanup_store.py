@@ -150,7 +150,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         # Looking first keeps the usual "nothing expired" case free of the write
         # guard and of SQLite's own write lock, which the API process shares.
         while await self._any_row_matches(table, where_sql, params):
-            async with self.begin_batch():
+            async with self._retention_write_batch():
                 cursor = await db.execute(
                     f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {where_sql} LIMIT ?)",
                     (*params, batch_rows),
@@ -167,7 +167,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         where_sql = "created_ns < ?"
         audio_paths: list[str] = []
         while await self._any_row_matches("transcripts", where_sql, (cutoff_ns,)):
-            async with self.begin_batch():
+            async with self._retention_write_batch():
                 rows = await db.execute_fetchall(
                     f"DELETE FROM transcripts WHERE rowid IN (SELECT rowid FROM transcripts WHERE {where_sql} LIMIT ?) "
                     "RETURNING audio_path",
@@ -193,7 +193,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         batch_rows = RETENTION_BATCHES.file_owning_rows_per_delete_batch
         rows_deleted = delete_errors = 0
         while await self._any_row_matches(table, where_sql, params):
-            async with self.begin_batch():
+            async with self._retention_write_batch():
                 decided_at_wall_clock_ns = time.time_ns()
                 rows = await db.execute_fetchall(
                     f"SELECT id FROM {table} WHERE {where_sql} LIMIT ?", (*params, batch_rows)

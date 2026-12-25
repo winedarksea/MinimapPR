@@ -725,6 +725,9 @@ class Storage(
             freelist_before_row = await (await db.execute("PRAGMA freelist_count;")).fetchone()
             freelist_before = int(freelist_before_row[0]) if freelist_before_row is not None else 0
             await db.execute("PRAGMA incremental_vacuum;")
+            await self._commit_if_needed(db)
+        # Separate holds, so ingest writes get in between the two.
+        async with self._write_guard():
             await db.execute(f"PRAGMA analysis_limit={SQLITE_ANALYSIS_ROW_LIMIT};")
             await db.execute("PRAGMA optimize;")
             await self._commit_if_needed(db)
