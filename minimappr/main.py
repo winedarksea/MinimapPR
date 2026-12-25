@@ -187,6 +187,7 @@ from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo_restriction import excludes_audio_ingest
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.housekeeping_log_line import describe_removed_data
+from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
 from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
 from minimappr.core.site_origin import (
@@ -1493,11 +1494,14 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = Settings.from_env()
-    if settings.process_role == "api":
-        async with _api_only_lifespan(app, settings):
+    role_lifespan = _api_only_lifespan if settings.process_role == "api" else _combined_or_ingest_lifespan
+    with application_logging(settings):
+        async with role_lifespan(app, settings):
             yield
-        return
 
+
+@asynccontextmanager
+async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
     _prepare_lifespan_runtime(app.state, settings)
 
     localization_cfg = settings.localization_config()

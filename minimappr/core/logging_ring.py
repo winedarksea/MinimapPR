@@ -14,7 +14,7 @@ from typing import Any
 # once from a synthetic record so the list stays in sync with the stdlib.
 _STANDARD_LOG_RECORD_ATTRS: frozenset[str] = frozenset(
     logging.LogRecord(name="", level=0, pathname="", lineno=0, msg="", args=None, exc_info=None).__dict__
-) | {"message", "asctime"}
+) | {"message", "asctime", "color_message"}  # color_message: uvicorn's coloured copy of the message
 
 
 def _coerce_extra_value(value: Any) -> Any:
@@ -31,6 +31,15 @@ def _coerce_extra_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _coerce_extra_value(v) for k, v in value.items()}
     return repr(value)
+
+
+def caller_supplied_details(record: logging.LogRecord) -> dict[str, Any]:
+    """The record's ``extra=`` fields as JSON-safe values."""
+    return {
+        key: _coerce_extra_value(value)
+        for key, value in record.__dict__.items()
+        if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_")
+    }
 
 
 class LogCaptureHandler(logging.Handler):
@@ -54,11 +63,7 @@ class LogCaptureHandler(logging.Handler):
             "logger": record.name,
             "message": msg,
         }
-        extras = {
-            key: _coerce_extra_value(value)
-            for key, value in record.__dict__.items()
-            if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_")
-        }
+        extras = caller_supplied_details(record)
         if extras:
             entry["extra"] = extras
         if record.exc_info:

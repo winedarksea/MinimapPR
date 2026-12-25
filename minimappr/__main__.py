@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -24,8 +25,11 @@ except ImportError:
 
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
+from minimappr.core.logging_setup import LoggingOptions, configure_process_logging
 from minimappr.core.tcp_keepalive import TcpKeepaliveOptions, uvicorn_http_protocol
 from minimappr.storage.db import Storage
+
+logger = logging.getLogger("minimappr.launcher")  # __name__ is "__main__" here
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -116,6 +120,7 @@ def _run_server(*, no_sidecar: bool = False) -> None:
     if _should_supervise_python_ingest(settings):
         _run_split_python_server(settings)
         return
+    configure_process_logging(LoggingOptions.from_settings(settings))
     uvicorn.run(
         "minimappr.main:app",
         host=settings.host,
@@ -123,6 +128,7 @@ def _run_server(*, no_sidecar: bool = False) -> None:
         # High-frequency ingest frames would flood the access log; application
         # code emits periodic summaries instead via IngestProcessor.
         access_log=False,
+        log_config=None,  # core/logging_setup.py formats uvicorn's lines too
         http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
@@ -138,6 +144,8 @@ def _should_supervise_python_ingest(settings: Settings) -> bool:
 
 
 def _run_split_python_server(settings: Settings) -> None:
+    # This process becomes the API server; the ingest process it starts sets up its own log.
+    configure_process_logging(LoggingOptions.from_settings(settings, process_role="api"))
     ingest_process = _start_python_ingest_process(settings)
     previous_process_role = os.environ.get("MINIMAPPR_PROCESS_ROLE")
     previous_direct_ingest = os.environ.get("MINIMAPPR_DIRECT_INGEST_ENABLED")
@@ -151,6 +159,7 @@ def _run_split_python_server(settings: Settings) -> None:
             host=settings.host,
             port=settings.port,
             access_log=False,
+            log_config=None,  # core/logging_setup.py formats uvicorn's lines too
             http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
         )
     finally:
@@ -169,11 +178,7 @@ def _start_python_ingest_process(settings: Settings) -> subprocess.Popen:
         "MINIMAPPR_INGEST_PORT": str(settings.ingest_port),
         "MINIMAPPR_INGEST_HOST": settings.ingest_host,
     }
-    print(
-        "Starting MinimapPR Python ingest process on "
-        f"{settings.ingest_host}:{settings.ingest_port}",
-        flush=True,
-    )
+    logger.info("Starting MinimapPR Python ingest process on %s:%d", settings.ingest_host, settings.ingest_port)
     return subprocess.Popen([sys.executable, "-m", "minimappr", "ingest"], env=env)
 
 
@@ -213,7 +218,7 @@ def _wait_for_python_ingest_ready(
 def _stop_python_ingest_process(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
-    print("Stopping MinimapPR Python ingest process", flush=True)
+    logger.info("Stopping MinimapPR Python ingest process")
     process.terminate()
     try:
         process.wait(timeout=15.0)
@@ -231,11 +236,13 @@ def _restore_env(key: str, previous_value: str | None) -> None:
 
 def _run_ingest_server() -> None:
     settings = Settings.from_env()
+    configure_process_logging(LoggingOptions.from_settings(settings))
     uvicorn.run(
         "minimappr.main:app",
         host=settings.ingest_host,
         port=settings.ingest_port,
         access_log=False,
+        log_config=None,  # core/logging_setup.py formats uvicorn's lines too
         http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
