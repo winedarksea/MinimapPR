@@ -82,6 +82,7 @@ class BenchResult:
     max_frame_store_ms: float = 0.0
     frames_sent: int = 0
     frames_lost: int = 0
+    frames_not_stored: int = 0
     expired_files_left: int = 0
     kept_files: int = 0
     kept_files_lost: int = 0
@@ -348,8 +349,11 @@ async def _run_against_seeded_database(
             while node.queue:
                 node.queue.popleft()
                 frame_started = time.perf_counter()
-                async with storage.begin_batch():
-                    await storage.upsert_node(spec, last_seen_ns=time.time_ns())
+                try:
+                    async with storage.begin_batch():
+                        await storage.upsert_node(spec, last_seen_ns=time.time_ns())
+                except sqlite3.OperationalError:
+                    result.frames_not_stored += 1
                 result.max_frame_store_ms = max(
                     result.max_frame_store_ms, (time.perf_counter() - frame_started) * 1000.0
                 )
@@ -408,6 +412,8 @@ def run_bench(config: BenchConfig, work_dir: Path) -> BenchResult:
         result.failures.append(f"write lock held {result.max_write_lock_hold_ms:.0f} ms")
     if result.frames_lost:
         result.failures.append(f"{result.frames_lost} of {result.frames_sent} frames lost")
+    if result.frames_not_stored:
+        result.failures.append(f"{result.frames_not_stored} frames refused by the database")
     if result.expired_files_left:
         result.failures.append(f"{result.expired_files_left} expired files not deleted")
     if result.kept_files_lost or result.kept_rows_lost:
