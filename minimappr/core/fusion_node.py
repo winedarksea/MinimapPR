@@ -146,6 +146,7 @@ from minimappr.core.localization_uncertainty import (
 from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
+from minimappr.core.pipeline_drop_summary import ORDINARY_DROP_REASONS, PipelineDropSummary
 from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
@@ -792,6 +793,7 @@ class FusionNode:
         self._backpressure_warning_interval_seconds = 5.0
         self._drop_warning_last_logged_s: dict[tuple[str, str], float] = {}
         self._drop_warning_interval_seconds = 10.0
+        self._ordinary_drop_summary = PipelineDropSummary(settings.pipeline_drop_summary_interval_seconds)
         self._degraded_audio_warning_last_logged_s: dict[str, float] = {}
         self._degraded_audio_warning_interval_seconds = 10.0
         self._last_error: str | None = None
@@ -968,6 +970,7 @@ class FusionNode:
             # calls still held in the grace window would be lost alerts.
             if self.entity_reporting is not None:  # Field Mode W3-entity
                 await self._stop_entity_reporting(join_timeout_s)
+            self._ordinary_drop_summary.log_now()
             self._stopping = False
 
     async def _stop_entity_reporting(self, join_timeout_s: float) -> None:
@@ -1434,6 +1437,7 @@ class FusionNode:
         self._ingest_processor._preprocessor_factory.set_node_override(node_id, override)
 
     async def housekeeping_tick(self, now_ns: int) -> None:
+        self._ordinary_drop_summary.log_if_due()
         await self.zone_matcher.refresh_if_due(now_ns=now_ns)
         await self._refresh_taxonomy(now_ns=now_ns)
         tracks = await self.tracker.snapshot(now_ns=now_ns)
@@ -4048,7 +4052,7 @@ class FusionNode:
         event_time_ns: int | None = None,
         **extras: Any,
     ) -> None:
-        """Count and rate-limit-log a silent stage drop.
+        """Count a silent stage drop, and log it: ordinary ones as periodic counts, others rate-limited.
 
         A "silent drop" is a stage exit that produces no downstream item but is
         not a timeout or raised exception — historically these were invisible
@@ -4059,6 +4063,8 @@ class FusionNode:
             return
         counters: dict[str, int] = getattr(self._metrics, field_name)
         counters[reason] = counters.get(reason, 0) + 1
+        if reason in ORDINARY_DROP_REASONS and not self._ordinary_drop_summary.count(stage, reason):
+            return
 
         rate_key = (stage, reason)
         now_s = time.monotonic()

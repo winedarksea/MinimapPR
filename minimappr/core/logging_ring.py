@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 # once from a synthetic record so the list stays in sync with the stdlib.
 _STANDARD_LOG_RECORD_ATTRS: frozenset[str] = frozenset(
     logging.LogRecord(name="", level=0, pathname="", lineno=0, msg="", args=None, exc_info=None).__dict__
-) | {"message", "asctime"}
+) | {"message", "asctime", "color_message"}  # color_message: uvicorn's coloured copy of the message
 
 
 def _coerce_extra_value(value: Any) -> Any:
@@ -31,6 +32,15 @@ def _coerce_extra_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _coerce_extra_value(v) for k, v in value.items()}
     return repr(value)
+
+
+def caller_supplied_details(record: logging.LogRecord) -> dict[str, Any]:
+    """The record's ``extra=`` fields as JSON-safe values."""
+    return {
+        key: _coerce_extra_value(value)
+        for key, value in record.__dict__.items()
+        if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_")
+    }
 
 
 class LogCaptureHandler(logging.Handler):
@@ -54,11 +64,7 @@ class LogCaptureHandler(logging.Handler):
             "logger": record.name,
             "message": msg,
         }
-        extras = {
-            key: _coerce_extra_value(value)
-            for key, value in record.__dict__.items()
-            if key not in _STANDARD_LOG_RECORD_ATTRS and not key.startswith("_")
-        }
+        extras = caller_supplied_details(record)
         if extras:
             entry["extra"] = extras
         if record.exc_info:
@@ -107,6 +113,16 @@ def install_global(capacity: int = 2000, level: int = logging.INFO) -> LogCaptur
     logging.getLogger().addHandler(handler)
     _GLOBAL_HANDLER = handler
     return handler
+
+
+def _renew_lock_in_forked_child() -> None:
+    # Another thread may have held it at the fork; logging itself renews only Handler.lock.
+    if _GLOBAL_HANDLER is not None:
+        _GLOBAL_HANDLER._lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_lock_in_forked_child)
 
 
 def global_handler() -> LogCaptureHandler | None:

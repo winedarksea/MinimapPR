@@ -74,6 +74,8 @@ from minimappr.utils.audio import write_wav_mono
 
 logger = logging.getLogger(__name__)
 
+_QUEUE_FULL_LOG_EVERY = 100
+
 SPEECH_PIPELINE_KIND_VAD_UTTERANCE = "vad_utterance"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -247,9 +249,14 @@ class SpeechUtterancePipeline:
             dropped = self._pending_utterances.popleft()
             self._counters["utterances_dropped_queue_full"] += 1
             self._release_pin(dropped)
-            logger.warning(
-                "speech utterance queue full (%d); dropped oldest %s", self._config.utterance_queue_capacity, dropped.utterance_id
-            )
+            total_dropped = self._counters["utterances_dropped_queue_full"]
+            if total_dropped == 1 or total_dropped % _QUEUE_FULL_LOG_EVERY == 0:
+                logger.warning(
+                    "speech utterance queue full (%d); dropped oldest %s (%d total)",
+                    self._config.utterance_queue_capacity,
+                    dropped.utterance_id,
+                    total_dropped,
+                )
         self._pending_utterances.append(utterance)
         self._utterance_available.set()
 

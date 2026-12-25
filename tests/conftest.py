@@ -10,6 +10,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+@pytest.fixture(autouse=True)
+def _remove_process_logging():
+    """A test that ran the app's lifespan must not leave its log setup to the next test."""
+    yield
+    logging_setup = sys.modules.get("minimappr.core.logging_setup")
+    if logging_setup is not None:
+        logging_setup.uninstall_process_logging()
+
+
 HEURISTIC_ROUTING_JSON = """{
   "version": 1,
   "classifiers": {"heuristic": {"backend": "heuristic"}},
