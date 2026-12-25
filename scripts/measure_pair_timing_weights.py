@@ -60,7 +60,7 @@ from minimappr.core.pair_timing_uncertainty import (  # noqa: E402
     solver_reference_time_std_seconds,
 )
 from minimappr.core.tdoa_measurements import measure_pair_tdoas, normalized_pair_quality  # noqa: E402
-from tests.pair_weight_report import TODAY, compare_e8_calls, report  # noqa: E402
+from tests.pair_weight_report import TODAY, call_outcome, compare_e8_calls, report  # noqa: E402
 from tests.pair_weight_scenes import (  # noqa: E402
     CLOCK_CLASSES,
     HUMIDITY_FRACTION,
@@ -319,9 +319,10 @@ def score(scene: PairWeightScene, position_m, covariance, mode: str | None) -> d
             horizontal_chi2 = float(error[:2] @ np.linalg.solve(np.asarray(covariance)[:2, :2], error[:2]))
         except np.linalg.LinAlgError:
             pass
+    outcome = call_outcome(mode, float(np.linalg.norm(estimated)), Settings())
     return {
-        # The reportability gate drops anything past the range envelope.
-        "fix": mode == "range_refined" and float(np.linalg.norm(estimated)) <= Settings().localization_max_range_m,
+        "outcome": outcome,
+        "fix": outcome == "position",
         "horizontal_m": float(np.linalg.norm(error[:2])),
         "error_3d_m": float(np.linalg.norm(error)),
         "azimuth_deg": abs(math.degrees(math.remainder(azimuth_error, 2.0 * math.pi))),
