@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import sqlite3
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.models import NodeSpec, NodeType
 from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.db import Storage
-from tests.audio_outage_fixtures import NOON_NS, ManualClock, SimulatedNode
+from tests.audio_outage_fixtures import NOON_NS, ManualClock, SimulatedNode, sent_now
 
 DAY_START_NS = NOON_NS - NOON_NS % NANOSECONDS_PER_DAY
 
@@ -745,4 +746,65 @@ async def test_without_a_boot_id_the_wall_clock_needs_confirming(open_storage) -
     await _run_on(node, second)
     (outage,) = await _outages(storage)
     assert outage.server_was_stopped and outage.times_uncertain
+    await second.stop(5.0)
+
+
+@pytest.mark.parametrize(
+    "bad_state",
+    ["{cut off", "[1, 2]", '{"next_position": 5}', "drop live_lead_seconds", "next_position is text", "no rate"],
+)
+async def test_an_unreadable_stream_costs_no_other_node_its_restart_record(open_storage, caplog, bad_state) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", "node-b", last_seen_ns=clock.wall_ns())
+    first = _recorder(storage, clock)
+    bad, good = SimulatedNode(clock), SimulatedNode(clock, node_id="node-b")
+    await first.start()
+    bad.stream(first.observe, 1.0)
+    good.stream(first.observe, 1.0)
+    await first.stop(5.0)
+    ((state_text,),) = map(
+        tuple, await storage._db.execute_fetchall("SELECT state FROM audio_streams WHERE node_id = 'node-a'")
+    )
+    state = json.loads(state_text)
+    if bad_state == "drop live_lead_seconds":
+        del state["live_lead_seconds"]
+    elif bad_state == "next_position is text":
+        state["next_position"] = "5"
+    elif bad_state == "no rate":
+        state["units_per_second"] = 0
+    bad_text = bad_state if bad_state[0] in "{[" else json.dumps(state)
+    await storage._db.execute("UPDATE audio_streams SET state = ? WHERE node_id = 'node-a'", (bad_text,))
+    await storage._db.commit()
+
+    good.capture_seconds(40.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(good, second)
+    (outage,) = await _outages(storage)
+    assert (outage.node_id, outage.server_was_stopped) == ("node-b", True)
+    assert outage.lost_seconds == pytest.approx(40.0)
+    assert [record for record in caplog.records if "node-a" in record.getMessage()]
+    assert [row.node_id for row in await storage.list_audio_streams()] == ["node-b"]
+    # The node starts afresh when it is heard again.
+    bad.stream(second.observe, 1.0)
+    await second.stop(5.0)
+    assert len(await storage.list_audio_streams()) == 2
+
+
+async def test_audio_received_in_the_moment_of_a_save_is_not_lost_to_the_restart(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    node.stream(first.observe, 5.0)
+    *batch, last = sent_now(clock, node.capture_seconds(1.0))
+    for frame in batch:
+        first.observe(frame)
+    await first._save_streams(stopping=False)
+    first.observe(last)
+    await first.stop(5.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(node, second, seconds=75)
+    assert await _daily(storage) == []
     await second.stop(5.0)

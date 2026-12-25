@@ -61,7 +61,8 @@ class AudioOutageRow:
 class AudioStreamRow:
     node_id: str
     last_audio_ns: int
-    state: dict[str, Any]
+    # None: unreadable.
+    state: dict[str, Any] | None
     # When the node's own row was last refreshed. Read only.
     node_last_seen_ns: int = 0
 
@@ -251,7 +252,7 @@ class AudioOutageStoreMixin:
             AudioStreamRow(
                 node_id=row["node_id"],
                 last_audio_ns=row["last_audio_ns"],
-                state=json.loads(row["state"]),
+                state=_json_or_none(row["state"]),
                 node_last_seen_ns=row["last_seen_ns"],
             )
             for row in rows
@@ -295,3 +296,10 @@ class AudioOutageStoreMixin:
             (row["node_id"], row["day_start_ns"], AudioLossTotals(**{name: row[name] for name in _TOTAL_COLUMNS}))
             for row in rows
         ]
+
+
+def _json_or_none(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None

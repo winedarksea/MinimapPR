@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from minimappr.core.host_clock import host_uptime_seconds
 from minimappr.main import app
 from tests.test_http_api import _binary_frame, _binary_ingest_payload, _configure_env
 from tests.test_ingest_bit_report_lock_isolation import _json_frame, _write_lock_held
@@ -79,3 +80,12 @@ def test_only_the_nodes_own_microphone_audio_is_followed(monkeypatch, tmp_path: 
             response = client.post("/api/v1/ingest/frame", json={"node": node, "frame": frame})
             assert response.status_code == 200, response.text
     assert followed == [0, 3]
+
+
+def test_stalls_and_outages_are_timed_by_the_same_clock(monkeypatch, tmp_path: Path) -> None:
+    # Else no stall is found for an outage: the clocks differ by the time the host was suspended.
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+    with TestClient(app):
+        recorder = app.state.fusion_node._audio_outage_recorder
+        assert recorder._monotonic_seconds is host_uptime_seconds
+        assert app.state.event_loop_stall_monitor._monotonic_seconds is host_uptime_seconds
