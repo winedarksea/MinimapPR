@@ -45,7 +45,8 @@ manual control and click-to-center. **Aiming at a track or map point is refused 
 faces.
 
 The camera only offers "start moving" and "stop", and reports its position in motor counts
-about 0.3 s late. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
+about 0.3 s late. On the real camera, 16 test moves ended within 0.7 degrees of the target.
+Most took 4 to 8 s, and the largest 10 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
 camera to rest, then corrects with short slow pulses to within 3 counts (0.7 degrees).
 Measured with `scripts/probe_reolink_ptz.py --move`:
 
@@ -61,11 +62,12 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 - **It does not stop by itself.** Every move ends with a Stop. The driver also sends one at
   each connect and repeats an unconfirmed one at the next status poll. If the server is
   killed or the network drops during a move, the camera keeps turning until the server
-  reaches it again.
+  reaches it again. Tested on the camera: a restarted server stopped it as soon as it
+  connected, and after a power cut the camera stayed still and was reconnected.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
 
-The driver checks at connect whether the camera would move by itself (person tracking,
+The driver checks at connect, and then every 15 s, whether the camera would move by itself (person tracking,
 patrol, or return to guard) and then refuses to move with `camera_moves_itself:<feature>`.
 For person tracking, `bSmartTrack` is the switch. `aiTrack` names the tracking method and
 stays `1` on this model even when tracking is off.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -52,6 +53,8 @@ class ReolinkMovementConfig:
     # A read slower than this ends an upward hold, before the motor reaches the top.
     hold_up_read_limit_seconds: float = 0.4
     hold_check_seconds: float = 0.05
+    # Tracking, patrol and guard can be switched on in the camera's app at any time.
+    self_movement_check_interval_seconds: float = 15.0
 
 
 _UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
@@ -69,6 +72,7 @@ class ReolinkPtzDriver:
         self._client = client
         self._live_view = live_view or ReolinkLiveViewConfig()
         self._self_movement_sources: list[str] = []
+        self._self_movement_checked_monotonic = 0.0
         self._model: str | None = None
         self._armed = False
         self._movement = ReolinkMovementConfig()
@@ -82,13 +86,18 @@ class ReolinkPtzDriver:
         # this camera does not stop by itself.
         await self._client.stop()
         self._model = (await self._client.device_info()).get("model")
-        self._self_movement_sources = await self._client.self_movement_sources()
-        if self._self_movement_sources:
+        await self._check_self_movement()
+
+    async def _check_self_movement(self) -> None:
+        sources = await self._client.self_movement_sources()
+        self._self_movement_checked_monotonic = time.monotonic()
+        if sources and sources != self._self_movement_sources:
             logger.warning(
-                "ptz node %s moves on its own (%s); aiming is refused until that is turned off",
+                "ptz node %s moves on its own (%s); moving it is refused until that is turned off",
                 self._effector_id,
-                ", ".join(self._self_movement_sources),
+                ", ".join(sources),
             )
+        self._self_movement_sources = sources
 
     async def close(self) -> None:
         if self._stop_failed:
@@ -193,6 +202,9 @@ class ReolinkPtzDriver:
     async def get_status(self) -> dict[str, Any]:
         if self._stop_failed:
             await self.stop()
+        check_age_seconds = time.monotonic() - self._self_movement_checked_monotonic
+        if check_age_seconds > self._movement.self_movement_check_interval_seconds:
+            await self._check_self_movement()
         position = self._client.recent_position(self._movement.status_reuse_seconds)
         if position is None:
             position = await self._client.position()

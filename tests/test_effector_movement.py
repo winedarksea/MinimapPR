@@ -247,3 +247,24 @@ async def test_refresh_applies_settings_without_reconnecting_or_disarming(
     await manager.refresh_node({**_NODE, "position_m": None})
     assert manager.ground_target("cam-1", 5.0, 6.0) == "camera_position_unknown"
     await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_tracking_switched_on_later_blocks_moves_until_it_is_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager, camera, _ = await _camera_manager(tmp_path, monkeypatch)
+    driver = manager._runtimes["cam-1"].driver
+    for enabled, press in ((1, "press-1"), (0, "press-2")):
+        camera.ai_config["bSmartTrack"] = enabled
+        driver._self_movement_checked_monotonic = float("-inf")
+        await manager._poll_once()
+        await manager.hold_to_move("cam-1", PtzDirection.LEFT, speed="slow", hold_id=press)
+        await asyncio.sleep(0.05)
+        result = await manager.hold_to_move("cam-1", PtzDirection.LEFT, speed="slow", hold_id=press)
+        if enabled:
+            assert (result.failure_class or "").startswith("camera_moves_itself:")
+            assert _operations(camera) == []
+        else:
+            assert _operations(camera) == ["Left"]
+    await manager.stop()
