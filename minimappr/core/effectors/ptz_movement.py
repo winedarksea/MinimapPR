@@ -185,6 +185,14 @@ class PtzMovementControl:
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
         return ExecutionResult(status="COMPLETED")
 
+    def automatic_aim_stands(self, state: MovementState) -> bool:
+        """After an automatic aim: nobody has moved, stopped or taken the camera since."""
+        return (
+            state.owner == MovementOwner.AUTOMATIC
+            and not state.is_moving
+            and time.monotonic() >= state.manual_until_monotonic
+        )
+
     async def end_current(self, state: MovementState) -> None:
         """For disarm and shutdown: end the running move, and drop one still waiting."""
         state.stop_count += 1

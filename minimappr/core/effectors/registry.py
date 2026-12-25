@@ -12,12 +12,14 @@ import contextlib
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, AutomaticAimWorkers
 from minimappr.core.effectors.base import EffectorCommand, ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_automatic_control import PtzAutomaticControlMixin
 from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationControlMixin
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
 from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
@@ -55,9 +57,10 @@ class EffectorManagerConfig:
     # wrong passwords, so a bad login must not be retried on every poll.
     max_reconnect_delay_seconds: float = 300.0
     live_frame_max_age_seconds: float = 0.1
+    automatic_aim: AutomaticAimConfig = field(default_factory=AutomaticAimConfig)
 
 
-class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
+class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAutomaticControlMixin):
     def __init__(
         self,
         *,
@@ -72,6 +75,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
             config, build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir)
         )
         self._movements = PtzMovementControl(manual_hold_seconds=config.manual_hold_seconds)
+        self._automatic_aim = AutomaticAimWorkers(self, storage=storage, config=config.automatic_aim)
         self._runtimes: dict[str, PtzRuntime] = {}
         self._lock = asyncio.Lock()
         self._poll_task: asyncio.Task[None] | None = None
@@ -93,6 +97,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
         self._ensure_poll_task()
 
     async def stop(self) -> None:
+        await self._automatic_aim.stop()
         task = self._poll_task
         self._poll_task = None
         if task is not None:
@@ -116,6 +121,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
         async with self._lock:
             runtime = self._runtimes.pop(node_id, None)
             registry_empty = not self._runtimes
+        await self._automatic_aim.end_camera(node_id)
         if runtime is not None:
             await self._shut_down(runtime)
         await self._broadcast_status(node_id)
@@ -220,6 +226,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
         detection_id: str | None = None,
         execution_id: str | None = None,
         owner: MovementOwner = MovementOwner.AUTOMATIC,
+        returns_home: bool = True,
     ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
@@ -252,7 +259,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
             runtime.last_slew_ns = time.time_ns()
             runtime.active_track_id = track_id
             # A person who aimed the camera wants it to stay there.
-            if owner == MovementOwner.AUTOMATIC:
+            if owner == MovementOwner.AUTOMATIC and returns_home:
                 self._schedule_home_return(runtime)
         await self._broadcast_status(node_id)
         self._refresh_status_in_background(runtime)
@@ -330,19 +337,8 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin):
         if safety.require_arm_for_action and not runtime.armed:
             return "interlock:disarmed"
 
-        if runtime.last_slew_ns is None:
-            rate_limit_rejection = None
-        else:
-            min_interval_s = (
-                safety.min_action_interval_seconds
-                if safety.min_action_interval_seconds is not None
-                else self._config.min_slew_interval_seconds
-            )
-            min_interval_ns = int(min_interval_s * 1_000_000_000)
-            elapsed_ns = time.time_ns() - runtime.last_slew_ns
-            rate_limit_rejection = "rate_limited" if elapsed_ns < min_interval_ns else None
-        if rate_limit_rejection is not None:
-            return rate_limit_rejection
+        if runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) > 0.0:
+            return "rate_limited"
 
         if safety.no_go_zone_ids and self._target_zone_resolver is not None:
             target_zone_ids = await self._target_zone_resolver(target_pos)

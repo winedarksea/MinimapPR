@@ -191,3 +191,20 @@ def test_a_saved_unknown_reporting_modality_survives_open_and_save(monkeypatch, 
         assert saved.status_code == 200
         assert saved.json()["rules"] == opened.json()["rules"]
         assert saved.json()["rules"][0]["when"]["reporting_modalities"] == ["bearing_only", "localized"]
+
+
+def test_put_rules_checks_camera_actions(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rules_path = _configure_env(monkeypatch, tmp_path)
+
+    def _camera_rule(action_type: str) -> dict:
+        action = {"type": action_type, "destination": "effector", "payload": {"node_id": "cam-1"}}
+        return {**_sample_rule("look"), "actions": [action]}
+
+    with TestClient(app) as client:
+        refused = client.put("/api/v1/rules", json={"rules": [_camera_rule("cue_and_captur")]})
+        assert refused.status_code == 422
+        assert "cue_and_capture" in refused.json()["detail"][0]
+        assert not rules_path.exists()
+        saved = client.put("/api/v1/rules", json={"rules": [_camera_rule("cue_and_capture")]})
+    assert saved.status_code == 200
+    assert saved.json()["rules"][0]["actions"][0]["type"] == "cue_and_capture"

@@ -1,0 +1,78 @@
+"""Automatic control for ``EffectorManager``: queued requests, and aim with a still on arrival."""
+
+from __future__ import annotations
+
+import logging
+
+from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, CameraRequest
+from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_connection import describe_camera_error
+from minimappr.core.effectors.ptz_runtime import PtzRuntime
+from minimappr.models import Vec3
+
+logger = logging.getLogger(__name__)
+
+
+class PtzAutomaticControlMixin:
+    """Uses the manager's runtimes, movement control and automatic aim workers."""
+
+    @property
+    def automatic_aim_config(self) -> AutomaticAimConfig:
+        return self._config.automatic_aim
+
+    async def queue_request(self, request: CameraRequest) -> str | None:
+        """Queue it for the camera's worker; returns why not, or None. Never waits on the camera."""
+        return await self._automatic_aim.queue(request)
+
+    def has_camera(self, node_id: str) -> bool:
+        return node_id in self._runtimes
+
+    def camera_position_m(self, node_id: str) -> Vec3 | None:
+        runtime = self._runtimes.get(node_id)
+        return runtime.spec.position_m if runtime is not None else None
+
+    def seconds_until_next_slew(self, node_id: str) -> float:
+        runtime = self._runtimes.get(node_id)
+        return runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) if runtime is not None else 0.0
+
+    async def aim_and_capture(
+        self, node_id: str, target_pos: Vec3, *, track_id: str | None = None, detection_id: str | None = None
+    ) -> ExecutionResult:
+        """Aim, and once the camera has arrived save a still linked to what was aimed at."""
+        runtime = self._runtimes.get(node_id)
+        aim = await self.slew_to_target(
+            node_id, target_pos, track_id=track_id, detection_id=detection_id, returns_home=False
+        )
+        if aim.status != "COMPLETED":
+            return aim
+        try:
+            failure = await self._arrival_failure(runtime)
+            if failure is not None:
+                return ExecutionResult(status="FAILED", execution_id=aim.execution_id, failure_class=failure)
+            if not self._movements.automatic_aim_stands(runtime.movement):
+                # Someone turned the camera away: a still would show something else.
+                return ExecutionResult(status="REJECTED", execution_id=aim.execution_id, failure_class="superseded")
+            still = await self.capture(
+                node_id, track_id=track_id, detection_id=detection_id, execution_id=aim.execution_id
+            )
+            if still.status != "COMPLETED":
+                still.detail = "aimed_without_still"
+            elif not self._movements.automatic_aim_stands(runtime.movement):
+                still.detail = "camera_moved_during_still"
+            return still
+        finally:
+            # Counted from the still, so a short dwell cannot turn the camera during it.
+            if self._movements.automatic_aim_stands(runtime.movement):
+                self._schedule_home_return(runtime)
+
+    async def _arrival_failure(self, runtime: PtzRuntime) -> str | None:
+        """For drivers whose move command answers before the camera has arrived."""
+        wait_for_arrival = getattr(runtime.driver, "wait_for_arrival", None)
+        if wait_for_arrival is None:
+            return None
+        try:
+            return await wait_for_arrival()
+        except Exception as exc:
+            logger.warning("ptz node %s arrival check failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
+            return short_failure_reason(exc)

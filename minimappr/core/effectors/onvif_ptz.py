@@ -18,6 +18,7 @@ from minimappr.core.effectors.base import (
     EffectorDriverError,
     ExecutionResult,
 )
+from minimappr.core.effectors.onvif_arrival import OnvifArrivalConfig, arrival_failure
 from minimappr.core.effectors.error_redaction import (
     describe_error_safely,
     short_failure_reason,
@@ -175,6 +176,9 @@ class OnvifPtzDriver:
         self._state = "offline"
         self._last_pan_deg: float | None = None
         self._last_tilt_deg: float | None = None
+        # Where the last aim was sent; the two above follow the camera's own reports.
+        self._sent_to_deg: tuple[float, float] | None = None
+        self._arrival = OnvifArrivalConfig()
         self._lock = asyncio.Lock()
 
     async def connect(self) -> None:
@@ -290,8 +294,23 @@ class OnvifPtzDriver:
                 return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
             self._last_pan_deg = pan_deg
             self._last_tilt_deg = tilt_deg
+            self._sent_to_deg = (pan_deg, tilt_deg)
             self._state = "idle"
             return ExecutionResult(status="COMPLETED")
+
+    async def wait_for_arrival(self) -> str | None:
+        """None once the camera faces the last target, else a short reason."""
+        if self._sent_to_deg is None or self._capabilities.selected_movement_strategy == "ContinuousMove":
+            # A timed move has already ended with its Stop.
+            return None
+        pan_deg, tilt_deg = self._sent_to_deg
+        return await arrival_failure(self._reported_position_deg, pan_deg=pan_deg, tilt_deg=tilt_deg, config=self._arrival)
+
+    async def _reported_position_deg(self) -> tuple[float, float] | None:
+        status = await self._ptz_service.GetStatus({"ProfileToken": self._media_profile_token})
+        pan_tilt = getattr(getattr(status, "Position", None), "PanTilt", None)
+        x, y = getattr(pan_tilt, "x", None), getattr(pan_tilt, "y", None)
+        return None if x is None or y is None else (float(x) * 180.0, float(y) * 90.0)
 
     async def go_home(self) -> None:
         """Return the camera to its registered home bearing (pan=0, tilt=0).

@@ -164,6 +164,7 @@ from minimappr.core.ble_observations import BleObservationStore
 from minimappr.core.ble_tracking import BleTracker
 from minimappr.core.bit_report import BITReportEvaluator
 from minimappr.core.cluster_registry import ClusterRegistry
+from minimappr.core.effector_rules import effector_action_errors
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
@@ -3499,6 +3500,7 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
             parsed_rules.append(parsed)
     saved_rules, _source = _rules_config_payload_from_file(config_path)
     errors.extend(reporting_modality_errors(parsed_rules, saved_rules=saved_rules))
+    errors.extend(effector_action_errors(parsed_rules, saved_rules=saved_rules))
     if errors:
         raise HTTPException(status_code=422, detail=errors)
     canonical_rules = [rule.to_dict() for rule in parsed_rules]

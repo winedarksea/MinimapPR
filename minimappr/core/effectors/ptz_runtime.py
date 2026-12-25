@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,14 @@ class PtzRuntime:
     @property
     def slewing(self) -> bool:
         return self.movement.is_moving
+
+    def seconds_until_next_slew(self, default_interval_seconds: float) -> float:
+        """What is left of the rate limit; 0 or less when a slew may start."""
+        if self.last_slew_ns is None:
+            return 0.0
+        own_interval_seconds = self.spec.safety.min_action_interval_seconds
+        interval_seconds = own_interval_seconds if own_interval_seconds is not None else default_interval_seconds
+        return interval_seconds - (time.time_ns() - self.last_slew_ns) / 1_000_000_000
 
     def apply_settings_to(self, driver: Effector) -> None:
         """Give a driver the saved position, orientation and calibration."""

@@ -3572,6 +3572,8 @@ class FusionNode:
         await self.storage.update_alert_status(
             alert_id=alert_id,
             status=status,
+            # The alert was visible while the handler ran, so a person may have answered it.
+            only_if_status="sent",
             updated_ns=time.time_ns(),
             payload_patch=patch,
         )
