@@ -339,13 +339,21 @@
   justify-content: space-between;
   gap: 8px;
 }
-.effector-live-view-img {
-  display: block;
-  width: 100%;
+.effector-live-view-frame {
+  display: grid;
   aspect-ratio: 16 / 9;
-  object-fit: contain;
   background: #000;
 }
+.effector-live-view-img {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  visibility: hidden;
+}
+.effector-live-view-img.is-front { visibility: visible; }
 
 /* Safety */
 .node-checkbox,

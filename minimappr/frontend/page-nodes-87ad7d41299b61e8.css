@@ -326,7 +326,26 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-.node-ptz-view { max-width: 480px; }
+.node-ptz-view { max-width: 720px; }
+
+.effector-live-view {
+  display: grid;
+  gap: 6px;
+}
+.effector-live-view-header,
+.effector-live-view-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.effector-live-view-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #000;
+}
 
 /* Safety */
 .node-checkbox,

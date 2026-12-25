@@ -48,7 +48,7 @@ class EffectorManagerConfig:
     # Reconnect delay doubles up to this. A camera locks its account after a few
     # wrong passwords, so a bad login must not be retried on every poll.
     max_reconnect_delay_seconds: float = 300.0
-    live_frame_max_age_seconds: float = 0.4
+    live_frame_max_age_seconds: float = 0.1
 
 
 class EffectorManager:

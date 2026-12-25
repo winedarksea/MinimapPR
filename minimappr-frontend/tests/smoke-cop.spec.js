@@ -117,8 +117,9 @@ test("camera live view keeps refreshing, saves stills, and stops when closed", a
     }),
   );
   await page.route("**/api/v1/nodes/cam-ui/safety", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/v1/nodes/cam-ui/effector/snapshot.jpg*", (route) => {
+  await page.route("**/api/v1/nodes/cam-ui/effector/snapshot.jpg*", async (route) => {
     frameRequests += 1;
+    await new Promise((resolve) => setTimeout(resolve, 150));
     return route.fulfill({ contentType: "image/gif", body: pixel });
   });
   await page.route("**/api/v1/nodes/cam-ui/effector/snapshot", (route) =>
@@ -126,15 +127,22 @@ test("camera live view keeps refreshing, saves stills, and stops when closed", a
   );
 
   await page.goto(`${baseUrl}/settings/nodes/cam-ui`, { waitUntil: "domcontentloaded" });
-  await expect(page.locator(".effector-live-view-img")).toBeVisible();
+  const liveView = page.locator(".effector-live-view-frame");
+  const frontFrame = page.locator(".effector-live-view-img.is-front");
+  await expect(liveView).toBeVisible();
   await expect(page.getByText("error (timeout)")).toBeVisible();
   await expect.poll(() => frameRequests).toBeGreaterThan(3);
+  // The visible frame must never be the one still loading, or the view flickers.
+  for (let sample = 0; sample < 20; sample += 1) {
+    expect(await frontFrame.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    await page.waitForTimeout(40);
+  }
 
   await page.getByRole("button", { name: "Capture still" }).click();
   await expect(page.getByText("Saved (artifact artifact-ui-1)")).toBeVisible();
 
   await page.getByRole("link", { name: "Analysis" }).click();
-  await expect(page.locator(".effector-live-view-img")).toHaveCount(0);
+  await expect(liveView).toHaveCount(0);
   await page.waitForTimeout(300);
   const requestsAfterClosing = frameRequests;
   await page.waitForTimeout(1500);
