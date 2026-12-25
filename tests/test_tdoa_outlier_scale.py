@@ -32,10 +32,12 @@ NODES_M = {
 }
 SOURCE_M = np.array([55.0, 40.0, 8.0])
 WRONG_PEAK_ERROR_S = 0.06
+# Stated, because the default is off.
+OUTLIER_SCALE_SECONDS = 1.0e-4
 
 
 def solve(
-    outlier_scale: dict[str, float],
+    settings: dict[str, object],
     wrong_pair: tuple[str, str] | None = ("n1", "n3"),
     absent_pair: tuple[str, str] | None = None,
 ):
@@ -63,7 +65,7 @@ def solve(
             measurements=measurements, sensor_ids=sorted(NODES_M), reference_sensor=reference
         ),
         sensor_node_ids={sensor_id: sensor_id for sensor_id in NODES_M},
-        **outlier_scale,
+        **{"tdoa_outlier_scale_seconds": OUTLIER_SCALE_SECONDS, **settings},
     )
 
 
@@ -158,6 +160,7 @@ def test_the_refit_prefers_a_source_inside_the_range_envelope() -> None:
                 measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
             ),
             sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=maximum_range_m,
+            tdoa_outlier_scale_seconds=OUTLIER_SCALE_SECONDS,
         )
         return float(np.linalg.norm((solved.position_m - scene.source_m)[:2]))
 
@@ -198,7 +201,7 @@ def test_honest_errors_on_a_kilometre_site_change_nothing(true_sound_speed_mps: 
             tdoa_outlier_scale_seconds=outlier_scale_seconds,
         ).position_m
 
-    np.testing.assert_array_equal(position_m(DEFAULT_TDOA_OUTLIER_SCALE_SECONDS), position_m(0.0))
+    np.testing.assert_array_equal(position_m(OUTLIER_SCALE_SECONDS), position_m(0.0))
 
 
 def test_the_settings_reach_the_localizer() -> None:

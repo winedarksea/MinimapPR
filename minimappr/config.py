@@ -1321,7 +1321,8 @@ class Settings:
     # The Cartesian solve leaves out a pair whose delay misses by more than this (s)
     # and three sigmas of its own clock, node position and sound speed errors
     # (core/tdoa_outlier_refit.py), so wrong cross-node peaks cannot set the
-    # position. 0 = plain least squares.
+    # position. 0 = off, plain least squares; 1e-4 is the measured value
+    # (docs/point_network_bakeoff.md, "Outlier scale").
     localization_tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
     # 1-sigma relative error of the sound speed along a path, for that limit:
     # air temperature (3 C = 0.5 %) and wind (3 m/s = 0.9 %) with a recent

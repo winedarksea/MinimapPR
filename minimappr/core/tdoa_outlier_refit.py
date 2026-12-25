@@ -45,9 +45,10 @@ from scipy.optimize import approx_fprime, least_squares
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement
 
-# Default of Settings ``localization_tdoa_outlier_scale_seconds``: above the
-# 10-50 us jitter of a clean correlation peak.
-DEFAULT_TDOA_OUTLIER_SCALE_SECONDS = 100.0e-6
+# Default of Settings ``localization_tdoa_outlier_scale_seconds``: off, because some slices
+# missed the acceptance rule. 100 us is the measured value: above the 10-50 us jitter of a
+# clean correlation peak.
+DEFAULT_TDOA_OUTLIER_SCALE_SECONDS = 0.0
 # Default of Settings ``localization_sound_speed_uncertainty_fraction``: 3 C of air
 # temperature error is 0.5 % and a 3 m/s wind along the path 0.9 %.
 DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION = 0.01

@@ -16,8 +16,8 @@ use super::levenberg_marquardt_driver::PositionResidualModel;
 use super::measurement_types::PairTdoaMeasurement;
 use crate::onset_clustering::tdoa_votes::solve_reference_tdoas;
 
-/// Settings `localization_tdoa_outlier_scale_seconds` default.
-pub const DEFAULT_TDOA_OUTLIER_SCALE_S: f64 = 100.0e-6;
+/// Settings `localization_tdoa_outlier_scale_seconds` default: off.
+pub const DEFAULT_TDOA_OUTLIER_SCALE_S: f64 = 0.0;
 /// Settings `localization_sound_speed_uncertainty_fraction` default.
 pub const DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION: f64 = 0.01;
 const OUTLIER_LIMIT_SIGMAS: f64 = 3.0;
