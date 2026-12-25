@@ -31,6 +31,8 @@ class LabelledClip:
     excerpt_start_seconds: float
     timestamp_ns: int
     heard_full_clip: bool
+    # Lower was chosen sooner within its round and source; None for clips not chosen by rank.
+    selection_order: float | None
 
 
 def load_labelled_clips(data_directory: Path) -> list[LabelledClip]:
@@ -60,6 +62,7 @@ def load_labelled_clips(data_directory: Path) -> list[LabelledClip]:
                     excerpt_start_seconds=page_items[entry["item"]]["excerpt_start_seconds"],
                     timestamp_ns=entry["timestamp_ns"],
                     heard_full_clip=answer["heard_full_clip"],
+                    selection_order=-entry["ranker_score"] if "ranker_score" in entry else entry["rank"],
                 )
             )
     return clips

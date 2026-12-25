@@ -6,7 +6,12 @@
 
 Only the marked seconds are saved: promoting a clip on the server labels all 30 seconds coyote, and
 most of that is wind. A "no" clip gives the seconds that were actually heard, as ambient. "Unsure"
-clips are skipped. Audio is cut from the original recording, not the cleaned-up listening copy.
+clips are skipped. If there are too many "no" clips, those most like a coyote are kept first.
+
+Only held_out/ is a fair test. The trainer treats every crop as its own group, so calls from one
+night can land in both its training and its test part, and the scores it reports will look too good.
+
+Audio is cut from the original recording, not the cleaned-up listening copy.
 
     python -m scripts.coyote_review.export_training_crops
 """
@@ -30,6 +35,10 @@ from scripts.coyote_review.labels import (
 # YAMNet needs one full 0.96 s frame; a shorter mark is widened around its middle.
 MIN_CROP_SECONDS = 1.0
 MAX_NEGATIVE_CROPS = 40
+FAIR_TEST_NOTE = (
+    "Only held_out/ is a fair test. train_drone_head.py can put calls from one night in both its training and "
+    "test parts, so the scores it reports itself will be too good."
+)
 
 
 def crop_bounds(clip: LabelledClip, duration_seconds: float) -> tuple[float, float]:
@@ -78,6 +87,19 @@ def export_clip(clip: LabelledClip, clip_path: Path, output_directory: Path) -> 
     )
 
 
+def hardest_first(clip: LabelledClip) -> tuple[int, float]:
+    """Order for keeping "no" clips: the ranker's picks, then round 1's strongest, then random ones."""
+    if clip.source == "random":
+        return 2, 0.0
+    return (0 if clip.round_number > 1 else 1), clip.selection_order or 0.0
+
+
+def negatives_to_keep(clips: list[LabelledClip]) -> tuple[list[LabelledClip], list[LabelledClip]]:
+    """(kept, left out)"""
+    ordered = sorted((clip for clip in clips if clip.answer == "no"), key=hardest_first)
+    return ordered[:MAX_NEGATIVE_CROPS], ordered[MAX_NEGATIVE_CROPS:]
+
+
 def print_summary(clips: list[LabelledClip]) -> None:
     counts = {answer: sum(clip.answer == answer for clip in clips) for answer in ("yes", "no", "unsure")}
     print("answers:", counts)
@@ -107,14 +129,20 @@ def main() -> None:
     output_root = arguments.data_dir / "training_crops"
     if output_root.exists():
         raise SystemExit(f"{output_root} exists; move it away first so old crops cannot mix with new ones")
-    written = {"train": {"yes": 0, "no": 0}, "held_out": {"yes": 0, "no": 0}}
-    for clip in clips:
-        part = "held_out" if clip.night in set_aside else "train"
-        if clip.answer == "unsure" or (clip.answer == "no" and written[part]["no"] >= MAX_NEGATIVE_CROPS):
-            continue
-        export_clip(clip, arguments.data_dir / "clips" / f"{clip.detection_id}.wav", output_root / part)
-        written[part][clip.answer] += 1
-    print("crops written:", written)
+    parts = {
+        "train": [clip for clip in clips if clip.night not in set_aside],
+        "held_out": [clip for clip in clips if clip.night in set_aside],
+    }
+    for part, part_clips in parts.items():
+        positives = [clip for clip in part_clips if clip.answer == "yes"]
+        negatives, left_out = negatives_to_keep(part_clips)
+        for clip in positives + negatives:
+            export_clip(clip, arguments.data_dir / "clips" / f"{clip.detection_id}.wav", output_root / part)
+        print(f"{part}: {len(positives)} coyote and {len(negatives)} other crops written")
+        if left_out:
+            names = ", ".join(f"{clip.detection_id} (round {clip.round_number}, {clip.source})" for clip in left_out)
+            print(f"{part}: {len(left_out)} \"no\" clips left out, over the limit of {MAX_NEGATIVE_CROPS}: {names}")
+    print(FAIR_TEST_NOTE)
 
 
 if __name__ == "__main__":
