@@ -1,3 +1,4 @@
+pub mod alert_audio;
 pub mod alerts;
 pub mod config;
 pub mod contributors;

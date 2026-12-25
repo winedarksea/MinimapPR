@@ -281,6 +281,11 @@ pub struct Alert {
     pub triggered_ns: Option<i64>,
     #[serde(default)]
     pub payload: serde_json::Value,
+    /// `evidence` | `pending` | `detection` | `none` (`storage/evidence_clip_queries.py`).
+    #[serde(default)]
+    pub audio_source: Option<String>,
+    #[serde(default)]
+    pub audio_unavailable_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
