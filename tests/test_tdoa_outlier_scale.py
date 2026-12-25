@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
+from minimappr.core import cartesian_tdoa
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
 from minimappr.core.height_constrained_ingest import gcc_phat_engine
 from minimappr.core.localization_dispatch import build_localizer_from_settings
@@ -88,6 +89,30 @@ def test_a_pair_left_out_does_not_count_as_information() -> None:
     """Counting it states a region smaller than the pairs left can support."""
     left_out, never_heard = solve({}), solve({}, wrong_pair=None, absent_pair=("n1", "n3"))
     assert left_out.gdop == pytest.approx(never_heard.gdop, rel=1.0e-6)
+
+
+def test_a_pair_left_out_does_not_shape_the_node_position_term() -> None:
+    """That term is the nodes' position errors through the pairs of the fix."""
+    uncertainty = NodePositionUncertainty({node: node for node in NODES_M}, dict.fromkeys(NODES_M, 1.5))
+
+    def term_m2(**pairs) -> np.ndarray:
+        # The mirror term also takes the node errors, and grows with the residual of every pair.
+        without = {"plane_mirror_covariance_enabled": False}
+        return solve({"node_position_uncertainty": uncertainty, **without}, **pairs).covariance_m2 - solve(without, **pairs).covariance_m2
+
+    left_out, never_heard = term_m2(), term_m2(wrong_pair=None, absent_pair=("n1", "n3"))
+    np.testing.assert_allclose(left_out, never_heard, rtol=1.0e-3, atol=1.0e-3)
+
+
+def test_a_pair_left_out_reaches_no_supplementary_term(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither as a row nor through the reference delays, which the wrong pair shifts."""
+    seen: list[dict] = []
+    monkeypatch.setattr(cartesian_tdoa, "cartesian_supplementary_covariance_m2", lambda **inputs: seen.append(inputs))
+    solve({})
+    solve({}, wrong_pair=None, absent_pair=("n1", "n3"))
+    left_out, never_heard = seen
+    assert left_out["measurements"] == never_heard["measurements"]
+    assert left_out["reference_tdoa_s"] == pytest.approx(never_heard["reference_tdoa_s"], abs=1.0e-9)
 
 
 def test_clean_delays_solve_as_before() -> None:

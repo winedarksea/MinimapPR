@@ -65,6 +65,7 @@ from minimappr.core.tdoa_measurements import (
     measure_pair_tdoas,
     normalized_pair_quality,
     reference_tdoas,
+    solve_reference_tdoas,
 )
 from minimappr.models import LocalizationResult
 
@@ -256,6 +257,11 @@ def _covariance_from_svd(
     return 0.5 * (covariance + covariance.T)
 
 
+def _at_range(position_m: np.ndarray, centroid_m: np.ndarray, range_m: float) -> np.ndarray:
+    offset_m = position_m - centroid_m
+    return centroid_m + offset_m * (range_m / max(float(np.linalg.norm(offset_m)), EPSILON))
+
+
 def solve_cartesian_tdoa(
     *,
     sensor_positions: dict[str, np.ndarray],
@@ -315,7 +321,8 @@ def solve_cartesian_tdoa(
     ``sound_speed_uncertainty_fraction`` decide which pairs miss by too much to be
     honest and are left out (``core/tdoa_outlier_refit.py``). The covariance keeps
     the residual rms of every pair, so the ones left out still widen the stated
-    region, but they do not count as information in it."""
+    region, but they do not count as information in it. If the pairs left in measure no
+    range inside ``far_field_max_range_m``, the result is their bearing."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -458,21 +465,35 @@ def solve_cartesian_tdoa(
         maximum_range_m=far_field_max_range_m,
     )
     range_search_residual = combined_residual_seconds
+    range_projection_mode = RANGE_REFINED
+    radial_refinement_std_m: float | None = None
+    # What the stated region rests on. The residual rms keeps every pair.
+    informative_measurements = measurements
+    placeholder_range_m = max(far_field_initial_range_m, aperture_m, minimum_position_std_m)
     if outlier_refit is not None:
         best_position = outlier_refit.position_m
         range_search_residual = outlier_refit.range_search_residual_seconds
+        if not np.all(outlier_refit.kept_pairs):
+            informative_measurements = outlier_refit.informative_measurements(measurements)
+            if not any(reference_sensor in (row.sensor_a, row.sensor_b) for row in informative_measurements):
+                reference_sensor = informative_measurements[0].sensor_a
+            reference_tdoa_s = solve_reference_tdoas(
+                measurements=informative_measurements, sensor_ids=sensor_ids, reference_sensor=reference_sensor
+            )
+        if not outlier_refit.range_is_measured:
+            best_position = _at_range(best_position, centroid_m, placeholder_range_m)
+            range_projection_mode = RANGE_ASYMPTOTIC
+            radial_refinement_std_m = placeholder_range_m
 
     residual = combined_residual_seconds(best_position)
     residual_rms_s = float(np.sqrt(np.mean(np.square(residual))))
     effective_time_std_s = max(residual_rms_s, sample_time_std_s)
-    range_projection_mode = RANGE_REFINED
-    radial_refinement_std_m: float | None = None
     preliminary_jacobian = np.vstack(
         (
             _weighted_tdoa_jacobian(
                 best_position,
                 sensor_positions=sensor_positions,
-                measurements=measurements,
+                measurements=informative_measurements,
                 sound_speed_mps=sound_speed_mps,
             ),
             spatial_constraint_jacobian(
@@ -503,6 +524,7 @@ def solve_cartesian_tdoa(
     if (
         has_tdoa_measurements
         and radial_refinement_enabled
+        and range_projection_mode == RANGE_REFINED
         and (weak_cartesian_range or compact_array_far_field_candidate)
     ):
         best_offset = best_position - centroid_m
@@ -532,6 +554,12 @@ def solve_cartesian_tdoa(
             best_position = radial_refinement.position_m
             radial_refinement_std_m = radial_refinement.radial_std_m
             range_projection_mode = radial_refinement.projection_mode
+            refined_range_m = float(np.linalg.norm(best_position - centroid_m))
+            if outlier_refit is not None and far_field_max_range_m is not None and refined_range_m > far_field_max_range_m:
+                # From a distant start the search looks past the envelope.
+                best_position = _at_range(best_position, centroid_m, far_field_max_range_m)
+                radial_refinement_std_m = max(radial_refinement_std_m, far_field_max_range_m)
+                range_projection_mode = RANGE_ASYMPTOTIC
             residual = combined_residual_seconds(best_position)
             residual_rms_s = float(np.sqrt(np.mean(np.square(residual))))
             effective_time_std_s = max(residual_rms_s, sample_time_std_s)
@@ -551,7 +579,7 @@ def solve_cartesian_tdoa(
             timing_noise_std_seconds=curvature_evidence_timing_noise_std_seconds(
                 sample_time_std_s, curvature_evidence_timing_floor_seconds
             ),
-            far_field_radius_m=max(far_field_initial_range_m, aperture_m, minimum_position_std_m),
+            far_field_radius_m=placeholder_range_m,
             array_aperture_m=aperture_m,
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
         )
@@ -585,7 +613,7 @@ def solve_cartesian_tdoa(
             _weighted_tdoa_jacobian(
                 best_position,
                 sensor_positions=sensor_positions,
-                measurements=measurements,
+                measurements=informative_measurements,
                 sound_speed_mps=sound_speed_mps,
             ),
             spatial_constraint_jacobian(
@@ -596,8 +624,6 @@ def solve_cartesian_tdoa(
             ),
         )
     )
-    if outlier_refit is not None:
-        jacobian[: len(measurements)] *= outlier_refit.kept_pairs[:, None]
     # Compute main Jacobian SVD once: used for condition number gate (Item D),
     # covariance, and GDOP to avoid three separate SVD calls.
     try:
@@ -633,11 +659,11 @@ def solve_cartesian_tdoa(
     )
     node_position_term_m2 = None
     if node_position_uncertainty is not None and has_tdoa_measurements:
-        constraint_jacobian = jacobian[len(measurements) :]
+        constraint_jacobian = jacobian[len(informative_measurements) :]
         node_position_term_m2 = pair_measurement_node_position_covariance_m2(
             position_m=best_position,
             sensor_positions=sensor_positions,
-            measurements=measurements,
+            measurements=informative_measurements,
             additional_normal_matrix=constraint_jacobian.T @ constraint_jacobian if len(constraint_jacobian) else None,
             sound_speed_mps=sound_speed_mps,
             uncertainty=node_position_uncertainty,
@@ -645,8 +671,8 @@ def solve_cartesian_tdoa(
     supplementary_term_m2 = cartesian_supplementary_covariance_m2(
         position_m=best_position,
         sensor_positions=sensor_positions,
-        measurements=measurements,
-        constraint_jacobian=jacobian[len(measurements) :],
+        measurements=informative_measurements,
+        constraint_jacobian=jacobian[len(informative_measurements) :],
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
         sound_speed_mps=sound_speed_mps,

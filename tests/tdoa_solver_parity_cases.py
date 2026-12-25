@@ -165,6 +165,8 @@ def _node_ids(sensor_positions: dict[str, list[float]]) -> dict[str, str]:
 
 def build_cases() -> list[dict]:
     one_sample_s = 1.0 / (SAMPLE_RATE_HZ * INTERPOLATION_FACTOR)
+    # Stated, so that these cases do not follow the default.
+    refit = {"tdoa_outlier_scale_seconds": 1.0e-4}
     distributed = {
         "n0": [0.0, 0.0, 1.5], "n1": [18.0, 1.0, 1.2], "n2": [17.0, 19.0, 1.8], "n3": [-1.0, 17.5, 1.0],
     }
@@ -313,9 +315,9 @@ def build_cases() -> list[dict]:
             seed=700, network_curvature_guard_enabled=True,
         ),
         # Outlier refit (localization_tdoa_outlier_scale_seconds): one pair of six
-        # nodes 20 ms off, left out at the defaults and kept without the refit.
+        # nodes 20 ms off, left out by the refit and kept without it.
         _cartesian_case(
-            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02},
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02}, **refit,
         ),
         _cartesian_case(
             sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02},
@@ -324,23 +326,31 @@ def build_cases() -> list[dict]:
         # The limit grows with the stated node position error: 8 ms off, left out by
         # exact nodes and kept as honest by nodes placed to 1 m.
         _cartesian_case(
-            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008},
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008}, **refit,
         ),
         _cartesian_case(
-            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008},
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008}, **refit,
             node_position_std_m={node: 1.0 for node in six_mics},
         ),
         # The kept pairs fit a source hundreds of kilometres out best: the refit takes the
         # minimum inside the range envelope instead.
         _outlier_scene_case(
-            OutlierSceneSpec("5 points", 30, "holdover", "exact", wrong_peak_rate=0.15, seed=156), far_field_max_range_m=5000.0
+            OutlierSceneSpec("5 points", 30, "holdover", "exact", wrong_peak_rate=0.15, seed=156),
+            far_field_max_range_m=5000.0, **refit,
         ),
         # Rows that are not pair delays stay in the refit.
         _cartesian_case(
-            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02},
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02}, **refit,
             bearing_constraints=[
                 {"node_id": "n0", "origin_m": [0.0, 0.0, 1.5], "direction": _unit((6.0, 12.0, 4.5)), "strength": 1.5, "quality": 0.8},
             ],
+        ),
+        # The kept pairs measure no range: their bearing, at the placeholder range.
+        *(
+            _outlier_scene_case(
+                OutlierSceneSpec("5 points", 30, "ntp", "exact", wrong_peak_rate=0.1, seed=seed), far_field_max_range_m=5000.0, **refit,
+            )
+            for seed in (639, 1277)
         ),
     ]
     return cases

@@ -29,12 +29,12 @@ from scipy.optimize import least_squares
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from minimappr.config import Settings
 from minimappr.core import cartesian_tdoa
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.node_position_covariance import NodePositionUncertainty
-from minimappr.core.range_projection import RANGE_REFINED
 from minimappr.core.tdoa_measurements import solve_reference_tdoas
-from minimappr.core.tdoa_outlier_refit import OutlierRefit, refit_without_outlier_pairs, weighted_pair_limits_seconds
+from minimappr.core.tdoa_outlier_refit import OutlierRefit, OUTLIER_LIMIT_SIGMAS, refit_without_outlier_pairs, weighted_pair_stds_seconds
 from tests.outlier_error_scenes import (
     ASSUMED_SOUND_SPEED_MPS,
     CLOCK_CLASSES,
@@ -47,10 +47,12 @@ from tests.outlier_error_scenes import (
     OutlierSceneSpec,
     draw_outlier_scene,
 )
+from tests.pair_weight_report import call_outcome
 
 WRONG_PEAK_RATES = (0.0, 0.1)
-MAX_RANGE_M = 5_000.0
-# A fix this far out is useless however far it is; without a cap a few of them set p90.
+SETTINGS = Settings()
+# A fix this far out is useless however far it is; without a cap a few of them set p90. The
+# cap also makes a lost call look like a poor fix, so the outcomes are counted beside it.
 ERROR_CAP_M = 2_000.0
 ERROR_FLOOR_M = 0.1
 INSIDE_95_PERCENT_CHI_SQUARED = 5.991
@@ -64,13 +66,15 @@ def soft_loss_refit(scale_seconds: float | None) -> Callable[..., OutlierRefit |
     """The rejected alternative: ``None`` takes each pair's own limit as its loss scale."""
 
     def refit(**inputs) -> OutlierRefit | None:
+        stds_s = weighted_pair_stds_seconds(
+            **{key: inputs[key] for key in (
+                "measurements", "sensor_positions", "sound_speed_mps", "sample_time_std_s",
+                "sound_speed_uncertainty_fraction", "node_position_uncertainty",
+            )}
+        )
+        root_weight = np.sqrt([row.weight for row in inputs["measurements"]])
         limits_s = (
-            weighted_pair_limits_seconds(
-                **{key: inputs[key] for key in (
-                    "measurements", "sensor_positions", "sound_speed_mps", "sample_time_std_s", "outlier_scale_seconds",
-                    "sound_speed_uncertainty_fraction", "node_position_uncertainty",
-                )}
-            )
+            np.hypot(root_weight * inputs["outlier_scale_seconds"], OUTLIER_LIMIT_SIGMAS * stds_s)
             if scale_seconds is None
             else np.full(len(inputs["measurements"]), scale_seconds)
         )
@@ -126,7 +130,7 @@ def solve_scene(spec: OutlierSceneSpec, modes: tuple[str, ...]) -> list[dict] | 
                     measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
                 ),
                 sensor_node_ids=scene.sensor_node_ids,
-                far_field_max_range_m=MAX_RANGE_M,
+                far_field_max_range_m=SETTINGS.localization_far_field_max_range_m,
                 node_position_uncertainty=NodePositionUncertainty(
                     scene.sensor_node_ids, dict.fromkeys(scene.sensor_node_ids.values(), NODE_POSITION_STD_M)
                 ),
@@ -138,11 +142,14 @@ def solve_scene(spec: OutlierSceneSpec, modes: tuple[str, ...]) -> list[dict] | 
             return None
         elapsed_s = time.perf_counter() - started
         error_m = (solved.position_m - scene.source_m)[:2]
+        estimated, true = (complex(*(position_m - centroid_m)[:2]) for position_m in (solved.position_m, scene.source_m))
         solves.append({
             "error_m": min(float(np.linalg.norm(error_m)), ERROR_CAP_M),
-            "ranged": solved.range_projection_mode == RANGE_REFINED
-            and float(np.linalg.norm(solved.position_m - centroid_m)) <= MAX_RANGE_M,
-            "inside_95": float(error_m @ np.linalg.solve(solved.covariance_m2[:2, :2], error_m)) < INSIDE_95_PERCENT_CHI_SQUARED,
+            "outcome": call_outcome(
+                solved.range_projection_mode, float(np.linalg.norm(solved.position_m - centroid_m)), SETTINGS
+            ),
+            "bearing_error_deg": abs(float(np.degrees(np.angle(estimated * true.conjugate())))),
+            "inside_95": float(error_m @ np.linalg.pinv(solved.covariance_m2[:2, :2]) @ error_m) < INSIDE_95_PERCENT_CHI_SQUARED,
             "elapsed_s": elapsed_s,
         })
     return solves
@@ -191,20 +198,28 @@ STATISTICS: dict[str, Callable[[np.ndarray], np.ndarray]] = {
 
 
 def report(rows: list[tuple[OutlierSceneSpec, list[dict]]], modes: tuple[str, ...]) -> None:
-    print("error ratio to off [95 % interval] of the geometric mean, median and p90; ranged share; inside stated 95 %")
+    print(
+        "error ratio to off [95 % interval] of the geometric mean, median and p90; inside stated 95 %; "
+        "calls that end as a position / a bearing / nothing; median / p90 bearing error of those reported"
+    )
     for name, members in slices(rows):
         picks = np.random.default_rng(0).integers(0, len(members), (BOOTSTRAP_DRAWS, len(members)))
         error_m = np.array([[solve["error_m"] + ERROR_FLOOR_M for solve in solves] for _, solves in members])
         print(f"{name} ({len(members)} scenes)")
         for index, mode in enumerate(modes):
-            shares = [np.mean([solves[index][key] for _, solves in members]) for key in ("ranged", "inside_95")]
+            chosen = [solves[index] for _, solves in members]
+            outcomes = [solve["outcome"] for solve in chosen]
+            bearing_deg = [solve["bearing_error_deg"] for solve in chosen if solve["outcome"] != "nothing"]
             line = f"  {mode:14s}{np.median(error_m[:, index]):7.1f} m /{np.percentile(error_m[:, index], 90):6.0f} m"
             worse = []
             for label, statistic in STATISTICS.items():
                 ratio, low, high = ratio_with_interval(statistic, error_m[:, index], error_m[:, 0], picks)
                 line += f"  {ratio:.2f} [{low:.2f}, {high:.2f}]"
                 worse += [label] * (high > WORSE_LIMIT or (members[0][0].wrong_peak_rate == 0.0 and low > HONEST_WORSE_LIMIT))
-            print(f"{line}  {shares[0]:.3f} {shares[1]:.3f}{'  FAILS ' + ' '.join(worse) if worse else ''}")
+            line += f"  {np.mean([solve['inside_95'] for solve in chosen]):.3f}"
+            line += "  " + " / ".join(str(outcomes.count(outcome)) for outcome in ("position", "bearing", "nothing"))
+            line += f"  {np.median(bearing_deg):.1f} / {np.percentile(bearing_deg, 90):.0f} deg"
+            print(f"{line}{'  FAILS ' + ' '.join(worse) if worse else ''}")
 
 
 def report_times(specs: list[OutlierSceneSpec]) -> None:
@@ -224,13 +239,14 @@ def main() -> None:
     parser.add_argument("--first-seed", type=int, required=True)
     parser.add_argument("--seeds", type=int, required=True)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--modes", nargs="+", choices=tuple(MODES)[1:], default=tuple(MODES)[1:])
     parser.add_argument("--time", action="store_true")
     arguments = parser.parse_args()
     specs = scene_specs(arguments.first_seed, arguments.seeds)
     if arguments.time:
         report_times(specs)
         return
-    modes = tuple(MODES)
+    modes = ("off", *arguments.modes)
     with ProcessPoolExecutor(arguments.workers) as pool:
         solved = list(pool.map(solve_scene, specs, [modes] * len(specs), chunksize=8))
     rows = [(spec, solves) for spec, solves in zip(specs, solved, strict=True) if solves is not None]
