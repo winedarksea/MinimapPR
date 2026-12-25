@@ -853,6 +853,7 @@ _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Bearing-cone radial std floor", "localization_cone_radial_std_floor_m", " m"),
     ("Pair delay outlier scale", "localization_tdoa_outlier_scale_seconds", " s"),
     ("Sound speed uncertainty", "localization_sound_speed_uncertainty_fraction", ""),
+    ("Sound speed uncertainty, no reading", "localization_assumed_sound_speed_uncertainty_fraction", ""),
     ("Phase-slope refinement max |tau|", "localization_phase_slope_max_tau_seconds", " s"),
     ("SRP grid height above sensors", "localization_search_height_above_sensors_m", " m"),
 )

@@ -15,6 +15,7 @@ import pytest
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.api.rust_localization_solve_contract import parse_rust_localization_solve
 from minimappr.config import Settings
+from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.fusion_node import FusionMetrics
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization_provenance import (
@@ -117,7 +118,12 @@ def _resolve(request: LocalizedClassifierRenderRequest, frame_id: str = SITE_FRA
 
 def _solution_host(solver: str) -> SimpleNamespace:
     settings = Settings(localization_single_node_solver=solver)
-    return SimpleNamespace(settings=settings, localization_config=settings.localization_config(), _metrics=FusionMetrics())
+    return SimpleNamespace(
+        settings=settings,
+        localization_config=settings.localization_config(),
+        environment_provider=StaticEnvironmentProvider(settings.default_temperature_c, settings.default_humidity),
+        _metrics=FusionMetrics(),
+    )
 
 
 # --- geometry -------------------------------------------------------------------------

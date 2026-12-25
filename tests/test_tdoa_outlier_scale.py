@@ -211,7 +211,10 @@ def test_the_settings_reach_the_localizer() -> None:
 
 
 @pytest.mark.parametrize("value", [-1.0e-6, float("nan"), float("inf")])
-@pytest.mark.parametrize("setting", ["localization_tdoa_outlier_scale_seconds", "localization_sound_speed_uncertainty_fraction"])
+@pytest.mark.parametrize("setting", [
+    "localization_tdoa_outlier_scale_seconds", "localization_sound_speed_uncertainty_fraction",
+    "localization_assumed_sound_speed_uncertainty_fraction",
+])
 def test_a_negative_or_endless_limit_is_refused(setting: str, value: float) -> None:
     with pytest.raises(ValueError, match=setting):
         Settings(**{setting: value})

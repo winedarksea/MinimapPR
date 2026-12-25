@@ -295,6 +295,7 @@ class SRPPhatLocalizer:
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
         half_space: str | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         return _localize_cartesian(
             sensor_positions=sensor_positions,
@@ -317,7 +318,7 @@ class SRPPhatLocalizer:
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
             cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
+            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction if sound_speed_uncertainty_fraction is None else sound_speed_uncertainty_fraction,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
@@ -370,6 +371,7 @@ class MusicLocalizer:
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
         half_space: str | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -413,7 +415,7 @@ class MusicLocalizer:
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
             cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
+            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction if sound_speed_uncertainty_fraction is None else sound_speed_uncertainty_fraction,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
@@ -463,6 +465,7 @@ class EspritLocalizer:
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
         half_space: str | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -503,7 +506,7 @@ class EspritLocalizer:
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
             cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
+            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction if sound_speed_uncertainty_fraction is None else sound_speed_uncertainty_fraction,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,

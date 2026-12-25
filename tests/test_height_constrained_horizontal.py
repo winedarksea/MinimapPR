@@ -24,6 +24,7 @@ from height_constrained_scenes import (
     solver_config,
 )
 from minimappr.config import Settings
+from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.height_constrained_horizontal_geometry import PointNodePairTdoa, PointNodeSensor
 from minimappr.core.height_constrained_horizontal_solve import (
     HorizontalOutcomeKind,
@@ -202,7 +203,12 @@ def _handoff_host(enabled: bool) -> SimpleNamespace:
         localization_height_constrained_heard_count=0,
         localization_height_constrained_input_rejected_count=0,
     )
-    return SimpleNamespace(settings=settings, _metrics=metrics, localization_config=settings.localization_config())
+    return SimpleNamespace(
+        settings=settings,
+        _metrics=metrics,
+        localization_config=settings.localization_config(),
+        environment_provider=StaticEnvironmentProvider(settings.default_temperature_c, settings.default_humidity),
+    )
 
 
 def test_handoff_routes_three_point_nodes_only_when_enabled() -> None:

@@ -37,7 +37,11 @@ from minimappr.core.aerial_track_category import hass_detection_classes_with_aer
 from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE, PLANAR_HALF_SPACE_VALUES
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
-from minimappr.core.tdoa_outlier_refit import DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+from minimappr.core.tdoa_outlier_refit import (
+    DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION,
+    DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
+    DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
+)
 from minimappr.core.localization_band_policy import (
     DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
     INTRA_ARRAY_PHAT_BETA_DEFAULT,
@@ -313,6 +317,7 @@ class LocalizationConfig:
     localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
     localization_tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
     localization_sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
+    localization_assumed_sound_speed_uncertainty_fraction: float = DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION
     localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
     # Cross-node TDOA (Phase 5). These previously lived only on Settings, and
     # production builds the localizer from a LocalizationConfig
@@ -1319,8 +1324,11 @@ class Settings:
     # position. 0 = plain least squares.
     localization_tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
     # 1-sigma relative error of the sound speed along a path, for that limit:
-    # air temperature (3 C = 0.5 %) and wind (3 m/s = 0.9 %).
+    # air temperature (3 C = 0.5 %) and wind (3 m/s = 0.9 %) with a recent
+    # temperature reading, and the "assumed" one when the solve runs on
+    # default_temperature_c or a node's override (core/sound_speed_uncertainty.py).
     localization_sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
+    localization_assumed_sound_speed_uncertainty_fraction: float = DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION
     # GCC-PHAT phase-slope sub-sample refinement runs only for |tau| up to
     # this (s): 200 us covers a 5 cm tetrahedron and leaves baselines over
     # ~6.9 cm on the parabolic peak (deep phase wrapping).
@@ -3530,6 +3538,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_SOUND_SPEED_UNCERTAINTY_FRACTION",
                 DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
             ),
+            localization_assumed_sound_speed_uncertainty_fraction=_env_float(
+                "MINIMAPPR_LOCALIZATION_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION",
+                DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION,
+            ),
             localization_phase_slope_max_tau_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
                 DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
@@ -4582,6 +4594,7 @@ class Settings:
             localization_cone_radial_std_floor_m=self.localization_cone_radial_std_floor_m,
             localization_tdoa_outlier_scale_seconds=self.localization_tdoa_outlier_scale_seconds,
             localization_sound_speed_uncertainty_fraction=self.localization_sound_speed_uncertainty_fraction,
+            localization_assumed_sound_speed_uncertainty_fraction=self.localization_assumed_sound_speed_uncertainty_fraction,
             localization_phase_slope_max_tau_seconds=self.localization_phase_slope_max_tau_seconds,
             localization_cross_node_tdoa_enabled=self.localization_cross_node_tdoa_enabled,
             localization_cross_node_clock_margin_sigma=self.localization_cross_node_clock_margin_sigma,

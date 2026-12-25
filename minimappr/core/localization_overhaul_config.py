@@ -194,6 +194,7 @@ PYTHON_ONLY_LOCALIZATION_OVERHAUL_SETTING_KEYS: tuple[str, ...] = (
     "point_network_clip_classification_enabled",
     "localization_tdoa_outlier_scale_seconds",
     "localization_sound_speed_uncertainty_fraction",
+    "localization_assumed_sound_speed_uncertainty_fraction",
     "omni_audio_bearing_min_localization_confidence",
 )
 LOCALIZATION_OVERHAUL_SETTING_KEYS: tuple[str, ...] = (
@@ -270,6 +271,7 @@ def localization_overhaul_setting_errors(settings) -> list[str]:
         "localization_cone_radial_std_floor_m",
         "localization_tdoa_outlier_scale_seconds",
         "localization_sound_speed_uncertainty_fraction",
+        "localization_assumed_sound_speed_uncertainty_fraction",
         "localization_phase_slope_max_tau_seconds",
         "localization_search_height_above_sensors_m",
     ):

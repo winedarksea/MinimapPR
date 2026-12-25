@@ -337,6 +337,7 @@ class LocalizationEngine:
         half_space: str | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         if len(sensor_windows) < 4:
             raise LocalizationError("Need at least 4 active sensors for 3D TDOA localization")
@@ -442,7 +443,7 @@ class LocalizationEngine:
                 cone_radial_std_floor_m=self.cone_radial_std_floor_m,
                 network_curvature_guard_enabled=self.network_curvature_guard_enabled,
                 tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
-                sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
+                sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction if sound_speed_uncertainty_fraction is None else sound_speed_uncertainty_fraction,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc
