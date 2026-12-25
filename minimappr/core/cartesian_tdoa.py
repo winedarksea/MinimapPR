@@ -313,9 +313,9 @@ def solve_cartesian_tdoa(
     it needs ``sensor_node_ids``.
     ``tdoa_outlier_scale_seconds`` (0 = plain least squares) and
     ``sound_speed_uncertainty_fraction`` decide which pairs miss by too much to be
-    honest and are left out (``core/tdoa_outlier_refit.py``). That steers the
-    position only: the covariance keeps the residual rms of every pair, so the
-    ones left out still widen the stated region."""
+    honest and are left out (``core/tdoa_outlier_refit.py``). The covariance keeps
+    the residual rms of every pair, so the ones left out still widen the stated
+    region, but they do not count as information in it."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)

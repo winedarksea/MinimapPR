@@ -631,39 +631,126 @@ coverage; it is read from the code, not tested. Separate the two, then score the
 
 ## Outlier scale (2026-12-25)
 
-**Decision: the Cartesian solve limits pair delays that miss by more than 100 µs**
-(`localization_tdoa_outlier_scale_seconds`, 0 = off, Python and Rust alike). Its `soft_l1` loss had a scale of 1 s on
-residuals of microseconds, so it was plain least squares and one wrong cross-node peak could set the position. It still fits
-least squares first. Only if a weighted residual stays beyond the scale does it refit, from the least-squares minima, with
-the limit. Refitting from the ordinary start points stopped short of a source at 3 km (4 of 30 noise draws kept their
-range, against 28 of 30). The stated region still uses the plain residuals, so a rejected pair widens it.
+**Acceptance rule, written before the scores.** Compared with plain least squares, on seeds that chose nothing:
 
-Scales of 10-1000 µs were tried on development seeds. 30 µs gave smaller errors than 100 µs, but there the region held the
-truth less often for faint calls on direct ingest (0.454 → 0.414, not significant). 100 µs was then scored on fresh seeds.
-Error ratio is new over old position error, the geometric mean over scenes; brackets are 95 % intervals.
+1. Median and 90th-percentile position error improve over all scenes.
+2. No source type, geometry, site size or clock class gets more than 10 % worse. The upper end of the 95 % interval counts,
+   not only the value.
+3. Scenes with honest errors only (sound speed, wind, node positions, clocks, no wrong peaks) do not get worse beyond noise:
+   no slice whose whole interval lies above 1.01.
+4. If nothing passes, the setting goes to 0.
 
-| fresh seeds | median error | p90 error | error ratio | bearing median | coverage of the 95 % region |
+**Decision: the Cartesian solve leaves out pair delays that miss by more than their own errors allow**
+(`localization_tdoa_outlier_scale_seconds` = 100 µs, 0 = off; `localization_sound_speed_uncertainty_fraction` = 0.01; Python
+and Rust alike). The `soft_l1` loss had a scale of 1 s on residuals of microseconds, so it was plain least squares and one
+wrong cross-node peak could set the position. A first version limited every pair at 100 µs. That was wrong on long
+baselines: with a sound speed 0.5 % off, an honest pair over 1 km misses by up to 15 ms.
+
+How it works (`core/tdoa_outlier_refit.py`): each pair has a limit, the root of (100 µs)² + (3σ)². σ joins its clock and
+correlation noise, the node position errors, and baseline × sound speed uncertainty. If the least-squares fix keeps every
+pair within its limit, it stands unchanged. If not, a soft fit at 100 µs shows which pairs are wrong, and least squares
+runs again without them. A solution inside the range envelope is preferred, because with pairs missing a source at
+infinity often fits a little better.
+
+### Delay scenes: honest errors and wrong peaks
+
+`scripts/measure_tdoa_outlier_scale.py`: 5 point nodes or 3 tetras over 30, 100, 300 and 1,000 m; GPS, holdover, NTP and
+mixed clocks; sound speed (0.5 %), wind (3 m/s per axis), node position (1.5 m per axis) and clock errors, alone and
+together; without and with 10 % wrong peaks. Development seeds chose the design. Ratios are to plain least squares, brackets
+are 95 % intervals, errors are capped at 2 km.
+
+All candidates, fresh seeds 6000-6059, 10,559 scenes:
+
+| | no wrong peaks, 5 points over 1 km, all errors: median, p90 | 10 % wrong peaks: median / p90 error | error ratio | slices that broke the rule, of 48 |
+|---|---|---|---|---|
+| off | 18.5 / 64 m | 24.7 / 2,000 m | 1 | - |
+| 100 µs for every pair | 1.08 [1.00, 1.20], 1.03 [1.00, 1.23] | 5.4 / 164 m | 0.21 | 7 |
+| 300 µs for every pair | 1.04 [0.98, 1.16], 1.03 [1.00, 1.15] | 7.0 / 232 m | 0.28 | 6 |
+| 1 ms for every pair | 1.02 [0.97, 1.13], 1.02 [1.00, 1.10] | 9.1 / 714 m | 0.40 | 8 |
+| each pair's own limit as loss scale | 1.00 [1.00, 1.00], 1.00 [1.00, 1.00] | 10.9 / 2,000 m | 0.50 | 2 |
+| **leave out beyond the own limit** | 1.00 [0.97, 1.00], 1.00 [1.00, 1.00] | 4.5 / 90 m | **0.16 [0.15, 0.17]** | **0** |
+
+A second batch of half that size (seeds 7000-7029) broke the rule in 5 of 48 slices for the chosen design (6-15 for the
+others), all through wide intervals. 120 more seeds were therefore added. The chosen design over all 210 fresh seeds,
+36,943 scenes:
+
+| | error ratio | median | p90 |
+|---|---|---|---|
+| no wrong peaks, all | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] |
+| no wrong peaks, 5 points over 1 km, all errors | 1.00 [1.00, 1.01] | 1.00 [0.99, 1.00] | 1.02 [1.00, 1.06] |
+| no wrong peaks, 5 points over 30 m, all errors | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.03 [1.00, 1.27] |
+| 10 % wrong peaks, all | 0.17 [0.16, 0.17] | 21.9 → 4.1 m | 2,000 → 86 m |
+| 30 / 100 / 300 / 1,000 m | 0.34 / 0.16 / 0.14 / 0.10 | 0.41 / 0.18 / 0.14 / 0.07 | 0.03 / 0.02 / 0.02 / 0.13 |
+| GPS / holdover / NTP / mixed clocks | 0.13 / 0.13 / 0.26 / 0.27 | 0.14 / 0.13 / 0.32 / 0.24 | 0.06 / 0.02 / 0.07 / 0.10 |
+| 5 points / 3 tetras | 0.20 / 0.14 | 0.25 / 0.13 | 0.03 / 0.06 |
+| 5 points over 30 m, all errors (the weakest gain) | 0.74 [0.65, 0.85] | 0.86 [0.78, 0.93] | both at the cap |
+
+The one slice still over the limit is the 30 m p90: there a tenth of the scenes have no measurable range either way.
+
+### Audio scenes
+
+`scripts/measure_pair_timing_weights.py solve`, real correlators with echoes and noise, all on fresh seeds. "Exact site"
+is seeds 9200-9224, all layouts. "Site errors" adds the sound speed, wind and position errors: seeds 9300-9324, which left
+the intervals of several slices too wide, and then 9400-9474, pooled here (six layouts that can change).
+
+| | fixes | median error | p90 error | error ratio | coverage of the 95 % region |
 |---|---|---|---|---|---|
-| 2,520 solver scenes, direct ingest | 30.7 → 26.0 m | 841 → 639 m | 0.798 [0.757, 0.844] | 28.4° → 26.4° | 0.543 → 0.562 [+0.004, +0.035] |
-| the same, sidecar delays | 26.1 → 24.1 m | 623 → 565 m | 0.841 [0.802, 0.882] | 28.2° → 26.7° | 0.620 → 0.631 [-0.004, +0.027] |
-| the same, faint calls, direct | 126 → 94.7 m | 980 → 869 m | 0.864 [0.795, 0.939] | 64.5° → 61.5° (n.s.) | 0.428 → 0.416 [-0.042, +0.023] |
-| the same, far sources, direct | 289 → 236 m | 1,300 → 1,070 m (n.s.) | 0.864 [0.806, 0.920] | 19.1° → 17.9° (n.s.) | 0.401 → 0.415 [-0.012, +0.044] |
-| E8, 775 calls | 0.98 → 0.84 m | 38 → 17 m | 0.784 [0.717, 0.854] | - | 0.837 → 0.859 [+0.009, +0.037] |
+| exact site, 1,800 scenes, direct | 890 → 928 | 24.8 → 17.5 m [-12, -2.5] | 810 → 649 m [-280, -77] | 0.694 [0.628, 0.764] | 0.548 → 0.619 [+0.045, +0.099] |
+| exact site, sidecar | 874 → 1,084 | 26.3 → 16.5 m [-16, -5.4] | 713 → 580 m [-210, -56] | 0.661 [0.599, 0.728] | 0.622 → 0.651 [+0.004, +0.055] |
+| site errors, 5,400 scenes, direct | 3,592 → 3,710 | 63.7 → 55.8 m [-12, -4.8] | 888 → 833 m [-97, -15] | 0.865 [0.836, 0.893] | 0.550 → 0.591 [+0.028, +0.053] |
+| site errors, sidecar | 3,593 → 4,193 | 61.4 → 49.2 m [-16, -8.8] | 768 → 722 m [-85, -6] | 0.820 [0.791, 0.846] | 0.590 → 0.596 [-0.006, +0.019] |
+| E8, 783 calls | 464 → 472 | 1.07 → 0.84 m [-0.32, -0.10] | 47 → 18 m [-37, -6.6] | 0.730 [0.647, 0.812] | 0.859 → 0.872 [-0.004, +0.030] |
 
-E8 recall rose from 0.505 to 0.521 [+0.008, +0.028]. The solver scenes fixed on the sidecar path fell from 1,488 to 1,462,
-while fixes inside the error gate rose from 18.8 % to 19.9 %. The Rust solver gives the same picture (ratios 0.809 and
-0.846). A single tetra does not change at all.
+E8 recall rose from 0.479 to 0.508 [+0.017, +0.043]. A single tetra and the planar solve do not change.
 
-By source type every position error ratio is below 1 (0.75-0.94). No type is more than 10 % worse on the two live paths; the
-nearest are whistles on the sidecar path (p90 805 → 882 m) and caws in bearing (p90 94° → 103° direct). In the Rust solver,
-which the server does not use for this step, speech bearings are 12 % worse in the median (40.0° → 44.7° [0, +13] and
-45.0° → 50.5° [-1.5, +12]). Networks mixing GPS and NTP clocks gain least: ratio 0.93 and 0.98, p90 664 → 823 m direct
-[-27, +370]. These cells are few and could be chance.
+**The rule holds for the error ratio, not for every percentile.** With site errors the ratio of every source type, layout
+and clock class has its upper end below 1.10; the highest are three tetras over 12 m, direct (1.016 [0.959, 1.069]), and
+mixed clocks, direct (0.985 [0.918, 1.057]). The p90 of single slices is too noisy to promise 10 %. One got worse: mixed
+clocks on direct ingest, 857 → 959 m [+2, +190]. On the 1 km exact site the sidecar's median bearing went from 40° to 54°
+[+2, +22]; with four times the seeds and site errors it did not repeat (48.1° → 50.4° [-2.3, +7]).
 
-To repeat: `scripts/measure_pair_timing_weights.py solve --baseline-outlier-scale-s 0` with a curves file holding
-`{"100 us": {"outlier_scale_s": 1e-4}}`, and E8 with `--outlier-scale-us`. The onset-cluster path always uses 100 µs. The
-planar solve also has a scale of 1 s; it was left alone because three microphones give it as many unknowns as delays, so
-there is no misfit to limit.
+### Mixed GPS and NTP clocks over 30 m
+
+This cell had looked worse (direct p90 692 → 1,160 m with the first version). 720 scenes, seeds 9200-9279:
+
+| | fixes | median error | p90 error | error ratio | coverage |
+|---|---|---|---|---|---|
+| direct | 668 → 554 | 38 → 25.6 m [-24, -5.8] | 608 → 519 m [-180, -31] | 0.731 [0.660, 0.801] | 0.382 → 0.465 [+0.043, +0.12] |
+| sidecar | 649 → 639 | 55 → 24.1 m [-50, -17] | 787 → 518 m [-370, -170] | 0.551 [0.491, 0.613] | 0.464 → 0.466 [-0.035, +0.042] |
+
+**Fewer fixes on mixed clocks.** The first version lost sidecar fixes there: 260 → 232 in its own scenes and 491 → 452 in a
+second set. Now the sidecar keeps them (663 → 662 with site errors), but direct ingest still loses some: 662 → 625 there and
+668 → 554 in the table above. Only the few GPS-GPS pairs are precise, and they often do not measure range. Plain least
+squares stopped somewhere along the flat valley, or was held by a wrong pair, and reported that as a range; those fixes were
+mostly 20-500 m off. Without the wrong pairs the fit has no range, so the call becomes a bearing.
+
+### Costs
+
+- **Regions.** The region keeps the residuals of all pairs, so a left-out pair widens it; it does not
+  count as information either. When it did, sidecar coverage in the mixed-clock cell fell to 0.373. That was found on
+  these same seeds, so the coverage gain in that table is not a fresh result; the one in the site-error rows is. Three
+  tetras over 12 m still lose coverage on the sidecar path: 0.623 → 0.552 [-0.097, -0.045].
+- **Confidence.** The solver's fit quality uses all pairs too, so a fix with pairs left out reports a confidence near 0.
+- **Solve time**, one thread, under the timing lock, median / p95 / max ms (Python):
+
+| | off | on |
+|---|---|---|
+| 5 points, no wrong peaks | 18 / 55 / 196 | 18 / 53 / 200 |
+| 5 points, 10 % wrong | 23 / 55 / 630 | 32 / 91 / 665 |
+| 3 tetras, no wrong peaks | 28 / 242 / 472 | 28 / 240 / 473 |
+| 3 tetras, 10 % wrong | 39 / 155 / 417 | 72 / 203 / 423 |
+| 3 GPS tetras, exact site, 10 % wrong (48 scenes) | 363 / 1,357 / 2,844 | 505 / 1,584 / 3,217 |
+| the same with the first version | 403 / 1,509 / 2,829 | 720 / 2,834 / 3,649 |
+
+  The solve does not block the audio path. The Rust ingest is a separate process, and the Python solves run in worker
+  threads (`asyncio.to_thread` in `fusion_node.py`, `localized_render_handoff.py` and `onset_srp_localization_stage.py`).
+  They still share the interpreter lock with the event loop.
+
+To repeat: `scripts/measure_tdoa_outlier_scale.py --first-seed 6000 --seeds 60` (`--time` for solve times);
+`scripts/measure_pair_timing_weights.py solve --baseline-outlier-scale-s 0`, with `--site-errors` or `--clock gps+ntp` and a
+curves file holding `{"new": {"outlier_scale_s": 1e-4}}`; E8 with `--outlier-scale-us`. The onset-cluster path always uses the
+defaults. The planar solve also has a scale of 1 s; it was left alone because three microphones give it as many unknowns as
+delays, so there is no misfit to limit.
 
 ## Band floor and PHAT weighting in low-frequency noise (2026-12-25)
 
