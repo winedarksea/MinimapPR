@@ -23,6 +23,7 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.snippet_orphan_sweep import run_snippet_orphan_sweep
 from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
+from minimappr.evidence_clip_retention import run_evidence_clip_retention, run_evidence_orphan_sweep
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
 from minimappr.storage.retention_batching import PolicyScanProgress
@@ -180,6 +181,7 @@ class CleanupService:
         self._storage = storage
         self._last_sqlite_maintenance_ns: int | None = None
         self._last_snippet_orphan_sweep_ns: int | None = None
+        self._last_evidence_orphan_sweep_ns: int | None = None
         self._policy_scan_progress = PolicyScanProgress(rows_per_call=settings.retention_policy_rows_per_cycle)
         self._last_cycle_seconds: float | None = None
         self._last_cycle_completed_ns: int | None = None
@@ -307,6 +309,7 @@ class CleanupService:
         except Exception as exc:  # noqa: BLE001 - must not skip SQLite maintenance
             logger.exception("snippet orphan sweep failed")
             snippet_orphan_summary = {"error": f"{type(exc).__name__}: {exc}"}
+        evidence_summary = await self._run_evidence_housekeeping(now_ns=effective_now_ns, dry_run=dry_run)
         try:
             recording_objects_summary = await run_recording_objects_retention(
                 settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
@@ -339,12 +342,28 @@ class CleanupService:
             "retention_cleanup": retention_summary,
             "transcripts_deleted": transcripts_deleted,
             "snippet_orphan_sweep": snippet_orphan_summary,
+            "evidence_clips": evidence_summary,
             "recording_objects": recording_objects_summary,
             "effector_snapshots": effector_snapshot_summary,
             "sqlite_maintenance": maintenance_summary,
             "sqlite_maintenance_due": sqlite_maintenance_due,
             "sqlite_maintenance_interval_seconds": self._settings.sqlite_maintenance_interval_seconds,
         }
+
+    async def _run_evidence_housekeeping(self, *, now_ns: int, dry_run: bool) -> dict[str, Any]:
+        arguments = {"settings": self._settings, "storage": self._storage, "now_ns": now_ns, "dry_run": dry_run}
+        try:
+            summary: dict[str, Any] = await run_evidence_clip_retention(**arguments)
+            if _interval_elapsed(
+                self._last_evidence_orphan_sweep_ns, now_ns, self._settings.snippet_orphan_sweep_interval_seconds
+            ):
+                if not dry_run:
+                    self._last_evidence_orphan_sweep_ns = now_ns
+                summary["orphan_sweep"] = await run_evidence_orphan_sweep(**arguments)
+            return summary
+        except Exception as exc:  # noqa: BLE001 - must not skip the passes after it
+            logger.exception("evidence clip housekeeping failed")
+            return {"error": f"{type(exc).__name__}: {exc}"}
 
     async def run_full_cleanup(self, *, dry_run: bool = False) -> dict[str, Any]:
         if self._storage is not None:
@@ -372,6 +391,7 @@ class CleanupService:
             spool_summary,
             raw_recording_summary,
             effector_snapshot_summary,
+            evidence_summary,
             cache_summaries,
         ) = await asyncio.gather(
             _remove_tree_async(self._settings.snippet_dir, dry_run=dry_run),
@@ -383,6 +403,7 @@ class CleanupService:
             _remove_tree_async(self._settings.ingest_spool_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.object_recording_raw_root_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.effector_snapshot_dir, dry_run=dry_run),
+            _remove_tree_async(self._settings.evidence_clip_dir, dry_run=dry_run),
             _remove_known_runtime_cache_paths(dry_run=dry_run),
         )
         return {
@@ -401,6 +422,7 @@ class CleanupService:
             "spool_dir": spool_summary,
             "recording_raw_root_dir": raw_recording_summary,
             "effector_snapshot_dir": effector_snapshot_summary,
+            "evidence_clip_dir": evidence_summary,
             "cache_paths": cache_summaries,
         }
 
