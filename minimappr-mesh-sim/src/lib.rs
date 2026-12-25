@@ -23,6 +23,7 @@ pub mod bakeoff_decision;
 pub mod bakeoff_height_constrained;
 pub mod bakeoff_localizers;
 pub mod bakeoff_onset_candidate;
+pub mod bakeoff_pair_quality_curve;
 pub mod bakeoff_production_candidate;
 pub mod bakeoff_report;
 pub mod bakeoff_scenes;

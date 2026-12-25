@@ -161,7 +161,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
             sensor_b: sensor_ids[pair.ch_b].clone(),
             tdoa_seconds: lag_s,
             correlation_peak: confidence,
-            weight: inverse_variance_pair_weight(quality.max(config.minimum_pair_measurement_quality), timing_uncertainty_s, reference_time_std_s),
+            weight: inverse_variance_pair_weight(config.measurement_quality(quality), timing_uncertainty_s, reference_time_std_s),
         });
         *quality_by_sensor.get_mut(&sensor_ids[pair.ch_a])? += quality;
         *quality_by_sensor.get_mut(&sensor_ids[pair.ch_b])? += quality;

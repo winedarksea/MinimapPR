@@ -12,7 +12,6 @@ Core release requirements live in [AGENTS.md](AGENTS.md).
 
 ## Decisions needed
 
-- [ ] **GCC-PHAT confidence scale** — clean pairs weigh only about 1.5× noise pairs. A `2Q − 1` mapping would give about 7×, but it changes the published scale and the onset-vote path.
 - [ ] **Point-network clip label replaces the sidecar label** — the Python classifier may use a different model or vocabulary from the sidecar's BirdNET. The replaced label is kept in provenance; decide whether replacing is right.
 - [ ] **Drone recordings and the calibration routine** — confirm the intent, probably promoting drone clips from calibration bundles into `data/training` for `scripts/train_drone_head.py`.
 - [ ] **Stem file names that collide after sanitizing** — the stems export raises an error. Decide whether to rename instead.
@@ -134,6 +133,8 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Far calls misplaced on direct ingest** — a howl at 1 km pointed the wrong way in 2 of 4 ladder runs, with near-zero confidence but a stated error of about 13 m. Some loud far calls lose their position altogether.
 - [ ] **Planar boards near the horizon** — the placement setting picks the side with a fixed 2° margin; not checked in the field.
 - [ ] **GCC-PHAT confidence ignores clock and position errors** — a 1 ms clock offset gives a 3.6 m error at full confidence.
+- [ ] **Outlier protection in the main solver does nothing** — `cartesian_tdoa.py` uses `soft_l1` at scale 1 on residuals in seconds, so it acts as plain least squares and grossly wrong pairs pull at full weight. `planar_tdoa_solve.py` and the onset-cluster solve set a scale. Set one, in both languages, and measure it.
+- [ ] **Stated regions are too small in hard scenes** — in echoes and noise the 95 % region holds the truth 51 % (direct) and 60 % (sidecar) of the time, against 90 % on E8. Build the region from residuals that do not depend on the pair weights. Then retry the fitted weight curve on fresh seeds: it cut 90th-percentile error by 6–20 % but shrank the regions further (`docs/point_network_bakeoff.md`, "Pair weights").
 - [ ] **Onset-cluster path is behind the main solve path** — sidecar onset windows skip the joint-coverage pair rule; neither engine probes mic polarity there; the Python stage ignores per-node `temperature_c`, reads positions and their std separately, and counts residual-gated pairs as untrusted-clock.
 - [ ] **Rust has no 2D tier** after a tetra channel drops out.
 - [ ] **Static position as a GPS prior** — an operator position replaces GPS outright. Make it a prior with configurable strength.

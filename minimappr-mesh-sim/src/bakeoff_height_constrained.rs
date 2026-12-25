@@ -8,6 +8,7 @@
 use minimappr_core::height_constrained::geometry::HeightConstrainedSolverConfig;
 use minimappr_core::height_constrained::localization::{height_constrained_localization, PointNodeChannels};
 use minimappr_core::srp_phat::SrpPhatEvaluation;
+use minimappr_core::tdoa_solver::measurement_types::normalized_pair_quality;
 
 use crate::bakeoff_candidate_fix::CandidateFix;
 use crate::bakeoff_config::{HeightConstrainedCandidateSettings, ProductionCandidateConfig};
@@ -49,8 +50,13 @@ pub fn height_constrained_fix(
         config.far_field_default_range_m,
     );
     let reference_time_std_s = 1.0 / f64::from(scene.sample_rate_hz * config.interpolation_factor.max(1));
+    let mut pair_tdoas = evaluation.pair_tdoas.clone();
+    for pair in &mut pair_tdoas {
+        let pair_quality = normalized_pair_quality(f64::from(pair.tdoa.confidence));
+        pair.tdoa.confidence = config.measurement_quality(pair_quality) as f32;
+    }
     let solved = height_constrained_localization(
-        &evaluation.pair_tdoas,
+        &pair_tdoas,
         &channels,
         reference_time_std_s,
         scene.sound_speed_mps as f32,

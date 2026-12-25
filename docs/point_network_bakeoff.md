@@ -590,6 +590,45 @@ The bake-off changed no production behaviour. These findings come from it:
    range, and the divergent ones are among them. They are harmless today,
    but only because of the gate.
 
+## Pair weights from measured timing error (2026-12-24)
+
+**Decision: a pair's weight stays its GCC-PHAT quality Q.** A curve fitted to the measured timing error gives better
+positions, but the stated 95 % region then holds the truth less often, so it failed the rule set beforehand. Tool:
+`scripts/measure_pair_timing_weights.py`; E8 takes the curve through `--pair-quality-curve`.
+
+**Timing error against Q** (56,520 pairs in 3,240 synthetic scenes). A gross error is over 1 ms, or over half the pair's
+lag range. For same-node pairs Q says almost nothing: 22-40 % gross errors at every Q.
+
+| Q, cross-node pairs | spread without gross errors | gross errors |
+|---|---|---|
+| under 0.52 | 97 µs | 72 % |
+| 0.52-0.55 | 32 µs | 62 % |
+| 0.55-0.58 | 9.4 µs | 37 % |
+| 0.58-0.61 | 5.3 µs | 12 % |
+| 0.61-0.64 | 4.7 µs | 4 % |
+| 0.68-0.72 | 2.0 µs | 0.4 % |
+| 0.80 and up | 0.5 µs | 0 % |
+
+Seven curves were compared on development seeds and the best one was scored on held-out seeds. Its weight is 0.003 at
+Q 0.51, 0.03 at 0.53, 0.31 at 0.56 and 1 from 0.62 up. `2Q - 1` gained less. Error ratio is new over old error, the
+geometric mean over scenes. The table compares only scenes that both weightings solved.
+
+| held-out set | median error | p90 error | error ratio | coverage of the 95 % region |
+|---|---|---|---|---|
+| solver scenes, direct ingest | 35.8 → 33.3 m (not significant) | 939 → 751 m | 0.855 | **0.514 → 0.488** |
+| solver scenes, sidecar | 34.0 → 30.5 m | 710 → 622 m | 0.865 | **0.600 → 0.554** |
+| E8, application settings | 1.01 → 0.97 m | 33.2 → 26.2 m | 0.928 | 0.900 → 0.895 (not significant) |
+
+The new weighting also solves 1-2 % more scenes. With each weighting scored over all of its own fixes, the gain is smaller:
+p90 error 1,016 → 810 m (direct) and 766 → 718 m (sidecar), medians within 1.2 m, and the same loss of coverage.
+
+One position cell got worse on the sidecar path: far, strong calls, median 77 → 100 m. With dozens of cells checked, this could
+be chance.
+
+**What would change it.** The region and the confidence are built from the RMS of the *weighted* residuals
+(`cartesian_tdoa.py`), so a lower weight on bad pairs also shrinks the region. That is the likely cause of the lost
+coverage; it is read from the code, not tested. Separate the two, then score the same curve on fresh seeds.
+
 ## What would change the verdict
 
 - The repaired front end shipped as the band split (above); production now

@@ -9,6 +9,8 @@
 use minimappr_core::localization_band_policy::LocalizationBandPolicy;
 use minimappr_core::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 
+use crate::bakeoff_pair_quality_curve::PairQualityCurve;
+
 /// Clock classes a point node reports, with the declared 1-sigma offset the
 /// server assigns each (`localization_clock_class_uncertainty_seconds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -217,9 +219,21 @@ pub struct ProductionCandidateConfig {
     /// Evaluation only (no app setting): replace that floor per scene with
     /// this multiple of the layout aperture. `None` is the app.
     pub cone_radial_std_floor_aperture_multiple: Option<f64>,
+    /// Evaluation only (no app setting): re-map pair quality before it becomes
+    /// a weight. `None` is the app (weight = quality).
+    pub pair_quality_curve: Option<PairQualityCurve>,
 }
 
 impl ProductionCandidateConfig {
+    /// The quality a pair is weighted by: the clipped pair quality with the
+    /// app's floor, or the curve under evaluation (which sets its own floor, except in the
+    /// height-constrained solver: the core floors its pairs again).
+    pub fn measurement_quality(&self, pair_quality: f64) -> f64 {
+        self.pair_quality_curve
+            .as_ref()
+            .map_or(pair_quality.max(self.minimum_pair_measurement_quality), |curve| curve.measurement_quality(pair_quality))
+    }
+
     /// The cone floor a scene of `aperture_m` solves with.
     pub fn cone_radial_std_floor_for_aperture_m(&self, aperture_m: f64) -> f64 {
         self.cone_radial_std_floor_aperture_multiple
@@ -268,6 +282,7 @@ impl Default for ProductionCandidateConfig {
             height_constrained: HeightConstrainedCandidateSettings::default(),
             cone_radial_std_floor_m: minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M,
             cone_radial_std_floor_aperture_multiple: None,
+            pair_quality_curve: None,
         }
     }
 }

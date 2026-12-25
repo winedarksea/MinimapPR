@@ -4,6 +4,7 @@
 //!     [--tuning-seeds 40] [--held-out-seeds 200] [--held-out-base B] [--threads T] [--markdown PATH] \
 //!     [--settings current_production|historical_pre_km_range] [--height-constrained]
 //!     [--cone-floor-m M] [--cone-floor-aperture-multiple K] [--phase-slope-max-tau-s T]
+//!     [--pair-quality-curve Q:W,Q:W,...] [--calls PATH]
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- --seed S
 //!
 //! The full run tunes the onset grid reach on seeds 1..=N, then scores the
@@ -18,7 +19,9 @@
 use minimappr_mesh_sim::bakeoff_candidate_fix::BakeoffCandidate;
 use minimappr_mesh_sim::bakeoff_config::{PointBakeoffConfig, SeedSplit, HELD_OUT_SEED_BASE, ONSET_GRID_RANGE_MULTIPLES_TRIED};
 use minimappr_mesh_sim::bakeoff_localizers::{run_bakeoff_scene, run_point_bakeoff};
+use minimappr_mesh_sim::bakeoff_pair_quality_curve::PairQualityCurve;
 use minimappr_mesh_sim::bakeoff_report::render_markdown;
+use minimappr_mesh_sim::bakeoff_scoring::SceneScore;
 use minimappr_mesh_sim::bakeoff_settings_profile::BakeoffSettingsProfile;
 
 const DEFAULT_TUNING_SEED_COUNT: u64 = 40;
@@ -39,6 +42,9 @@ struct Options {
     cone_floor_m: Option<f64>,
     cone_floor_aperture_multiple: Option<f64>,
     phase_slope_max_tau_s: Option<f32>,
+    /// Pair-weight evaluation (`scripts/measure_pair_timing_weights.py`).
+    pair_quality_curve: Option<PairQualityCurve>,
+    calls_path: Option<String>,
 }
 
 fn parse_options() -> Options {
@@ -54,6 +60,8 @@ fn parse_options() -> Options {
         cone_floor_m: None,
         cone_floor_aperture_multiple: None,
         phase_slope_max_tau_s: None,
+        pair_quality_curve: None,
+        calls_path: None,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
@@ -80,6 +88,10 @@ fn parse_options() -> Options {
             "--phase-slope-max-tau-s" => {
                 options.phase_slope_max_tau_s = Some(value().parse().expect("--phase-slope-max-tau-s takes seconds"))
             }
+            "--pair-quality-curve" => {
+                options.pair_quality_curve = Some(PairQualityCurve::parse(&value()).unwrap_or_else(|error| panic!("--pair-quality-curve: {error}")))
+            }
+            "--calls" => options.calls_path = Some(value()),
             other => panic!("unknown flag {other}"),
         }
     }
@@ -113,6 +125,22 @@ fn print_single_seed(seed: u64, config: &PointBakeoffConfig) {
     }
 }
 
+/// One row per held-out call of the deployed production path, for paired comparisons between runs.
+fn production_calls_tsv(scores: &[SceneScore]) -> String {
+    let mut table = String::from("seed\tcall\tevent\tclocks\tnodes\taperture_m\thand_measured\thorizontal_error_m\tlocalized\tcovered\n");
+    for score in scores {
+        let class = &score.class;
+        for (call, primary) in score.by_candidate[&BakeoffCandidate::ProductionGccPhatLsq].primary_by_call.iter().enumerate() {
+            let fix = primary.map_or("\t\t".to_string(), |fix| format!("{}\t{}\t{}", fix.horizontal_error_m, fix.localized, fix.covariance_covers_truth));
+            table.push_str(&format!(
+                "{}\t{call}\t{:?}\t{:?}\t{}\t{}\t{}\t{fix}\n",
+                class.seed, class.event_kind, class.clock_regime, class.node_count, class.aperture_m, class.has_hand_measured_node
+            ));
+        }
+    }
+    table
+}
+
 fn main() {
     let options = parse_options();
     let mut config = PointBakeoffConfig::for_settings_profile(options.settings_profile);
@@ -121,6 +149,7 @@ fn main() {
         config.production.cone_radial_std_floor_m = floor_m;
     }
     config.production.cone_radial_std_floor_aperture_multiple = options.cone_floor_aperture_multiple;
+    config.production.pair_quality_curve = options.pair_quality_curve;
     if let Some(max_tau_s) = options.phase_slope_max_tau_s {
         config.production.localization_band_policy.phase_slope_max_tau_s = max_tau_s;
     }
@@ -130,6 +159,9 @@ fn main() {
     }
     let seeds = SeedSplit::with_held_out_base(options.tuning_seed_count, options.held_out_seed_count, options.held_out_base);
     let report = run_point_bakeoff(seeds, config, options.threads);
+    if let Some(path) = &options.calls_path {
+        std::fs::write(path, production_calls_tsv(&report.held_out_scores)).unwrap_or_else(|error| panic!("write {path}: {error}"));
+    }
     let markdown = render_markdown(&report);
     println!("{markdown}");
     if let Some(path) = options.markdown_path {
