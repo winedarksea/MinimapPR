@@ -12,14 +12,8 @@ Core release requirements live in [AGENTS.md](AGENTS.md).
 
 ## Decisions needed
 
-- [ ] **Direct-ingest trigger default** — with defaults, Python direct ingest detects nothing on the quick long-range ladder, which conflicts with the release requirement on faint sources. `trigger_noise_floor_relative_enabled` admits 69 % of quiet-site calls (0 % today) but raises rain false triggers from 20/h to 73/h. `trigger_noise_floor_median_channel_level_enabled` brings rain back to about 20/h in an offline proxy. Turn both on together once the overlap-scene fix under [Triggering](#triggering-and-detection) lands. Numbers: `docs/faint_call_admission_results.md`.
-- [ ] **Planar mount convention** — `localization_planar_half_space` defaults to `"upper"`. A ceiling-mounted planar array needs `"lower"`; with the wrong value the ceiling test scene is 0.93 m off.
 - [ ] **GCC-PHAT confidence scale** — clean pairs weigh only about 1.5× noise pairs. A `2Q − 1` mapping would give about 7×, but it changes the published scale and the onset-vote path.
-- [ ] **Two-bird bearing fusion** — keep or drop the re-weighting pass: 225 of 699 false range promotions with it, 204 without.
 - [ ] **Point-network clip label replaces the sidecar label** — the Python classifier may use a different model or vocabulary from the sidecar's BirdNET. The replaced label is kept in provenance; decide whether replacing is right.
-- [ ] **Speech: zone for a bearing-only utterance** — it is zoned at the node position today, not along the bearing.
-- [ ] **Speech: privacy bar for a policy-skipped talker** — `lcmv_beam` must null the talker, otherwise the whole utterance is dropped. Confirm that is the intended bar.
-- [ ] **`coyote_alert` on non-localized detections** — localized-only today, on purpose.
 - [ ] **Drone recordings and the calibration routine** — confirm the intent, probably promoting drone clips from calibration bundles into `data/training` for `scripts/train_drone_head.py`.
 - [ ] **Stem file names that collide after sanitizing** — the stems export raises an error. Decide whether to rename instead.
 - [ ] **Planar board redesign** — nested aperture or 5× PDM planar (`firmware/nodes/sirith_planar/BOARD_REDESIGN_ASSESSMENT.md`).
@@ -35,10 +29,10 @@ Core release requirements live in [AGENTS.md](AGENTS.md).
 | `localization_search_height_above_sensors_m` (0) | Re-run the tetra-only E5 cells; check that a tall grid does not trade far bearings for false near fits. At 70 m it fixes the km network's height (z 64.0 vs 63.6 m true, 6.9 m by default) and doubles tetra solve cost |
 | `trigger_short_block_excess_enabled` and the sidecar twin `localization_trigger_short_block_excess_enabled` | Seed `mean_short_block_excess_db` first (rain start-up false triggers go from 6 to 19 without it) |
 | `localization_onset_clustering_enabled`, `onset_attribution_enabled`, `onset_window_label_reconciliation_enabled`, `classifier_event_clip_enabled`, `tracking_species_log_odds_enabled`, `classifier_render_high_band_reference_mic_enabled` | Bird chorus gate: sidecar recall is 0.50–0.75 run to run, Python 0.75 with one duplicate |
-| `localization_impulse_family_enabled`, `localization_sustained_narrowband_family_enabled` | Wave 2 gates on both ingest paths. Re-check impulse recall if the median-channel trigger is on, because it moves the impulse floor |
+| `localization_impulse_family_enabled`, `localization_sustained_narrowband_family_enabled` | Wave 2 gates on both ingest paths. Re-check impulse recall first: the median-channel trigger is now on by default and moves the impulse floor |
 | `localization_continuous_source_cadence_enabled` | Cadence gated against bird chorus, and the helper backlog confirmed |
 | `live_track_publishing_enabled`, `live_track_provisional_tracks_visible_enabled`, `tracking_two_point_velocity_initialization_enabled`, `tracking_aerial_category_enabled`, `tracking_speed_aware_association_gate_enabled`, `classifier_continuous_clip_enabled` | Drone flyby gate (no scene makes a sidecar track today) |
-| `multi_node_bearing_fusion_enabled` | The re-weighting decision above, and a "same call" test that uses solve IDs |
+| `multi_node_bearing_fusion_enabled` | A "same call" test that uses solve IDs: with two birds, about one stated range in four is false. Also wider stated ranges: they hold the far bird 76–83 % of the time, against 95 % intended. The re-weighting pass stays (`scripts/measure_bearing_fusion_reweighting.py`) |
 | `position_observation_event_solve_hold_enabled` | A faster release: with it on, E6 birds near a drone got 1 of 5 updates |
 | `classifier_render_f32le_enabled` | Choose the clip set: the YAMNet −70 dB delta is −0.0107 against a −0.01 bar on 17 clips, and passes on 37 |
 | `localization_clock_measured_residual_uncertainty_enabled` | Define a gate; it has none |
@@ -50,7 +44,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 ## Deploy and release
 
 - [ ] **Deploy current `main` to the boxes** — follow `docs/deploy_checklist_2026_12_12.md`. Also check each live config for `beamformer_type: mvdr`, which now fails at startup. The Bluefin deploy needs approval.
-- [ ] **mini250 trigger config** — confirm the relative trigger is on (decided 2026-12-08), and set `trigger_noise_floor_median_channel_level_enabled: true` with it.
+- [ ] **Trigger settings on the boxes** — the relative trigger, median-channel level and same-sound check are on by default since 2026-12-24, on both ingest paths. Remove old overrides from live configs, mini250 included.
 - [ ] **Check after deploy** — on Bluefin, operator position overrides reach Rust ingest. On the live tetra, the per-sensor own-floor gate admits the weak channel. Re-read the ingest gap counters.
 - [ ] **Redeploy the field relay worker** so phones get typed 429 refusals.
 - [ ] **crates.io Trusted Publishing for `minimappr-core`** — the CI job exists (`.github/workflows/workflow.yml`). After the first manual publish, add the GitHub publisher on crates.io (owner `winedarksea`, repo `MinimapPR`, workflow `workflow.yml`, environment `release`). Once CI has published once, turn on "trusted publishing only" and revoke the local token.
@@ -72,9 +66,10 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 - [ ] **Tetra Wi-Fi frame loss** — 15–30 % in one live round, none in quiet captures or over USB. Same residual as the Pico CYW43 capacity bench.
 - [ ] **Hardware bench** (checklist in `docs/use_case_gate_results.md`) — wire modes 1/2, a 30-minute co-located timeline with a heat ramp and PPS unplug, GPS at 9600 baud, an unplaced node, a heading clap. Then pick the wire-mode build default (0 today).
 - [ ] **PPS check** — compare PPS timestamps against a common recorded reference, and confirm uncertainty widens on GPS lock loss.
+- [ ] **Field check of the new trigger** — all evidence is synthetic. Count triggers per hour in real rain, wind and traffic, and faint calls caught, on one tetra and one single-mic node. Gusts, traffic and rain on a roof reach every mic and still trigger.
 - [ ] **Heading** — a planar node has its compass on while a server override rotates again (possible double rotation). The firmware/server yaw sign convention is unverified.
 - [ ] **Planar bench** — SPI mode, timing, wake and POST proxy; PDM PIO timing, mic data-valid window, multicore handoff, and 153.6 MHz overclock/flash behaviour.
-- [ ] **Capsule mismatch** — simulated nulls are optimistic (17–21 dB explicit null under ±1 dB / ±5° / ±2 mm mismatch). Needs a two-loudspeaker test and capsule calibration.
+- [ ] **Capsule mismatch** — simulated nulls are optimistic (17–21 dB explicit null under ±1 dB / ±5° / ±2 mm mismatch). Needs a two-loudspeaker test and capsule calibration. The speech privacy null depends on this: it is modelled, not measured, and nothing below 300 Hz is nulled.
 - [ ] **Bluefin A4 trial-flags window** — needs streaming nodes (`docs/field_mode_progress/bluefin_live_trial.md`).
 - [ ] **Replay a surveyed session** — a speaker session with a rotated array, a position override and a node reboot. Compare deployed and replayed geometry, pairs, range status and truth uncertainty.
 - [ ] **Data to collect** — distant gunshots (YAMNet labelling is untested on real ones), more coyote, and at least two field recordings per bird species for the "find similar" evaluation. Outdoor bird recordings would also settle intra-array PHAT-β 0.5 vs 0.7.
@@ -101,8 +96,9 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 
 ### Triggering and detection
 
-- [ ] **Relative trigger breaks `test_single_tetra_overlap_labels_both_birds`** — it fires one 43 ms frame before the absolute gate, and the first call falls out of the 1 s reporting window. Fix onset attribution or window placement. This blocks the direct-ingest trigger decision.
-- [ ] **Mirror the median-channel trigger key in the sidecar** when the Python flag goes on; the sidecar ignores it.
+- [ ] **Onset detection depends on where its window starts** — `detect_onsets` sets its threshold from the spread of the onset strength. In a mostly silent window that spread is near zero, so one of two overlapping birds is lost. Moving the window by 15–60 ms also breaks 5 of 9 positions with the old trigger. Needs a new threshold in both languages; `test_single_tetra_overlap_labels_both_birds` is a strict xfail with the relative trigger until then.
+- [ ] **Confirm faint calls from single-mic nodes with a second node** — nodes with one or two mics skip the same-sound check, so rain triggers them about 73–99 times an hour and only the classifiers hold that back.
+- [ ] **Same-sound check, known misses** — on wide arrays, a call is lost if the stream stops for good right after its loud frame (direct ingest), and a call that starts under 20 ms after a noise frame is timed from the noise. On a 4-mic node, two noisy broken mics can mute faint calls. It costs up to 10–17 ms per 20 ms frame for 8 mics at 6 m in constant loud noise.
 - [ ] **Floor-relative omni gate for quiet scenes** — the absolute `omni_scan_min_rms = 0.001` was the binding limit when the clearest-channel gate was measured. Re-check now that the relative omni gate is on.
 - [ ] **Same-event window merges a second nearby call** — two calls within 0.5 s become one. Needs a bearing or band distinctness test.
 - [ ] **Cold starts and overlapping calls** — a km network's first events after start-up miss the far nodes. Test cold and warm starts and two nearby calls on both engines; count missing channels, duplicates and reversed bearings.
@@ -135,12 +131,14 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Layout SRP outer radius** (simulation and phones only) — sources past 200 m land on the far ring, 188–408 m off for 350–600 m sources. Scale the radius with the layout aperture and add height slabs with it, then re-run the gates; a larger radius alone overclaims range (`minimappr-core/tests/srp_layout_far_ring.rs`).
 - [ ] **Reversed or collapsed tetra bearings** — a 4.2 kHz trill above the tetra band ceiling gives a reversed bearing on both engines. A one-note whistle on two tetras collapses about 1.6 m from one of them as `range_refined`.
 - [ ] **Direct-ingest bearings on faint calls** — within 10° only 4–12 % of the time under E7 settings. Suspect the 2 m search padding clipping the grid (unverified).
+- [ ] **Far calls misplaced on direct ingest** — a howl at 1 km pointed the wrong way in 2 of 4 ladder runs, with near-zero confidence but a stated error of about 13 m. Some loud far calls lose their position altogether.
+- [ ] **Planar boards near the horizon** — the placement setting picks the side with a fixed 2° margin; not checked in the field.
 - [ ] **GCC-PHAT confidence ignores clock and position errors** — a 1 ms clock offset gives a 3.6 m error at full confidence.
 - [ ] **Onset-cluster path is behind the main solve path** — sidecar onset windows skip the joint-coverage pair rule; neither engine probes mic polarity there; the Python stage ignores per-node `temperature_c`, reads positions and their std separately, and counts residual-gated pairs as untrusted-clock.
 - [ ] **Rust has no 2D tier** after a tetra channel drops out.
 - [ ] **Static position as a GPS prior** — an operator position replaces GPS outright. Make it a prior with configurable strength.
 - [ ] **Event span for free-running clocks** — the margin is sized for NTP-class pairs; revisit.
-- [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — replay ignores `position_std_m`, position source and orientation; the capture API stores static truth events only and scoring ignores truth accuracy; no per-frame boot session or holdover; an unmeasured mount looks recorded; no `cluster_id`; sessions are capped at 120 s.
+- [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — replay ignores `position_std_m`, position source and orientation; the capture API stores static truth events only and scoring ignores truth accuracy; no per-frame boot session or holdover; an unmeasured mount looks recorded; no `cluster_id`; full-app replay ignores operator overrides; sessions are capped at 120 s.
 - [ ] **Replay clock override is per `IngestProcessor`**, so live frames during a replay share it. The replay scripts also raise `UnreportedBundleClockError` on real bundles with no clock class.
 - [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.
 
@@ -155,8 +153,10 @@ Contract: `docs/localization_solve_contract.md`.
 ### Classification and alerting
 
 - [ ] **Smoke-alarm alert can be masked** — rules check only the composite winner's label, so a higher-confidence BirdNET label in the same window hides `t3t4_alarm` and `temporal_alarm_alert` never fires. Let the rule engine see per-member labels. Low probability, but safety-relevant.
+- [ ] **A second animal first heard during a rule's cooldown never alerts** — the cooldown uses up that rule for it.
+- [ ] **Alerts at shutdown** — alert outputs stop before the last held detections are released, so those alerts are lost.
 - [ ] **Retrain the drone head at 64× YAMNet gain** — the shipped head is `yamnet-prep-v1` (32×) and the code is v2, so a fresh install that enables it fails with `PreprocessingProfileMismatchError`. Retrain with `scripts/train_drone_head.py`, ship the new metadata (server and field app), and only then update `data/audio_processing.json` on 192.168.1.250.
-- [ ] **Pink noise labelled as owls and herons** — the texture gate misses bursts inside a longer window, and retuning its threshold will not help. Needs an in-band or loud-frame flatness measure (`tests/test_texture_gate_pink_noise_bird.py`).
+- [ ] **Pink noise labelled as owls and herons** — steady pink noise gave 2 false birds in 4 h on a single-mic node and 2 on a 2-mic node. The texture gate marks them but does not hide them. Check it on real clips (`scripts/validate_texture_gate.py --dir data/snippets`) before letting it hide results. It also misses bursts inside a longer window, which needs a loud-frame flatness measure (`tests/test_texture_gate_pink_noise_bird.py`).
 - [ ] **High-band reference-mic flag is not reported as restart-required** — the omni scanner reads `classifier_render_high_band_reference_mic_enabled` once at start, and the scan in `config_patch_restart_keys.py` misses it.
 - [ ] **Reference-mic crossover is hard-coded** (400 Hz / 0.15 width) on both sides, not the existing crossover Settings.
 
@@ -165,6 +165,7 @@ Contract: `docs/localization_solve_contract.md`.
 Contracts: `docs/recording_objects_contracts.md`.
 
 - [ ] **Beamformed capture by default** — utterances carry `track_id` and `zone_ids`, but the default extraction is `clearest_channel`. Qualify the beam extractors as the default, including with several nodes.
+- [ ] **No-recording zones: remaining leaks and losses** — in noise, 5 of 200 simulated utterances from inside a zone were stored, because the direction was wrong by 28–104°. Allowed speech near a zone is often dropped in noise too (120 of 200 kept); a shorter `speech_capture_bearing_range_m` recovers some. A zone whose outline cannot be read from the database blocks nothing; it should block or report an error.
 - [ ] **Privacy and governance** (needed before the assistant items below) — unzoned speech is captured by default; make zones opt-in. Shorten transcript retention (7 days now) unless an incident is flagged. Redact names and numbers before storage or an LLM.
 - [ ] **Wake word on cleaned speech** — run openWakeWord only on beamformed, localized speech. On a hit, send the audio or transcript to an LLM, or open a Wyoming stream to Home Assistant with the speaker's room as context.
 - [ ] **Incident detection via speed-core** — send transcripts as a `NormalizedRequest`; a sensing agent flags distress and raises a high-priority alert.
@@ -247,6 +248,7 @@ Status: [docs/field_mode_progress/summary.md](docs/field_mode_progress/summary.m
 
 ### `minimappr-core` and packaging
 
+- [ ] **Hard-coded Mac paths in the gates** — the default models folder is `/Users/colincatlin/...` in three `minimappr/sim` modules, `scripts/classifier_render_f32le_gate.py` and two test helpers. Elsewhere the ladder stops unless `MINIMAPPR_USE_CASE_GATE_MODELS_DIR` is set. Default to `data/models` in the repo.
 - [ ] **Infinite mic position hangs SRP** — `axis_points` in `srp_phat.rs` never ends and allocates without limit when a position is ±inf. Reject non-finite positions up front.
 - [ ] **`AlignedWindowKey` misses inputs** (`mesh/onset_clip_set_localizer.rs`) — clip samples, clock mapping and minimum coverage are not in the key. Safe only while a call is never re-localized with new clips.
 - [ ] **FFT plan caching** — `WolaProcessor::with_plan_cache` has no production user, and clones sharing a cache serialize on a cold length.

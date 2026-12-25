@@ -41,15 +41,19 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
 | Recording visual MP4 | rendered lazily on first download | ~1.4 s per recorded second (A6). |
 | Python SRP/MUSIC/ESPRIT cross-node lags | use the cross-node window | They were capped at 20 ms, which gave 16–171° bearing errors on the ladder (C6). |
 | Python 2-D planar solve | real optimisation + extra starts | The old one returned its start point. Mixed-clock p90 91 → 26 m. About 1.2–1.4x CPU per 2-D solve (C6). |
+| Triggers (2026-12-24) | relative trigger, median-channel level and same-sound check **on**, both ingest paths | Noise no longer triggers nodes with 3+ mics; quiet-site calls are admitted. Single-mic nodes trigger more often in rain (about 73/h), which costs classifier time. [Numbers](faint_call_admission_results.md). |
+| Alerts (2026-12-24) | one alert per rule and animal | An animal heard first without a position now alerts once it is localized. Each rule has a localization choice; `coyote_alert` and `drone_alert` stay localized-only. |
+| Planar placement (2026-12-24) | per-node **Placement**: near the ground or elevated | Set it for every elevated planar board. Without it the site default applies (`upper`, sound from above), now on Python direct ingest too. |
+| No-recording zones (2026-12-24) | speech is blocked along its bearing (10 m, ±20°), and when its direction is unknown near a deny zone | Expect less stored speech near such zones, mostly in noise. [Contract](recording_objects_contracts.md). |
+| Skipped talker (2026-12-24) | must be nulled in every output frame, and be at least 20° from the target | Otherwise the clip is dropped. |
+| Sound categories (2026-12-24) | whole-word matching of label names | "Carnatic music" and "Shuffling cards" are no longer vehicles; "Machine gun" is security. Old rows are corrected at startup, except operator edits. |
 
 ## New flags shipped off (decide later)
 
 - `localization_height_constrained_enabled` (+ `_source_z_min_m`, `_z_max_m`, `_max_radial_std_fraction`, `_max_bearing_std_deg`): the three-point-node height-constrained solve (C2). Keep it off until 3-node radial coverage is calibrated (0.43 on E8). It needs nodes to state `position_std_m`.
 - `localization_clock_pair_weighting_enabled`: SRP cross-node pairs weighted by clock variance (C3). It still needs a gate run with a simulated wrong step.
 - `association_gate_scales_with_covariance_enabled`, `localization_bearing_cone_far_field_envelope_enabled` (C7): evaluate against the full ladder and the E6 long scenes.
-- **Changed 2026-12-24:** the next two keys are now on by default, with `trigger_cross_channel_similarity_enabled` and the sidecar's `localization_trigger_median_channel_level_enabled` and `localization_trigger_cross_channel_similarity_enabled`. See [faint_call_admission_results.md](faint_call_admission_results.md).
-- `trigger_noise_floor_median_channel_level_enabled` (C9): Python direct ingest only. **On mini250, which runs the relative trigger (owner decision 2026-12-08), set this to `true`.** Offline: rain 92 % admitted at the absolute gate's own 20/h false-trigger rate. It also moves the impulse family's floor.
-- `trigger_noise_floor_relative_enabled` stayed off in this release: the two-bird overlap scene fails with it, because onset detection depends on where its window starts.
+- The direct-ingest trigger keys that were listed here are on by default since 2026-12-24; see the table above. mini250 no longer needs an override. The median-channel level also moves the impulse family's floor.
 
 ## After restarting
 
