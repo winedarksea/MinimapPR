@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import gc
 import json
 import os
 import sqlite3
@@ -334,6 +335,7 @@ async def _run_against_seeded_database(
 def run_bench(config: BenchConfig, work_dir: Path) -> BenchResult:
     now_ns = time.time_ns()
     must_be_deleted = seed_database(work_dir / "bench.db", work_dir / "snippets", config, now_ns)
+    gc.collect()  # the seeding garbage is the bench's, not the server's
     result = asyncio.run(_run_against_seeded_database(work_dir, must_be_deleted, config, now_ns))
     if result.max_loop_stall_ms > config.max_stall_ms:
         result.failures.append(f"event loop stalled {result.max_loop_stall_ms:.0f} ms")
