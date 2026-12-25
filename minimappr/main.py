@@ -1996,6 +1996,23 @@ async def ingest_binary(request: Request) -> StoreForwardIngestResponse:
         ) from exc
 
 
+def _bit_report_row(report: BITReport) -> dict[str, Any]:
+    """``insert_bit_report`` keyword arguments."""
+    return dict(
+        report_id=report.id,
+        node_id=report.node_id,
+        report_type=report.report_type.value,
+        overall_status=report.overall_status.value,
+        timestamp_ns=report.timestamp_ns,
+        received_ns=report.received_ns,
+        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
+        failure_codes_json=json.dumps(report.failure_codes),
+        firmware_version=report.firmware_version,
+        uptime_seconds=report.uptime_seconds,
+        metadata_json=json.dumps(report.metadata),
+    )
+
+
 async def _emit_runner_cbit(state, node_id: str, delta: dict, timing_diag: dict) -> None:
     """Submit an edge-triggered CBIT degradation or recovery for firmware transport."""
     if delta.get("state") == "recovered":
@@ -2022,19 +2039,10 @@ async def _emit_runner_cbit(state, node_id: str, delta: dict, timing_diag: dict)
         results=results,
     )
     report = await state.bit_evaluator.submit_report(node_id, report_in, received_ns=now_ns)
-    await state.storage.insert_bit_report(
-        report_id=report.id,
-        node_id=report.node_id,
-        report_type=report.report_type.value,
-        overall_status=report.overall_status.value,
-        timestamp_ns=report.timestamp_ns,
-        received_ns=report.received_ns,
-        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
-        failure_codes_json=json.dumps(report.failure_codes),
-        firmware_version=report.firmware_version,
-        uptime_seconds=report.uptime_seconds,
-        metadata_json=json.dumps(report.metadata),
-    )
+    # Not awaited: this runs before the node's audio batch is answered, and the
+    # write lock can be held longer than the node can buffer. The live state above
+    # and the event below carry the report themselves and do not need the row.
+    state.fusion_node.queue_bit_report(_bit_report_row(report))
     await state.live_hub.broadcast(
         {
             "type": "bit_report",
@@ -2899,19 +2907,7 @@ async def submit_bit_report(
     )
 
     # Persist to durable storage
-    await state.storage.insert_bit_report(
-        report_id=report.id,
-        node_id=report.node_id,
-        report_type=report.report_type.value,
-        overall_status=report.overall_status.value,
-        timestamp_ns=report.timestamp_ns,
-        received_ns=report.received_ns,
-        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
-        failure_codes_json=json.dumps(report.failure_codes),
-        firmware_version=report.firmware_version,
-        uptime_seconds=report.uptime_seconds,
-        metadata_json=json.dumps(report.metadata),
-    )
+    await state.storage.insert_bit_report(**_bit_report_row(report))
 
     # Broadcast BIT report via WebSocket for live dashboard
     await state.live_hub.broadcast(

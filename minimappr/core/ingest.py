@@ -28,6 +28,7 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
 from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening, IngestDetectorFamilyDispatcher
 from minimappr.core.ingest_detector_family_types import IngestDetectorFamilyFrame
+from minimappr.core.ingest_metadata_writer import IngestMetadataWriter
 from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
 from minimappr.core.ingest_relative_trigger import (
     NoiseFloorRelativeTrigger,
@@ -180,6 +181,10 @@ class IngestProcessor:
         node_position_kde_checkpoint_seconds: float = 60.0,
         node_position_kde_acceptance_radius_m: float = 100.0,
         node_position_kde_rejection_streak_reset: int = 60,
+        node_position_kde_sample_interval_seconds: float = 1.0,
+        node_position_kde_sample_count_cap: int = 4096,
+        position_fix_monotonic_clock: Callable[[], float] = time.monotonic,
+        pending_bit_report_limit: int = 256,
         gps_2d_altitude_mode: str = "site_origin",
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
@@ -236,6 +241,7 @@ class IngestProcessor:
         )
         self._buffer = buffer
         self._storage = storage
+        self._metadata_writer = IngestMetadataWriter(storage, pending_bit_report_limit=pending_bit_report_limit)
         self._coordinate_frame = coordinate_frame
         self._preprocessor_factory = preprocessor_factory
         self._live_ingest_state = live_ingest_state or LiveIngestState()
@@ -253,6 +259,13 @@ class IngestProcessor:
         self._kde_checkpoint_seconds = max(1.0, node_position_kde_checkpoint_seconds)
         self._kde_acceptance_radius_m = max(0.0, node_position_kde_acceptance_radius_m)
         self._kde_rejection_streak_reset = max(1, node_position_kde_rejection_streak_reset)
+        self._kde_sample_interval_seconds = max(0.0, node_position_kde_sample_interval_seconds)
+        self._kde_sample_count_cap = max(self._kde_reservoir_capacity, node_position_kde_sample_count_cap)
+        # Receipt time on the monotonic clock, not frame/GPS time: frame time jumps
+        # when a node gains or loses its fix or reboots, and one frame stamped in
+        # the future would stop sampling until real time caught up. Late,
+        # out-of-order or burst-delivered frames also cannot add extra samples.
+        self._position_fix_monotonic_clock = position_fix_monotonic_clock
         # "site_origin" (default): a node that has NEVER produced a 3D fix has
         # its unmeasured 2D-fix altitude replaced with the site datum (ENU z=0)
         # instead of feeding fabricated GGA altitude into the filters.
@@ -269,6 +282,7 @@ class IngestProcessor:
         self._position_kalman: dict[str, _NodePositionKalman] = {}
         self._position_kde: dict[str, StationaryKdeState] = {}
         self._kde_rejection_streak: dict[str, int] = {}
+        self._kde_last_sample_monotonic_s: dict[str, float] = {}
         # Nodes whose row is known to exist, so a checkpoint write cannot violate
         # node_position_estimator_states' foreign key.
         self._persisted_node_ids: set[str] = set()
@@ -278,6 +292,7 @@ class IngestProcessor:
         self._last_trusted_altitude_m: dict[str, float] = {}
         self._untrusted_altitude_warned_node_ids: set[str] = set()
         self._kde_evaluation_tasks: dict[str, asyncio.Task] = {}
+        self._kde_checkpoint_tasks: dict[str, asyncio.Task] = {}
         # Rate-limit the per-frame sequence-gap warning per node; on a lossy
         # link this fires on most frames and saturates the log ring buffer.
         self._seq_gap_warning_last_logged_s: dict[str, float] = {}
@@ -381,6 +396,8 @@ class IngestProcessor:
                 if callable(deleter):
                     await deleter(node_id)
                 continue
+            # Counts saved before sampling was rate-limited are audio frames (millions).
+            restored.limit_sample_count(self._kde_sample_count_cap)
             self._position_kde[node_id] = restored
             self._position_filter_by_node[node_id] = "kde"
             # The node row already exists for anything we just hydrated, so its
@@ -416,6 +433,7 @@ class IngestProcessor:
     async def reset_position_estimator(self, node_id: str) -> None:
         self._position_kde.pop(node_id, None)
         self._kde_rejection_streak.pop(node_id, None)
+        self._kde_last_sample_monotonic_s.pop(node_id, None)
         self._position_kalman.pop(node_id, None)
         self._position_filter_by_node.pop(node_id, None)
         task = self._kde_evaluation_tasks.pop(node_id, None)
@@ -432,11 +450,24 @@ class IngestProcessor:
         checkpoint would write against a missing ``nodes`` row (FK failure inside
         a storage batch), and the unchanged fingerprint would skip re-creating it.
         """
+        # First, and before any await: a refresh waiting for the write lock would
+        # otherwise re-create the deleted row.
+        self._metadata_writer.discard_node(node_id)
         await self.reset_position_estimator(node_id)
         self._persisted_node_ids.discard(node_id)
         self._last_trusted_altitude_m.pop(node_id, None)
         self._forget_node_trigger_state(node_id, sensor_ids)
         await self._live_ingest_state.forget_node_row(node_id)
+
+    def metadata_writer_snapshot(self) -> dict[str, int]:
+        return self._metadata_writer.snapshot()
+
+    def queue_bit_report(self, report: dict[str, Any]) -> None:
+        self._metadata_writer.queue_bit_report(report)
+
+    async def drain_background_writes(self, timeout_seconds: float) -> bool:
+        """Save node refreshes, environment entries and BIT reports still waiting for storage."""
+        return await self._metadata_writer.drain(timeout_seconds)
 
     def position_estimator_diagnostics(self, node_id: str) -> dict[str, Any]:
         state = self._position_kde.get(node_id)
@@ -602,84 +633,87 @@ class IngestProcessor:
                 node_id=normalized_node.id,
                 timestamp_ns=int(environment_sample["timestamp_ns"]),
             )
-            async with storage_batch_ctx():
-                if persist_node_registration:
-                    await self._storage.upsert_node(
-                        spec=normalized_node,
-                        last_seen_ns=server_received_ns,
-                        position_geo=geo_position,
-                    )
-                    # Unblocks position-estimator checkpointing for this node; see
-                    # _maybe_checkpoint_kde for why the FK ordering matters.
-                    self._persisted_node_ids.add(normalized_node.id)
-                sequence_gap_count = await self._registry.record_frame_sequence(
-                    node_id=normalized_node.id,
-                    boot_session=boot_session,
-                    frame_sequence=frame.sequence,
+            # The write lock is shared with housekeeping, which can hold it longer
+            # than a node can buffer. Only what must land with this frame waits for
+            # it: a node's first row (everything else references it), and
+            # observation provenance when that is on. Refreshes go to the writer.
+            save_node_row_with_frame = persist_node_registration and (
+                self._persist_observations_on_ingest or normalized_node.id not in self._persisted_node_ids
+            )
+            if save_node_row_with_frame or self._persist_observations_on_ingest:
+                async with storage_batch_ctx():
+                    if save_node_row_with_frame:
+                        await self._storage.upsert_node(
+                            spec=normalized_node,
+                            last_seen_ns=server_received_ns,
+                            position_geo=geo_position,
+                        )
+                    if self._persist_observations_on_ingest:
+                        for channel_index, sensor_id in enumerate(runtime.sensor_ids):
+                            observation_id = await self._storage.insert_observation(
+                                node_id=normalized_node.id,
+                                sensor_id=sensor_id,
+                                sensor_type="audio",
+                                source_type=frame.source_type,
+                                toa_ns=toa_ns,
+                                tor_ns=tor_ns,
+                                time_quality=frame.time_quality.value,
+                                sample_rate_hz=frame.sample_rate_hz,
+                                channel_index=channel_index,
+                                frame_sequence=frame.sequence,
+                                metadata={
+                                    "frame_start_ns": frame.start_time_ns,
+                                    "frame_end_ns": frame.utc_end_ns,
+                                    "start_sample_index": frame.start_sample_index,
+                                    "end_sample_index": frame.end_sample_index,
+                                    "frame_channels": frame.channels,
+                                    "samples_per_channel": audio.shape[1],
+                                    "encoding": frame.encoding,
+                                    "server_received_ns": server_received_ns,
+                                    "buffer_uses_receipt_time": buffer_uses_receipt_time,
+                                    "timing_diagnostics": frame.timing_diagnostics,
+                                    "preprocess": normalized_node.properties.get("preprocess", {}),
+                                },
+                            )
+                            observation_ids.append(observation_id)
+            if save_node_row_with_frame:
+                # Unblocks position-estimator checkpointing for this node; see
+                # _maybe_checkpoint_kde for why the FK ordering matters.
+                self._persisted_node_ids.add(normalized_node.id)
+            elif persist_node_registration:
+                self._metadata_writer.queue_node_refresh(
+                    normalized_node, last_seen_ns=server_received_ns, position_geo=geo_position
                 )
-                if sequence_gap_count > 0 and frame.sequence is not None:
-                    # The cumulative gap count is aggregated downstream from the
-                    # IngestResult and is unaffected by this log throttle.
-                    now_s = time.monotonic()
-                    last_logged_s = self._seq_gap_warning_last_logged_s.get(
-                        normalized_node.id, 0.0
+            if environment_sample is not None:
+                if persist_environment_sample:
+                    self._metadata_writer.queue_environment_sample(environment_sample)
+                if self._environment_updater is not None:
+                    self._environment_updater.update(environment_sample)
+            sequence_gap_count = await self._registry.record_frame_sequence(
+                node_id=normalized_node.id,
+                boot_session=boot_session,
+                frame_sequence=frame.sequence,
+            )
+            if sequence_gap_count > 0 and frame.sequence is not None:
+                # The cumulative gap count is aggregated downstream from the
+                # IngestResult and is unaffected by this log throttle.
+                now_s = time.monotonic()
+                last_logged_s = self._seq_gap_warning_last_logged_s.get(
+                    normalized_node.id, 0.0
+                )
+                if now_s - last_logged_s >= self._seq_gap_warning_interval_seconds:
+                    self._seq_gap_warning_last_logged_s[normalized_node.id] = now_s
+                    expected_sequence = frame.sequence - sequence_gap_count
+                    _logger.warning(
+                        "Detected ingest frame sequence gap",
+                        extra={
+                            "node_id": normalized_node.id,
+                            "boot_session": boot_session or None,
+                            "expected_sequence": expected_sequence,
+                            "received_sequence": frame.sequence,
+                            "gap_size": sequence_gap_count,
+                        },
                     )
-                    if now_s - last_logged_s >= self._seq_gap_warning_interval_seconds:
-                        self._seq_gap_warning_last_logged_s[normalized_node.id] = now_s
-                        expected_sequence = frame.sequence - sequence_gap_count
-                        _logger.warning(
-                            "Detected ingest frame sequence gap",
-                            extra={
-                                "node_id": normalized_node.id,
-                                "boot_session": boot_session or None,
-                                "expected_sequence": expected_sequence,
-                                "received_sequence": frame.sequence,
-                                "gap_size": sequence_gap_count,
-                            },
-                        )
-                if environment_sample is not None:
-                    if persist_environment_sample:
-                        await self._storage.insert_environment(
-                            node_id=normalized_node.id,
-                            timestamp_ns=environment_sample["timestamp_ns"],
-                            temperature_c=environment_sample["temperature_c"],
-                            pressure_pa=environment_sample["pressure_pa"],
-                            humidity_fraction=environment_sample["humidity_fraction"],
-                            wind_speed_mps=environment_sample["wind_speed_mps"],
-                            wind_dir_deg=environment_sample["wind_dir_deg"],
-                            solar_lux=environment_sample["solar_lux"],
-                            metadata=environment_sample["metadata"],
-                        )
-                    if self._environment_updater is not None:
-                        self._environment_updater.update(environment_sample)
-                if self._persist_observations_on_ingest:
-                    for channel_index, sensor_id in enumerate(runtime.sensor_ids):
-                        observation_id = await self._storage.insert_observation(
-                            node_id=normalized_node.id,
-                            sensor_id=sensor_id,
-                            sensor_type="audio",
-                            source_type=frame.source_type,
-                            toa_ns=toa_ns,
-                            tor_ns=tor_ns,
-                            time_quality=frame.time_quality.value,
-                            sample_rate_hz=frame.sample_rate_hz,
-                            channel_index=channel_index,
-                            frame_sequence=frame.sequence,
-                            metadata={
-                                "frame_start_ns": frame.start_time_ns,
-                                "frame_end_ns": frame.utc_end_ns,
-                                "start_sample_index": frame.start_sample_index,
-                                "end_sample_index": frame.end_sample_index,
-                                "frame_channels": frame.channels,
-                                "samples_per_channel": audio.shape[1],
-                                "encoding": frame.encoding,
-                                "server_received_ns": server_received_ns,
-                                "buffer_uses_receipt_time": buffer_uses_receipt_time,
-                                "timing_diagnostics": frame.timing_diagnostics,
-                                "preprocess": normalized_node.properties.get("preprocess", {}),
-                            },
-                        )
-                        observation_ids.append(observation_id)
         except BaseException:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
@@ -893,6 +927,7 @@ class IngestProcessor:
 
         env_counts = EnvironmentCounts(
             ingested=1 if environment_sample is not None else 0,
+            # Handed to the writer; its failures are counted in metadata_writer_snapshot().
             persisted=1 if persist_environment_sample else 0,
         )
 
@@ -1104,6 +1139,7 @@ class IngestProcessor:
                     # its former installation into the new geometry.
                     self._position_kde.pop(spec.id, None)
                     self._kde_rejection_streak.pop(spec.id, None)
+                    self._kde_last_sample_monotonic_s.pop(spec.id, None)
                     deleter = getattr(self._storage, "discard_node_position_estimator_checkpoint", None)
                     if callable(deleter):
                         asyncio.create_task(deleter(spec.id))
@@ -1157,6 +1193,13 @@ class IngestProcessor:
 
     def _update_stationary_kde(self, node_id: str, raw_local: tuple[float, float, float]) -> tuple[float, float, float]:
         state = self._position_kde.setdefault(node_id, StationaryKdeState())
+        now = self._position_fix_monotonic_clock()
+        last_sample_s = self._kde_last_sample_monotonic_s.get(node_id)
+        if last_sample_s is not None and now - last_sample_s < self._kde_sample_interval_seconds:
+            # The same fix repeated on another audio frame: neither evidence for
+            # the estimate nor, below, another rejection against it.
+            return state.estimate or raw_local
+        self._kde_last_sample_monotonic_s[node_id] = now
         if state.estimate is not None and self._kde_acceptance_radius_m > 0:
             distance = float(np.linalg.norm(np.asarray(raw_local[:2]) - np.asarray(state.estimate[:2])))
             if distance > self._kde_acceptance_radius_m:
@@ -1179,7 +1222,7 @@ class IngestProcessor:
                 self._position_kde[node_id] = state
         self._kde_rejection_streak.pop(node_id, None)
         state.add(raw_local, self._kde_reservoir_capacity)
-        now = time.monotonic()
+        state.limit_sample_count(self._kde_sample_count_cap)
         due = (state.seen_count >= self._kde_warmup_fixes and (
             state.estimate is None or state.seen_count - state.last_evaluated_seen_count >= 128
             or now - state.last_evaluated_monotonic_s >= self._kde_recompute_seconds
@@ -1206,11 +1249,11 @@ class IngestProcessor:
             state = self._position_kde.get(node_id)
             if state is not None:
                 state.estimate, state.horizontal_std_m = estimate, std
-                state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, time.monotonic()
+                state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, self._position_fix_monotonic_clock()
                 await self._registry.set_node_position_std_m(
                     node_id, self._reported_position_fix.stationary_position_std_m(std)
                 )
-                self._maybe_checkpoint_kde(node_id, state, time.monotonic(), force=True)
+                self._maybe_checkpoint_kde(node_id, state, self._position_fix_monotonic_clock(), force=True)
         finally:
             self._kde_evaluation_tasks.pop(node_id, None)
 
@@ -1227,6 +1270,11 @@ class IngestProcessor:
         writer = getattr(self._storage, "upsert_node_position_estimator_state", None)
         if not callable(writer):
             return
+        checkpoint_in_flight = self._kde_checkpoint_tasks.get(node_id)
+        if checkpoint_in_flight is not None and not checkpoint_in_flight.done():
+            # Storage is behind. The due time stays put, so the next tick retries
+            # instead of stacking up copies of the reservoir.
+            return
         state.last_checkpoint_monotonic_s = now
         # Serializing converts every reservoir sample to geodetic — up to 2048
         # projections, far too much to run inline on the frame path. Copy the
@@ -1239,7 +1287,9 @@ class IngestProcessor:
             horizontal_std_m=state.horizontal_std_m,
             last_evaluated_seen_count=state.last_evaluated_seen_count,
         )
-        asyncio.create_task(self._write_position_checkpoint(node_id, detached, writer))
+        self._kde_checkpoint_tasks[node_id] = asyncio.create_task(
+            self._write_position_checkpoint(node_id, detached, writer), name=f"node-kde-checkpoint-{node_id}"
+        )
 
     async def _write_position_checkpoint(self, node_id: str, state: StationaryKdeState, writer) -> None:
         try:

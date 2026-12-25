@@ -60,6 +60,7 @@ def _binary_frame(
     sequence: int,
     start_sample_index: int,
     sample_rate_hz: int = 16000,
+    queue_overflows: int = 0,
 ) -> bytes:
     channels, samples_per_channel = samples.shape
     end_sample_index = start_sample_index + samples_per_channel
@@ -91,7 +92,7 @@ def _binary_frame(
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<I", 1)
-    payload += struct.pack("<Q", 0)
+    payload += struct.pack("<Q", queue_overflows)
     payload += struct.pack("<i", 200)
     payload += struct.pack("<Q", 2500)
     payload += struct.pack("<B", 6)
@@ -2332,6 +2333,9 @@ def test_environment_ingest_from_node_metadata(monkeypatch, tmp_path: Path) -> N
             metadata={"temperature_c": 29.25, "temperature_source": "board_sensor"},
         )
 
+        # The entry is saved just after the frame is accepted, not before.
+        ingest_processor = client.app.state.fusion_node._ingest_processor
+        assert client.portal.call(ingest_processor.drain_background_writes, 5.0)
         rows_response = client.get("/api/v1/environment", params={"limit": 10})
         assert rows_response.status_code == 200
         rows = rows_response.json()

@@ -109,7 +109,7 @@ class StationaryKdeState:
         Returns None for a checkpoint this build cannot interpret — in practice a
         pre-geodetic one holding raw ENU, whose origin is unrecoverable. Those are
         rebuilt from live fixes rather than guessed at, since a wrong restore is
-        far more damaging than a cold start (about a second of warmup).
+        far more damaging than a cold start (about half a minute of warmup).
         """
         if value.get("format") != _SNAPSHOT_FORMAT_GEODETIC:
             return None
@@ -127,13 +127,25 @@ class StationaryKdeState:
             last_evaluated_seen_count=int(value.get("last_evaluated_seen_count", 0)),
         )
 
+    def limit_sample_count(self, sample_count_cap: int) -> None:
+        """Bound how much history outweighs a new fix.
+
+        ``add`` replaces a random reservoir slot with probability capacity/count,
+        so an unbounded count makes the estimate ever harder to move. At a fixed
+        count C, old samples decay as exp(-new samples / C) instead. Never below
+        the samples held: slots past the count could not be replaced at all.
+        """
+        self.seen_count = min(self.seen_count, max(sample_count_cap, len(self.samples)))
+        self.last_evaluated_seen_count = min(self.last_evaluated_seen_count, self.seen_count)
+
     def add(self, point: tuple[float, float, float], capacity: int) -> None:
         self.seen_count += 1
         if len(self.samples) < capacity:
             self.samples.append(point)
             return
         # Algorithm R gives every historic trusted fix the same probability of
-        # remaining in the bounded state, rather than favouring recent weather.
+        # remaining in the bounded state, rather than favouring recent weather,
+        # until the caller's limit_sample_count makes the oldest ones fade.
         replace_index = random.randrange(self.seen_count)
         if replace_index < capacity:
             self.samples[replace_index] = point

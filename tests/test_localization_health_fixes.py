@@ -9,6 +9,7 @@ Covers four discrete fixes:
 
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 
 import numpy as np
@@ -37,6 +38,8 @@ def _make_processor(coordinate_frame: LocalCoordinateFrame, **kwargs) -> IngestP
         storage=SimpleNamespace(),
         coordinate_frame=coordinate_frame,
         preprocessor_factory=SimpleNamespace(),
+        # The position filter samples once per second: each call is a new fix.
+        position_fix_monotonic_clock=itertools.count(1_000.0, 1.0).__next__,
         **kwargs,
     )
 
