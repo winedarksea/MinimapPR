@@ -263,7 +263,7 @@ async def test_a_deleted_node_takes_its_records_and_blocks_nobody(open_storage) 
     assert await _outages(storage) == [] and await _daily(storage) == []
 
 
-async def test_housekeeping_expires_records_but_keeps_an_ongoing_outage(open_storage, tmp_path: Path) -> None:
+async def test_housekeeping_expires_all_records(open_storage, tmp_path: Path) -> None:
     clock = ManualClock()
     storage = await open_storage("a.db", "node-a", "node-b")
     recorder = _recorder(storage, clock)
@@ -283,9 +283,18 @@ async def test_housekeeping_expires_records_but_keeps_an_ongoing_outage(open_sto
 
     early = await service.run_housekeeping_cycle(now_ns=clock.wall_ns() + 89 * NANOSECONDS_PER_DAY)
     assert early["retention_cleanup"]["audio_outages"] == early["retention_cleanup"]["audio_loss_daily"] == 0
+    assert len(await _outages(storage)) == 2
     late = await service.run_housekeeping_cycle(now_ns=clock.wall_ns() + 92 * NANOSECONDS_PER_DAY)
-    assert late["retention_cleanup"]["audio_outages"] == late["retention_cleanup"]["audio_loss_daily"] == 1
-    assert [(row.node_id, row.is_open) for row in await _outages(storage)] == [("node-b", True)]
+    # The one still open as well: a node away that long is not coming back.
+    assert late["retention_cleanup"]["audio_outages"] == 2
+    assert late["retention_cleanup"]["audio_loss_daily"] == 1
+    assert await _outages(storage) == [] and await _daily(storage) == []
+    assert not list(await storage._db.execute_fetchall("SELECT * FROM audio_streams"))
+    # If it does come back, the record is complete.
+    away.capture_seconds(3.0)
+    await _run_on(away, recorder)
+    (returned,) = [row for row in await _outages(storage) if row.node_id == "node-b"]
+    assert returned.lost_seconds is not None and not returned.is_open
 
 
 async def test_an_existing_database_gains_the_tables_and_keeps_its_rows(open_storage, tmp_path: Path) -> None:

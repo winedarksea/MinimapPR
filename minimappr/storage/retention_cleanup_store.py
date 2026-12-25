@@ -41,12 +41,14 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
     ("alerts", "alerts", "timestamp_ns <= ?"),
     ("environment", "environment", "timestamp_ns <= ?"),
     ("dropped_tracks", "tracks", "status = 'dropped' AND last_seen_ns <= ?"),
-    # Open outages stay: at most one per node, and it says the node is still gone.
+    # Also while still open: a node away for that long is not coming back. If it
+    # does, its record is written again, complete.
     (
         "audio_outages",
         "audio_outages",
-        "NOT is_open AND server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
+        "server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
     ),
+    ("audio_streams", "audio_streams", "last_audio_ns <= ?"),
     # By the end of the day, so a day is not cut short.
     ("audio_loss_daily", "audio_loss_daily", f"day_start_ns <= ? - {NANOSECONDS_PER_DAY}"),
 )
@@ -250,6 +252,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "environment": 0,
             "dropped_tracks": 0,
             "audio_outages": 0,
+            "audio_streams": 0,
             "audio_loss_daily": 0,
             "file_delete_errors": 0,
         }

@@ -281,6 +281,7 @@ class CleanupService:
                 "environment": self._settings.retention_environment_seconds,
                 "dropped_tracks": self._settings.retention_dropped_tracks_seconds,
                 "audio_outages": self._settings.retention_audio_outages_seconds,
+                "audio_streams": self._settings.retention_audio_outages_seconds,
                 "audio_loss_daily": self._settings.retention_audio_outages_seconds,
             },
         )
