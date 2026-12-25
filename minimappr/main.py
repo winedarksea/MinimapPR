@@ -137,7 +137,6 @@ from minimappr.runtime_bootstrap import (
     _stop_combined_runtime_background_tasks,
     _wire_effector_zone_interlocks,
     _wire_effector_rules_handler,
-    _wire_hass_live_event_tee,
     _wire_hass_rules_handler,
 )
 from minimappr.core.capture_session import (
@@ -1552,9 +1551,6 @@ async def lifespan(app: FastAPI):
             _wire_effector_rules_handler(combined_runtime_core_services.fusion_node, effector_manager)
 
         hass_bridge = _build_hass_bridge(settings, live_hub=common_live_runtime_services.live_hub)
-        unsubscribe_hass_tee = _wire_hass_live_event_tee(
-            common_live_runtime_services.live_hub, hass_bridge
-        )
         if settings.hass_enabled:
             _wire_hass_rules_handler(combined_runtime_core_services.fusion_node, hass_bridge)
 
@@ -1663,7 +1659,6 @@ async def lifespan(app: FastAPI):
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
 
-        unsubscribe_hass_tee()
         if detach_live_event_relay_outbox is not None:
             detach_live_event_relay_outbox()
         await hass_bridge.stop()

@@ -37,6 +37,8 @@ from minimappr.core.hass.transport import (
 logger = logging.getLogger(__name__)
 
 LiveCallback = Callable[[dict], Awaitable[None]]
+LiveEventSubscribe = Callable[[Callable[[dict], None]], Callable[[], None]]
+"""Attaches a live-event sink and returns the matching unsubscribe."""
 StateSnapshotProvider = Callable[[], Awaitable[HassStateSnapshot]]
 
 ConnectionState = str  # disabled | disconnected | connecting | connected | error
@@ -84,8 +86,11 @@ class HassBridge:
         *,
         config: HassBridgeConfig,
         live_callback: LiveCallback | None = None,
+        subscribe_to_live_events: LiveEventSubscribe | None = None,
     ) -> None:
         self._config = config
+        self._subscribe_to_live_events = subscribe_to_live_events
+        self._unsubscribe_from_live_events: Callable[[], None] | None = None
         self._live_callback = live_callback
         self._mapper = HassStateMapper(config)
         self._ledger = HassDiscoveryLedger(config.discovery_ledger_path)
@@ -178,9 +183,21 @@ class HassBridge:
         self._ledger.load()
         if self._task is not None and not self._task.done():
             return
+        # Subscribed exactly as long as the publisher task that drains the queue
+        # exists; otherwise the queue fills up and counts every event as a drop.
+        if self._subscribe_to_live_events is not None and self._unsubscribe_from_live_events is None:
+            self._unsubscribe_from_live_events = self._subscribe_to_live_events(self.handle_live_event)
         self._task = asyncio.create_task(self._publish_loop(), name="hass-publisher")
 
+    def _detach_from_live_events(self) -> None:
+        unsubscribe, self._unsubscribe_from_live_events = self._unsubscribe_from_live_events, None
+        if unsubscribe is not None:
+            unsubscribe()
+        while not self._inbound.empty():
+            self._inbound.get_nowait()
+
     async def stop(self) -> None:
+        self._detach_from_live_events()
         task = self._task
         self._task = None
         if task is not None:
@@ -270,7 +287,15 @@ class HassBridge:
         backoff = self._config.reconnect_backoff_initial_seconds
         while True:
             if self._transport is None:
-                connected = await self._connect_once()
+                try:
+                    connected = await self._connect_once()
+                except Exception as exc:
+                    # Losing this task would leave the inbound queue unread.
+                    logger.warning("hass connect or first publish cycle failed", exc_info=True)
+                    connected = self._transport is not None
+                    if not connected:
+                        self._last_connect_error = f"{type(exc).__name__}: {exc}"
+                        self._set_connection_state("error")
                 if not connected:
                     # Keep draining and polling into _outbound while offline;
                     # coalescing means an hour down costs one message per topic.
