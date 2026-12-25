@@ -62,6 +62,9 @@ class OutlierRefit:
     position_m: np.ndarray
     # What the radial range search must minimise, or it would undo the refit.
     range_search_residual_seconds: ResidualFunction
+    # Per measurement. A pair left out says nothing about the position, so the stated
+    # region must not count it as information. All true when the limited fit stands.
+    kept_pairs: np.ndarray
 
 
 class _PairRows:
@@ -226,8 +229,9 @@ def refit_without_outlier_pairs(
     kept = np.abs(pairs.residual_seconds(limited_position_m)) <= limits_s
     if np.all(kept):
         return None
+    limited_refit = OutlierRefit(limited_position_m, with_constraints(limited_pairs), np.ones_like(kept))
     if not _kept_pairs_join_enough_sensors(measurements, kept, len(sensor_positions)):
-        return OutlierRefit(limited_position_m, with_constraints(limited_pairs))
+        return limited_refit
 
     def kept_pairs(position_m: np.ndarray) -> np.ndarray:
         return pairs.residual_seconds(position_m) * kept
@@ -237,8 +241,8 @@ def refit_without_outlier_pairs(
 
     refit = best_fit([limited_position_m, *starts_m], kept_pairs, kept_pairs_jacobian)
     if refit is None:
-        return OutlierRefit(limited_position_m, with_constraints(limited_pairs))
-    return OutlierRefit(refit.x, with_constraints(kept_pairs))
+        return limited_refit
+    return OutlierRefit(refit.x, with_constraints(kept_pairs), kept)
 
 
 def _distinct_positions(positions_m: Sequence[np.ndarray]) -> list[np.ndarray]:

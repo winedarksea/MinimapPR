@@ -596,6 +596,8 @@ def solve_cartesian_tdoa(
             ),
         )
     )
+    if outlier_refit is not None:
+        jacobian[: len(measurements)] *= outlier_refit.kept_pairs[:, None]
     # Compute main Jacobian SVD once: used for condition number gate (Item D),
     # covariance, and GDOP to avoid three separate SVD calls.
     try:

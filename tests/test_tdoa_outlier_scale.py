@@ -33,7 +33,11 @@ SOURCE_M = np.array([55.0, 40.0, 8.0])
 WRONG_PEAK_ERROR_S = 0.06
 
 
-def solve(outlier_scale: dict[str, float], wrong_pair: tuple[str, str] | None = ("n1", "n3")):
+def solve(
+    outlier_scale: dict[str, float],
+    wrong_pair: tuple[str, str] | None = ("n1", "n3"),
+    absent_pair: tuple[str, str] | None = None,
+):
     measurements = [
         PairTdoaMeasurement(
             sensor_a=a,
@@ -44,6 +48,7 @@ def solve(outlier_scale: dict[str, float], wrong_pair: tuple[str, str] | None = 
             weight=0.8,
         )
         for a, b in itertools.combinations(sorted(NODES_M), 2)
+        if (a, b) != absent_pair
     ]
     reference = "n0"
     return solve_cartesian_tdoa(
@@ -77,6 +82,12 @@ def test_a_scale_of_zero_is_plain_least_squares() -> None:
 def test_the_rejected_pair_still_widens_the_stated_region() -> None:
     clean, limited = solve({}, wrong_pair=None), solve({})
     assert np.trace(limited.covariance_m2[:2, :2]) > 10.0 * np.trace(clean.covariance_m2[:2, :2])
+
+
+def test_a_pair_left_out_does_not_count_as_information() -> None:
+    """Counting it states a region smaller than the pairs left can support."""
+    left_out, never_heard = solve({}), solve({}, wrong_pair=None, absent_pair=("n1", "n3"))
+    assert left_out.gdop == pytest.approx(never_heard.gdop, rel=1.0e-6)
 
 
 def test_clean_delays_solve_as_before() -> None:

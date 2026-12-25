@@ -580,7 +580,10 @@ pub fn solve_cartesian_tdoa(
             effective_time_std_s = residual_rms_s.max(sample_time_std_s);
         }
     }
-    let final_jacobian = observability_jacobian(request, &best_position, sample_time_std_s);
+    let mut final_jacobian = observability_jacobian(request, &best_position, sample_time_std_s);
+    if let Some((refit_model, _)) = &outlier_refit {
+        refit_model.clear_left_out_rows(&mut final_jacobian);
+    }
     finalize_cartesian_solution(&CartesianFinalizationInputs {
         request,
         best_position_m: best_position,

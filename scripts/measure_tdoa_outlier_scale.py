@@ -91,7 +91,7 @@ def soft_loss_refit(scale_seconds: float | None) -> Callable[..., OutlierRefit |
             least_squares(lambda position_m: limited(position_m) / inputs["sample_time_std_s"], x0=start_m, max_nfev=60)
             for start_m in inputs["least_squares_positions_m"]
         ]
-        return OutlierRefit(min(fits, key=lambda fit: fit.cost).x, limited)
+        return OutlierRefit(min(fits, key=lambda fit: fit.cost).x, limited, np.ones(len(limits_s), dtype=bool))
 
     return refit
 

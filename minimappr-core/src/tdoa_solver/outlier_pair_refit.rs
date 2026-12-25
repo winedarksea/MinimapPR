@@ -39,6 +39,18 @@ pub(super) struct TreatedPairsModel<'model> {
     pub pair_count: usize,
 }
 
+impl TreatedPairsModel<'_> {
+    /// A pair left out says nothing about the position, so the stated region must not
+    /// count it as information.
+    pub fn clear_left_out_rows(&self, jacobian: &mut DMatrix<f64>) {
+        if let PairRowTreatment::Kept(kept) = &self.treatment {
+            for (row, _) in kept.iter().enumerate().filter(|(_, kept)| !**kept) {
+                jacobian.row_mut(row).fill(0.0);
+            }
+        }
+    }
+}
+
 /// `sqrt(1 + (r / scale)^2)`.
 fn limited_growth(residual_s: f64, scale_s: f64) -> f64 {
     let ratio = residual_s / scale_s;
