@@ -197,6 +197,7 @@ class EffectorManager(PtzManualControlMixin):
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        await self._movements.end_current(runtime.movement)
         try:
             accepted = await runtime.driver.disarm()
         except Exception as exc:
@@ -404,7 +405,7 @@ class EffectorManager(PtzManualControlMixin):
         await self._broadcast_status(spec.id)
 
     async def _shut_down(self, runtime: PtzRuntime) -> None:
-        await self._movements.shut_down(runtime.movement)
+        await self._movements.end_current(runtime.movement)
         await self._connections.shut_down(runtime)
 
     def _ensure_poll_task(self) -> None:

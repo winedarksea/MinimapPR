@@ -342,6 +342,10 @@ function __wbg_get_imports() {
             const ret = arg0.ctrlKey;
             return ret;
         },
+        __wbg_currentTarget_fac617eb326a4ee6: function(arg0) {
+            const ret = arg0.currentTarget;
+            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
         __wbg_currentTime_ed6ce93e843d1f92: function(arg0) {
             const ret = arg0.currentTime;
             return ret;
@@ -646,6 +650,16 @@ function __wbg_get_imports() {
             const ret = result;
             return ret;
         },
+        __wbg_instanceof_HtmlImageElement_f2d6edc5e2cdb758: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof HTMLImageElement;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
         __wbg_instanceof_HtmlInputElement_8dc30e795ec4f2a5: function(arg0) {
             let result;
             try {
@@ -766,6 +780,14 @@ function __wbg_get_imports() {
             const ret = arg0.name;
             return ret;
         },
+        __wbg_naturalHeight_6427f69092cb7bfe: function(arg0) {
+            const ret = arg0.naturalHeight;
+            return ret;
+        },
+        __wbg_naturalWidth_901815552da8b0fc: function(arg0) {
+            const ret = arg0.naturalWidth;
+            return ret;
+        },
         __wbg_navigator_bc077756492232c5: function(arg0) {
             const ret = arg0.navigator;
             return ret;
@@ -876,6 +898,14 @@ function __wbg_get_imports() {
             const ret = arg0.numberOfChannels;
             return ret;
         },
+        __wbg_offsetX_a88ab66c480b77a3: function(arg0) {
+            const ret = arg0.offsetX;
+            return ret;
+        },
+        __wbg_offsetY_679a899b0b60c036: function(arg0) {
+            const ret = arg0.offsetY;
+            return ret;
+        },
         __wbg_ok_f7783a2e6ac7fe17: function(arg0) {
             const ret = arg0.ok;
             return ret;
@@ -964,6 +994,10 @@ function __wbg_get_imports() {
             const ret = arg0.queueMicrotask;
             return ret;
         },
+        __wbg_random_ce7f6871aed001dd: function() {
+            const ret = Math.random();
+            return ret;
+        },
         __wbg_removeAttribute_c75ac657c944b3f1: function() { return handleError(function (arg0, arg1, arg2) {
             arg0.removeAttribute(getStringFromWasm0(arg1, arg2));
         }, arguments); },
@@ -1011,6 +1045,10 @@ function __wbg_get_imports() {
             const ret = globalThis.audioInterop.renderWaveformAndSpectrogram(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), getStringFromWasm0(arg4, arg5), arg6 >>> 0);
             return ret;
         }, arguments); },
+        __wbg_repeat_f5ff89c357b71af1: function(arg0) {
+            const ret = arg0.repeat;
+            return ret;
+        },
         __wbg_replaceState_f01f145c9d8db094: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
             arg0.replaceState(arg1, getStringFromWasm0(arg2, arg3), arg4 === 0 ? undefined : getStringFromWasm0(arg4, arg5));
         }, arguments); },
@@ -1105,6 +1143,9 @@ function __wbg_get_imports() {
         __wbg_setNodeOmniHalo_7f664016655e3828: function(arg0, arg1, arg2, arg3, arg4) {
             globalThis.mapInterop.setNodeOmniHalo(getStringFromWasm0(arg0, arg1), arg2, arg3, arg4);
         },
+        __wbg_setPointerCapture_0ade0346ebef3bfc: function() { return handleError(function (arg0, arg1) {
+            arg0.setPointerCapture(arg1);
+        }, arguments); },
         __wbg_setProperty_0d903d23a71dfe70: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             arg0.setProperty(getStringFromWasm0(arg1, arg2), getStringFromWasm0(arg3, arg4));
         }, arguments); },
@@ -1315,7 +1356,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref, Externref, Externref, Externref], shim_idx: 253, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref, Externref, Externref, Externref], shim_idx: 543, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_adc9a7d03b15e6c3___convert__closures_____invoke___wasm_bindgen_adc9a7d03b15e6c3___JsValue__wasm_bindgen_adc9a7d03b15e6c3___JsValue__wasm_bindgen_adc9a7d03b15e6c3___JsValue__wasm_bindgen_adc9a7d03b15e6c3___JsValue______true_);
             return ret;
         },

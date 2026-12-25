@@ -212,6 +212,17 @@ async def test_shutdown_stops_a_moving_camera(tmp_path: Path, monkeypatch: pytes
 
 
 @pytest.mark.asyncio
+async def test_disarm_ends_a_running_move(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager, camera, _ = await _camera_manager(tmp_path, monkeypatch, safety={"require_arm_for_action": True})
+    await manager.arm("cam-1")
+    await manager.hold_to_move("cam-1", PtzDirection.LEFT, speed="slow", hold_id="press-1")
+    await asyncio.sleep(0.02)
+    await manager.disarm("cam-1")
+    assert _operations(camera) == ["Left", "Stop"]
+    await manager.stop()
+
+
+@pytest.mark.asyncio
 async def test_refresh_applies_settings_without_reconnecting_or_disarming(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -185,7 +185,8 @@ class PtzMovementControl:
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
         return ExecutionResult(status="COMPLETED")
 
-    async def shut_down(self, state: MovementState) -> None:
+    async def end_current(self, state: MovementState) -> None:
+        """For disarm and shutdown: end the running move, and drop one still waiting."""
         state.stop_count += 1
         await self._cancel_current(state)
 
