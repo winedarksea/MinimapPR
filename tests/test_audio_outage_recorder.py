@@ -525,6 +525,34 @@ async def test_a_node_reboot_over_a_restart_is_recorded_even_if_the_clock_went_b
     await second.stop(5.0)
 
 
+async def test_waiting_records_are_limited_overall_but_every_loss_counts(open_storage, tmp_path: Path, caplog) -> None:
+    clock = ManualClock()
+    node_ids = [f"node-{index}" for index in range(4)]
+    storage = await open_storage("a.db", *node_ids)
+    recorder = _recorder(storage, clock, waiting_records_limit=3)
+    nodes = [SimulatedNode(clock, node_id=node_id) for node_id in node_ids]
+    with contextlib.closing(sqlite3.connect(tmp_path / "a.db", isolation_level=None)) as other_process:
+        other_process.execute("BEGIN IMMEDIATE")
+        for node in nodes:
+            for _ in range(2):
+                node.stream(recorder.observe, 1.0)
+                node.capture_seconds(3.0)
+            node.stream(recorder.observe, 1.0)
+        clock.seconds += 9.0
+        await recorder.sweep()
+        assert recorder.snapshot()["waiting_records"] == 3
+        other_process.execute("COMMIT")
+    clock.seconds += 61.0
+    await recorder.sweep()
+    assert recorder.snapshot()["waiting_records"] == 0
+    recorded = len([row for row in await _outages(storage) if not row.is_open])
+    assert 1 <= recorded <= 3
+    daily = await _daily(storage)
+    assert sum(totals.lost_seconds for _, _, totals in daily) == pytest.approx(4 * 2 * 3.0)
+    assert sum(totals.outages_without_record for _, _, totals in daily) == 4 * 2 - recorded
+    assert len([record for record in caplog.records if "records are waiting" in record.message]) == 1
+
+
 async def test_a_deleted_node_does_not_keep_the_other_streams_from_being_saved(open_storage) -> None:
     clock = ManualClock()
     storage = await open_storage("a.db", "node-a", "node-b")

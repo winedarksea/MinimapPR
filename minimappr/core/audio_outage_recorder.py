@@ -4,8 +4,8 @@
 gaps are final, looks up whether this server was stalled at the time, and writes.
 
 A failed write is kept and tried again: storage tends to be blocked exactly when
-audio is lost. What can wait is bounded by the record limit per node and day;
-past it an outage still counts in the daily totals.
+audio is lost. Records are limited per node and day, and in how many can wait;
+past either limit an outage still counts in the daily totals.
 
 Every few seconds the task also saves where each stream stands and that the
 server is alive. The next start resumes from that, so audio lost to a restart is
@@ -52,6 +52,8 @@ class AudioOutageRecorderConfig:
     tracker: AudioLossTrackerConfig = field(default_factory=AudioLossTrackerConfig)
     # A link that drops every few seconds must not fill the database.
     records_per_node_per_day: int = 200
+    # Nor the memory, over all nodes, while the database cannot be written.
+    waiting_records_limit: int = 1000
     sweep_interval_seconds: float = 1.0
     # A lossy link loses frames all the time; records are written at once, totals this often.
     totals_write_interval_seconds: float = 60.0
@@ -85,6 +87,7 @@ class AudioOutageRecorder:
         self._totals_written_seconds = monotonic_seconds()
         self._failed_writes = 0
         self._last_write_failed = False
+        self._waiting_limit_logged = False
         self._stop_requested = asyncio.Event()
         self._sweep_task: asyncio.Task[None] | None = None
         self.observe = self._tracker.observe
@@ -93,7 +96,11 @@ class AudioOutageRecorder:
         self._stall_monitor = monitor
 
     def snapshot(self) -> dict[str, int]:
-        return {"nodes_with_unsaved_changes": len(self._pending_by_node), "failed_writes": self._failed_writes}
+        return {
+            "nodes_with_unsaved_changes": len(self._pending_by_node),
+            "waiting_records": self._waiting_record_count(),
+            "failed_writes": self._failed_writes,
+        }
 
     def forget_node(self, node_id: str) -> None:
         """The node's row, and with it its records, was deleted."""
@@ -235,13 +242,27 @@ class AudioOutageRecorder:
         key = (node_id, _day_start_ns(server_start_ns))
         counts = self._record_counts_by_node_and_day
         count = counts.get(key, 0)
-        if count >= self._config.records_per_node_per_day:
+        if count >= self._config.records_per_node_per_day or self._too_many_waiting():
             return False
         if key not in counts:
             oldest_day = _counted_days_start_ns(self._wall_clock_ns())
             for old_key in [old_key for old_key in counts if old_key[1] < oldest_day]:
                 del counts[old_key]
         counts[key] = count + 1
+        return True
+
+    def _waiting_record_count(self) -> int:
+        return sum(len(changes.outages) for changes in self._pending_by_node.values())
+
+    def _too_many_waiting(self) -> bool:
+        if self._waiting_record_count() < self._config.waiting_records_limit:
+            return False
+        if not self._waiting_limit_logged:
+            _logger.warning(
+                "%d audio outage records are waiting to be saved; further outages only count in the daily totals",
+                self._config.waiting_records_limit,
+            )
+        self._waiting_limit_logged = True
         return True
 
     def _pending(self, node_id: str) -> AudioLossChanges:
@@ -268,6 +289,7 @@ class AudioOutageRecorder:
                 return
             self._last_write_failed = False
             self._pending_by_node.pop(node_id, None)
+        self._waiting_limit_logged = False
 
     async def _save_streams(self, *, stopping: bool) -> bool:
         saved_audio_ns = self._saved_audio_ns_by_node
