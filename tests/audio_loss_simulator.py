@@ -17,7 +17,8 @@ Some situations cannot be told apart from what the server sees:
 * Buffered audio lost in a reboot is gone unseen: its outage has unknown loss.
 * After a host restart the first long gap is that restart's. If it is not as long as the
   wall clock says, the times are uncertain, though the clock may have been right.
-  A clock wrong by no more than the node's backlog plus 2 s looks right.
+  A clock wrong by no more than the node's backlog plus 2 s looks right, and for up
+  to 10 minutes losses may be matched to interruptions with that error.
 
 Scenarios stay out of these, which it can get wrong:
 
@@ -114,6 +115,7 @@ class Simulation:
         self.newest_captured_seconds = 0.0
         # How far behind live audio the node was at best, since that could last be known.
         self.least_lag_seconds = 0.0
+        self.unseen_clock_error_seconds = 0
         # Since the last audio.
         self.server_stopped_seconds: float | None = None
         self.server_was_killed = False
@@ -205,6 +207,9 @@ class Simulation:
             self._expect_loss(held)
         if self.node_rebooted or self.host_restarted:
             self.least_lag_seconds = math.inf
+            self.unseen_clock_error_seconds = 0
+        if self.host_restarted and abs(self.clock_step_seconds) <= self.host_restart_slack_seconds:
+            self.unseen_clock_error_seconds = self.clock_step_seconds
         self.node_rebooted = False
         self.newest, self.newest_captured_seconds = held.frame, held.captured_seconds
         self.least_lag_seconds = min(self.least_lag_seconds, self.clock.seconds - held.captured_seconds)
@@ -239,9 +244,12 @@ class Simulation:
                 )
             )
 
-    def _causes(self, captured_from: float, captured_to: float) -> list[Cause]:
+    def _causes(self, captured_from: float, captured_to: float, *, seen: bool = True) -> list[Cause]:
         """Of audio captured in this period: one, unless the server cannot tell."""
         readings = self._readings(captured_from, captured_to)
+        if self.unseen_clock_error_seconds:
+            error = self.unseen_clock_error_seconds
+            readings += self._readings(captured_from - error, captured_to - error)
         if self.least_lag_seconds > self.edge_seconds:
             # It takes the node for live, so all it lost for that much later.
             lag = self.least_lag_seconds
@@ -250,7 +258,7 @@ class Simulation:
             readings += [
                 [i for i in during if self.clock.seconds - i.end_seconds < SILENT_SECONDS] for during in readings
             ]
-        if [] in readings and self._took_too_long(captured_to - captured_from) and any(readings):
+        if seen and [] in readings and self._took_too_long(captured_to - captured_from) and any(readings):
             readings = [during for during in readings if during]
         return list(dict.fromkeys(map(self._joined, readings)))
 
@@ -280,6 +288,11 @@ class Simulation:
             return False
         resumed_seconds = self.clock.seconds - self.interruptions[-1].end_seconds
         return resumed_seconds < SILENT_SECONDS and lost_seconds > resumed_seconds + self.edge_seconds
+
+    @property
+    def host_restart_slack_seconds(self) -> float:
+        """A clock wrong by no more than this after a host restart looks right."""
+        return OUTAGE_MIN_SECONDS + self.capacity_frames * FRAME_SECONDS + 0.1
 
     @property
     def edge_seconds(self) -> float:
@@ -323,8 +336,12 @@ class Simulation:
         # Whatever was still to come from before; under half a second is jitter.
         causes = [
             cause if cause.seconds > OUTAGE_MIN_SECONDS + ROUNDING else None
-            for cause in self._causes(self.newest_captured_seconds + _JITTER_SECONDS, silent_since_seconds)
+            for cause in self._causes(self.newest_captured_seconds + _JITTER_SECONDS, silent_since_seconds, seen=False)
         ]
+        if self.interruptions:
+            unsent_seconds = self.interruptions[-1].end_seconds - self.newest_captured_seconds
+            if abs(unsent_seconds - _JITTER_SECONDS) < ROUNDING:
+                causes += [None, self._joined(self.interruptions[-1:])]
         if any(causes):
             self.expected.append(ExpectedRecord(None, causes))
         if silence is not None:
@@ -382,7 +399,7 @@ class Simulation:
             list(self.storage.outages.values()),
             # The batch next to a gap may have come late.
             capture_tolerance_seconds=self.reorders * self.batch_frames * FRAME_SECONDS,
-            host_restart_slack_seconds=OUTAGE_MIN_SECONDS + self.capacity_frames * FRAME_SECONDS + 0.1,
+            host_restart_slack_seconds=self.host_restart_slack_seconds,
         ) + self._wrong_totals()
 
     def _wrong_totals(self) -> list[str]:

@@ -149,9 +149,11 @@ class AudioLossTracker:
         if not stream.pauses:
             stream.batch_seconds = 0.0
         elif not self._can_lose_audio(window):
-            # One short pause right after another is a node that uploads in batches.
-            sending_seconds = window.monotonic_start_seconds - stream.pauses[-1].window.monotonic_end_seconds
-            if sending_seconds < self._config.jitter_seconds:
+            # One such pause right after another is a node that uploads in batches.
+            previous = stream.pauses[-1].window
+            sending_seconds = window.monotonic_start_seconds - previous.monotonic_end_seconds
+            difference_seconds = window.duration_seconds() - previous.duration_seconds()
+            if max(sending_seconds, abs(difference_seconds)) < self._config.jitter_seconds:
                 stream.batch_seconds = window.duration_seconds()
         stream.pauses.append(
             UploadPause(
