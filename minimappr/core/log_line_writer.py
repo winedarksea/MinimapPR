@@ -12,17 +12,49 @@ import contextlib
 import logging
 import logging.handlers
 import os
+import select
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TextIO
 
 from minimappr.training.shared_file_lock import try_lock_exclusive
 
 FLUSH_TIMEOUT_SECONDS = 5.0
 # A second server with the same role and directory gets the next number.
 MAX_FILES_PER_PROCESS_ROLE = 8
+# How long one line may wait for a full non-blocking pipe or terminal.
+CONSOLE_WRITE_TIMEOUT_SECONDS = 1.0
+
+
+class _UnbufferedLogStream:
+    """The part of a text stream RotatingFileHandler uses, without Python's buffer.
+
+    A buffered stream has a lock that a forked child inherits locked when the fork
+    happens mid-write; the child then hangs when it closes or flushes the stream.
+    """
+
+    def __init__(self, path: str) -> None:
+        self._raw = open(path, "ab", buffering=0)
+
+    def write(self, text: str) -> None:
+        remaining = memoryview(text.encode("utf-8", errors="backslashreplace"))
+        while remaining:
+            remaining = remaining[self._raw.write(remaining) :]
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        return self._raw.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._raw.tell()
+
+    def flush(self) -> None:
+        """Nothing is buffered."""
+
+    def close(self) -> None:
+        self._raw.close()
 
 
 class RotatingRoleLogFile(logging.handlers.RotatingFileHandler):
@@ -42,6 +74,9 @@ class RotatingRoleLogFile(logging.handlers.RotatingFileHandler):
             raise
         self.setFormatter(logging.Formatter("%(message)s"))
         self._failure: str | None = None
+
+    def _open(self) -> _UnbufferedLogStream:
+        return _UnbufferedLogStream(self.baseFilename)
 
     def write_line(self, line: str) -> str | None:
         """Write one line; returns a problem to report, once per run of failures."""
@@ -86,8 +121,37 @@ def _write_console_line(line: str) -> None:
     if stream is None:
         return
     with contextlib.suppress(OSError, ValueError):  # closed or full: nowhere left to report it
-        stream.write(line + "\n")
-        stream.flush()
+        descriptor = _console_descriptor(stream)
+        if descriptor is None:
+            stream.write(line + "\n")
+            stream.flush()
+        else:
+            _write_to_descriptor(descriptor, (line + "\n").encode("utf-8", errors="backslashreplace"))
+
+
+def _console_descriptor(stream: TextIO) -> int | None:
+    """Where fork exists, write past the stream: its buffer lock is not fork-safe (see above)."""
+    if not hasattr(os, "fork"):
+        return None  # a Windows console needs the stream's own encoding
+    try:
+        return stream.fileno()
+    except (AttributeError, OSError, ValueError):  # replaced by an in-memory stream
+        return None
+
+
+def _write_to_descriptor(descriptor: int, data: bytes) -> None:
+    deadline = time.monotonic() + CONSOLE_WRITE_TIMEOUT_SECONDS
+    remaining = memoryview(data)
+    while remaining:
+        try:
+            remaining = remaining[os.write(descriptor, remaining) :]
+        except BlockingIOError:  # someone made the shared pipe or terminal non-blocking
+            wait_seconds = deadline - time.monotonic()
+            if wait_seconds <= 0:
+                raise
+            poller = select.poll()
+            poller.register(descriptor, select.POLLOUT)
+            poller.poll(wait_seconds * 1_000)
 
 
 class ProcessLogHandler(logging.Handler):

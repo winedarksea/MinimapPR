@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import os
 import threading
 import time
 from typing import Any
@@ -112,6 +113,16 @@ def install_global(capacity: int = 2000, level: int = logging.INFO) -> LogCaptur
     logging.getLogger().addHandler(handler)
     _GLOBAL_HANDLER = handler
     return handler
+
+
+def _renew_lock_in_forked_child() -> None:
+    # Another thread may have held it at the fork; logging itself renews only Handler.lock.
+    if _GLOBAL_HANDLER is not None:
+        _GLOBAL_HANDLER._lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_lock_in_forked_child)
 
 
 def global_handler() -> LogCaptureHandler | None:

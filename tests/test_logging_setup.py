@@ -19,6 +19,7 @@ from minimappr.config import Settings
 from minimappr.core import log_line_writer
 from minimappr.core.log_line_format import MAX_DETAIL_VALUE_CHARACTERS, ProcessLogFormatter
 from minimappr.core.logging_setup import LoggingOptions, application_logging, configure_process_logging
+from minimappr.core.secret_masking import mask_secrets
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 OPTIONS = LoggingOptions(
@@ -89,7 +90,74 @@ def test_a_record_stays_on_one_line_and_bounded_and_the_traceback_follows_the_de
     except ValueError:
         with_traceback = format_record(exc_info=sys.exc_info(), node_id="a").splitlines()
     assert with_traceback[0].endswith("| node_id=a")
-    assert with_traceback[-1] == "ValueError: boom"
+    assert with_traceback[-1] == "    ValueError: boom"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "rtsp://bob:S3CRET@cam/x",
+        "rtsp://bob:pa@S3CRET@cam/x",
+        "rtsp://bob:pa/S3CRET@cam/x",
+        "rtsp://bob:12'S3CRET@cam/x",
+        "http://S3CRET@host/x",
+        "rtsp://a:S3CRET@one/x and rtsp://b:S3CRET@two/x",
+        "password='S3CRET'",
+        "password=S3CRET",
+        "Client(password='S3 CRET', node='a')",
+        '{"password": "S3CRET"}',
+        "{'hass_mqtt_password':'S3CRET'}",
+        '{\\"password\\": \\"S3CRET\\"}',
+        "password: S3CRET",
+        "api_key=S3CRET",
+        "access_token: S3CRET",
+        "GET /x?token=S3CRET&node=a",
+        "Authorization: Bearer S3CRET",
+        "Cookie: a=1; session=S3CRET",
+    ],
+)
+def test_credentials_are_masked_in_messages_details_and_tracebacks(text: str) -> None:
+    try:
+        raise ConnectionError(text)
+    except ConnectionError:
+        line = format_record(f"Cannot connect to {text}", exc_info=sys.exc_info(), problem=text)
+    assert "CRET" not in line and "[redacted]" in line
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "HTTP GET http://127.0.0.1:8081/api/v1/x?mail=a@b.c failed",
+        "Listening on http://[::1]:8080/ and tcp://0.0.0.0:80",
+        "Mail a@b.c about 10:30, ratio 3:4",
+        "Unexpected token: }",
+        "max_tokens=5 token_count=3 tokens: 7",
+        "password=None passwords match, password accepted",
+        "Secretary bird detected with confidence=0.8 at node:ch0",
+    ],
+)
+def test_ordinary_text_is_not_masked(text: str) -> None:
+    assert format_record(text).endswith(text)
+
+
+def test_masking_long_text_is_cheap() -> None:
+    for text in ("password" * 20_000, "://a:" * 20_000, "x" * 200_000, "a://b:" + "c/@" * 60_000, "token='" + "\\" * 100_000):
+        started = time.perf_counter()
+        mask_secrets(text)
+        assert time.perf_counter() - started < 1.0, text[:20]
+
+
+def test_text_from_a_node_cannot_forge_a_log_line() -> None:
+    forged = "2026-12-25T00:00:00.000-06:00 ERROR api x: forged"
+    try:
+        raise ValueError(f"bad id a\n{forged}")
+    except ValueError:
+        lines = format_record(
+            f"Node a\r\n{forged}\u2028{forged}\x1b[2J joined", exc_info=sys.exc_info(), node_id=f"a\x85{forged}"
+        ).splitlines()
+    assert "\\r\\n2026" in lines[0] and "\\u2028" in lines[0] and "\\x1b[2J" in lines[0] and "\\x85" in lines[0]
+    assert all(line.startswith("    ") for line in lines[1:])
+    assert lines[1] == "    Traceback (most recent call last):"
 
 
 def test_uvicorn_colour_copy_is_not_a_detail() -> None:
@@ -255,11 +323,82 @@ with handler.background_writing():
     assert "from the parent" in file_text and "from the child" not in file_text
 
 
-def run_python(code: str, *, expected_exit_code: int = 0) -> subprocess.CompletedProcess:
+FORK_UNDER_LOAD = """
+import logging, os, signal, sys, threading, time
+from pathlib import Path
+from minimappr.core.logging_ring import install_global
+from minimappr.core.logging_setup import LoggingOptions, configure_process_logging
+handler = configure_process_logging(LoggingOptions("ingest", "INFO", Path(sys.argv[1]), 200_000, 2, 1000))
+install_global()
+log = logging.getLogger("x")
+running = True
+def log_constantly():
+    while running:
+        log.info("y" * 3000)
+        time.sleep(0)
+hung = 0
+with handler.background_writing():
+    threads = [threading.Thread(target=log_constantly, daemon=True) for _ in range(2)]
+    [thread.start() for thread in threads]
+    time.sleep(0.2)
+    for _ in range(300):
+        child = os.fork()
+        if child == 0:
+            signal.alarm(10)
+            log.info("from the child")
+            configure_process_logging(LoggingOptions("ingest", "INFO", None, 200_000, 2, 1000))
+            log.info("from the reconfigured child")
+            logging.shutdown()
+            os._exit(0)
+        hung += os.waitpid(child, 0)[1] != 0
+    running = False
+    [thread.join() for thread in threads]
+print("hung", hung)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX only")
+def test_children_forked_while_lines_are_being_written_never_hang(tmp_path: Path) -> None:
+    completed = run_python(FORK_UNDER_LOAD, str(tmp_path))
+    assert completed.stdout.strip() == "hung 0"
+    assert completed.stderr.count("from the child") == completed.stderr.count("from the reconfigured child") == 300
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX only")
+def test_a_full_non_blocking_pipe_gets_whole_lines(monkeypatch) -> None:
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    received = bytearray()
+
+    def read_slowly() -> None:
+        while chunk := os.read(read_end, 5_000):
+            received.extend(chunk)
+            time.sleep(0.001)
+
+    reader = threading.Thread(target=read_slowly)
+    reader.start()
+    with os.fdopen(write_end, "w") as pipe:
+        monkeypatch.setattr(sys, "stderr", pipe)
+        configure_process_logging(OPTIONS)
+        for index in range(10):
+            probe_logger.info("%d%s", index, "z" * 50_000)
+    reader.join()
+    os.close(read_end)
+    lines = received.decode().splitlines()
+    assert len(lines) == 10 and all(line.endswith("z" * 50_000) for line in lines)
+
+
+def test_the_file_accepts_text_that_is_not_valid_unicode(tmp_path: Path, console) -> None:
+    configure_process_logging(replace(OPTIONS, file_directory=tmp_path))
+    probe_logger.info("node %s", "caf\u00e9\ud800")
+    assert "node caf\u00e9\\ud800" in (tmp_path / "minimappr-ingest.log").read_text(encoding="utf-8")
+
+
+def run_python(code: str, *arguments: str, expected_exit_code: int = 0) -> subprocess.CompletedProcess:
     completed = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "-c", code, *arguments],
         env={**os.environ, "PYTHONPATH": os.pathsep.join([str(REPOSITORY_ROOT), os.environ.get("PYTHONPATH", "")])},
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=120,
     )
     assert completed.returncode == expected_exit_code, completed.stderr
     return completed

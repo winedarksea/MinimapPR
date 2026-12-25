@@ -1,7 +1,7 @@
 """Periodic counts of the pipeline's ordinary drops.
 
-Most events end in a drop by design (too quiet, below the display threshold, a
-duplicate). A line for each says nothing new, so after the first one per reason
+Many events end in a drop by design (a duplicate, nothing recognised, below the
+display threshold). A line for each says nothing new, so after the first one per reason
 they are only counted. Reasons not listed here may mean a fault and keep their
 own rate-limited warning with details.
 """
@@ -14,25 +14,27 @@ from typing import Callable
 
 logger = logging.getLogger(__name__)
 
+# Only outcomes that say something about the sound or a setting, never about missing
+# audio, timing or geometry. Those (no_window, onset_span_uncovered, low_energy: no
+# usable microphone on the node that triggered; position_out_of_range: an unphysical
+# solve) can start hours after boot and must warn then.
 ORDINARY_DROP_REASONS: frozenset[str] = frozenset(
     {
-        # localization
-        "low_energy",
-        "no_window",
-        "onset_span_uncovered",
-        "position_out_of_range",
-        "gdop_above_ceiling",
-        "low_localization_confidence",
-        # classification
+        # The sound is still reported, with a direction or as heard-only instead of a position.
+        "gdop_above_ceiling",  # the array cannot resolve range there
+        "low_localization_confidence",  # faint or far
+        # The same sound was already classified or reported.
         "chunk_suppressed",
-        "report_window_saturated",
-        "texture_gate_flagged",
-        "empty_classification",
+        "report_window_saturated",  # over the per-window cap
         "cross_reporter_duplicate_merged",
-        # rules
+        # The classifier ran and answered; when it cannot, the reason is
+        # backend_failure or classification_unavailable.
+        "empty_classification",
+        "texture_gate_flagged",  # label demoted as noise-like
+        "unknown_zero_confidence",  # stored, only not broadcast
+        # The operator's own settings.
         "suppressed_by_zone",
         "below_display_threshold",
-        "unknown_zero_confidence",
     }
 )
 
