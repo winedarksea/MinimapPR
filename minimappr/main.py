@@ -539,6 +539,7 @@ def _clear_bound_runtime_state(state) -> None:
         "bit_evaluator",
         "diagnostics",
         "cleanup_service",
+        "event_loop_stall_monitor",
         "ingest_spool_consumer",
         "sidecar_state",
         "capture_manager",
@@ -4820,6 +4821,10 @@ async def get_system_diagnostics(request: Request) -> dict:
         },
         "request_timeout_seconds": settings.ingest_request_timeout_seconds,
     }
+    # Only the process that runs housekeeping and accepts frames has a monitor.
+    stall_monitor = getattr(state, "event_loop_stall_monitor", None)
+    diagnostics["event_loop"] = stall_monitor.snapshot() if stall_monitor is not None else None
+    diagnostics["housekeeping"] = state.cleanup_service.housekeeping_status() if stall_monitor is not None else None
     fusion_status_for_funnel: dict | None = None
     dsp_status_raw: object = None
     if hasattr(state, "fusion_node"):

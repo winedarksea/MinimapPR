@@ -28,6 +28,7 @@ from minimappr.core.python_ingest_event_span import event_span_sensor_buffer_sec
 from minimappr.core.capture_session import CaptureSessionManager
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.core.diagnostics import DiagnosticsService
+from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.core.effector_rules import EffectorRuleActionHandler
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.environment import LiveEnvironmentProvider
@@ -87,6 +88,7 @@ class _CombinedRuntimeCoreServices:
 @dataclass
 class _CombinedRuntimeTaskHandles:
     cleanup_task: asyncio.Task | None = None
+    event_loop_stall_monitor_task: asyncio.Task | None = None
     ingest_spool_tasks: list[asyncio.Task] = field(default_factory=list)
     ingest_stream_consumer_watchdog_task: asyncio.Task | None = None
     ble_tracking_task: asyncio.Task | None = None
@@ -535,6 +537,10 @@ async def _start_combined_runtime_background_tasks(
     await fusion_node.start()
     await federation.start()
 
+    app.state.event_loop_stall_monitor = EventLoopStallMonitor()
+    task_handles.event_loop_stall_monitor_task = asyncio.create_task(
+        app.state.event_loop_stall_monitor.run_forever()
+    )
     task_handles.cleanup_task = asyncio.create_task(cleanup_loop(app))
     app.state.cleanup_task = task_handles.cleanup_task
     task_handles.ble_tracking_task = _maybe_start_ble_tracking_task(
@@ -572,6 +578,7 @@ async def _stop_combined_runtime_background_tasks(
 ) -> None:
     await _cancel_task(task_handles.ble_tracking_task, timeout_seconds=shutdown_timeout_seconds)
     await _cancel_task(task_handles.node_override_sync_task, timeout_seconds=shutdown_timeout_seconds)
+    await _cancel_task(task_handles.event_loop_stall_monitor_task, timeout_seconds=shutdown_timeout_seconds)
     if task_handles.cleanup_task is not None:
         task_handles.cleanup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):

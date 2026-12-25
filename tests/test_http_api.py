@@ -1021,6 +1021,18 @@ def test_system_diagnostics_includes_sidecar_health(monkeypatch, tmp_path: Path)
     }
 
 
+def test_system_diagnostics_reports_event_loop_stalls_and_housekeeping(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+    with TestClient(app) as client:
+        for _ in range(100):
+            payload = client.get("/api/v1/system/diagnostics").json()
+            if payload["housekeeping"]["last_cycle_seconds"] is not None:
+                break
+            time.sleep(0.05)
+    assert payload["housekeeping"]["last_cycle_seconds"] > 0.0
+    assert payload["event_loop"]["longest_recent_stall_ms"] >= 0.0
+
+
 def test_system_diagnostics_serves_sidecar_detection_funnel(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
     monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "api")
