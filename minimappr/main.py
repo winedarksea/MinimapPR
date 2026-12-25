@@ -65,6 +65,7 @@ from minimappr.api.node_audio_override import (
 )
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
+from minimappr.api.audio_outage_routes import audio_outage_router
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -1702,6 +1703,7 @@ app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
+app.include_router(audio_outage_router)  # GET /api/v1/audio-outages
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
