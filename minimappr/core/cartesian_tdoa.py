@@ -25,6 +25,7 @@ from minimappr.core.far_field_bearing_cone import (
     far_field_bearing_mode,
     solve_spans_single_array,
 )
+from minimappr.core.independent_delay_scale import independent_delay_noise_scale
 from minimappr.core.localization_uncertainty import covariance_to_nested_list
 from minimappr.core.node_position_covariance import (
     NodePositionUncertainty,
@@ -624,6 +625,15 @@ def solve_cartesian_tdoa(
             ),
         )
     )
+    if has_tdoa_measurements:
+        # Only the stated region: the range decisions above and the confidence
+        # keep the plain RMS, so no position or range mode depends on this.
+        region_time_std_s = max(
+            residual_rms_s * independent_delay_noise_scale(len(sensor_ids)), sample_time_std_s
+        )
+        if radial_refinement_std_m is not None and range_projection_mode == RANGE_REFINED:
+            radial_refinement_std_m *= region_time_std_s / effective_time_std_s
+        effective_time_std_s = region_time_std_s
     # Compute main Jacobian SVD once: used for condition number gate (Item D),
     # covariance, and GDOP to avoid three separate SVD calls.
     try:

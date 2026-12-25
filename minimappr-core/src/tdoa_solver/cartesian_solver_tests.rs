@@ -1,16 +1,20 @@
 //! Synthetic-geometry tests for the Cartesian TDOA solve.
 
+use std::collections::BTreeMap;
+
 use nalgebra::Vector3;
 
+use super::cartesian_solve_quality::independent_delay_noise_scale;
 use super::canopy_height_prior::CanopyHeightPrior;
 use super::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianRefinementEngine};
+use super::measurement_types::{PairTdoaMeasurement, SensorPositions};
 use super::test_support::*;
 use super::TdoaSolverError;
 use crate::range_projection::RANGE_REFINED;
 
 const MONTE_CARLO_NOISE_SAMPLE_PERIODS: f64 = 50.0;
 
-fn distributed_layout() -> super::measurement_types::SensorPositions {
+fn distributed_layout() -> SensorPositions {
     positions(&[
         ("n0", [0.0, 0.0, 1.5]),
         ("n1", [18.0, 1.0, 1.2]),
@@ -161,33 +165,67 @@ fn canopy_prior_selects_the_above_ground_mirror_on_a_flat_layout() {
     }
 }
 
-#[test]
-fn cartesian_covariance_matches_monte_carlo_scatter() {
-    let layout = distributed_layout();
-    let source = Vector3::new(9.0, 8.0, 7.0);
-    // Noise well above the solver's 5 cm position-std floor (≈ 50 samples ≈
-    // 9 cm of path) so the comparison tests the SVD covariance, not the floor.
-    let noise_std_s =
-        MONTE_CARLO_NOISE_SAMPLE_PERIODS / (SAMPLE_RATE_HZ * INTERPOLATION_FACTOR) as f64;
-    let mut noise = DeterministicGaussian::new(77);
+/// Mean scatter of the solved positions over the mean stated covariance (traces).
+fn scatter_over_stated_covariance(
+    layout: &SensorPositions,
+    mut noisy_measurements: impl FnMut() -> Vec<PairTdoaMeasurement>,
+) -> f64 {
     let trial_count = 300;
     let mut solved = Vec::with_capacity(trial_count);
     let mut predicted_trace_sum = 0.0;
     for _ in 0..trial_count {
-        let measurements = synthetic_measurements(&layout, &source, noise_std_s, &mut noise);
-        let mut request = request_for(layout.clone(), measurements);
+        let mut request = request_for(layout.clone(), noisy_measurements());
         request.refinement_engine = CartesianRefinementEngine::LevenbergMarquardt;
         let solve = solve_cartesian_tdoa(&request).unwrap();
         predicted_trace_sum += solve.covariance_m2.trace();
         solved.push(solve.position_m);
     }
-    let empirical_trace = sample_covariance(&solved).trace();
-    let predicted_trace = predicted_trace_sum / trial_count as f64;
-    let ratio = empirical_trace / predicted_trace;
-    // The solver scales by the residual RMS, which underestimates σ by
-    // √((m − 3)/m) for m pair rows, so empirical ≳ predicted; bound both ways.
+    sample_covariance(&solved).trace() / (predicted_trace_sum / trial_count as f64)
+}
+
+// Noise well above the solver's 5 cm position-std floor (≈ 50 samples ≈
+// 9 cm of path) so the comparisons test the SVD covariance, not the floor.
+const MONTE_CARLO_NOISE_STD_S: f64 =
+    MONTE_CARLO_NOISE_SAMPLE_PERIODS / (SAMPLE_RATE_HZ * INTERPOLATION_FACTOR) as f64;
+
+#[test]
+fn cartesian_covariance_matches_monte_carlo_scatter() {
+    // Every pair has its own error here, the one case where pairs are as
+    // independent as they are many. The solver deliberately allows for shared
+    // microphones, so that known factor is taken out before comparing.
+    let layout = distributed_layout();
+    let source = Vector3::new(9.0, 8.0, 7.0);
+    let mut noise = DeterministicGaussian::new(77);
+    let ratio = scatter_over_stated_covariance(&layout, || {
+        synthetic_measurements(&layout, &source, MONTE_CARLO_NOISE_STD_S, &mut noise)
+    }) * independent_delay_noise_scale(layout.len()).powi(2);
+    // The residual RMS underestimates σ by √((m − 3)/m) for m pair rows, so
+    // empirical ≳ predicted; bound both ways.
     assert!(
         (0.7..1.6).contains(&ratio),
         "empirical/predicted trace = {ratio}"
     );
+}
+
+#[test]
+fn stated_covariance_does_not_exceed_the_scatter_when_pairs_share_arrival_errors() {
+    // An error in one microphone's arrival moves all of its pairs together, so
+    // the pairs carry less information than their number suggests.
+    let layout = distributed_layout();
+    let source = Vector3::new(9.0, 8.0, 7.0);
+    let mut noise = DeterministicGaussian::new(78);
+    let ratio = scatter_over_stated_covariance(&layout, || {
+        let arrival_error_s: BTreeMap<&String, f64> = layout
+            .keys()
+            .map(|sensor_id| (sensor_id, noise.sample(MONTE_CARLO_NOISE_STD_S)))
+            .collect();
+        let mut measurements =
+            synthetic_measurements(&layout, &source, 0.0, &mut DeterministicGaussian::new(1));
+        for measurement in &mut measurements {
+            measurement.tdoa_seconds += arrival_error_s[&measurement.sensor_a]
+                - arrival_error_s[&measurement.sensor_b];
+        }
+        measurements
+    });
+    assert!(ratio > 1.0, "empirical/predicted trace = {ratio}");
 }

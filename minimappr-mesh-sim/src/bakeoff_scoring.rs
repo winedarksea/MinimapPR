@@ -45,6 +45,8 @@ pub struct PrimaryFixScore {
     pub localized: bool,
     pub covariance_covers_truth: bool,
     pub covariance_valid: bool,
+    /// Geometric-mean radius of the stated horizontal region at the coverage level.
+    pub region_radius_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -139,6 +141,7 @@ fn primary_score(scene: &BakeoffScene, call: usize, fix: &CandidateFix, config: 
         localized: horizontal_error_m <= recall_gate_m(scene.aperture_m, config),
         covariance_covers_truth: mahalanobis.is_some_and(|value| value <= config.coverage_chi_square_threshold),
         covariance_valid: mahalanobis.is_some(),
+        region_radius_m: fix.covariance_m2.as_ref().map(|[[a, b, _], [c, d, _], _]| (a * d - b * c).max(0.0).powf(0.25) * config.coverage_chi_square_threshold.sqrt()),
     }
 }
 

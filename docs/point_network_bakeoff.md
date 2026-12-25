@@ -625,9 +625,75 @@ p90 error 1,016 → 810 m (direct) and 766 → 718 m (sidecar), medians within 1
 One position cell got worse on the sidecar path: far, strong calls, median 77 → 100 m. With dozens of cells checked, this could
 be chance.
 
-**What would change it.** The region and the confidence are built from the RMS of the *weighted* residuals
-(`cartesian_tdoa.py`), so a lower weight on bad pairs also shrinks the region. That is the likely cause of the lost
-coverage; it is read from the code, not tested. Separate the two, then score the same curve on fresh seeds.
+The region and the confidence are built from the RMS of the *weighted* residuals (`cartesian_tdoa.py`), so a lower weight on
+bad pairs also shrinks the region. The next section separates the two.
+
+### Retry with a region that ignores the curve (2026-12-25)
+
+**Decision: the region change ships, the curve still does not.** The region was the problem, but with it fixed the curve no
+longer lowers p90 error: the outlier step below had already taken most of its gain. Shipped, in Python and Rust: the residual
+RMS behind the stated region is multiplied by the M factor below. Positions, range modes and weights do not change.
+
+What was tried, on top of the outlier step:
+
+- **Region:** residuals and covariance use today's pair weights, whatever weights the position solve used. The residual RMS is
+  also multiplied by sqrt((M - 1) / (M - 4)) for M microphones, because the pairs come from only M - 1 independent delays,
+  three of which the position uses up. The confidence uses the same residuals, without that factor.
+- **Curve:** the earlier one, refitted for cross-node pairs only. Same-node pairs keep Q.
+- **Outlier scale:** 30 µs instead of 100 µs.
+
+On development seeds the curve with today's region moved coverage by -0.017 (direct) and -0.027 (sidecar), not significant.
+With the separated region, before the M factor, the same curve moved it by +0.048 and +0.055. That confirms the cause. The
+combination above was the best of those compared. It was then scored once on fresh seeds, against a rule written down first:
+median and p90 error both lower, no far or faint cell clearly worse, coverage not lower, on each ingest path. Errors and
+ratios are over the scenes that both versions solved; brackets are 95 % intervals.
+
+| fresh seeds | median error | p90 error | error ratio | coverage of the 95 % region |
+|---|---|---|---|---|
+| 4,320 solver scenes, direct ingest | 22.3 → 20.9 m (n.s.) | **638 → 645 m** (n.s.) | 0.924 [0.878, 0.969] | 0.601 → 0.716 |
+| the same, sidecar delays | 29.1 → 28.1 m (n.s.) | **671 → 676 m** (n.s.) | 0.945 [0.908, 0.982] | 0.599 → 0.680 |
+| 1,620 scenes with site errors, direct | 58.1 → 54.8 m (n.s.) | 868 → 833 m (n.s.) | 0.920 [0.863, 0.979] | 0.593 → 0.658 |
+| the same, sidecar delays | 59.5 → 56.8 m (n.s.) | 821 → 783 m (n.s.) | 0.951 [0.905, 0.997] | 0.534 → 0.632 |
+
+It fails twice. The p90 error does not drop on either path. And faint calls at mid range get worse in the scenes with site
+errors (sound speed, wind, node position and clock): error ratio 1.16 [1.02, 1.36] direct and 1.12 [1.02, 1.24] sidecar, with
+the sidecar median going from 60 to 72 m. The typical error does fall by 5-8 %, and the curve solves 2-10 % more scenes.
+
+**The region change alone** (today's weights and 100 µs) moves no position and raises coverage in all four sets:
+
+| fresh seeds | coverage | change | median region radius |
+|---|---|---|---|
+| solver scenes, direct ingest | 0.597 → 0.682 | [+0.074, +0.097] | 26.6 → 40.1 m |
+| the same, sidecar delays | 0.594 → 0.673 | [+0.068, +0.089] | 30.3 → 44.1 m |
+| site errors, direct | 0.586 → 0.640 | [+0.042, +0.068] | 64.8 → 86.9 m |
+| the same, sidecar delays | 0.537 → 0.615 | [+0.063, +0.092] | 55.4 → 81.0 m |
+
+It does not meet the rule, which asked for smaller errors, and ships as a separate decision, because the old regions claimed
+too much certainty. It is still well short of 95 %, and part of its gain is simply a region 35-50 % wider. With today's weights only the M factor has an effect.
+
+**The region change alone on E8** (Rust solver, 600 fresh scenes, 474 calls fixed): coverage 0.865 → 0.888
+[+0.011, +0.038]. No position moved, no fix was lost, and no call that was covered before stopped being covered. The median
+region radius goes from 2.03 to 2.22 m (17 % wider on average), the 90th percentile from 37 to 55 m. Four-node networks stay
+the weakest at 0.768. The sidecar's own SRP localizer does not use this solve and does not change.
+
+**With the outlier step off**, the default since it was merged, the region change does the same. No position moved:
+
+| fresh seeds, outlier step off | coverage | change | median region radius |
+|---|---|---|---|
+| 1,080 solver scenes, direct ingest | 0.532 → 0.621 | [+0.069, +0.109] | 16.9 → 22.8 m |
+| the same, sidecar delays | 0.618 → 0.687 | [+0.053, +0.087] | 22.8 → 33.2 m |
+| E8, 600 scenes, 447 calls fixed | 0.866 → 0.908 | [+0.025, +0.062] | 2.15 → 2.38 m |
+
+**The curve was only rejected with the outlier step on.** With the step off there are more wrong pairs for the curve to
+weaken, and the first test above, made without the step, found a clear gain. That combination with the new region has not
+been scored.
+
+Not measured: the curve on E8 (the candidate had already failed), and the curve or the 30 µs scale alone on fresh seeds. The
+trial code was not kept. Fresh seeds 20000-20059 (solver scenes), 21000-21029 (site errors) E8 8200001-8200600, and for
+the runs with the step off 22000-22019 and E8 8300001-8300600 are now used up.
+
+**What would change it.** A quality measure other than Q that tells good pairs from bad ones after the outlier step. Another
+curve over Q is unlikely to help.
 
 ## Outlier scale (2026-12-25)
 

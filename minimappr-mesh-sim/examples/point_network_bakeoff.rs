@@ -130,11 +130,11 @@ fn print_single_seed(seed: u64, config: &PointBakeoffConfig) {
 
 /// One row per held-out call of the deployed production path, for paired comparisons between runs.
 fn production_calls_tsv(scores: &[SceneScore]) -> String {
-    let mut table = String::from("seed\tcall\tevent\tclocks\tnodes\taperture_m\thand_measured\thorizontal_error_m\tlocalized\tcovered\n");
+    let mut table = String::from("seed\tcall\tevent\tclocks\tnodes\taperture_m\thand_measured\thorizontal_error_m\tlocalized\tcovered\tregion_radius_m\n");
     for score in scores {
         let class = &score.class;
         for (call, primary) in score.by_candidate[&BakeoffCandidate::ProductionGccPhatLsq].primary_by_call.iter().enumerate() {
-            let fix = primary.map_or("\t\t".to_string(), |fix| format!("{}\t{}\t{}", fix.horizontal_error_m, fix.localized, fix.covariance_covers_truth));
+            let fix = primary.map_or("\t\t\t".to_string(), |fix| format!("{}\t{}\t{}\t{}", fix.horizontal_error_m, fix.localized, fix.covariance_covers_truth, fix.region_radius_m.unwrap_or(f64::NAN)));
             table.push_str(&format!(
                 "{}\t{call}\t{:?}\t{:?}\t{}\t{}\t{}\t{fix}\n",
                 class.seed, class.event_kind, class.clock_regime, class.node_count, class.aperture_m, class.has_hand_measured_node
