@@ -181,6 +181,9 @@ class IngestProcessor:
         node_position_kde_checkpoint_seconds: float = 60.0,
         node_position_kde_acceptance_radius_m: float = 100.0,
         node_position_kde_rejection_streak_reset: int = 60,
+        node_position_kde_sample_interval_seconds: float = 1.0,
+        node_position_kde_sample_count_cap: int = 4096,
+        position_fix_monotonic_clock: Callable[[], float] = time.monotonic,
         gps_2d_altitude_mode: str = "site_origin",
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
@@ -255,6 +258,13 @@ class IngestProcessor:
         self._kde_checkpoint_seconds = max(1.0, node_position_kde_checkpoint_seconds)
         self._kde_acceptance_radius_m = max(0.0, node_position_kde_acceptance_radius_m)
         self._kde_rejection_streak_reset = max(1, node_position_kde_rejection_streak_reset)
+        self._kde_sample_interval_seconds = max(0.0, node_position_kde_sample_interval_seconds)
+        self._kde_sample_count_cap = max(self._kde_reservoir_capacity, node_position_kde_sample_count_cap)
+        # Receipt time on the monotonic clock, not frame/GPS time: frame time jumps
+        # when a node gains or loses its fix or reboots, and one frame stamped in
+        # the future would stop sampling until real time caught up. Late,
+        # out-of-order or burst-delivered frames also cannot add extra samples.
+        self._position_fix_monotonic_clock = position_fix_monotonic_clock
         # "site_origin" (default): a node that has NEVER produced a 3D fix has
         # its unmeasured 2D-fix altitude replaced with the site datum (ENU z=0)
         # instead of feeding fabricated GGA altitude into the filters.
@@ -271,6 +281,7 @@ class IngestProcessor:
         self._position_kalman: dict[str, _NodePositionKalman] = {}
         self._position_kde: dict[str, StationaryKdeState] = {}
         self._kde_rejection_streak: dict[str, int] = {}
+        self._kde_last_sample_monotonic_s: dict[str, float] = {}
         # Nodes whose row is known to exist, so a checkpoint write cannot violate
         # node_position_estimator_states' foreign key.
         self._persisted_node_ids: set[str] = set()
@@ -384,6 +395,8 @@ class IngestProcessor:
                 if callable(deleter):
                     await deleter(node_id)
                 continue
+            # Counts saved before sampling was rate-limited are audio frames (millions).
+            restored.limit_sample_count(self._kde_sample_count_cap)
             self._position_kde[node_id] = restored
             self._position_filter_by_node[node_id] = "kde"
             # The node row already exists for anything we just hydrated, so its
@@ -419,6 +432,7 @@ class IngestProcessor:
     async def reset_position_estimator(self, node_id: str) -> None:
         self._position_kde.pop(node_id, None)
         self._kde_rejection_streak.pop(node_id, None)
+        self._kde_last_sample_monotonic_s.pop(node_id, None)
         self._position_kalman.pop(node_id, None)
         self._position_filter_by_node.pop(node_id, None)
         task = self._kde_evaluation_tasks.pop(node_id, None)
@@ -1121,6 +1135,7 @@ class IngestProcessor:
                     # its former installation into the new geometry.
                     self._position_kde.pop(spec.id, None)
                     self._kde_rejection_streak.pop(spec.id, None)
+                    self._kde_last_sample_monotonic_s.pop(spec.id, None)
                     deleter = getattr(self._storage, "discard_node_position_estimator_checkpoint", None)
                     if callable(deleter):
                         asyncio.create_task(deleter(spec.id))
@@ -1174,6 +1189,13 @@ class IngestProcessor:
 
     def _update_stationary_kde(self, node_id: str, raw_local: tuple[float, float, float]) -> tuple[float, float, float]:
         state = self._position_kde.setdefault(node_id, StationaryKdeState())
+        now = self._position_fix_monotonic_clock()
+        last_sample_s = self._kde_last_sample_monotonic_s.get(node_id)
+        if last_sample_s is not None and now - last_sample_s < self._kde_sample_interval_seconds:
+            # The same fix repeated on another audio frame: neither evidence for
+            # the estimate nor, below, another rejection against it.
+            return state.estimate or raw_local
+        self._kde_last_sample_monotonic_s[node_id] = now
         if state.estimate is not None and self._kde_acceptance_radius_m > 0:
             distance = float(np.linalg.norm(np.asarray(raw_local[:2]) - np.asarray(state.estimate[:2])))
             if distance > self._kde_acceptance_radius_m:
@@ -1196,7 +1218,7 @@ class IngestProcessor:
                 self._position_kde[node_id] = state
         self._kde_rejection_streak.pop(node_id, None)
         state.add(raw_local, self._kde_reservoir_capacity)
-        now = time.monotonic()
+        state.limit_sample_count(self._kde_sample_count_cap)
         due = (state.seen_count >= self._kde_warmup_fixes and (
             state.estimate is None or state.seen_count - state.last_evaluated_seen_count >= 128
             or now - state.last_evaluated_monotonic_s >= self._kde_recompute_seconds
@@ -1223,11 +1245,11 @@ class IngestProcessor:
             state = self._position_kde.get(node_id)
             if state is not None:
                 state.estimate, state.horizontal_std_m = estimate, std
-                state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, time.monotonic()
+                state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, self._position_fix_monotonic_clock()
                 await self._registry.set_node_position_std_m(
                     node_id, self._reported_position_fix.stationary_position_std_m(std)
                 )
-                self._maybe_checkpoint_kde(node_id, state, time.monotonic(), force=True)
+                self._maybe_checkpoint_kde(node_id, state, self._position_fix_monotonic_clock(), force=True)
         finally:
             self._kde_evaluation_tasks.pop(node_id, None)
 

@@ -1865,10 +1865,18 @@ class Settings:
     # Consecutive acceptance-radius rejections after which the estimate itself is
     # treated as wrong and rebuilt from live fixes. Without this, an estimate that
     # is wrong (node relocated, or state restored against a different site origin)
-    # rejects every correct fix as an outlier and can never recover. At ~30 fixes/s
-    # per node this is ~2 s of sustained disagreement — far longer than a multipath
-    # burst, far shorter than never.
+    # rejects every correct fix as an outlier and can never recover. At one sample
+    # per second (below) this is a minute of sustained disagreement — longer than
+    # a multipath burst, far shorter than never.
     node_position_kde_rejection_streak_reset: int = 60
+    # Every audio frame repeats the node's current fix, so the filter takes one
+    # sample per this interval. GPS receivers solve about once a second.
+    node_position_kde_sample_interval_seconds: float = 1.0
+    # How many samples the filter remembers. A move inside the acceptance radius
+    # shows once new fixes outnumber old ones, after ln(2) x cap x interval:
+    # 4096 -> about 47 min, i.e. within the hour. Larger averages GPS wander
+    # longer but registers a move later. Floored at the reservoir capacity.
+    node_position_kde_sample_count_cap: int = 4096
     # Altitude handling for nodes that have NEVER produced a 3D fix but report a
     # GGA altitude under a 2D fix (receivers emit one regardless). "site_origin"
     # (default) pins ENU z to the site datum (0.0) until a real 3D fix arrives;

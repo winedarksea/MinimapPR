@@ -132,6 +132,8 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "node_position_kde_checkpoint_seconds",
         "node_position_kde_acceptance_radius_m",
         "node_position_kde_rejection_streak_reset",
+        "node_position_kde_sample_interval_seconds",
+        "node_position_kde_sample_count_cap",
     ),
     "preprocess": (
         "ingest_gain_multiplier",

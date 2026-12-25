@@ -616,6 +616,8 @@ class FusionNode:
             node_position_kde_checkpoint_seconds=settings.node_position_kde_checkpoint_seconds,
             node_position_kde_acceptance_radius_m=settings.node_position_kde_acceptance_radius_m,
             node_position_kde_rejection_streak_reset=settings.node_position_kde_rejection_streak_reset,
+            node_position_kde_sample_interval_seconds=settings.node_position_kde_sample_interval_seconds,
+            node_position_kde_sample_count_cap=settings.node_position_kde_sample_count_cap,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
             # The impulse family (plan 2A) needs its short-block sub-decision even
