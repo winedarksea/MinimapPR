@@ -9,12 +9,22 @@ from pathlib import Path
 
 import numpy as np
 
+from minimappr.config import Settings
+from minimappr.core.range_projection import RANGE_REFINED, normalize_range_mode
+
 TODAY = "today"
 HORIZONTAL_CHI2_95 = 5.991
 BOOTSTRAP_DRAWS = 1000
 MINIMUM_COMPARED_FIXES = 20
 # E8 scene properties to split by.
 E8_SLICES = ("clocks", "nodes", "hand_measured", "event")
+
+
+def call_outcome(mode: str | None, range_m: float, settings: Settings) -> str:
+    """What fusion makes of a solve: it drops a position past the limit and its bearing with it."""
+    if not range_m <= settings.localization_max_range_m:
+        return "nothing"
+    return "position" if normalize_range_mode(mode) == RANGE_REFINED else "bearing"
 
 
 def within_gate(row: dict) -> bool:
@@ -48,7 +58,9 @@ def _p90(values: np.ndarray, axis: int | None = None) -> np.ndarray:
 
 
 def report(rows: list[dict], slices: tuple[str, ...]) -> None:
-    """One table per path and curve; a slice is a row key, or several joined by ``+``."""
+    """One table per path and curve; a slice is a row key, or several joined by ``+``.
+    Position errors are over the scenes both curves gave a position, bearing errors over
+    those both reported at all, so read them beside the outcome counts."""
     by_solve: dict[tuple, dict[str, dict]] = {}
     for row in rows:
         by_solve.setdefault((row["path"], row["layout"], row["range_band"], row["snr_band"], row["seed"]), {})[row["curve"]] = row
@@ -57,7 +69,7 @@ def report(rows: list[dict], slices: tuple[str, ...]) -> None:
         solves = [solve for key, solve in by_solve.items() if key[0] == path]
         for curve in curves:
             print(f"\n### {path}: {curve} against today\n")
-            print("| slice | scenes | fixes | in-gate rate | median error m | p90 error m | error ratio | bearing median deg | bearing p90 deg | 95 % coverage |")
+            print("| slice | scenes | position / bearing / nothing | in-gate rate | median error m | p90 error m | error ratio | bearing median deg | bearing p90 deg | 95 % coverage |")
             print("|---|---|---|---|---|---|---|---|---|---|")
             for name in ("all", *slices):
                 groups = {"": solves} if name == "all" else {}
@@ -72,10 +84,13 @@ def report(rows: list[dict], slices: tuple[str, ...]) -> None:
 
 def _slice_cells(pairs: list[tuple[dict, dict]]) -> str:
     fixed = [(a, b) for a, b in pairs if a.get("fix") and b.get("fix")]
-    solved = [(a, b) for a, b in pairs if "azimuth_deg" in a and "azimuth_deg" in b]
-    fix_counts = [sum(bool(row.get("fix")) for row in side) for side in zip(*pairs)]
+    solved = [(a, b) for a, b in pairs if "nothing" not in (a.get("outcome", "nothing"), b.get("outcome", "nothing"))]
+    outcomes = [
+        " / ".join(str(sum(row.get("outcome", "nothing") == name for row in side)) for name in ("position", "bearing", "nothing"))
+        for side in zip(*pairs)
+    ]
     in_gate = [np.array([float(within_gate(row)) for row in side]) for side in zip(*pairs)]
-    cells = [f"{len(pairs)}", f"{fix_counts[0]} -> {fix_counts[1]}", _difference_text(*in_gate, np.mean)]
+    cells = [f"{len(pairs)}", f"{outcomes[0]} -> {outcomes[1]}", _difference_text(*in_gate, np.mean)]
     for chosen, key in ((fixed, "horizontal_m"), (solved, "azimuth_deg")):
         if len(chosen) < MINIMUM_COMPARED_FIXES:
             cells += ["-"] * (3 if key == "horizontal_m" else 2)

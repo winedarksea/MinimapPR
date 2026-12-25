@@ -147,13 +147,11 @@ class TranscriptStoreMixin:
 
     async def count_transcript_audio_older_than(self, cutoff_ns: int) -> int:
         """Rows ``clear_transcript_audio_older_than`` would clear (housekeeping dry run)."""
-        row = await (
-            await self._require_db().execute(
-                "SELECT COUNT(*) FROM transcripts WHERE created_ns < ? AND audio_path IS NOT NULL",
-                (cutoff_ns,),
-            )
-        ).fetchone()
-        return int(row[0])
+        rows = await self.fetch_between_batches(
+            "SELECT COUNT(*) FROM transcripts WHERE created_ns < ? AND audio_path IS NOT NULL",
+            (cutoff_ns,),
+        )
+        return int(rows[0][0])
 
     async def clear_transcript_audio_older_than(self, cutoff_ns: int) -> list[str]:
         """Null ``audio_path`` of rows created before cutoff; return the paths to unlink.
@@ -161,7 +159,7 @@ class TranscriptStoreMixin:
         The transcript text stays (speech audio retention, not transcript retention).
         """
         db = self._require_db()
-        async with self._write_guard():
+        async with self.retention_write_batch():
             rows = await (
                 await db.execute(
                     "SELECT audio_path FROM transcripts WHERE created_ns < ? AND audio_path IS NOT NULL",
@@ -172,5 +170,4 @@ class TranscriptStoreMixin:
                 "UPDATE transcripts SET audio_path = NULL WHERE created_ns < ? AND audio_path IS NOT NULL",
                 (cutoff_ns,),
             )
-            await self._commit_if_needed(db)
         return [row["audio_path"] for row in rows]

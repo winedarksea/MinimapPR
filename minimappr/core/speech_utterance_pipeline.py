@@ -74,6 +74,8 @@ from minimappr.utils.audio import write_wav_mono
 
 logger = logging.getLogger(__name__)
 
+_QUEUE_FULL_LOG_EVERY = 100
+
 SPEECH_PIPELINE_KIND_VAD_UTTERANCE = "vad_utterance"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -115,6 +117,8 @@ class SpeechSegmentScannerLifecycle(Protocol):
     def status(self) -> dict[str, object]: ...
 
 
+# Told of an utterance with a talker in it who may not be recorded.
+BarredSpeechListener = Callable[[SpeechUtterance], Awaitable[None]]
 AsyncUtteranceSink = Callable[[SpeechUtterance], Awaitable[None]]
 # Called once from ``start()`` with the pipeline's async sink; may raise (model missing).
 SpeechSegmentScannerFactory = Callable[[AsyncUtteranceSink], Awaitable[SpeechSegmentScannerLifecycle]]
@@ -151,6 +155,7 @@ class SpeechUtterancePipeline:
             speech_config_provider=speech_config_provider
         )
         self._consumers: list[TranscriptConsumer] = []
+        self._barred_speech_listeners: list[BarredSpeechListener] = []
         self._pending_utterances: deque[SpeechUtterance] = deque()
         self._utterance_available = asyncio.Event()
         self._worker_tasks: list[asyncio.Task[None]] = []
@@ -167,6 +172,18 @@ class SpeechUtterancePipeline:
 
     def add_consumer(self, consumer: TranscriptConsumer) -> None:
         self._consumers.append(consumer)
+
+    def add_barred_speech_listener(self, listener: BarredSpeechListener) -> None:
+        """For audio of the same moment that others keep (alert evidence)."""
+        self._barred_speech_listeners.append(listener)
+
+    async def _tell_speech_is_barred(self, utterance: SpeechUtterance) -> None:
+        for listener in self._barred_speech_listeners:
+            try:
+                await listener(utterance)
+            except Exception:  # noqa: BLE001 - the utterance itself must still be dealt with
+                self._counters["barred_speech_listener_failures"] += 1
+                logger.exception("barred speech listener failed for %s", utterance.utterance_id)
 
     async def start(self) -> None:
         if self._worker_tasks:
@@ -247,9 +264,14 @@ class SpeechUtterancePipeline:
             dropped = self._pending_utterances.popleft()
             self._counters["utterances_dropped_queue_full"] += 1
             self._release_pin(dropped)
-            logger.warning(
-                "speech utterance queue full (%d); dropped oldest %s", self._config.utterance_queue_capacity, dropped.utterance_id
-            )
+            total_dropped = self._counters["utterances_dropped_queue_full"]
+            if total_dropped == 1 or total_dropped % _QUEUE_FULL_LOG_EVERY == 0:
+                logger.warning(
+                    "speech utterance queue full (%d); dropped oldest %s (%d total)",
+                    self._config.utterance_queue_capacity,
+                    dropped.utterance_id,
+                    total_dropped,
+                )
         self._pending_utterances.append(utterance)
         self._utterance_available.set()
 
@@ -294,6 +316,8 @@ class SpeechUtterancePipeline:
                 self._record_skip(utterance, decision)
             for key, count in judgement.row_less_skip_counts.items():
                 self._counters[f"policy_skipped_{key}"] += count
+            if judgement.skips_anyone:
+                await self._tell_speech_is_barred(utterance)
             if len(attribution_set.attributions) > 1:
                 self._counters["utterances_fanned_out"] += 1
             all_tracks = (*attribution_set.attributions, *attribution_set.sub_threshold_attributions)
@@ -371,6 +395,7 @@ class SpeechUtterancePipeline:
                 if judgement.permits_row(attribution.track_id, extracted.nulled_track_ids):
                     continue
             self._counters["rows_skipped_after_late_evidence"] += 1
+            await self._tell_speech_is_barred(utterance)
             logger.debug("speech utterance %s row for track %s dropped when judged again", utterance.utterance_id, attribution.track_id)
             return False
         return True

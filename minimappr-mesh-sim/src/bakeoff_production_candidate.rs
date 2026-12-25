@@ -189,6 +189,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.bearing_observed_obs_floor = config.bearing_observed_obs_floor;
     request.compact_array_guard = config.compact_array_guard;
     request.cone_radial_std_floor_m = config.cone_radial_std_floor_for_aperture_m(scene.aperture_m);
+    request.tdoa_outlier_scale_s = config.tdoa_outlier_scale_s;
     // One sensor per node: the sensor id doubles as the node id.
     request.sensor_node_ids = Some(sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect());
     request.node_position_uncertainty = Some(NodePositionUncertainty {

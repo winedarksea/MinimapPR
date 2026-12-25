@@ -377,7 +377,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
     nodecfg::kEnableClockHoldoverMaintenance,
-    nodecfg::kWireAudioSampleFormat);
+    nodecfg::kWireAudioSampleFormat,
+    nodecfg::kHeldBatchMaxAgeMs);
 
 mmpr::BleReportPublisher gBleReportPublisher(
     gBleHttpPublisher,

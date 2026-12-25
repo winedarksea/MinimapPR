@@ -219,6 +219,8 @@ pub struct ProductionCandidateConfig {
     /// Evaluation only (no app setting): replace that floor per scene with
     /// this multiple of the layout aperture. `None` is the app.
     pub cone_radial_std_floor_aperture_multiple: Option<f64>,
+    /// `localization_tdoa_outlier_scale_seconds`: the re-solve leaves wrong pair delays out (0 = off).
+    pub tdoa_outlier_scale_s: f64,
     /// Evaluation only (no app setting): re-map pair quality before it becomes
     /// a weight. `None` is the app (weight = quality).
     pub pair_quality_curve: Option<PairQualityCurve>,
@@ -282,6 +284,7 @@ impl Default for ProductionCandidateConfig {
             height_constrained: HeightConstrainedCandidateSettings::default(),
             cone_radial_std_floor_m: minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M,
             cone_radial_std_floor_aperture_multiple: None,
+            tdoa_outlier_scale_s: minimappr_core::tdoa_solver::outlier_pair_refit::DEFAULT_TDOA_OUTLIER_SCALE_S,
             pair_quality_curve: None,
         }
     }

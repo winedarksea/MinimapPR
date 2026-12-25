@@ -25,6 +25,7 @@ from minimappr.core.entity_reporting_config import (
 # --- end Field Mode W3-entity ---
 from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import evidence_clip_config as evidence_clip_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -36,6 +37,11 @@ from minimappr.core.aerial_track_category import hass_detection_classes_with_aer
 from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE, PLANAR_HALF_SPACE_VALUES
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
+from minimappr.core.tdoa_outlier_refit import (
+    DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION,
+    DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
+    DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
+)
 from minimappr.core.localization_band_policy import (
     DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
     INTRA_ARRAY_PHAT_BETA_DEFAULT,
@@ -309,6 +315,9 @@ class LocalizationConfig:
     localization_network_curvature_guard_enabled: bool = False
     # Bearing-cone radial std floor and phase-slope |tau| bound; see Settings.
     localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
+    localization_tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+    localization_sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
+    localization_assumed_sound_speed_uncertainty_fraction: float = DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION
     localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
     # Cross-node TDOA (Phase 5). These previously lived only on Settings, and
     # production builds the localizer from a LocalizationConfig
@@ -1079,8 +1088,24 @@ def _load_federation_peers(*, raw_json: str | None, config_path: Path) -> tuple[
 @dataclass(slots=True)
 class Settings:
     process_role: str = "combined"
+    # Log output (core/logging_setup.py). The plain log goes to stderr; with a
+    # directory set, each process also writes its own rotating minimappr-<role>.log
+    # there, so at most (backups + 1) x max bytes per process stay on disk.
+    log_level: str = "INFO"
+    log_file_dir: str = ""
+    log_file_max_bytes: int = 20_000_000
+    log_file_backup_count: int = 5
+    # Lines kept while the disk is slow; more than this are dropped and counted.
+    log_queue_capacity_lines: int = 10_000
+    # Ordinary pipeline drops are logged as counts this often (core/pipeline_drop_summary.py).
+    pipeline_drop_summary_interval_seconds: float = 300.0
     host: str = "0.0.0.0"
     port: int = 8080
+    # Client connections (core/tcp_keepalive.py): after this much silence the kernel
+    # probes the peer; one that answers no probe is closed after 30 + 3 x 10 = 60 s.
+    tcp_keepalive_idle_seconds: int = 30
+    tcp_keepalive_probe_interval_seconds: int = 10
+    tcp_keepalive_probe_count: int = 3
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -1090,6 +1115,10 @@ class Settings:
     # below ingest_request_timeout_seconds so this wait, not the route's
     # wait_for, decides the outcome.
     ingest_retransmit_in_flight_wait_seconds: float = 2.0
+    # Node overflow/recovery reports waiting for storage; past this the oldest is
+    # dropped. A node raises at most one per upload, so 256 covers a storage
+    # block far longer than any housekeeping pass.
+    ingest_pending_bit_report_limit: int = 256
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
@@ -1289,6 +1318,18 @@ class Settings:
     # (core/far_field_bearing_cone.py; sidecar SRP and Python Cartesian alike).
     # The fixed 200 m pins a 1 m array's radial observability near zero.
     localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
+    # The Cartesian solve leaves out a pair whose delay misses by more than this (s)
+    # and three sigmas of its own clock, node position and sound speed errors
+    # (core/tdoa_outlier_refit.py), so wrong cross-node peaks cannot set the
+    # position. 0 = off, plain least squares; 1e-4 is the measured value
+    # (docs/point_network_bakeoff.md, "Outlier scale").
+    localization_tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+    # 1-sigma relative error of the sound speed along a path, for that limit:
+    # air temperature (3 C = 0.5 %) and wind (3 m/s = 0.9 %) with a recent
+    # temperature reading, and the "assumed" one when the solve runs on
+    # default_temperature_c or a node's override (core/sound_speed_uncertainty.py).
+    localization_sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
+    localization_assumed_sound_speed_uncertainty_fraction: float = DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION
     # GCC-PHAT phase-slope sub-sample refinement runs only for |tau| up to
     # this (s): 200 us covers a 5 cm tetrahedron and leaves baselines over
     # ~6.9 cm on the parabolic peak (deep phase wrapping).
@@ -1880,6 +1921,10 @@ class Settings:
 
     cleanup_interval_seconds: float = 15.0
     sqlite_maintenance_interval_seconds: float = 3600.0
+    # Snippet rows (and artifact rows) judged against the retention policy per
+    # housekeeping cycle; a full pass over 30,000 snippets then takes ~16 minutes.
+    retention_policy_rows_per_cycle: int = 500
+    snippet_orphan_sweep_interval_seconds: float = 3600.0
     node_degraded_after_seconds: float = 15.0
     node_offline_after_seconds: float = 45.0
     # Per-node GPS position Kalman filter (1-D applied independently to each ENU axis).
@@ -1910,10 +1955,18 @@ class Settings:
     # Consecutive acceptance-radius rejections after which the estimate itself is
     # treated as wrong and rebuilt from live fixes. Without this, an estimate that
     # is wrong (node relocated, or state restored against a different site origin)
-    # rejects every correct fix as an outlier and can never recover. At ~30 fixes/s
-    # per node this is ~2 s of sustained disagreement — far longer than a multipath
-    # burst, far shorter than never.
+    # rejects every correct fix as an outlier and can never recover. At one sample
+    # per second (below) this is a minute of sustained disagreement — longer than
+    # a multipath burst, far shorter than never.
     node_position_kde_rejection_streak_reset: int = 60
+    # Every audio frame repeats the node's current fix, so the filter takes one
+    # sample per this interval. GPS receivers solve about once a second.
+    node_position_kde_sample_interval_seconds: float = 1.0
+    # How many samples the filter remembers. A move inside the acceptance radius
+    # shows once new fixes outnumber old ones, after ln(2) x cap x interval:
+    # 4096 -> about 47 min, i.e. within the hour. Larger averages GPS wander
+    # longer but registers a move later. Floored at the reservoir capacity.
+    node_position_kde_sample_count_cap: int = 4096
     # Altitude handling for nodes that have NEVER produced a 3D fix but report a
     # GGA altitude under a 2D fix (receivers emit one regardless). "site_origin"
     # (default) pins ENU z to the site datum (0.0) until a real 3D fix arrives;
@@ -2345,6 +2398,14 @@ class Settings:
     speech_conversation_gap_seconds: float = speech_defaults.DEFAULT_SPEECH_CONVERSATION_GAP_SECONDS
     # --- end speech contract ---
 
+    # Alert evidence. Meanings: core/evidence_clip_config.py. None: "evidence" beside ``snippet_dir``.
+    evidence_clip_dir: Path | None = None
+    alert_evidence_clips_per_day: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_CLIPS_PER_DAY
+    alert_evidence_retention_seconds: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_RETENTION_SECONDS
+    evidence_clip_max_pending: int = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_PENDING
+    evidence_clip_max_held_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES
+    evidence_clip_min_free_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES
+
     node_audio_overrides: dict = field(default_factory=dict)
 
     # Persisted UI-set overrides file (sparse YAML). See settings_store.py.
@@ -2365,6 +2426,8 @@ class Settings:
         self.birdnet_v3_labels_path = Path(self.birdnet_v3_labels_path)
         self.birdnet_model_version = str(self.birdnet_model_version).strip()
         self.speech_audio_dir = Path(self.speech_audio_dir)
+        # Beside the snippets, so moving those to a larger disk moves the evidence too.
+        self.evidence_clip_dir = Path(self.evidence_clip_dir or self.snippet_dir.parent / "evidence")
         self.effector_snapshot_dir = Path(self.effector_snapshot_dir)
         self.large_artifact_dir = Path(self.large_artifact_dir)
         self.map_overlay_dir = Path(self.map_overlay_dir)
@@ -2384,6 +2447,16 @@ class Settings:
         if not (0.0 <= self.min_localization_confidence <= 1.0):
             raise ValueError("MINIMAPPR_MIN_LOCALIZATION_CONFIDENCE must be in [0,1]")
         self.process_role = self.process_role.strip().lower() or "combined"
+        self.log_level = self.log_level.strip().upper()
+        if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("MINIMAPPR_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        if self.log_file_max_bytes < 1 or self.log_file_backup_count < 1:
+            # Zero of either would switch rotation off and let the file grow without limit.
+            raise ValueError("MINIMAPPR_LOG_FILE_MAX_BYTES and MINIMAPPR_LOG_FILE_BACKUP_COUNT must be >= 1")
+        if self.log_queue_capacity_lines < 1:
+            raise ValueError("MINIMAPPR_LOG_QUEUE_CAPACITY_LINES must be >= 1")
+        if self.pipeline_drop_summary_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS must be > 0")
         if self.process_role not in {"combined", "api", "ingest"}:
             raise ValueError("MINIMAPPR_PROCESS_ROLE must be one of combined/api/ingest")
         self.ingest_backend = self.ingest_backend.strip().lower() or "python"
@@ -2391,6 +2464,14 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_BACKEND must be one of python/rust")
         if self.ingest_port <= 0 or self.ingest_port > 65535:
             raise ValueError("MINIMAPPR_INGEST_PORT must be in [1, 65535]")
+        # Upper bounds are what the Linux kernel accepts.
+        for keepalive_setting, kernel_maximum in (
+            ("tcp_keepalive_idle_seconds", 32_767),
+            ("tcp_keepalive_probe_interval_seconds", 32_767),
+            ("tcp_keepalive_probe_count", 127),
+        ):
+            if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
+                raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -2427,6 +2508,10 @@ class Settings:
             raise ValueError("MINIMAPPR_CLEANUP_INTERVAL_SECONDS must be > 0")
         if self.sqlite_maintenance_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS must be > 0")
+        if self.retention_policy_rows_per_cycle < 1:
+            raise ValueError("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE must be >= 1")
+        if self.snippet_orphan_sweep_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS must be > 0")
         if self.capture_final_tracks_settle_seconds < 0.0:
             raise ValueError("MINIMAPPR_CAPTURE_FINAL_TRACKS_SETTLE_SECONDS must be >= 0")
         from minimappr.spatial_audio.profiles import PROFILES
@@ -3160,8 +3245,19 @@ class Settings:
             ingest_backend = ingest_backend_raw
         kwargs: dict[str, object] = dict(
             process_role=_env_str("MINIMAPPR_PROCESS_ROLE", "combined"),
+            log_level=_env_str("MINIMAPPR_LOG_LEVEL", "INFO"),
+            log_file_dir=_env_str("MINIMAPPR_LOG_FILE_DIR", ""),
+            log_file_max_bytes=_env_int("MINIMAPPR_LOG_FILE_MAX_BYTES", 20_000_000),
+            log_file_backup_count=_env_int("MINIMAPPR_LOG_FILE_BACKUP_COUNT", 5),
+            log_queue_capacity_lines=_env_int("MINIMAPPR_LOG_QUEUE_CAPACITY_LINES", 10_000),
+            pipeline_drop_summary_interval_seconds=_env_float(
+                "MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS", 300.0
+            ),
             host=_env_str("MINIMAPPR_HOST", "0.0.0.0"),
             port=_env_int("MINIMAPPR_PORT", 8080),
+            tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
+            tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
+            tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
@@ -3435,6 +3531,18 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_CONE_RADIAL_STD_FLOOR_M",
                 CONE_RADIAL_STD_FLOOR_M,
             ),
+            localization_tdoa_outlier_scale_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_TDOA_OUTLIER_SCALE_SECONDS",
+                DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
+            ),
+            localization_sound_speed_uncertainty_fraction=_env_float(
+                "MINIMAPPR_LOCALIZATION_SOUND_SPEED_UNCERTAINTY_FRACTION",
+                DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
+            ),
+            localization_assumed_sound_speed_uncertainty_fraction=_env_float(
+                "MINIMAPPR_LOCALIZATION_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION",
+                DEFAULT_ASSUMED_SOUND_SPEED_UNCERTAINTY_FRACTION,
+            ),
             localization_phase_slope_max_tau_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
                 DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
@@ -3543,6 +3651,7 @@ class Settings:
             ),
             stt_trigger_min_confidence=_env_float("MINIMAPPR_STT_TRIGGER_MIN_CONFIDENCE", 0.5),
             speech_audio_dir=Path(_env_str("MINIMAPPR_SPEECH_AUDIO_DIR", "data/speech")),
+            evidence_clip_dir=_env_str("MINIMAPPR_EVIDENCE_CLIP_DIR", "") or None,
             transcript_retention_seconds=_env_float(
                 "MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS", 604_800.0
             ),
@@ -3955,6 +4064,10 @@ class Settings:
             cleanup_interval_seconds=_env_float("MINIMAPPR_CLEANUP_INTERVAL_SECONDS", 15.0),
             sqlite_maintenance_interval_seconds=_env_float(
                 "MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS", 3600.0
+            ),
+            retention_policy_rows_per_cycle=_env_int("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE", 500),
+            snippet_orphan_sweep_interval_seconds=_env_float(
+                "MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS", 3600.0
             ),
             node_degraded_after_seconds=_env_float("MINIMAPPR_NODE_DEGRADED_AFTER_SECONDS", 15.0),
             node_offline_after_seconds=_env_float("MINIMAPPR_NODE_OFFLINE_AFTER_SECONDS", 45.0),
@@ -4480,6 +4593,9 @@ class Settings:
                 self.localization_network_curvature_guard_enabled
             ),
             localization_cone_radial_std_floor_m=self.localization_cone_radial_std_floor_m,
+            localization_tdoa_outlier_scale_seconds=self.localization_tdoa_outlier_scale_seconds,
+            localization_sound_speed_uncertainty_fraction=self.localization_sound_speed_uncertainty_fraction,
+            localization_assumed_sound_speed_uncertainty_fraction=self.localization_assumed_sound_speed_uncertainty_fraction,
             localization_phase_slope_max_tau_seconds=self.localization_phase_slope_max_tau_seconds,
             localization_cross_node_tdoa_enabled=self.localization_cross_node_tdoa_enabled,
             localization_cross_node_clock_margin_sigma=self.localization_cross_node_clock_margin_sigma,
@@ -4796,6 +4912,9 @@ class Settings:
 
     def speech_config(self) -> SpeechConfig:  # speech contract (C3)
         return speech_config_from_settings(self)
+
+    def evidence_clip_config(self) -> evidence_clip_defaults.EvidenceClipConfig:
+        return evidence_clip_defaults.evidence_clip_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

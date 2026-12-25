@@ -197,6 +197,7 @@ def judge(sink_summary: dict, stats_samples: list[dict]) -> tuple[str, list[str]
             "publish_latency_max_ms", "publish_upload_ewma_ms", "publish_upload_max_ms",
             "publish_server_wait_ewma_ms", "publish_server_wait_max_ms", "wifi_rssi_dbm",
             "publish_errors", "discarded_batches", "queue_overflows", "frames_dropped",
+            "held_publish_attempts", "longest_loop_gap_us",
         ):
             derived[key] = last.get(key)
         first = good[0]

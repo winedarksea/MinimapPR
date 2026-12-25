@@ -14,6 +14,9 @@
 
 namespace mmpr {
 
+// Fallback for callers that do not derive it from their timeout + queue depth.
+inline constexpr uint32_t kDefaultHeldBatchMaxAgeMs = 3000;
+
 struct RunnerStats {
   uint64_t framesCaptured = 0;
   uint64_t framesPublished = 0;
@@ -22,6 +25,12 @@ struct RunnerStats {
   uint64_t packetContinuityViolations = 0;
   uint64_t queueOverflows = 0;
   uint64_t discardedBatches = 0;
+  // Publish attempts that failed before anything was sent and kept their batch.
+  uint64_t heldPublishAttempts = 0;
+  // Longest time between the starts of two loopOnce() calls since boot. Publish
+  // timeouts are only checked from that loop, so a request that outlived its
+  // timeout shows up here as a stalled main loop.
+  uint32_t longestLoopGapUs = 0;
   uint32_t queuedPacketDepth = 0;
   uint32_t queuedPacketCapacity = 0;
   uint32_t activePublishPacketDepth = 0;
@@ -75,7 +84,8 @@ class NodeRunner {
       size_t queueSlots = 0,
       uint32_t publishBatchMaxRetries = 1,
       bool enableClockHoldoverMaintenance = true,
-      const WireAudioSampleFormat& wireSampleFormat = kLegacyWireAudioSampleFormat);
+      const WireAudioSampleFormat& wireSampleFormat = kLegacyWireAudioSampleFormat,
+      uint32_t heldBatchMaxAgeMs = kDefaultHeldBatchMaxAgeMs);
 
   bool begin(
       bool syncNtp,
@@ -123,6 +133,8 @@ class NodeRunner {
   AudioFrame buildFrameForPacket(const QueuedAudioPacket& packet, uint64_t publishMonotonicUs);
   bool fillActivePublishBatch();
   void clearActivePublishBatch();
+  void discardExpiredHeldBatch(uint64_t nowUs);
+  void recordLoopGap(uint64_t loopStartedUs);
   void drainAvailableAudioFrames();
   void processCapturedFrame(
       const AudioCaptureTimestamp& captureTimestamp,
@@ -182,6 +194,9 @@ class NodeRunner {
   bool activePublishBatchValid_ = false;
   uint32_t activeBatchAttempts_ = 0;
   uint32_t publishBatchMaxRetries_ = 1;
+  bool activeBatchHeld_ = false;  // last attempt failed before sending anything
+  uint32_t heldBatchMaxAgeMs_ = kDefaultHeldBatchMaxAgeMs;
+  uint64_t lastLoopStartedUs_ = 0;
   uint32_t lastTelemetryRefreshMs_ = 0;
   uint32_t lastAudioTransportFailureMs_ = 0;
   bool enableClockHoldoverMaintenance_ = true;

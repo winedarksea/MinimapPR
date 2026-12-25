@@ -162,7 +162,7 @@ def _rule_with_modalities(rule_id: str, modalities: list[str]) -> dict:
     return rule
 
 
-@pytest.mark.parametrize("modalities", [[], ["localized"], ["omni"], ["localized", "omni"]])
+@pytest.mark.parametrize("modalities", [[], ["localized"], ["position_only"], ["omni"], ["localized", "omni"]])
 def test_put_rules_keeps_known_reporting_modalities(monkeypatch, tmp_path: Path, modalities: list[str]) -> None:
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:
@@ -177,6 +177,7 @@ def test_put_rules_rejects_a_new_unknown_reporting_modality(monkeypatch, tmp_pat
         response = client.put("/api/v1/rules", json={"rules": [_rule_with_modalities("typo", ["localised"])]})
     assert response.status_code == 422
     assert "typo" in response.text and "localised" in response.text
+    assert "position_only" in response.text  # the message lists what is accepted
     assert not rules_path.exists()
 
 

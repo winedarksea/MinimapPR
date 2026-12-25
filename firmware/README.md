@@ -202,6 +202,19 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 
 `lib/minimap_transport_espc5/tests/host` follows the same pattern.
 
+`lib/minimap_node_runtime/tests/host` runs the shared `NodeRunner` and each real publisher (CYW43,
+ESP32-S3, ESP32-C5) against a fake network, one case per failure type. It pins this policy:
+
+| Publish failure | What happens to the batch |
+|---|---|
+| Nothing was sent (Wi-Fi down, DNS, connection refused or unanswered, C5 bridge busy) | Kept, retried with a pause of up to 200 ms, discarded once older than `kHeldBatchMaxAgeMs` |
+| May have been received (timeout, reset, malformed reply) | One retry, then discarded. The retry keeps its sequence and sample range, and the Python server uses them to ignore a copy it already has. The Rust ingest sidecar has no such check: it processes the copy again |
+| Rejected by the server, encoding error, out of memory | One retry, then discarded |
+
+Audio captured meanwhile goes to the queue, which drops its oldest packet when full.
+`held_publish_attempts` and `longest_loop_gap_us` on `:8082/api/v1/stats` count the first row and the
+longest main-loop stall since boot.
+
 ## Timestamping
 
 Nodes timestamp frames from `NodeClock`, disciplined in order of preference:

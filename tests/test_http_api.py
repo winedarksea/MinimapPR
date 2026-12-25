@@ -60,6 +60,7 @@ def _binary_frame(
     sequence: int,
     start_sample_index: int,
     sample_rate_hz: int = 16000,
+    queue_overflows: int = 0,
 ) -> bytes:
     channels, samples_per_channel = samples.shape
     end_sample_index = start_sample_index + samples_per_channel
@@ -91,7 +92,7 @@ def _binary_frame(
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<I", 1)
-    payload += struct.pack("<Q", 0)
+    payload += struct.pack("<Q", queue_overflows)
     payload += struct.pack("<i", 200)
     payload += struct.pack("<Q", 2500)
     payload += struct.pack("<B", 6)
@@ -1019,6 +1020,18 @@ def test_system_diagnostics_includes_sidecar_health(monkeypatch, tmp_path: Path)
         "status": "ok",
         "backend": {"storage_mode": "journal", "entry_count": 3},
     }
+
+
+def test_system_diagnostics_reports_event_loop_stalls_and_housekeeping(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+    with TestClient(app) as client:
+        for _ in range(100):
+            payload = client.get("/api/v1/system/diagnostics").json()
+            if payload["housekeeping"]["last_cycle_seconds"] is not None:
+                break
+            time.sleep(0.05)
+    assert payload["housekeeping"]["last_cycle_seconds"] > 0.0
+    assert payload["event_loop"]["longest_recent_stall_ms"] >= 0.0
 
 
 def test_system_diagnostics_serves_sidecar_detection_funnel(monkeypatch, tmp_path: Path) -> None:
@@ -2320,6 +2333,9 @@ def test_environment_ingest_from_node_metadata(monkeypatch, tmp_path: Path) -> N
             metadata={"temperature_c": 29.25, "temperature_source": "board_sensor"},
         )
 
+        # The entry is saved just after the frame is accepted, not before.
+        ingest_processor = client.app.state.fusion_node._ingest_processor
+        assert client.portal.call(ingest_processor.drain_background_writes, 5.0)
         rows_response = client.get("/api/v1/environment", params={"limit": 10})
         assert rows_response.status_code == 200
         rows = rows_response.json()

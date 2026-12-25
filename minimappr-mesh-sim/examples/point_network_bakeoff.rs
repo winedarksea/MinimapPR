@@ -4,7 +4,7 @@
 //!     [--tuning-seeds 40] [--held-out-seeds 200] [--held-out-base B] [--threads T] [--markdown PATH] \
 //!     [--settings current_production|historical_pre_km_range] [--height-constrained]
 //!     [--cone-floor-m M] [--cone-floor-aperture-multiple K] [--phase-slope-max-tau-s T]
-//!     [--pair-quality-curve Q:W,Q:W,...] [--calls PATH]
+//!     [--pair-quality-curve Q:W,Q:W,...] [--outlier-scale-us U] [--calls PATH]
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- --seed S
 //!
 //! The full run tunes the onset grid reach on seeds 1..=N, then scores the
@@ -44,6 +44,7 @@ struct Options {
     phase_slope_max_tau_s: Option<f32>,
     /// Pair-weight evaluation (`scripts/measure_pair_timing_weights.py`).
     pair_quality_curve: Option<PairQualityCurve>,
+    outlier_scale_us: Option<f64>,
     calls_path: Option<String>,
 }
 
@@ -61,6 +62,7 @@ fn parse_options() -> Options {
         cone_floor_aperture_multiple: None,
         phase_slope_max_tau_s: None,
         pair_quality_curve: None,
+        outlier_scale_us: None,
         calls_path: None,
     };
     let mut arguments = std::env::args().skip(1);
@@ -91,6 +93,7 @@ fn parse_options() -> Options {
             "--pair-quality-curve" => {
                 options.pair_quality_curve = Some(PairQualityCurve::parse(&value()).unwrap_or_else(|error| panic!("--pair-quality-curve: {error}")))
             }
+            "--outlier-scale-us" => options.outlier_scale_us = Some(value().parse().expect("--outlier-scale-us takes microseconds")),
             "--calls" => options.calls_path = Some(value()),
             other => panic!("unknown flag {other}"),
         }
@@ -150,6 +153,9 @@ fn main() {
     }
     config.production.cone_radial_std_floor_aperture_multiple = options.cone_floor_aperture_multiple;
     config.production.pair_quality_curve = options.pair_quality_curve;
+    if let Some(scale_us) = options.outlier_scale_us {
+        config.production.tdoa_outlier_scale_s = scale_us * 1.0e-6;
+    }
     if let Some(max_tau_s) = options.phase_slope_max_tau_s {
         config.production.localization_band_policy.phase_slope_max_tau_s = max_tau_s;
     }

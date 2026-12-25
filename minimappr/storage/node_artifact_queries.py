@@ -22,22 +22,19 @@ LEGACY_EFFECTOR_ARTIFACTS_BACKUP_TABLE = "effector_artifacts_backup_v1"
 
 
 async def count_node_artifacts_created_before(storage, cutoff_ns: int) -> int:
-    db = storage._require_db()
-    row = await (
-        await db.execute("SELECT COUNT(1) AS c FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-    ).fetchone()
-    return int(row["c"])
+    rows = await storage.fetch_between_batches(
+        "SELECT COUNT(1) AS c FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),)
+    )
+    return int(rows[0]["c"])
 
 
 async def delete_node_artifacts_created_before(storage, cutoff_ns: int) -> list[str]:
     """Delete rows with ``created_ns < cutoff_ns``; returns their file paths."""
     db = storage._require_db()
-    async with storage._write_guard():
-        rows = await (
-            await db.execute("SELECT path FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-        ).fetchall()
-        await db.execute("DELETE FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-        await storage._commit_if_needed(db)
+    async with storage.retention_write_batch():
+        rows = await db.execute_fetchall(
+            "DELETE FROM node_artifacts WHERE created_ns < ? RETURNING path", (int(cutoff_ns),)
+        )
     return [str(row["path"]) for row in rows]
 
 

@@ -164,6 +164,7 @@ size_t EspNodeStatsServer::buildStatsBody(char* out, size_t outBytes) const {
       "{\"frames_captured\":%llu,\"frames_published\":%llu,\"frames_dropped\":%llu,"
       "\"publish_errors\":%llu,\"packet_continuity_violations\":%llu,"
       "\"queue_overflows\":%llu,\"discarded_batches\":%llu,\"queue_depth\":%u,\"queue_slots_high_water\":%u,"
+      "\"held_publish_attempts\":%llu,\"longest_loop_gap_us\":%lu,"
       "\"queue_slots_capacity\":%u,\"queued_packet_depth\":%u,\"queued_packet_capacity\":%u,"
       "\"active_publish_packet_depth\":%u,\"active_publish_packet_capacity\":%u,\"last_packet_age_us\":%llu,"
       "\"last_audio_drain_duration_us\":%u,\"last_publisher_pump_duration_us\":%u,"
@@ -183,6 +184,8 @@ size_t EspNodeStatsServer::buildStatsBody(char* out, size_t outBytes) const {
       static_cast<unsigned long long>(stats.discardedBatches),
       static_cast<unsigned>(stats.queueDepth),
       static_cast<unsigned>(stats.queueSlotsHighWater),
+      static_cast<unsigned long long>(stats.heldPublishAttempts),
+      static_cast<unsigned long>(stats.longestLoopGapUs),
       static_cast<unsigned>(stats.queueSlotsCapacity),
       static_cast<unsigned>(stats.queuedPacketDepth),
       static_cast<unsigned>(stats.queuedPacketCapacity),

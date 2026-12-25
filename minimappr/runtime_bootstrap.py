@@ -28,6 +28,7 @@ from minimappr.core.python_ingest_event_span import event_span_sensor_buffer_sec
 from minimappr.core.capture_session import CaptureSessionManager
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.core.diagnostics import DiagnosticsService
+from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.core.effector_rules import EffectorRuleActionHandler
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.environment import LiveEnvironmentProvider
@@ -89,6 +90,7 @@ class _CombinedRuntimeCoreServices:
 @dataclass
 class _CombinedRuntimeTaskHandles:
     cleanup_task: asyncio.Task | None = None
+    event_loop_stall_monitor_task: asyncio.Task | None = None
     ingest_spool_tasks: list[asyncio.Task] = field(default_factory=list)
     ingest_stream_consumer_watchdog_task: asyncio.Task | None = None
     ble_tracking_task: asyncio.Task | None = None
@@ -418,17 +420,14 @@ def _build_hass_bridge(
     resolves to disabled, which keeps it fully dormant (no task, no queues, no
     ledger read) exactly like ``EffectorManager`` with no PTZ nodes.
     """
-    return HassBridge(config=settings.hass_config(), live_callback=live_hub.broadcast)
-
-
-def _wire_hass_live_event_tee(live_hub: LiveEventHub, hass_bridge: HassBridge) -> Callable[[], None]:
-    """Tee live events into the bridge. Returns the unsubscribe callable.
-
-    ``handle_live_event`` is a bare ``put_nowait`` — it runs inside
-    ``LiveEventHub.broadcast()`` on the fusion hot path, so all interpretation
-    happens later in the publisher task.
-    """
-    return live_hub.subscribe("hass_bridge", hass_bridge.handle_live_event)
+    return HassBridge(
+        config=settings.hass_config(),
+        live_callback=live_hub.broadcast,
+        # The bridge subscribes only while it runs. Its sink is a bare
+        # ``put_nowait``: it runs inside ``LiveEventHub.broadcast()`` on the
+        # fusion hot path, so interpretation happens later in the publisher task.
+        subscribe_to_live_events=lambda sink: live_hub.subscribe("hass_bridge", sink),
+    )
 
 
 def _wire_hass_rules_handler(fusion_node: FusionNode, hass_bridge: HassBridge) -> None:
@@ -547,6 +546,10 @@ async def _start_combined_runtime_background_tasks(
     await fusion_node.start()
     await federation.start()
 
+    app.state.event_loop_stall_monitor = EventLoopStallMonitor()
+    task_handles.event_loop_stall_monitor_task = asyncio.create_task(
+        app.state.event_loop_stall_monitor.run_forever()
+    )
     task_handles.cleanup_task = asyncio.create_task(cleanup_loop(app))
     app.state.cleanup_task = task_handles.cleanup_task
     task_handles.ble_tracking_task = _maybe_start_ble_tracking_task(
@@ -584,6 +587,7 @@ async def _stop_combined_runtime_background_tasks(
 ) -> None:
     await _cancel_task(task_handles.ble_tracking_task, timeout_seconds=shutdown_timeout_seconds)
     await _cancel_task(task_handles.node_override_sync_task, timeout_seconds=shutdown_timeout_seconds)
+    await _cancel_task(task_handles.event_loop_stall_monitor_task, timeout_seconds=shutdown_timeout_seconds)
     if task_handles.cleanup_task is not None:
         task_handles.cleanup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):

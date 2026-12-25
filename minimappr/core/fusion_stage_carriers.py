@@ -19,6 +19,7 @@ from minimappr.models import DetectionEvent, TimeQuality, TrackState
 if TYPE_CHECKING:
     from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest
     from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening
+    from minimappr.core.heard_call_evidence import HeardCallEvidence
     from minimappr.core.wide_array_solve_window import WideArraySolveWindow
 
 
@@ -97,6 +98,8 @@ class DetectionProduct:
     pipeline_item_id: str
     event_time_ns: int
     entity_id: str | None = None  # Field Mode W3-entity
+    # This call's own audio and snapshot, for an alert it may raise.
+    evidence: "HeardCallEvidence | None" = None
 
 
 @dataclass(slots=True)

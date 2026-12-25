@@ -125,4 +125,5 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
         scanner_factory=create_scanner,
     )
     pipeline.add_consumer(host._on_transcript)
+    pipeline.add_barred_speech_listener(host.alert_evidence.on_speech_barred)
     return pipeline

@@ -16,6 +16,7 @@ actually were, so they survive any origin change.
 
 from __future__ import annotations
 
+import itertools
 import time
 
 import pytest
@@ -45,9 +46,15 @@ def _kde_processor(origin: GeoPoint, storage=None):
     processor._position_kde = {}
     processor._position_kalman = {}
     processor._kde_rejection_streak = {}
+    processor._kde_last_sample_monotonic_s = {}
+    # One sampling interval passes between any two fixes these tests feed.
+    processor._position_fix_monotonic_clock = itertools.count(1_000.0, 1.0).__next__
+    processor._kde_sample_interval_seconds = 1.0
+    processor._kde_sample_count_cap = 4096
     processor._persisted_node_ids = set()
     processor._position_filter_by_node = {}
     processor._kde_evaluation_tasks = {}
+    processor._kde_checkpoint_tasks = {}
     processor._last_trusted_altitude_m = {}
     processor._kde_reservoir_capacity = 2048
     processor._kde_warmup_fixes = 30

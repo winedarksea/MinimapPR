@@ -23,8 +23,14 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.snippet_orphan_sweep import run_snippet_orphan_sweep
 from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
+from minimappr.evidence_clip_retention import (
+    EvidencePolicyScan,
+    run_evidence_clip_retention,
+    run_evidence_orphan_sweep,
+)
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
+from minimappr.storage.retention_batching import PolicyScanProgress
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +184,12 @@ class CleanupService:
         self._settings = settings
         self._storage = storage
         self._last_sqlite_maintenance_ns: int | None = None
+        self._last_snippet_orphan_sweep_ns: int | None = None
+        self._last_evidence_orphan_sweep_ns: int | None = None
+        self._evidence_policy_scan = EvidencePolicyScan(rows_per_cycle=settings.retention_policy_rows_per_cycle)
+        self._policy_scan_progress = PolicyScanProgress(rows_per_call=settings.retention_policy_rows_per_cycle)
+        self._last_cycle_seconds: float | None = None
+        self._last_cycle_completed_ns: int | None = None
 
     @property
     def settings(self) -> Settings:
@@ -216,15 +228,19 @@ class CleanupService:
         now_ns: int | None = None,
         policy_path: Path | None = None,
         dry_run: bool = False,
+        progress: PolicyScanProgress | None = None,
     ) -> dict[str, Any]:
+        """Apply the retention policy to every row, or to the next page of ``progress``."""
         if self._storage is None:
             raise RuntimeError("Partial cleanup requires an initialized storage backend")
         effective_now_ns = now_ns if now_ns is not None else time.time_ns()
-        policy = self.load_policy(policy_path)
+        # Re-read every time, so an edited policy file applies without a restart.
+        policy = await asyncio.to_thread(self.load_policy, policy_path)
         summary = await self._storage.cleanup_policy_managed_files(
             now_ns=effective_now_ns,
             policy=policy,
             dry_run=dry_run,
+            progress=progress,
         )
         return {
             "mode": "partial",
@@ -232,6 +248,15 @@ class CleanupService:
             "now_ns": effective_now_ns,
             "policy_path": str(policy_path or self._settings.retention_policy_path),
             "summary": summary,
+        }
+
+    def housekeeping_status(self) -> dict[str, Any]:
+        """How long the last completed cycle took and how far the policy pass is."""
+        return {
+            "last_cycle_seconds": self._last_cycle_seconds,
+            "last_cycle_completed_ns": self._last_cycle_completed_ns,
+            "policy_rows_per_cycle": self._policy_scan_progress.rows_per_call,
+            "full_policy_passes_completed": self._policy_scan_progress.snippet_passes_completed,
         }
 
     async def run_housekeeping_cycle(
@@ -244,9 +269,12 @@ class CleanupService:
         if self._storage is None:
             raise RuntimeError("Housekeeping requires an initialized storage backend")
         effective_now_ns = now_ns if now_ns is not None else time.time_ns()
+        cycle_started_seconds = time.monotonic()
         partial_summary = await self.run_partial_cleanup(
             now_ns=effective_now_ns,
             dry_run=dry_run,
+            # A dry run reports what is due in the whole table, not in one page.
+            progress=None if dry_run else self._policy_scan_progress,
         )
         retention_summary = await self._storage.cleanup_retention(
             now_ns=effective_now_ns,
@@ -268,18 +296,25 @@ class CleanupService:
         if not dry_run:
             audio_paths = await self._storage.delete_transcripts_older_than(transcript_cutoff_ns)
             transcripts_deleted = len(audio_paths)
-            for audio_path in audio_paths:
-                with contextlib.suppress(OSError):
-                    Path(audio_path).unlink(missing_ok=True)
+            await asyncio.to_thread(_unlink_transcript_audio, audio_paths)
+        snippet_orphan_summary: dict[str, Any] | None = None
         try:
-            snippet_orphan_summary = (
-                await run_snippet_orphan_sweep(
-                    settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
-                )
-            ).as_summary()
+            if _interval_elapsed(
+                self._last_snippet_orphan_sweep_ns,
+                effective_now_ns,
+                self._settings.snippet_orphan_sweep_interval_seconds,
+            ):
+                if not dry_run:
+                    self._last_snippet_orphan_sweep_ns = effective_now_ns
+                snippet_orphan_summary = (
+                    await run_snippet_orphan_sweep(
+                        settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+                    )
+                ).as_summary()
         except Exception as exc:  # noqa: BLE001 - must not skip SQLite maintenance
             logger.exception("snippet orphan sweep failed")
             snippet_orphan_summary = {"error": f"{type(exc).__name__}: {exc}"}
+        evidence_summary = await self._run_evidence_housekeeping(now_ns=effective_now_ns, dry_run=dry_run)
         try:
             recording_objects_summary = await run_recording_objects_retention(
                 settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
@@ -302,6 +337,8 @@ class CleanupService:
         if sqlite_maintenance_due:
             maintenance_summary = await self._storage.run_sqlite_maintenance()
             self._last_sqlite_maintenance_ns = effective_now_ns
+        self._last_cycle_seconds = time.monotonic() - cycle_started_seconds
+        self._last_cycle_completed_ns = time.time_ns()
         return {
             "mode": "housekeeping",
             "dry_run": dry_run,
@@ -310,12 +347,30 @@ class CleanupService:
             "retention_cleanup": retention_summary,
             "transcripts_deleted": transcripts_deleted,
             "snippet_orphan_sweep": snippet_orphan_summary,
+            "evidence_clips": evidence_summary,
             "recording_objects": recording_objects_summary,
             "effector_snapshots": effector_snapshot_summary,
             "sqlite_maintenance": maintenance_summary,
             "sqlite_maintenance_due": sqlite_maintenance_due,
             "sqlite_maintenance_interval_seconds": self._settings.sqlite_maintenance_interval_seconds,
         }
+
+    async def _run_evidence_housekeeping(self, *, now_ns: int, dry_run: bool) -> dict[str, Any]:
+        arguments = {"settings": self._settings, "storage": self._storage, "now_ns": now_ns, "dry_run": dry_run}
+        try:
+            summary: dict[str, Any] = await run_evidence_clip_retention(
+                **arguments, policy_scan=None if dry_run else self._evidence_policy_scan
+            )
+            if _interval_elapsed(
+                self._last_evidence_orphan_sweep_ns, now_ns, self._settings.snippet_orphan_sweep_interval_seconds
+            ):
+                if not dry_run:
+                    self._last_evidence_orphan_sweep_ns = now_ns
+                summary["orphan_sweep"] = await run_evidence_orphan_sweep(**arguments)
+            return summary
+        except Exception as exc:  # noqa: BLE001 - must not skip the passes after it
+            logger.exception("evidence clip housekeeping failed")
+            return {"error": f"{type(exc).__name__}: {exc}"}
 
     async def run_full_cleanup(self, *, dry_run: bool = False) -> dict[str, Any]:
         if self._storage is not None:
@@ -343,6 +398,7 @@ class CleanupService:
             spool_summary,
             raw_recording_summary,
             effector_snapshot_summary,
+            evidence_summary,
             cache_summaries,
         ) = await asyncio.gather(
             _remove_tree_async(self._settings.snippet_dir, dry_run=dry_run),
@@ -354,6 +410,7 @@ class CleanupService:
             _remove_tree_async(self._settings.ingest_spool_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.object_recording_raw_root_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.effector_snapshot_dir, dry_run=dry_run),
+            _remove_tree_async(self._settings.evidence_clip_dir, dry_run=dry_run),
             _remove_known_runtime_cache_paths(dry_run=dry_run),
         )
         return {
@@ -372,16 +429,24 @@ class CleanupService:
             "spool_dir": spool_summary,
             "recording_raw_root_dir": raw_recording_summary,
             "effector_snapshot_dir": effector_snapshot_summary,
+            "evidence_clip_dir": evidence_summary,
             "cache_paths": cache_summaries,
         }
 
     def _sqlite_maintenance_due(self, now_ns: int, *, force: bool) -> bool:
-        if force:
-            return True
-        if self._last_sqlite_maintenance_ns is None:
-            return True
-        interval_ns = int(self._settings.sqlite_maintenance_interval_seconds * 1_000_000_000)
-        return now_ns - self._last_sqlite_maintenance_ns >= interval_ns
+        return force or _interval_elapsed(
+            self._last_sqlite_maintenance_ns, now_ns, self._settings.sqlite_maintenance_interval_seconds
+        )
+
+
+def _interval_elapsed(last_run_ns: int | None, now_ns: int, interval_seconds: float) -> bool:
+    return last_run_ns is None or now_ns - last_run_ns >= int(interval_seconds * 1_000_000_000)
+
+
+def _unlink_transcript_audio(audio_paths: list[str]) -> None:
+    for audio_path in audio_paths:
+        with contextlib.suppress(OSError):
+            Path(audio_path).unlink(missing_ok=True)
 
 
 def _sqlite_database_paths(db_path: Path) -> tuple[Path, ...]:

@@ -61,6 +61,9 @@ pub struct CartesianTdoaSolve {
 
 pub struct CartesianFinalizationInputs<'request> {
     pub request: &'request CartesianTdoaSolveRequest,
+    /// `request` without the pairs the outlier refit left out. The Jacobians hold its
+    /// rows, and the covariance terms take its pairs and reference delays.
+    pub informative_request: &'request CartesianTdoaSolveRequest,
     pub best_position_m: Vector3<f64>,
     pub centroid_m: Vector3<f64>,
     pub aperture_m: f64,
@@ -123,7 +126,7 @@ fn covariance_from_singular_values(
 /// position errors through this solve's weighted pair rows; the non-TDOA rows
 /// of the final Jacobian (constraints, canopy prior) only shape the inverse.
 fn node_position_covariance_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
-    let request = inputs.request;
+    let request = inputs.informative_request;
     let uncertainty = request.node_position_uncertainty.as_ref()?;
     if request.measurements.is_empty() {
         return None;

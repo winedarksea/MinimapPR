@@ -270,6 +270,15 @@ static constexpr uint32_t kHostResponseTimeoutMs =
 
 static constexpr uint32_t kPublishBatchMaxRetries = 1;
 
+// Publish-queue depth in audio time.
+static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
+    (static_cast<uint64_t>(kAudioQueueSlots) * kDerivFrameSamples * 1000ull) / kDerivSampleRateHz);
+
+// How old a batch may get while the link refuses work (Wi-Fi down, connection
+// refused). It has to outlast one full timeout plus a full queue, or a batch
+// that never got a chance would expire; beyond that it is stale.
+static constexpr uint32_t kHeldBatchMaxAgeMs = kHostResponseTimeoutMs + kAudioQueueDepthMs;
+
 // --- Network and backend ---
 static constexpr const char* kServerBaseUrl = MMPR_NODECFG_SERVER_BASE_URL;
 static constexpr uint32_t kPublishFailureBackoffMs = 0;

@@ -23,7 +23,7 @@ use crate::tdoa_plane_mirror_covariance::{common_arrival_offsets, plane_mirror_c
 fn constraint_normal_matrix(inputs: &CartesianFinalizationInputs<'_>) -> [[f64; 3]; 3] {
     let mut normal_matrix = [[0.0_f64; 3]; 3];
     let jacobian = &inputs.final_jacobian;
-    for row in inputs.request.measurements.len()..jacobian.nrows() {
+    for row in inputs.informative_request.measurements.len()..jacobian.nrows() {
         for out_axis in 0..3 {
             for in_axis in 0..3 {
                 normal_matrix[out_axis][in_axis] += jacobian[(row, out_axis)] * jacobian[(row, in_axis)];
@@ -35,7 +35,7 @@ fn constraint_normal_matrix(inputs: &CartesianFinalizationInputs<'_>) -> [[f64; 
 
 /// Python `pair_measurement_clock_correlation_covariance_m2`.
 fn clock_correlation_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
-    let request = inputs.request;
+    let request = inputs.informative_request;
     let uncertainty = request.clock_offset_uncertainty.as_ref()?;
     let sensor_ids: Vec<&String> = request.sensor_positions.keys().collect();
     let sensor_index = |sensor_id: &str| sensor_ids.iter().position(|id| id.as_str() == sensor_id);
@@ -84,7 +84,7 @@ fn clock_correlation_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option
 /// Python `solve_plane_mirror_covariance_m2`: over the sensors the pairs use,
 /// each node's clock and position (over `c`) an offset shared by its sensors' arrivals.
 fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
-    let request = inputs.request;
+    let request = inputs.informative_request;
     let used_sensor_ids: Vec<&String> = request
         .measurements
         .iter()
@@ -132,11 +132,11 @@ fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matr
 
 /// Sum of the enabled terms (m^2), or `None` when none applies.
 pub fn cartesian_supplementary_covariance_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
-    if inputs.request.measurements.is_empty() {
+    if inputs.informative_request.measurements.is_empty() {
         return None;
     }
     let clock_term = clock_correlation_term_m2(inputs);
-    let mirror_term = if inputs.request.plane_mirror_covariance_enabled { plane_mirror_term_m2(inputs) } else { None };
+    let mirror_term = if inputs.informative_request.plane_mirror_covariance_enabled { plane_mirror_term_m2(inputs) } else { None };
     match (clock_term, mirror_term) {
         (None, None) => None,
         (clock, mirror) => Some(clock.unwrap_or_else(Matrix3::zeros) + mirror.unwrap_or_else(Matrix3::zeros)),

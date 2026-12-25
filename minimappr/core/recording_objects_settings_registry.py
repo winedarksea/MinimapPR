@@ -1,4 +1,4 @@
-"""One registry for every Settings key the recording-objects / speech contracts own.
+"""One registry for every Settings key the recording-objects / speech / evidence-clip contracts own.
 
 The shared hot files each reference this module with a single line:
 
@@ -19,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from minimappr.core.evidence_clip_config import EVIDENCE_CLIP_SETTING_SPECS, evidence_clip_setting_errors
 from minimappr.core.object_recording_config import (
     OBJECT_RECORDING_SETTING_SPECS,
     object_recording_setting_errors,
@@ -35,8 +36,14 @@ _CONTRACT_GROUPS: tuple[tuple[str, str, tuple[SettingSpec, ...]], ...] = (
     ("object_recording", "Object Recording", OBJECT_RECORDING_SETTING_SPECS),
     ("source_trajectories", "Source Trajectories", SOURCE_TRAJECTORY_SETTING_SPECS),
     ("speech", "Speech & Transcripts", SPEECH_SETTING_SPECS),
+    ("evidence_clips", "Evidence Clips", EVIDENCE_CLIP_SETTING_SPECS),
 )
-_CONTRACT_ERROR_FUNCTIONS = (object_recording_setting_errors, source_trajectory_setting_errors, speech_setting_errors)
+_CONTRACT_ERROR_FUNCTIONS = (
+    object_recording_setting_errors,
+    source_trajectory_setting_errors,
+    speech_setting_errors,
+    evidence_clip_setting_errors,
+)
 
 RECORDING_OBJECTS_SETTING_SPECS: tuple[SettingSpec, ...] = tuple(
     spec for (_group_id, _title, specs) in _CONTRACT_GROUPS for spec in specs

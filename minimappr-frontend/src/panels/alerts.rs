@@ -1,4 +1,4 @@
-use crate::audio::detection_actions::DetectionAudioActions;
+use crate::panels::alert_audio::AlertAudio;
 use crate::state::{Alert, AppState, CopItemKind, CopSelection};
 use crate::ui::{
     alert_status_badge_class, classify_age_from_ns, cop_sidebar_element_id, is_cop_item_selected,
@@ -313,6 +313,8 @@ fn AlertCard(alert: Alert) -> impl IntoView {
                 </div>
             </div>
 
+            <AlertAudio alert=alert.clone() />
+
             {if payload_summary.is_empty() {
                 ().into_any()
             } else {
@@ -410,11 +412,6 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
             } else {
                 ().into_any()
             }}
-            {detection_id.map(|id| view! {
-                <div class="alert-audio-actions" on:click=move |event| event.stop_propagation()>
-                    <DetectionAudioActions event_id=id />
-                </div>
-            })}
         </div>
     }
 }

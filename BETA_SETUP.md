@@ -123,7 +123,9 @@ The shipped routing runs YAMNet + BirdNET on `localized_render`, BirdNET + `t3t4
 
 > **Existing `data/rules.json` is not migrated.** The built-in `drone_alert` default now
 > requires `"reporting_modalities": ["localized"]`, so an unlocalized omni "drone" label does
-> not alert. A box that already has a persisted `data/rules.json` keeps its old `drone_alert`
+> not alert. A direction without a distance is enough ("Direction or position" on the rules
+> page); `["position_only"]` requires a real position, which a one-node site rarely has.
+> A box that already has a persisted `data/rules.json` keeps its old `drone_alert`
 > rule. Add that line to the rule's `when` block by hand.
 `data/classifier_routing.json` is read at startup only; **restart after editing it.**
 

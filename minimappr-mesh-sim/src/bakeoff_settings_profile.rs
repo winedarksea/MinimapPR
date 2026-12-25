@@ -70,6 +70,7 @@ impl PointBakeoffConfig {
                     intra_array_phat_beta: 1.0,
                     ..config.production.localization_band_policy
                 },
+                tdoa_outlier_scale_s: 0.0,
                 ..config.production
             };
             config.reportability = ReportabilityGateConfig {
@@ -128,6 +129,7 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
                 .map_or_else(|| format!("{} m", production.cone_radial_std_floor_m), |multiple| format!("{multiple} × aperture (evaluation)")),
         ),
         ("phase-slope refinement max |tau| (s)", format!("{}", band.phase_slope_max_tau_s)),
+        ("re-solve outlier scale (s, 0 = off)", format!("{}", production.tdoa_outlier_scale_s)),
         ("solver floor relative (dB)", format!("{}", production.solver_floor_relative_db)),
         ("re-solve minimum sensors / pairs", format!("{} / {}", production.resolve_minimum_sensor_count, production.resolve_minimum_pair_count)),
         (
@@ -174,6 +176,7 @@ mod tests {
         // The intra-array front end is pinned to its pre-2026-12-07 values.
         assert_eq!(historical.production.localization_band_policy.intra_array_window_taper_fraction, 0.0);
         assert_eq!(historical.production.localization_band_policy.intra_array_phat_beta, 1.0);
+        assert_eq!(historical.production.tdoa_outlier_scale_s, 0.0);
     }
 
     #[test]

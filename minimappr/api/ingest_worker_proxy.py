@@ -7,6 +7,7 @@ can proxy without importing the app module.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import urllib.error
@@ -17,6 +18,9 @@ from fastapi import HTTPException
 
 if TYPE_CHECKING:
     from minimappr.config import Settings
+
+
+DEFAULT_PROXY_TIMEOUT_SECONDS = 30.0
 
 
 def ingest_runtime_base_url(settings: "Settings") -> str:
@@ -39,6 +43,7 @@ async def proxy_json_to_python_worker(
     method: str,
     endpoint_path: str,
     json_body: object | None = None,
+    timeout_seconds: float = DEFAULT_PROXY_TIMEOUT_SECONDS,
 ) -> dict | list:
     settings = state.settings
     if settings.ingest_port == settings.port:
@@ -57,7 +62,7 @@ async def proxy_json_to_python_worker(
             method=method,
             headers=headers,
         )
-        with urllib.request.urlopen(request, timeout=30.0) as response:
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
             status = int(getattr(response, "status", 200))
             return status, response.read()
 
@@ -75,6 +80,17 @@ async def proxy_json_to_python_worker(
         raise HTTPException(status_code=exc.code, detail=detail) from exc
     except urllib.error.URLError as exc:
         raise HTTPException(status_code=503, detail=f"Ingest worker unreachable: {exc}") from exc
+    except TimeoutError as exc:
+        # urllib wraps only connect failures in URLError; a worker that accepts
+        # the connection and then stays silent raises this instead.
+        raise HTTPException(
+            status_code=504, detail=f"Ingest worker did not answer within {timeout_seconds:g} s"
+        ) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # The worker died or was stopped in the middle of an answer.
+        raise HTTPException(
+            status_code=503, detail=f"Ingest worker closed the connection: {type(exc).__name__}"
+        ) from exc
 
     if not response_payload:
         return {}

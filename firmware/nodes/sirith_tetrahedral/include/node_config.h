@@ -326,6 +326,20 @@ static constexpr uint32_t kAudioQueueSlotsAuto = detail::clampU32(
     kAudioQueueSlotsWant < kAudioQueueSlotsFit ? kAudioQueueSlotsWant : kAudioQueueSlotsFit,
     4u, 96u);
 
+// Queue slots on top of what the RAM ceiling allows, 16 ms each. Every slot comes
+// straight out of the 43-62 KiB of heap measured free with BLE on (2026-11-23),
+// and at least ~34 KiB must stay free for lwIP/btstack bursts. Raise this only
+// after reading heap_free_bytes on /api/v1/stats on real hardware with BLE on;
+// a map file cannot show it, because the queue and both stacks use the heap.
+#ifndef MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS
+#define MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS 0
+#endif
+static constexpr uint32_t kExtraAudioQueueSlots = MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS;
+static constexpr uint32_t kMaxExtraAudioQueueSlots = 6;
+static_assert(
+    MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS >= 0 && kExtraAudioQueueSlots <= kMaxExtraAudioQueueSlots,
+    "more than 6 extra audio queue slots leaves too little heap for Wi-Fi and BLE");
+
 // HTTP timeout: time to push one batch at the floor goodput, doubled plus a
 // setup allowance, but never below kHttpTimeoutFloorMs. A timeout tcp_abort()s
 // the connection; set below lwIP's RTO floor (~3 * 2 * TCP_TMR_INTERVAL = 1.5 s
@@ -347,8 +361,11 @@ static constexpr uint32_t kAudioRingFrames = kAudioRingFramesAuto;
 #endif
 #ifdef MMPR_NODECFG_AUDIO_QUEUE_SLOTS
 static constexpr size_t kAudioQueueSlots = MMPR_NODECFG_AUDIO_QUEUE_SLOTS;
+// The override is the whole count, so it gets no allowance above the RAM ceiling.
+static constexpr size_t kAudioQueueSlotsAboveCeiling = 0;
 #else
-static constexpr size_t kAudioQueueSlots = kAudioQueueSlotsAuto;
+static constexpr size_t kAudioQueueSlots = kAudioQueueSlotsAuto + kExtraAudioQueueSlots;
+static constexpr size_t kAudioQueueSlotsAboveCeiling = kExtraAudioQueueSlots;
 #endif
 #ifdef MMPR_NODECFG_PUBLISH_BATCH_FRAMES
 static constexpr size_t kPublishBatchFrames = MMPR_NODECFG_PUBLISH_BATCH_FRAMES;
@@ -370,6 +387,11 @@ static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
 // Publish retry policy: after this many retries of the SAME batch fail, discard
 // it so fresh audio flows (losing a stuck batch beats falling permanently behind).
 static constexpr uint32_t kPublishBatchMaxRetries = 1;
+
+// How old a batch may get while the link refuses work (Wi-Fi down, connection
+// refused). It has to outlast one full timeout plus a full queue, or a batch
+// that never got a chance would expire; beyond that it is stale.
+static constexpr uint32_t kHeldBatchMaxAgeMs = kHttpTimeoutMs + kAudioQueueDepthMs;
 
 // --- Network and backend ---
 static constexpr const char* kServerBaseUrl = MMPR_NODECFG_SERVER_BASE_URL;
@@ -739,7 +761,8 @@ static_assert(
          (static_cast<size_t>(kAudioQueueSlots) +
           (kPublishBatchFrames < static_cast<size_t>(kAudioQueueSlots)
                ? kPublishBatchFrames
-               : static_cast<size_t>(kAudioQueueSlots)))) <= kAudioBufferRamCeiling,
+               : static_cast<size_t>(kAudioQueueSlots)))) <=
+        kAudioBufferRamCeiling + (kAudioQueueSlotsAboveCeiling * kDerivPacketSlotBytes),
     "audio ring + queue + active batch budget exceeds kAudioBufferRamCeiling");
 
 }  // namespace nodecfg

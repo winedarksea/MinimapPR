@@ -47,6 +47,7 @@ function(mmpr_apply_nodecfg target node_config_path)
             AUDIO_FRAME_SAMPLES
             AUDIO_RING_FRAMES
             AUDIO_QUEUE_SLOTS
+            EXTRA_AUDIO_QUEUE_SLOTS
             PUBLISH_BATCH_FRAMES
             PUBLISH_BATCH_BYTE_BUDGET
             USE_PUBLISH_BATCH_BYTE_BUDGET

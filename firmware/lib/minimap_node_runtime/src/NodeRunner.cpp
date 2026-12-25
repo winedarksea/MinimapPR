@@ -9,12 +9,12 @@
 
 #include "mmpr/AudioTransportQos.h"
 #include "mmpr/PlatformTime.h"
+#include "mmpr/UplinkFailure.h"
 
 namespace mmpr {
 namespace {
 
 constexpr uint64_t kNsPerSecond = 1000000000ULL;
-constexpr int kPublishSkippedForBackoffStatus = -5;
 constexpr size_t kDefaultQueuedPacketSlots = 40;
 constexpr size_t kDefaultPublishBatchFrames = 4;
 constexpr size_t kDefaultPublishBatchByteBudget = 20480;
@@ -55,7 +55,8 @@ NodeRunner::NodeRunner(
     size_t queueSlots,
     uint32_t publishBatchMaxRetries,
     bool enableClockHoldoverMaintenance,
-    const WireAudioSampleFormat& wireSampleFormat)
+    const WireAudioSampleFormat& wireSampleFormat,
+    uint32_t heldBatchMaxAgeMs)
     : descriptor_(descriptor),
       audioSource_(audioSource),
       publisher_(publisher),
@@ -70,6 +71,7 @@ NodeRunner::NodeRunner(
   publishBatchMaxRetries_ = publishBatchMaxRetries;
   enableClockHoldoverMaintenance_ = enableClockHoldoverMaintenance;
   wireSampleFormat_ = wireSampleFormat;
+  heldBatchMaxAgeMs_ = heldBatchMaxAgeMs;
   stats_.queueSlotsCapacity = static_cast<uint32_t>(queueSlots > 0 ? queueSlots : kDefaultQueuedPacketSlots);
 }
 
@@ -410,7 +412,31 @@ void NodeRunner::clearActivePublishBatch() {
   activePublishBatchValid_ = false;
   stats_.activePublishPacketDepth = 0;
   activeBatchAttempts_ = 0;
+  activeBatchHeld_ = false;
   stats_.queueDepth = effectiveQueueDepth();
+}
+
+// A held batch is older than everything in the queue. Without a limit the first
+// batch of a long outage would be sent when it ends, long out of date.
+void NodeRunner::discardExpiredHeldBatch(uint64_t nowUs) {
+  if (!activePublishBatchValid_ || !activeBatchHeld_) {
+    return;
+  }
+  const uint64_t capturedUs = activePublishPackets_[0].startMonotonicUs;
+  if (nowUs < capturedUs + (static_cast<uint64_t>(heldBatchMaxAgeMs_) * 1000ULL)) {
+    return;
+  }
+  ++stats_.discardedBatches;
+  clearActivePublishBatch();
+}
+
+void NodeRunner::recordLoopGap(uint64_t loopStartedUs) {
+  if (lastLoopStartedUs_ != 0) {
+    const uint32_t gapUs = static_cast<uint32_t>(
+        std::min<uint64_t>(loopStartedUs - lastLoopStartedUs_, UINT32_MAX));
+    stats_.longestLoopGapUs = std::max(stats_.longestLoopGapUs, gapUs);
+  }
+  lastLoopStartedUs_ = loopStartedUs;
 }
 
 uint32_t NodeRunner::adaptivePublishBackoffMs() const {
@@ -486,7 +512,15 @@ void NodeRunner::onPublishSuccess() {
 void NodeRunner::onPublishFailure(const PublishResult& result, uint32_t nowMs) {
   ++stats_.publishErrors;
   ++stats_.consecutivePublishFailures;
-  ++activeBatchAttempts_;
+  // Nothing was sent, so the server cannot have any of this batch and waiting
+  // costs nothing: keep it, without spending the retry budget that protects the
+  // queue from a batch the server may already have or will never accept.
+  activeBatchHeld_ = result.linkFailedBeforeSending;
+  if (activeBatchHeld_) {
+    ++stats_.heldPublishAttempts;
+  } else {
+    ++activeBatchAttempts_;
+  }
   lastAudioTransportFailureMs_ = nowMs;
   stats_.lastPublishFailureStage = result.failureStage;
   stats_.lastPublishLwipError = result.lwipError;
@@ -514,7 +548,9 @@ void NodeRunner::onPublishFailure(const PublishResult& result, uint32_t nowMs) {
   if (publishFailureBackoffMs_ > 0 && backoffMs < publishFailureBackoffMs_) {
     backoffMs = publishFailureBackoffMs_;
   }
-  if (shouldBypassAdaptiveBackoff()) {
+  // A deep queue is no reason to hurry when the link itself is refusing work: the
+  // bypass turned an outage into a loop of instant failures.
+  if (!activeBatchHeld_ && shouldBypassAdaptiveBackoff()) {
     backoffMs = 0;
   }
   nextPublishAttemptMs_ = backoffMs > 0 ? (nowMs + backoffMs) : 0;
@@ -534,8 +570,8 @@ void NodeRunner::onPublishFailure(const PublishResult& result, uint32_t nowMs) {
 
   // Losing audio beats falling permanently behind: after the batch has used up
   // its retry budget, discard it so the next publish assembles a fresh batch
-  // from the live queue instead of re-sending stale packets forever. Backoff
-  // still applies, so a dead server is not hammered.
+  // from the live queue instead of re-sending stale packets forever. Held
+  // batches do not get here; discardExpiredHeldBatch() limits those by age.
   if (activeBatchAttempts_ > publishBatchMaxRetries_) {
     ++stats_.discardedBatches;
     clearActivePublishBatch();  // also resets activeBatchAttempts_
@@ -580,11 +616,12 @@ void NodeRunner::startNextPublishIfPossible() {
   }
   const uint32_t nowMs = nowMonotonicMs();
   if (nextPublishAttemptMs_ > 0 && !deadlineReached(nowMs, nextPublishAttemptMs_)) {
-    stats_.lastPublishStatus = kPublishSkippedForBackoffStatus;
+    stats_.lastPublishStatus = kPublishStatusSkippedForBackoff;
     stats_.queueDepth = effectiveQueueDepth();
     return;
   }
 
+  discardExpiredHeldBatch(nowMonotonicUs());
   if (!fillActivePublishBatch()) {
     stats_.queueDepth = effectiveQueueDepth();
     return;
@@ -601,11 +638,7 @@ void NodeRunner::startNextPublishIfPossible() {
               : nullptr);
     }
   } catch (const std::bad_alloc&) {
-    PublishResult allocFailure = {};
-    allocFailure.ok = false;
-    allocFailure.statusCode = -6;
-    allocFailure.failureStage = PublishFailureStage::kResponseParse;
-    allocFailure.lwipError = 0;
+    const PublishResult allocFailure = outOfMemoryFailure();
     stats_.lastPublishStatus = allocFailure.statusCode;
     onPublishFailure(allocFailure, nowMs);
     return;
@@ -778,6 +811,7 @@ void NodeRunner::loopOnce() {
 
   const uint32_t nowMs = nowMonotonicMs();
   const uint64_t drainStartedUs = nowMonotonicUs();
+  recordLoopGap(drainStartedUs);
   drainAvailableAudioFrames();
   stats_.lastAudioDrainDurationUs = static_cast<uint32_t>(nowMonotonicUs() - drainStartedUs);
   const uint64_t publisherStartedUs = nowMonotonicUs();
@@ -792,7 +826,7 @@ void NodeRunner::loopOnce() {
     std::printf(
         "[node] blocks=%" PRIu64 " published=%" PRIu64 " dropped=%" PRIu64
         " continuity=%" PRIu64 " errors=%" PRIu64 " queue=%u overflows=%" PRIu64
-        " discarded=%" PRIu64
+        " discarded=%" PRIu64 " held=%" PRIu64 " loop_gap_max_ms=%u"
         " last_status=%d latency_ms=%u ewma_ms=%u max_ms=%u"
         " upload_ewma_ms=%u upload_max_ms=%u wait_ewma_ms=%u wait_max_ms=%u"
         " qhw=%u/%u sent_kb=%" PRIu64 " rssi=%d\n",
@@ -804,6 +838,8 @@ void NodeRunner::loopOnce() {
         static_cast<unsigned>(stats_.queueDepth),
         stats_.queueOverflows,
         stats_.discardedBatches,
+        stats_.heldPublishAttempts,
+        static_cast<unsigned>(stats_.longestLoopGapUs / 1000u),
         stats_.lastPublishStatus,
         static_cast<unsigned>(stats_.publishLatencyLastMs),
         static_cast<unsigned>(stats_.publishLatencyEwmaMs),

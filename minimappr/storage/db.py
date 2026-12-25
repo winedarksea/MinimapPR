@@ -20,8 +20,11 @@ from pydantic import ValidationError
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
+from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin, alert_audio_view
+from minimappr.storage.housekeeping_indexes import ensure_housekeeping_indexes
 from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.like_pattern import json_string_member_like_patterns
+from minimappr.storage.retention_batching import SQLITE_ANALYSIS_ROW_LIMIT
 from minimappr.storage.retention_cleanup_store import RetentionCleanupStoreMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
@@ -123,6 +126,7 @@ class Storage(
     SourceTrajectoryStoreMixin,
     TranscriptStoreMixin,
     DetectionEmbeddingStoreMixin,
+    EvidenceClipStoreMixin,
 ):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -674,7 +678,9 @@ class Storage(
         await self._ensure_detection_embeddings_table()  # find-similar retrieval
         await self._ensure_columns("transcripts", TRANSCRIPT_ATTRIBUTION_COLUMNS)  # speech contract (C3)
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
+        await self._ensure_evidence_clip_schema()
         await ensure_detection_foreign_key_indexes(db)
+        await ensure_housekeeping_indexes(db)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()
@@ -722,6 +728,10 @@ class Storage(
             freelist_before_row = await (await db.execute("PRAGMA freelist_count;")).fetchone()
             freelist_before = int(freelist_before_row[0]) if freelist_before_row is not None else 0
             await db.execute("PRAGMA incremental_vacuum;")
+            await self._commit_if_needed(db)
+        # Separate holds, so ingest writes get in between the two.
+        async with self._write_guard():
+            await db.execute(f"PRAGMA analysis_limit={SQLITE_ANALYSIS_ROW_LIMIT};")
             await db.execute("PRAGMA optimize;")
             await self._commit_if_needed(db)
             freelist_after_row = await (await db.execute("PRAGMA freelist_count;")).fetchone()
@@ -1056,6 +1066,13 @@ class Storage(
             self._write_owner = asyncio.current_task()
             try:
                 yield
+            except BaseException:
+                # A cancelled statement still runs on SQLite's thread and would open
+                # its transaction after the lock is free, failing the next writer's
+                # BEGIN. The rollback queues behind it, so it settles before release.
+                if self._batch_depth == 0 and self._db is not None:
+                    await self._rollback_quietly(self._db)
+                raise
             finally:
                 self._write_owner = None
 
@@ -1116,8 +1133,23 @@ class Storage(
         )
         await self._rollback_quietly(db)
 
+    @staticmethod
+    async def _begin_immediately(db: aiosqlite.Connection, wait_ms: int) -> None:
+        usual_wait_ms = int(list(await db.execute_fetchall("PRAGMA busy_timeout"))[0][0])
+        await db.execute_fetchall(f"PRAGMA busy_timeout={int(wait_ms)}")
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+        finally:
+            await db.execute_fetchall(f"PRAGMA busy_timeout={usual_wait_ms}")
+
     @asynccontextmanager
-    async def begin_batch(self):
+    async def begin_batch(self, *, write_lock_wait_ms: int | None = None):
+        """One transaction under the write guard.
+
+        ``write_lock_wait_ms`` takes SQLite's write lock up front, waiting at
+        most that long for another process, and raises "database is locked"
+        otherwise. Needed by a batch that reads before it writes.
+        """
         db = self._require_db()
         async with self._write_guard():
             owns_transaction = self._batch_depth == 0
@@ -1127,7 +1159,10 @@ class Storage(
                 # transaction rather than raising: a batch that commits someone
                 # else's orphaned writes beats a connection that never works again.
                 if not self._in_transaction(db):
-                    await db.execute("BEGIN")
+                    if write_lock_wait_ms is None:
+                        await db.execute("BEGIN")
+                    else:
+                        await self._begin_immediately(db, write_lock_wait_ms)
             self._batch_depth += 1
             try:
                 yield
@@ -2735,11 +2770,13 @@ class Storage(
             )
         ).fetchall()
         result: list[dict] = []
+        now_ns = time.time_ns()
         for row in rows:
             item = dict(row)
             item["payload"] = _json_loads(item.pop("payload_json"), {})
             if "updated_ns" not in item or item["updated_ns"] is None:
                 item["updated_ns"] = item["timestamp_ns"]
+            item.update(alert_audio_view(item, now_ns=now_ns))
             result.append(item)
         return result
 
@@ -2860,6 +2897,7 @@ class Storage(
         status: str,
         payload: dict[str, Any] | None = None,
         alert_id: str | None = None,
+        evidence_status: str | None = None,
     ) -> str:
         db = self._require_db()
         final_id = alert_id or f"alr-{uuid.uuid4().hex[:16]}"
@@ -2869,13 +2907,13 @@ class Storage(
                 """
                 INSERT INTO alerts (
                     id, timestamp_ns, rule_id, detection_id, track_id,
-                    destination, priority, status, updated_ns, payload_json
+                    destination, priority, status, updated_ns, payload_json, evidence_status
                 )
                 VALUES (
                     ?, ?, ?,
                     (SELECT id FROM detections WHERE id = ?),
                     (SELECT id FROM tracks WHERE id = ?),
-                    ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -2889,6 +2927,7 @@ class Storage(
                     status,
                     timestamp_ns,
                     _json_dumps(payload or {}),
+                    evidence_status,
                 ),
             )
             await self._commit_if_needed(db)
@@ -2994,19 +3033,6 @@ class Storage(
             )
         ).fetchone()
         return dict(row) if row is not None else None
-
-    async def delete_transcripts_older_than(self, cutoff_ns: int) -> list[str]:
-        """Delete transcript rows older than cutoff_ns; return their audio_paths."""
-        db = self._require_db()
-        async with self._write_guard():
-            rows = await (
-                await db.execute(
-                    "SELECT audio_path FROM transcripts WHERE created_ns < ?", (cutoff_ns,)
-                )
-            ).fetchall()
-            await db.execute("DELETE FROM transcripts WHERE created_ns < ?", (cutoff_ns,))
-            await self._commit_if_needed(db)
-        return [row["audio_path"] for row in rows if row["audio_path"]]
 
     async def list_pings(self, limit: int = 500) -> list[dict]:
         db = self._require_db()
@@ -3342,15 +3368,10 @@ class Storage(
             await self._commit_if_needed(db)
 
     async def get_capture_session(self, session_id: str) -> dict | None:
-        db = self._require_db()
-        row = await (
-            await db.execute(
-                "SELECT * FROM capture_sessions WHERE session_id=?", (session_id,)
-            )
-        ).fetchone()
-        if row is None:
-            return None
-        return dict(row)
+        rows = await self.fetch_between_batches(
+            "SELECT * FROM capture_sessions WHERE session_id=?", (session_id,)
+        )
+        return dict(rows[0]) if rows else None
 
     async def list_capture_sessions(self, limit: int = 100) -> list[dict]:
         db = self._require_db()

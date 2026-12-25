@@ -150,6 +150,11 @@ struct PublishResult {
   int statusCode = -1;
   PublishFailureStage failureStage = PublishFailureStage::kNone;
   int32_t lwipError = 0;
+  // True only when the link failed before any byte of this request was handed to
+  // it (Wi-Fi down, connection refused), so the server cannot hold any of the
+  // batch and the same batch may succeed later. Encoding and memory errors send
+  // nothing either but leave this false: repeating them would not help.
+  bool linkFailedBeforeSending = false;
   uint32_t latencyMs = 0;
   // latencyMs split: request start -> last request byte ACKed (includes any
   // connect), then last ACK -> response complete. Separates a link limit
