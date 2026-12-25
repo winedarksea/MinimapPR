@@ -18,6 +18,7 @@ from minimappr.storage.node_artifact_queries import (
     delete_node_returning_artifact_paths,
     unlink_artifact_files_off_loop,
 )
+from minimappr.storage.retention_write_batch import run_to_completion
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -30,9 +31,15 @@ async def run_effector_snapshot_retention(*, settings, storage, now_ns: int, dry
     if dry_run or not expired_rows:
         # Nothing expired is the usual case; do not take the write lock for it.
         return {"cutoff_ns": cutoff_ns, "rows_deleted": expired_rows, "files_removed": 0}
+    rows_deleted, files_removed = await run_to_completion(
+        _delete_rows_and_files(storage, cutoff_ns, Path(settings.effector_snapshot_dir))
+    )
+    return {"cutoff_ns": cutoff_ns, "rows_deleted": rows_deleted, "files_removed": files_removed}
+
+
+async def _delete_rows_and_files(storage, cutoff_ns: int, snapshot_root: Path) -> tuple[int, int]:
     expired_paths = await delete_node_artifacts_created_before(storage, cutoff_ns)
-    files_removed = await unlink_artifact_files_off_loop(expired_paths, Path(settings.effector_snapshot_dir))
-    return {"cutoff_ns": cutoff_ns, "rows_deleted": len(expired_paths), "files_removed": files_removed}
+    return len(expired_paths), await unlink_artifact_files_off_loop(expired_paths, snapshot_root)
 
 
 async def delete_node_with_snapshot_files(storage, node_id: str, snapshot_root: Path) -> bool:

@@ -1123,8 +1123,23 @@ class Storage(
         )
         await self._rollback_quietly(db)
 
+    @staticmethod
+    async def _begin_immediately(db: aiosqlite.Connection, wait_ms: int) -> None:
+        usual_wait_ms = int(list(await db.execute_fetchall("PRAGMA busy_timeout"))[0][0])
+        await db.execute_fetchall(f"PRAGMA busy_timeout={int(wait_ms)}")
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+        finally:
+            await db.execute_fetchall(f"PRAGMA busy_timeout={usual_wait_ms}")
+
     @asynccontextmanager
-    async def begin_batch(self):
+    async def begin_batch(self, *, write_lock_wait_ms: int | None = None):
+        """One transaction under the write guard.
+
+        ``write_lock_wait_ms`` takes SQLite's write lock up front, waiting at
+        most that long for another process, and raises "database is locked"
+        otherwise. Needed by a batch that reads before it writes.
+        """
         db = self._require_db()
         async with self._write_guard():
             owns_transaction = self._batch_depth == 0
@@ -1134,7 +1149,10 @@ class Storage(
                 # transaction rather than raising: a batch that commits someone
                 # else's orphaned writes beats a connection that never works again.
                 if not self._in_transaction(db):
-                    await db.execute("BEGIN")
+                    if write_lock_wait_ms is None:
+                        await db.execute("BEGIN")
+                    else:
+                        await self._begin_immediately(db, write_lock_wait_ms)
             self._batch_depth += 1
             try:
                 yield

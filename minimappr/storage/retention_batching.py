@@ -20,6 +20,12 @@ class RetentionBatchConfig:
     file_owning_rows_per_delete_batch: int = 25
     # A dropped track takes its updates with it and is unset on its detections.
     tracks_per_delete_batch: int = 5
+    # The other process holds SQLite's write lock: how long one attempt may keep
+    # the write guard waiting, the pause before the next, and when to leave the
+    # rest to the next cycle.
+    write_lock_wait_ms: int = 25
+    write_lock_retry_seconds: float = 0.1
+    write_lock_give_up_seconds: float = 5.0
     # Read from the snippet_path index alone, so far cheaper per row.
     snippet_paths_per_page: int = 2000
 

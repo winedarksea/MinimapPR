@@ -161,7 +161,7 @@ class TranscriptStoreMixin:
         The transcript text stays (speech audio retention, not transcript retention).
         """
         db = self._require_db()
-        async with self._write_guard():
+        async with self.retention_write_batch():
             rows = await (
                 await db.execute(
                     "SELECT audio_path FROM transcripts WHERE created_ns < ? AND audio_path IS NOT NULL",
@@ -172,5 +172,4 @@ class TranscriptStoreMixin:
                 "UPDATE transcripts SET audio_path = NULL WHERE created_ns < ? AND audio_path IS NOT NULL",
                 (cutoff_ns,),
             )
-            await self._commit_if_needed(db)
         return [row["audio_path"] for row in rows]

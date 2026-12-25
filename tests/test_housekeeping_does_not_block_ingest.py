@@ -463,12 +463,33 @@ async def test_housekeeping_status_reports_the_cycle_time(storage: Storage, tmp_
 # ── the bench itself, small ─────────────────────────────────────────────────
 
 
-def test_simulated_node_loses_nothing_on_a_small_database(tmp_path: Path) -> None:
+@pytest.fixture
+def bench():
     spec = importlib.util.spec_from_file_location("housekeeping_stall_bench", BENCH_PATH)
-    bench = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = bench  # dataclasses look their module up
-    spec.loader.exec_module(bench)
-    config = bench.BenchConfig(rows=3000, aged_out_rows=60, orphan_files=20, quiet_seconds=0.2)
-    result = bench.run_bench(config, tmp_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def _small_bench_config(bench, **overrides):
+    return bench.BenchConfig(rows=3000, aged_out_rows=60, orphan_files=20, quiet_seconds=0.2, **overrides)
+
+
+@pytest.mark.parametrize("second_writer", [False, True])
+def test_simulated_node_loses_nothing_on_a_small_database(bench, tmp_path: Path, second_writer: bool) -> None:
+    result = bench.run_bench(_small_bench_config(bench, second_writer=second_writer), tmp_path)
     assert result.frames_sent > 0 and result.frames_lost == 0
     assert result.expired_files_left == 0
+    assert result.kept_files > 2000 and result.kept_files_lost == result.kept_rows_lost == 0
+    assert (result.second_writer_commits > 0) is second_writer
+
+
+def test_the_bench_notices_audio_deleted_too_early(bench, tmp_path: Path, monkeypatch) -> None:
+    # A policy that ignores alerts and labels: everything old goes.
+    monkeypatch.setattr(
+        CleanupService, "load_policy", lambda self, policy_path=None: _one_minute_policy()
+    )
+    result = bench.run_bench(_small_bench_config(bench), tmp_path)
+    assert result.kept_files_lost > 0 and result.kept_rows_lost > 0
+    assert any("kept audio lost" in failure for failure in result.failures)

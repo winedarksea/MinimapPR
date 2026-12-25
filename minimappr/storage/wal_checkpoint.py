@@ -1,10 +1,12 @@
 """Copies the write-ahead log into the database away from the shared connection.
 
-SQLite does this by itself inside whichever commit pushes the log past 1,000
+SQLite's automatic checkpoint does this inside whichever commit pushes the log past 1,000
 pages, and that commit then writes and syncs the whole log while its caller
 holds the write guard. Bulk deletes fill the log quickly, so the stall lands on
 them or on an ingest frame. A PASSIVE checkpoint blocks neither readers nor
-writers; run from its own connection it leaves almost nothing for a commit.
+writers; run from its own connection after each cleanup batch, it leaves the
+automatic one little to do. This is an extra checkpoint: the automatic one
+stays on, for ordinary writes and in case this one fails.
 """
 
 from __future__ import annotations

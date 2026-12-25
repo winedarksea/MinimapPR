@@ -11,17 +11,16 @@ judged afresh on a later pass.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import time
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.cleanup_policy import CleanupPolicy
-from minimappr.storage.detection_owned_files import unlink_file_paths
+from minimappr.storage.detection_owned_files import FileUnlinkOutcome, unlink_file_paths
 from minimappr.storage.retention_batching import RETENTION_BATCHES, SCAN_START, PolicyScanProgress
+from minimappr.storage.retention_write_batch import RetentionWriteBatchMixin, run_to_completion
 from minimappr.storage.wal_checkpoint import checkpoint_wal_passively
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -166,14 +165,7 @@ def _expired_rows(rows: list[Any], table: _ManagedFileTable, policy: CleanupPoli
     return expired
 
 
-class PolicyRetentionPassMixin:
-    @contextlib.asynccontextmanager
-    async def _retention_write_batch(self) -> AsyncIterator[None]:
-        """One short transaction, then its log pages are written back off this connection."""
-        async with self.begin_batch():
-            yield
-        await asyncio.to_thread(checkpoint_wal_passively, self.db_path)
-
+class PolicyRetentionPassMixin(RetentionWriteBatchMixin):
     async def cleanup_policy_managed_files(
         self,
         *,
@@ -248,12 +240,12 @@ class PolicyRetentionPassMixin:
                 outcome = await asyncio.to_thread(unlink_file_paths, released_paths, dry_run=True)
                 totals.rows_released += len(expired)
             else:
-                released_rows = await self._release_rows_if_unchanged(table, expired)
-                outcome = await self._unlink_released_paths(
-                    [str(row["path"]) for row in released_rows if row["path"]],
-                    decided_at_wall_clock_ns=decided_at_wall_clock_ns,
+                rows_released, outcome = await run_to_completion(
+                    self._release_rows_and_files(table, expired, decided_at_wall_clock_ns=decided_at_wall_clock_ns)
                 )
-                totals.rows_released += len(released_rows)
+                totals.rows_released += rows_released
+                if rows_released:
+                    await self._checkpoint_wal()
             totals.files_deleted += outcome.files_removed
             totals.delete_errors += outcome.delete_errors
             if len(rows) < batch_rows:
@@ -263,13 +255,27 @@ class PolicyRetentionPassMixin:
                 rows_left -= len(rows)
         return totals, position
 
+    async def _checkpoint_wal(self) -> None:
+        # After the files: a shutdown may cancel this without leaving any behind.
+        await asyncio.to_thread(checkpoint_wal_passively, self.db_path)
+
+    async def _release_rows_and_files(
+        self, table: _ManagedFileTable, expired: list[Any], *, decided_at_wall_clock_ns: int
+    ) -> tuple[int, FileUnlinkOutcome]:
+        released_rows = await self._release_rows_if_unchanged(table, expired)
+        outcome = await self._unlink_released_paths(
+            [str(row["path"]) for row in released_rows if row["path"]],
+            decided_at_wall_clock_ns=decided_at_wall_clock_ns,
+        )
+        return len(released_rows), outcome
+
     async def _release_rows_if_unchanged(self, table: _ManagedFileTable, expired: list[Any]) -> list[Any]:
         """Apply the decision; returns only the rows it still held for."""
         if not expired:
             return []
         db = self._require_db()
         parameters = [row[name] for row in expired for name in table.decision_inputs]
-        async with self._retention_write_batch():
+        async with self.retention_write_batch():
             released = await db.execute_fetchall(table.release_sql(len(expired)), parameters)
             released_ids = {str(row["id"]) for row in released}
             if table is _SNIPPETS:

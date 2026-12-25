@@ -32,12 +32,10 @@ async def count_node_artifacts_created_before(storage, cutoff_ns: int) -> int:
 async def delete_node_artifacts_created_before(storage, cutoff_ns: int) -> list[str]:
     """Delete rows with ``created_ns < cutoff_ns``; returns their file paths."""
     db = storage._require_db()
-    async with storage._write_guard():
-        rows = await (
-            await db.execute("SELECT path FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-        ).fetchall()
-        await db.execute("DELETE FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-        await storage._commit_if_needed(db)
+    async with storage.retention_write_batch():
+        rows = await db.execute_fetchall(
+            "DELETE FROM node_artifacts WHERE created_ns < ? RETURNING path", (int(cutoff_ns),)
+        )
     return [str(row["path"]) for row in rows]
 
 

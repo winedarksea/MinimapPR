@@ -30,6 +30,7 @@ from minimappr.storage.policy_retention_pass import (
     PolicyRetentionPassMixin,
 )
 from minimappr.storage.retention_batching import RETENTION_BATCHES
+from minimappr.storage.retention_write_batch import run_to_completion
 
 # (summary key, table, age predicate on one ``?`` threshold)
 _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
@@ -150,11 +151,12 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         # Looking first keeps the usual "nothing expired" case free of the write
         # guard and of SQLite's own write lock, which the API process shares.
         while await self._any_row_matches(table, where_sql, params):
-            async with self._retention_write_batch():
+            async with self.retention_write_batch():
                 cursor = await db.execute(
                     f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {where_sql} LIMIT ?)",
                     (*params, batch_rows),
                 )
+            await self._checkpoint_wal()
             deleted = max(0, cursor.rowcount)
             deleted_total += deleted
             if deleted < batch_rows:
@@ -167,12 +169,13 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         where_sql = "created_ns < ?"
         audio_paths: list[str] = []
         while await self._any_row_matches("transcripts", where_sql, (cutoff_ns,)):
-            async with self._retention_write_batch():
+            async with self.retention_write_batch():
                 rows = await db.execute_fetchall(
                     f"DELETE FROM transcripts WHERE rowid IN (SELECT rowid FROM transcripts WHERE {where_sql} LIMIT ?) "
                     "RETURNING audio_path",
                     (cutoff_ns, RETENTION_BATCHES.rows_per_delete_batch),
                 )
+            await self._checkpoint_wal()
             audio_paths.extend(str(row["audio_path"]) for row in rows if row["audio_path"])
         return audio_paths
 
@@ -189,34 +192,38 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         self, table: str, where_sql: str, params: tuple[Any, ...]
     ) -> tuple[int, int]:
         """Delete matching detections or artifacts with their files: (rows, file errors)."""
-        db = self._require_db()
-        batch_rows = RETENTION_BATCHES.file_owning_rows_per_delete_batch
         rows_deleted = delete_errors = 0
         while await self._any_row_matches(table, where_sql, params):
-            async with self._retention_write_batch():
-                decided_at_wall_clock_ns = time.time_ns()
-                rows = await db.execute_fetchall(
-                    f"SELECT id FROM {table} WHERE {where_sql} LIMIT ?", (*params, batch_rows)
-                )
-                ids = tuple(row["id"] for row in rows)
-                id_list = ",".join("?" * len(ids))
-                if table == "detections":
-                    # Collected before the DELETE: it cascades the training_examples
-                    # rows away, and their files would be unreachable afterwards.
-                    paths = await collect_detection_owned_file_paths(db, f"d.id IN ({id_list})", ids)
-                else:
-                    path_rows = await db.execute_fetchall(f"SELECT path FROM {table} WHERE id IN ({id_list})", ids)
-                    paths = [str(row["path"]) for row in path_rows if row["path"]]
-                # The age limit again: the API process may have kept a row meanwhile.
-                cursor = await db.execute(
-                    f"DELETE FROM {table} WHERE id IN ({id_list}) AND ({where_sql})", (*ids, *params)
-                )
-            rows_deleted += max(0, cursor.rowcount)
-            outcome = await self._unlink_released_paths(paths, decided_at_wall_clock_ns=decided_at_wall_clock_ns)
-            delete_errors += outcome.delete_errors
-            if len(ids) < batch_rows:
-                break
+            rows_in_batch, batch_errors = await run_to_completion(
+                self._delete_batch_and_owned_files(table, where_sql, params)
+            )
+            rows_deleted += rows_in_batch
+            delete_errors += batch_errors
+            await self._checkpoint_wal()
         return rows_deleted, delete_errors
+
+    async def _delete_batch_and_owned_files(
+        self, table: str, where_sql: str, params: tuple[Any, ...]
+    ) -> tuple[int, int]:
+        db = self._require_db()
+        async with self.retention_write_batch():
+            decided_at_wall_clock_ns = time.time_ns()
+            rows = await db.execute_fetchall(
+                f"SELECT id FROM {table} WHERE {where_sql} LIMIT ?",
+                (*params, RETENTION_BATCHES.file_owning_rows_per_delete_batch),
+            )
+            ids = tuple(row["id"] for row in rows)
+            id_list = ",".join("?" * len(ids))
+            if table == "detections":
+                # Collected before the DELETE: it cascades the training_examples
+                # rows away, and their files would be unreachable afterwards.
+                paths = await collect_detection_owned_file_paths(db, f"d.id IN ({id_list})", ids)
+            else:
+                path_rows = await db.execute_fetchall(f"SELECT path FROM {table} WHERE id IN ({id_list})", ids)
+                paths = [str(row["path"]) for row in path_rows if row["path"]]
+            cursor = await db.execute(f"DELETE FROM {table} WHERE id IN ({id_list})", ids)
+        outcome = await self._unlink_released_paths(paths, decided_at_wall_clock_ns=decided_at_wall_clock_ns)
+        return max(0, cursor.rowcount), outcome.delete_errors
 
     async def cleanup_retention(
         self,
