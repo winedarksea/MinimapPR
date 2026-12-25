@@ -259,9 +259,8 @@ async def test_tracking_switched_on_later_blocks_moves_until_it_is_off(
         camera.ai_config["bSmartTrack"] = enabled
         driver._self_movement_checked_monotonic = float("-inf")
         await manager._poll_once()
-        await manager.hold_to_move("cam-1", PtzDirection.LEFT, speed="slow", hold_id=press)
-        await asyncio.sleep(0.05)
         result = await manager.hold_to_move("cam-1", PtzDirection.LEFT, speed="slow", hold_id=press)
+        await asyncio.sleep(0.05)
         if enabled:
             assert (result.failure_class or "").startswith("camera_moves_itself:")
             assert _operations(camera) == []

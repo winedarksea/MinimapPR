@@ -98,7 +98,10 @@ class PtzManualControlMixin:
             return _rejected("interlock:disarmed")
         if not hasattr(runtime.driver, driver_method):
             return _rejected("manual_control_unsupported")
-        return None
+        # Asked before starting: a hold answers at once, so a refusal inside the
+        # move would reach only a second request, and a short tap sends just one.
+        driver_refusal = getattr(runtime.driver, "movement_refusal", None)
+        return driver_refusal() if driver_refusal is not None else None
 
     def _movement_started(self, runtime: PtzRuntime) -> None:
         runtime.cancel_home_return()

@@ -124,9 +124,9 @@ class ReolinkPtzDriver:
 
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
         del command
-        return self._movement_refusal() or ExecutionResult(status="REJECTED", failure_class="not_calibrated")
+        return self.movement_refusal() or ExecutionResult(status="REJECTED", failure_class="not_calibrated")
 
-    def _movement_refusal(self) -> ExecutionResult | None:
+    def movement_refusal(self) -> ExecutionResult | None:
         if self._self_movement_sources:
             return ExecutionResult(
                 status="REJECTED", failure_class=f"camera_moves_itself:{self._self_movement_sources[0]}"
@@ -152,7 +152,7 @@ class ReolinkPtzDriver:
 
     async def move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
         """Move while ``expired()`` is false, keeping "up" clear of the flip at the top."""
-        refusal = self._movement_refusal()
+        refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
         going_up = direction in _UPWARD
@@ -178,7 +178,7 @@ class ReolinkPtzDriver:
         return (await self._client.position()).tilt_counts + reaction_counts < TILT_AXIS.highest_counts
 
     async def center_on_picture_point(self, x_fraction: float, y_fraction: float) -> ExecutionResult:
-        refusal = self._movement_refusal()
+        refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
         position = await self._client.position()
