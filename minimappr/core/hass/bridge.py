@@ -365,12 +365,22 @@ class HassBridge:
         self._drain_inbound()
         if self._ledger.discovery_purged:
             return  # state/discovery would re-create deliberately purged topics
-        snapshot = await self._poll_snapshot()
-        if snapshot is not None and not self._ledger.discovery_purged:  # purge may land mid-poll
-            if self._reconcile_requested or self._reconcile_is_due():
+        # Taken before the poll: a request that lands during it is about an edit
+        # this snapshot may not contain, so it must stay set for the next cycle.
+        requested, self._reconcile_requested = self._reconcile_requested, False
+        reconciled = False
+        try:
+            snapshot = await self._poll_snapshot()
+            if snapshot is None or self._ledger.discovery_purged:  # purge may land mid-poll
+                return
+            if requested or self._reconcile_is_due():
                 await self._reconcile(snapshot)
+                reconciled = True
             for message in self._mapper.snapshot_publishes(snapshot, now_ns=time.time_ns()):
                 self.enqueue(message)
+        finally:
+            if requested and not reconciled:
+                self._reconcile_requested = True
 
     def _drain_inbound(self) -> None:
         """Interpret tee'd live events off the hot path."""
@@ -418,7 +428,6 @@ class HassBridge:
         return elapsed_s >= self._config.reconcile_interval_seconds
 
     async def _reconcile(self, snapshot: HassStateSnapshot) -> None:
-        self._reconcile_requested = False
         reconcile_discovery(
             mapper=self._mapper,
             ledger=self._ledger,

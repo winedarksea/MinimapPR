@@ -21,7 +21,7 @@ from minimappr.core.hass import bridge as bridge_module
 from minimappr.core.hass.bridge import HassBridge
 from minimappr.core.zones import ZoneMatcher
 from minimappr.main import app
-from tests.hass_helpers import RecordingMqttTransport, hass_test_config
+from tests.hass_helpers import RecordingMqttTransport, build_test_bridge, hass_test_config, snapshot, zone
 
 HASS = "/api/v1/integrations/hass"
 CONTROL_ACTIONS = ("republish-discovery", "purge-discovery")
@@ -271,3 +271,69 @@ async def test_a_requested_refresh_rereads_zones_before_the_interval_ends() -> N
     assert await matcher.match_geo_point(37.0005, -121.9995) == []
     matcher.request_refresh()
     assert await matcher.match_geo_point(37.0005, -121.9995) == ["z1"]
+
+
+@pytest.mark.asyncio
+async def test_a_requested_refresh_is_not_used_up_by_a_caller_still_reading() -> None:
+    """The fusion path and the bridge share the matcher: the bridge must not get
+    the old zones because fusion's read for the same edit has not finished."""
+    rows: list[dict] = []
+    release_first_read = asyncio.Event()
+    reads = 0
+
+    class _Storage:
+        async def list_zones(self) -> list[dict]:
+            nonlocal reads
+            reads += 1
+            result = list(rows)
+            if reads == 2:
+                await release_first_read.wait()
+            return result
+
+    matcher = ZoneMatcher(_Storage(), refresh_interval_seconds=3600.0)
+    await matcher.refresh_if_due()
+    rows.append(ZONE)
+    matcher.request_refresh()
+    fusion_read = asyncio.create_task(matcher.refresh_if_due())
+    await asyncio.sleep(0)
+    await matcher.refresh_if_due()
+    assert [shape.zone_id for shape in matcher._zones] == ["z1"]
+
+    # A second edit is loaded while that first read is still out: the old read
+    # must neither overwrite it nor cause another one.
+    rows.append({**ZONE, "id": "z2"})
+    matcher.request_refresh()
+    await matcher.refresh_if_due()
+    release_first_read.set()
+    await fusion_read
+    await matcher.refresh_if_due()
+    assert [shape.zone_id for shape in matcher._zones] == ["z1", "z2"]
+    assert reads == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_poll_fails", [False, True])
+async def test_a_reconcile_request_survives_the_poll_it_interrupts(
+    tmp_path: Path, monkeypatch, first_poll_fails: bool
+) -> None:
+    bridge, _transport = build_test_bridge(tmp_path, monkeypatch)
+    zones: list = []
+
+    async def provider():
+        polled = snapshot(zones=tuple(zones))
+        if not zones:
+            zones.append(zone("z1"))  # the edit lands after the poll read the zones
+            if first_poll_fails:
+                raise RuntimeError("database busy")
+            bridge.request_reconcile()
+        return polled
+
+    bridge.set_state_snapshot_provider(provider)
+    config_topic = "homeassistant/binary_sensor/minimappr/zone_occupancy_z1/config"
+    await bridge._collect_pending()
+    assert config_topic not in bridge._ledger.entries()
+    await bridge._collect_pending()
+    assert config_topic in bridge._ledger.entries()
+    reconciles = bridge.metrics.reconcile_count
+    await bridge._collect_pending()
+    assert bridge.metrics.reconcile_count == reconciles, "a served request must not repeat"
