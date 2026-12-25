@@ -146,6 +146,13 @@ class AudioLossTracker:
     def _note_pause(self, stream: NodeStream, frame: ObservedFrame, now: float) -> None:
         window = window_since_last_arrival(stream)
         end_window(window, frame, now)
+        if not stream.pauses:
+            stream.batch_seconds = 0.0
+        elif not self._can_lose_audio(window):
+            # One short pause right after another is a node that uploads in batches.
+            sending_seconds = window.monotonic_start_seconds - stream.pauses[-1].window.monotonic_end_seconds
+            if sending_seconds < self._config.jitter_seconds:
+                stream.batch_seconds = window.duration_seconds()
         stream.pauses.append(
             UploadPause(
                 window,
@@ -213,21 +220,11 @@ class AudioLossTracker:
         return missing_seconds <= max(waited, captured) + config.late_audio_window_seconds
 
     def _open_gap(self, stream: NodeStream, frame: ObservedFrame, start: int, now: float) -> None:
-        """The missing audio belongs to the pauses during which it was captured, or else
-        to the one it shows after: a full node drops older audio too, and a killed
-        server loses what it did not save."""
         for pause in stream.pauses:
             if pause.length_unproven:
                 self._check_length(stream, pause, start, now)
         stream.note_live_lead(start, now, period_seconds=self._config.live_lead_period_seconds)
-        pauses = [pause for pause in stream.pauses if self._can_lose_audio(pause.window)]
-        causes = []
-        for pause in pauses:
-            captured_from, captured_to = stream.captured_during(pause)
-            if captured_from < start and captured_to > stream.next_position:
-                causes.append(pause)
-        if not causes:
-            causes = [pause for pause in pauses if pause.position == stream.next_position][-1:]
+        causes = self._pauses_that_lost(stream, start)
         if causes:
             window = joined_window([pause.window for pause in causes])
             window.capture_start_ns = stream.capture_end_ns
@@ -252,6 +249,24 @@ class AudioLossTracker:
                 server_was_stopped=bool(causes) and self._began_with_server_stop(causes[0].window),
             )
         )
+
+    def _pauses_that_lost(self, stream: NodeStream, gap_end: int) -> list[UploadPause]:
+        """The missing audio belongs to the pauses during which it was captured, or else
+        to the one it shows after: a full node drops older audio too, and a killed
+        server loses what it did not save."""
+        pauses = [pause for pause in stream.pauses if self._can_lose_audio(pause.window)]
+        overlaps = []
+        for pause in pauses:
+            captured_from, captured_to = stream.captured_during(pause)
+            overlaps.append(min(captured_to, gap_end) - max(captured_from, stream.next_position))
+        # Where live audio was is only known this well, so less may be no overlap at all.
+        uncertain = (stream.batch_seconds + self._config.jitter_seconds) * stream.units_per_second
+        causes = [pause for pause, overlap in zip(pauses, overlaps) if overlap > uncertain]
+        if not causes:
+            causes = [pause for pause in pauses if pause.position == stream.next_position][-1:]
+        if not causes and overlaps and max(overlaps) > 0:
+            causes = [pauses[overlaps.index(max(overlaps))]]
+        return causes
 
     def _check_length(self, stream: NodeStream, pause: UploadPause, gap_end: int, now: float) -> None:
         """After a host restart the first long gap is that restart's: a node cannot hold

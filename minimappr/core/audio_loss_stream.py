@@ -83,6 +83,8 @@ class NodeStream:
     capture_end_ns: int
     diagnostics: dict[str, Any] | None
     previous_boot: tuple[str, int | None] | None = None
+    # Audio per upload, if a node sends so much at once that it makes uploads pause.
+    batch_seconds: float = 0.0
     # Pauses whose part of the stream has not all been passed yet, oldest first.
     pauses: list[UploadPause] = field(default_factory=list)
     # The most that positions were ahead of the clock, both in seconds, in this period
@@ -231,6 +233,7 @@ _SAVED_FIELDS = (
     "last_arrival_ns",
     "last_arrival_monotonic_seconds",
     "capture_end_ns",
+    "batch_seconds",
     "live_lead_seconds",
     "previous_live_lead_seconds",
     "live_lead_until_seconds",

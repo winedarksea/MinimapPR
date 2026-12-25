@@ -495,3 +495,24 @@ def test_live_audio_is_found_again_when_the_frame_length_changes(clock, tracker)
     (loss,) = _outage_with_backlog(node, tracker)
     assert loss.lost_seconds == pytest.approx(3.0)
     assert loss.window.duration_seconds() == pytest.approx(5.0)
+
+
+def test_an_outage_right_after_another_is_not_merged_with_it(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+
+    def upload(batch) -> None:
+        for frame in sent_now(clock, batch):
+            tracker.observe(frame)
+
+    for _ in range(20):
+        upload(node.capture_seconds(1.0))
+    node.capture_seconds(38.0)
+    batch = node.capture_seconds(1.0)
+    node_is_behind = node.capture_seconds(0.6)  # The link returns within a batch, for one upload.
+    upload(batch)
+    node.capture_seconds(7.0)
+    upload(node.capture_seconds(1.0))
+    first, second = _run_on(node, tracker)
+    assert first.window.duration_seconds() == pytest.approx(39.6)
+    assert second.lost_seconds == pytest.approx(7.0 + 0.1 * len(node_is_behind))
+    assert second.window.duration_seconds() == pytest.approx(8.0)

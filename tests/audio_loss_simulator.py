@@ -5,10 +5,12 @@ to the interruptions during which it was captured, else to the one it shows afte
 and those make one outage.
 Some situations cannot be told apart from what the server sees:
 
-* Within ``Simulation.edge_seconds`` of an interruption's edge a loss may be counted in or out:
-  the server does not see how far behind live audio the node was. Either passes.
-* So it is for a node that has been behind since it, or the host, was restarted.
-  An interruption that ended more than 10 s ago may not be counted at all.
+* An interruption whose overlap with a loss is short (twice ``Simulation.edge_seconds``)
+  may be left out of it: the server does not see how far behind live audio the node was.
+  One that has no overlap must be.
+* A node that has been behind since it, or the host, was restarted is taken for less
+  behind than it is, or for live. Then a loss may count for later interruptions, and one
+  that ended more than 10 s ago may be left out.
 * Audio a killed server received after its last save counts as lost.
 * A server that stops less than 10 s after the link failed began the outage: the
   node was not yet reported silent.
@@ -238,31 +240,39 @@ class Simulation:
             )
 
     def _causes(self, captured_from: float, captured_to: float) -> list[Cause]:
-        """Of audio captured in this period, for every reading of the edges."""
-        edge = self.edge_seconds
-        causes = []
-        shifts = {0.0, -edge, edge, self.least_lag_seconds, self.least_lag_seconds + edge}
-        for from_seconds in sorted((captured_from + shift for shift in shifts), key=lambda s: abs(s - captured_from)):
-            for to_seconds in (captured_to + shift for shift in shifts):
-                during = [
-                    interruption
-                    for interruption in self.interruptions
-                    if interruption.end_seconds > from_seconds + ROUNDING
-                    and interruption.start_seconds < to_seconds - ROUNDING
-                ]
-                if not during:
-                    during = [
-                        interruption
-                        for interruption in self.interruptions
-                        if interruption.newest_captured_seconds == captured_from
-                    ][-1:]
-                is_exact = (from_seconds, to_seconds) == (captured_from, captured_to)
-                if during or is_exact or not self._took_too_long(captured_to - captured_from):
-                    causes.append(self._joined(during))
-                if self.least_lag_seconds > edge:
-                    recent = [i for i in during if self.clock.seconds - i.end_seconds < SILENT_SECONDS]
-                    causes.append(self._joined(recent))
-        return list(dict.fromkeys(causes))
+        """Of audio captured in this period: one, unless the server cannot tell."""
+        readings = self._readings(captured_from, captured_to)
+        if self.least_lag_seconds > self.edge_seconds:
+            # It takes the node for live, so all it lost for that much later.
+            lag = self.least_lag_seconds
+            readings += self._readings(captured_from + lag, captured_to + lag)
+            readings += self._readings(captured_from, captured_to + lag)
+            readings += [
+                [i for i in during if self.clock.seconds - i.end_seconds < SILENT_SECONDS] for during in readings
+            ]
+        if [] in readings and self._took_too_long(captured_to - captured_from) and any(readings):
+            readings = [during for during in readings if during]
+        return list(dict.fromkeys(map(self._joined, readings)))
+
+    def _readings(self, captured_from: float, captured_to: float) -> list[list[Interruption]]:
+        """What the loss belongs to. An overlap on the edge of what the server can see
+        may be left out; an interruption without any overlap may never be counted in."""
+        overlapping = []
+        sure = []
+        for interruption in self.interruptions:
+            overlap = min(interruption.end_seconds, captured_to) - max(interruption.start_seconds, captured_from)
+            if overlap > ROUNDING:
+                sure += [len(overlapping)] * (overlap > 2 * self.edge_seconds)
+                overlapping.append(interruption)
+        if sure:
+            firsts, lasts = range(sure[0] + 1), range(sure[-1], len(overlapping))
+        else:
+            firsts = lasts = range(len(overlapping))
+        readings = [overlapping[first : last + 1] for first in firsts for last in lasts if first <= last]
+        if not sure:
+            shows_after = [i for i in self.interruptions if i.newest_captured_seconds == self.newest_captured_seconds]
+            readings.append(shows_after[-1:])
+        return readings
 
     def _took_too_long(self, lost_seconds: float) -> bool:
         """For the node to have lost it while uploads went on."""
@@ -273,7 +283,8 @@ class Simulation:
 
     @property
     def edge_seconds(self) -> float:
-        return self.batch_frames * FRAME_SECONDS + 0.05
+        """How well the server knows where live audio was: a batch and the jitter."""
+        return self.batch_frames * FRAME_SECONDS + _JITTER_SECONDS
 
     def _joined(self, during: list[Interruption]) -> Cause:
         if not during:
