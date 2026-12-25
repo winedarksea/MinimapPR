@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
+import subprocess
+import sys
 import threading
 
 import numpy as np
@@ -13,10 +15,10 @@ import soundfile
 
 from minimappr.training.wav_dataset import load_promoted
 from scripts.coyote_review import build_media, export_training_crops, select_round1, select_round2
-from scripts.coyote_review.answers import AnswerStore
+from scripts.coyote_review.answers import AnswerConflictError, AnswerStore
 from scripts.coyote_review.common import EXCLUDED_NODE_ID, night_of
 from scripts.coyote_review.evidence import ClipEvidence, fused_order, load_clip_evidence
-from scripts.coyote_review.labels import binomial_interval, choose_held_out_nights, load_labelled_clips
+from scripts.coyote_review.labels import LabelledClip, binomial_interval, choose_held_out_nights, load_labelled_clips
 from scripts.coyote_review.serve_review import LOOPBACK_ADDRESS, make_server
 
 RATE_HZ = 16_000
@@ -84,7 +86,8 @@ def _answer_round1_truthfully(data_directory) -> list[dict]:
     for entry in selection:
         is_coyote = int(entry["detection_id"][4:]) % 3 == 0
         marks = {"start_seconds": 5.0, "end_seconds": 7.0, "mark_source": "hand"} if is_coyote else {}
-        store.record({"item": entry["item"], "answer": "yes" if is_coyote else "no", **marks})
+        store.record({"item": entry["item"], "answer": "yes" if is_coyote else "no", "base_version": 0, **marks})
+    store.close()
     return selection
 
 
@@ -175,20 +178,67 @@ def test_page_is_local_and_reveals_nothing_about_the_selection(review_server):
 
 
 def test_answers_are_saved_at_once_and_survive_a_restart(review_server):
-    _, request, data_directory = review_server
+    server, request, data_directory = review_server
     headers = {"Content-Type": "application/json"}
     good = {"item": "r1-001", "answer": "yes", "start_seconds": 1.0, "end_seconds": 2.5, "mark_source": "hand"}
+    good["base_version"] = 0
     assert request("POST", "/api/answer", json.dumps(good), headers)[0] == 200
     saved = json.loads((data_directory / "throwaway.json").read_text())
     assert saved["r1-001"]["answer"] == "yes" and saved["r1-001"]["end_seconds"] == 2.5
     assert request("POST", "/api/answer", json.dumps(good))[0] == 400, "a form post from another page must fail"
-    for bad in ({"answer": "maybe"}, {"item": "r1-999"}, {"end_seconds": 0.5}, {"end_seconds": 99}, {"end_seconds": None}):
+    for bad in ({"answer": "maybe"}, {"item": "r1-999"}, {"end_seconds": 0.5}, {"end_seconds": 99}, {"end_seconds": None}, {"base_version": None}):
         assert request("POST", "/api/answer", json.dumps({**good, **bad}), headers)[0] == 400
     assert json.loads((data_directory / "throwaway.json").read_text()) == saved
     assert not (data_directory / "round1/answers.json").exists()
 
+    server.server_close()
     reopened = AnswerStore(data_directory / "throwaway.json", {"r1-001": 12.0})
     assert reopened.snapshot() == saved
+    reopened.close()
+
+
+def test_an_outdated_tab_cannot_replace_a_newer_answer(review_server):
+    _, request, data_directory = review_server
+    headers = {"Content-Type": "application/json"}
+
+    def answer(value, base_version):
+        status, body = request("POST", "/api/answer", json.dumps({"item": "r1-001", "answer": value, "base_version": base_version}), headers)
+        return status, json.loads(body)
+
+    assert answer("no", 0)[1]["version"] == 1
+    assert answer("unsure", 1)[1]["version"] == 2
+    for outdated in (0, 1, 3):
+        status, body = answer("yes", outdated)
+        assert status == 409 and body["current"]["answer"] == "unsure"
+    assert json.loads((data_directory / "throwaway.json").read_text())["r1-001"]["answer"] == "unsure"
+    history = [json.loads(line) for line in (data_directory / "throwaway.history.jsonl").read_text().splitlines()]
+    assert [(entry["item"], entry["answer"], entry["version"]) for entry in history] == [("r1-001", "no", 1), ("r1-001", "unsure", 2)]
+
+
+def test_a_second_server_is_refused_until_the_first_dies(tmp_path):
+    path = tmp_path / "answers.json"
+    hold = "import sys, pathlib; from scripts.coyote_review.answers import AnswerStore; s = AnswerStore(pathlib.Path(sys.argv[1]), {}); print('held', flush=True); sys.stdin.read()"
+    first = subprocess.Popen([sys.executable, "-c", hold, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert first.stdout.readline() == b"held\n"
+        with pytest.raises(RuntimeError, match="already using"):
+            AnswerStore(tmp_path / "." / "answers.json", {})
+    finally:
+        first.kill()
+        first.communicate()
+    AnswerStore(path, {}).close()
+
+
+def test_the_hardest_no_clips_are_kept_when_there_are_too_many(monkeypatch):
+    def clip(name, round_number, source, order):
+        return LabelledClip(name, round_number, "n", source, "no", None, None, None, 0.0, 0, False, order)
+
+    clips = [clip("random", 1, "random", 3), clip("weak", 1, "top", 40), clip("strong", 1, "top", 2),
+             clip("later", 2, "uncertain", 0.1), clip("hardest", 2, "strongest", -4.0)]
+    monkeypatch.setattr(export_training_crops, "MAX_NEGATIVE_CROPS", 3)
+    kept, left_out = export_training_crops.negatives_to_keep(clips)
+    assert [c.detection_id for c in kept] == ["hardest", "later", "strong"]
+    assert [c.detection_id for c in left_out] == ["weak", "random"]
 
 
 def test_a_damaged_answers_file_is_not_overwritten(tmp_path):

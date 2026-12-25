@@ -49,15 +49,16 @@
   </div>
   <div id="message" role="status"></div>
   <p class="muted">For a yes, drag across the call on either picture, or press <kbd>[</kbd> and <kbd>]</kbd> while it plays
-    to set start and end, then <kbd>Enter</kbd>. <kbd>C</kbd> clears the marks. If you mark nothing, the best seconds are used,
-    so do mark a call that lies outside them.
-    Every answer is saved at once; you can close the page and come back.</p>
+    to set start and end, then press <kbd>Enter</kbd>: that saves "yes" with your marks and goes on. <kbd>C</kbd> clears the marks.
+    <kbd>Y</kbd> without marks uses the best seconds, so do mark a call that lies outside them.
+    Every answer is saved at once; you can close the page and come back. Marks on a clip you have not answered are
+    kept in this browser until you do.</p>
 </main>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 let items = [], index = 0, audio = null, source = null, playing = null, version = "call";
-let buffers = {}, picture = null, mark = null, heardFull = false, drag = null, loadNumber = 0;
+let buffers = {}, picture = null, mark = null, heardFull = false, drag = null, loadNumber = 0, saveQueue = Promise.resolve();
 
 const current = () => items[index];
 const say = (text, isError = false) => { $("message").textContent = text; $("message").className = isError ? "error" : ""; };
@@ -65,17 +66,35 @@ const best = () => [current().excerpt_start_seconds, current().excerpt_end_secon
 
 async function fetchOk(url, options) {
   const response = await fetch(url, options);
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || response.statusText);
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(details.error || response.statusText), { status: response.status, details });
+  }
   return response;
 }
 
-async function show(newIndex) {
-  stop();
+// Marks not yet part of a saved answer live in this browser, so neither moving on nor a reload loses them.
+const sameMark = (a, b) => a === b || Boolean(a && b) && a.start === b.start && a.end === b.end && a.source === b.source;
+const savedMark = item => item.answer && item.answer.start_seconds !== null
+  ? { start: item.answer.start_seconds, end: item.answer.end_seconds, source: item.answer.mark_source } : null;
+const draftKey = item => `coyote-marks:${item.item}`;
+const draftOf = item => JSON.parse(localStorage.getItem(draftKey(item)) || "null");
+function keepDraft() {
+  if (loadNumber && mark && !sameMark(mark, savedMark(current()))) localStorage.setItem(draftKey(current()), JSON.stringify(mark));
+}
+const forgetDraft = item => localStorage.removeItem(draftKey(item));
+
+async function show(newIndex, notice = "") {
+  stop(); keepDraft(); drag = null;
+  const left = items[index], leftNumber = index + 1;
   index = Math.max(0, Math.min(items.length - 1, newIndex));
+  if (left !== current() && draftOf(left)) notice = `Clip ${leftNumber} has marks that are not saved as an answer. They are kept there: go back and press Enter for yes.`;
   const item = current(), answer = item.answer, load = ++loadNumber;
   buffers = {}; picture = null; heardFull = Boolean(answer && answer.heard_full_clip);
-  mark = answer && answer.start_seconds !== null ? { start: answer.start_seconds, end: answer.end_seconds, source: answer.mark_source } : null;
-  refresh(); say("");
+  mark = draftOf(item) || savedMark(item);
+  refresh();
+  if (draftOf(item)) notice += `${notice ? " " : ""}This clip has marks that are not saved yet. ${answer && answer.answer !== "yes" ? "Press Y to change the answer to yes" : "Press Enter to save yes"}, or C to clear them.`;
+  say(notice);
   const image = new Image();
   image.onload = () => { if (load === loadNumber) { picture = image; draw(); } };
   image.src = `/media/${item.item}.png`;
@@ -150,23 +169,55 @@ async function play(from, to, isFull = false) {
 
 function tick() { draw(); if (playing) requestAnimationFrame(tick); }
 
-async function save(answer, advance) {
-  const item = current();
+// One save at a time, so quick key presses never look like a second tab's edits.
+function save(answer, marks, advance) {
+  const item = current(), number = index + 1, conflicts = item.conflicts || 0;
   const body = { item: item.item, answer, heard_full_clip: heardFull,
-    start_seconds: mark ? mark.start : null, end_seconds: mark ? mark.end : null, mark_source: mark ? mark.source : null };
+    start_seconds: marks ? marks.start : null, end_seconds: marks ? marks.end : null, mark_source: marks ? marks.source : null };
+  saveQueue = saveQueue.then(() => (item.conflicts || 0) === conflicts && send(item, number, body, marks, advance));
+  return saveQueue;
+}
+
+async function send(item, number, body, marks, advance) {
   try {
-    const response = await fetchOk("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetchOk("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, base_version: item.answer ? item.answer.version : 0 }) });
     item.answer = await response.json();
-    if (advance && current() === item && index < items.length - 1) await show(index + 1);
-    else { refresh(); if (current() === item) say(`Saved: ${answer}.`); }
-    return true;
-  } catch (error) { say(`NOT SAVED: ${error.message}. Is the review server still running?`, true); return false; }
+  } catch (error) {
+    if (error.status !== 409) { say(`Clip ${number} NOT SAVED: ${error.message}. Is the review server still running?`, true); return false; }
+    item.answer = error.details.current;
+    item.conflicts = (item.conflicts || 0) + 1;
+    forgetDraft(item);
+    if (current() === item) { mark = savedMark(item); drag = null; }
+    refresh();
+    say(`Clip ${number}: your "${body.answer}" was NOT SAVED, because this clip was changed in another tab. `
+      + `${item.answer ? `Showing the saved answer: ${item.answer.answer}` : "It now has no answer"}. Answer again only if you want to replace it.`, true);
+    return false;
+  }
+  if (current() !== item) {
+    if (sameMark(draftOf(item), marks)) forgetDraft(item);
+    refresh(); return true;
+  }
+  const dropped = body.answer !== "yes" && mark && mark.source === "hand" ? ` The marks on clip ${number} were removed.` : "";
+  if (body.answer !== "yes") mark = null;
+  forgetDraft(item); keepDraft();
+  if (advance && index < items.length - 1) await show(index + 1, dropped && `Saved: ${body.answer}.${dropped}`);
+  else { refresh(); say(`Saved: ${body.answer}.${dropped}`); }
+  return true;
 }
 
 async function choose(answer) {
-  if (answer !== "yes") { mark = null; await save(answer, true); return; }
+  if (answer !== "yes") { await save(answer, null, true); return; }
   if (!mark) { const [start, end] = best(); mark = { start, end, source: "excerpt" }; }
-  if (await save("yes", false) && mark.source === "excerpt") say("Saved: yes. Drag across the call to mark it, or press Enter to keep the best seconds.");
+  const marks = mark;
+  if (await save("yes", marks, false) && marks.source === "excerpt") say("Saved: yes. Drag across the call to mark it, or press Enter to keep the best seconds.");
+}
+
+async function confirmAndGoOn() {
+  const answer = current().answer;
+  if (!mark || sameMark(mark, savedMark(current()))) { await show(index + 1); return; }
+  if (answer && answer.answer !== "yes") { say(`This clip is saved as "${answer.answer}" but has marks. Press Y to change it to yes, or C to clear them.`, true); return; }
+  await save("yes", mark, true);
 }
 
 async function setMark(start, end) {
@@ -174,12 +225,12 @@ async function setMark(start, end) {
   start = Math.max(0, Math.min(limit, start)); end = Math.max(0, Math.min(limit, end));
   if (end - start < 0.1) return;
   mark = { start: +start.toFixed(3), end: +end.toFixed(3), source: "hand" };
-  draw();
-  if (current().answer && current().answer.answer === "yes") await save("yes", false);
+  draw(); keepDraft();
+  if (current().answer && current().answer.answer === "yes") await save("yes", mark, false);
 }
 
 async function clearMark() {
-  mark = null; draw();
+  mark = null; draw(); forgetDraft(current()); say("");
   if (current().answer && current().answer.answer === "yes") await choose("yes");
 }
 
@@ -208,7 +259,7 @@ const actions = {
   r: () => { const at = playing; version = version === "call" ? "raw" : "call"; refresh(); if (at) play(at.from, at.end); },
   y: () => choose("yes"), n: () => choose("no"), u: () => choose("unsure"),
   "[": () => markEdge("start"), "]": () => markEdge("end"), c: clearMark,
-  arrowleft: () => show(index - 1), arrowright: () => show(index + 1), enter: () => show(index + 1),
+  arrowleft: () => show(index - 1), arrowright: () => show(index + 1), enter: confirmAndGoOn,
 };
 document.addEventListener("keydown", event => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || !items.length) return;
@@ -219,6 +270,8 @@ $("playBest").onclick = actions[" "]; $("playFull").onclick = actions.f; $("play
 $("version").onclick = actions.r; $("previous").onclick = actions.arrowleft; $("next").onclick = actions.arrowright;
 for (const button of document.querySelectorAll("button")) button.addEventListener("click", () => button.blur());
 for (const button of document.querySelectorAll("[data-answer]")) button.addEventListener("click", () => choose(button.dataset.answer));
+
+addEventListener("pagehide", keepDraft);
 
 (async () => {
   try {

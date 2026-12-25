@@ -16,7 +16,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from scripts.coyote_review.answers import AnswerStore
+from scripts.coyote_review.answers import AnswerConflictError, AnswerStore
 from scripts.coyote_review.common import DEFAULT_DATA_DIRECTORY
 
 LOOPBACK_ADDRESS = "127.0.0.1"
@@ -84,10 +84,18 @@ def make_server(round_directory: Path, answers_path: Path, port: int) -> Threadi
                 if not isinstance(payload, dict):
                     raise ValueError("expected an object")
                 self._send_json(store.record(payload))
+            except AnswerConflictError as exc:
+                self._send_json({"error": str(exc), "current": exc.current}, HTTPStatus.CONFLICT)
             except (ValueError, TypeError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
-    return ThreadingHTTPServer((LOOPBACK_ADDRESS, port), ReviewHandler)
+    class ReviewServer(ThreadingHTTPServer):
+        def server_close(self) -> None:
+            super().server_close()
+            store.close()
+
+    # A failed bind calls server_close, which releases the answers lock too.
+    return ReviewServer((LOOPBACK_ADDRESS, port), ReviewHandler)
 
 
 def main() -> None:
@@ -99,7 +107,10 @@ def main() -> None:
     arguments = parser.parse_args()
     round_directory = arguments.data_dir / f"round{arguments.round}"
     answers_path = arguments.answers or round_directory / "answers.json"
-    server = make_server(round_directory, answers_path, arguments.port)
+    try:
+        server = make_server(round_directory, answers_path, arguments.port)
+    except (RuntimeError, OSError) as exc:
+        raise SystemExit(f"Not started: {exc}") from exc
     print(f"Open http://localhost:{server.server_address[1]}/  (answers: {answers_path}; Ctrl+C stops)", flush=True)
     try:
         server.serve_forever()
