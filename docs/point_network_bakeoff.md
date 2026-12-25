@@ -629,6 +629,42 @@ be chance.
 (`cartesian_tdoa.py`), so a lower weight on bad pairs also shrinks the region. That is the likely cause of the lost
 coverage; it is read from the code, not tested. Separate the two, then score the same curve on fresh seeds.
 
+## Outlier scale (2026-12-25)
+
+**Decision: the Cartesian solve limits pair delays that miss by more than 100 µs**
+(`localization_tdoa_outlier_scale_seconds`, 0 = off, Python and Rust alike). Its `soft_l1` loss had a scale of 1 s on
+residuals of microseconds, so it was plain least squares and one wrong cross-node peak could set the position. It still fits
+least squares first. Only if a weighted residual stays beyond the scale does it refit, from the least-squares minima, with
+the limit. Refitting from the ordinary start points stopped short of a source at 3 km (4 of 30 noise draws kept their
+range, against 28 of 30). The stated region still uses the plain residuals, so a rejected pair widens it.
+
+Scales of 10-1000 µs were tried on development seeds. 30 µs gave smaller errors than 100 µs, but there the region held the
+truth less often for faint calls on direct ingest (0.454 → 0.414, not significant). 100 µs was then scored on fresh seeds.
+Error ratio is new over old position error, the geometric mean over scenes; brackets are 95 % intervals.
+
+| fresh seeds | median error | p90 error | error ratio | bearing median | coverage of the 95 % region |
+|---|---|---|---|---|---|
+| 2,520 solver scenes, direct ingest | 30.7 → 26.0 m | 841 → 639 m | 0.798 [0.757, 0.844] | 28.4° → 26.4° | 0.543 → 0.562 [+0.004, +0.035] |
+| the same, sidecar delays | 26.1 → 24.1 m | 623 → 565 m | 0.841 [0.802, 0.882] | 28.2° → 26.7° | 0.620 → 0.631 [-0.004, +0.027] |
+| the same, faint calls, direct | 126 → 94.7 m | 980 → 869 m | 0.864 [0.795, 0.939] | 64.5° → 61.5° (n.s.) | 0.428 → 0.416 [-0.042, +0.023] |
+| the same, far sources, direct | 289 → 236 m | 1,300 → 1,070 m (n.s.) | 0.864 [0.806, 0.920] | 19.1° → 17.9° (n.s.) | 0.401 → 0.415 [-0.012, +0.044] |
+| E8, 775 calls | 0.98 → 0.84 m | 38 → 17 m | 0.784 [0.717, 0.854] | - | 0.837 → 0.859 [+0.009, +0.037] |
+
+E8 recall rose from 0.505 to 0.521 [+0.008, +0.028]. The solver scenes fixed on the sidecar path fell from 1,488 to 1,462,
+while fixes inside the error gate rose from 18.8 % to 19.9 %. The Rust solver gives the same picture (ratios 0.809 and
+0.846). A single tetra does not change at all.
+
+By source type every position error ratio is below 1 (0.75-0.94). No type is more than 10 % worse on the two live paths; the
+nearest are whistles on the sidecar path (p90 805 → 882 m) and caws in bearing (p90 94° → 103° direct). In the Rust solver,
+which the server does not use for this step, speech bearings are 12 % worse in the median (40.0° → 44.7° [0, +13] and
+45.0° → 50.5° [-1.5, +12]). Networks mixing GPS and NTP clocks gain least: ratio 0.93 and 0.98, p90 664 → 823 m direct
+[-27, +370]. These cells are few and could be chance.
+
+To repeat: `scripts/measure_pair_timing_weights.py solve --baseline-outlier-scale-s 0` with a curves file holding
+`{"100 us": {"outlier_scale_s": 1e-4}}`, and E8 with `--outlier-scale-us`. The onset-cluster path always uses 100 µs. The
+planar solve also has a scale of 1 s; it was left alone because three microphones give it as many unknowns as delays, so
+there is no misfit to limit.
+
 ## What would change the verdict
 
 - The repaired front end shipped as the band split (above); production now

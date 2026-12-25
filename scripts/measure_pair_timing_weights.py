@@ -14,6 +14,8 @@ same pair delays, through both ingest paths:
 * ``height``: ``solve_height_constrained_from_rust_tdoas`` for three point nodes.
 
 ``--rust`` repeats the Cartesian solves with the Rust solver (``minimappr_py``).
+A "curve" ``{"outlier_scale_s": seconds}`` keeps today's weights and changes the solver's
+outlier scale instead; ``--baseline-outlier-scale-s 0`` compares it with plain least squares.
 ``report`` prints paired differences with 95 % bootstrap intervals over scenes.
 ``e8`` does the same for two or more ``--calls`` files of the ``point_network_bakeoff``
 example, today's first; ``curves`` prints its ``--pair-quality-curve`` argument per curve.
@@ -219,7 +221,7 @@ class CorrelationReplay:
 @contextmanager
 def weight_curve(points: dict | None, replay: CorrelationReplay) -> Iterator[None]:
     """Every solver weights its pairs by the curve; ``None`` is today's weighting, untouched."""
-    if points is None:
+    if points is None or "cross" not in points:
         yield
         return
     cross_node, same_node = interpolated(points["cross"]), interpolated(points["same"])
@@ -275,7 +277,7 @@ def _rust_case(kwargs: dict) -> dict:
             "sound_speed_mps", "sample_rate_hz", "interpolation_factor", "reference_sensor", "reference_tdoa_s",
             "far_field_initial_range_m", "radial_refinement_enabled", "bearing_observed_obs_floor",
             "curvature_evidence_timing_floor_seconds", "minimum_near_field_range_apertures", "sensor_node_ids",
-            "cone_radial_std_floor_m", "network_curvature_guard_enabled",
+            "cone_radial_std_floor_m", "network_curvature_guard_enabled", "tdoa_outlier_scale_seconds",
         )
         if key in kwargs
     }
@@ -299,7 +301,7 @@ def _rust_case(kwargs: dict) -> dict:
     return case
 
 
-def _score(scene: PairWeightScene, position_m, covariance, mode: str | None) -> dict:
+def score(scene: PairWeightScene, position_m, covariance, mode: str | None) -> dict:
     position = np.asarray(position_m, dtype=np.float64)
     centroid = np.mean(list(scene.sensor_positions.values()), axis=0)
     error = position - scene.source_m
@@ -321,7 +323,7 @@ def _score(scene: PairWeightScene, position_m, covariance, mode: str | None) -> 
     }
 
 
-def solve_rows(spec: SceneSpec, curves: dict[str, dict], with_rust: bool) -> list[dict]:
+def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool) -> list[dict]:
     scene = draw_scene(spec)
     solver = engine()
     sensor_ids = sorted(scene.sensor_positions)
@@ -365,6 +367,7 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict], with_rust: bool) -> lis
                 sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
             ),
             sensor_node_ids=scene.sensor_node_ids,
+            tdoa_outlier_scale_seconds=solver.tdoa_outlier_scale_seconds,
         )
 
     def height():
@@ -381,11 +384,13 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict], with_rust: bool) -> lis
     paths = {"planar": planar, "height": height} if len(sensor_ids) == 3 else {"direct": direct, "sidecar": sidecar}
     rows = []
     for path, solve in paths.items():
-        for name, points in {TODAY: None, **curves}.items():
+        for name, points in curves.items():
             captured: list[dict] = []
             solve_cartesian = cartesian_tdoa.solve_cartesian_tdoa
 
             def capturing(**kwargs):
+                if points is not None and "outlier_scale_s" in points:
+                    kwargs["tdoa_outlier_scale_seconds"] = points["outlier_scale_s"]
                 captured.append(kwargs)
                 return solve_cartesian(**kwargs)
 
@@ -398,7 +403,7 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict], with_rust: bool) -> lis
                 except localization.LocalizationError:
                     result = None
             if result is not None:
-                row |= _score(scene, result.position_m, result.position_covariance_m2, result.range_projection_mode)
+                row |= score(scene, result.position_m, result.position_covariance_m2, result.range_projection_mode)
             rows.append(row)
             if with_rust and captured:
                 import minimappr_py
@@ -406,7 +411,7 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict], with_rust: bool) -> lis
                 solved = minimappr_py.solve_cartesian_tdoa(_rust_case(captured[0]))
                 rust_row = {**row, "path": f"{path} (Rust)"}
                 if "error" not in solved:
-                    rust_row |= _score(scene, solved["position_m"], None, solved["range_projection_mode"])
+                    rust_row |= score(scene, solved["position_m"], None, solved["range_projection_mode"])
                 rows.append(rust_row)
     return rows
 
@@ -458,6 +463,7 @@ def main() -> None:
     parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--layouts", nargs="*")
     parser.add_argument("--curves", type=Path, help="pairs: write the fitted curves here; solve: the curves to compare")
+    parser.add_argument("--baseline-outlier-scale-s", type=float, help="solve: the baseline's outlier scale, if not the default")
     parser.add_argument("--rust", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)
@@ -474,6 +480,8 @@ def main() -> None:
         for name, points in curves.items():
             print(name, ",".join(f"{quality:.4f}:{weight:.3g}" for quality, weight in points["cross"]), sep="\t")
         return
+    baseline = None if arguments.baseline_outlier_scale_s is None else {"outlier_scale_s": arguments.baseline_outlier_scale_s}
+    curves = {TODAY: baseline, **curves}
     specs = _specs(arguments)
     with ProcessPoolExecutor(arguments.workers) as pool:
         if arguments.step == "pairs":

@@ -91,6 +91,15 @@ fn gate_and_seed_defaults_match_the_python_settings() {
 }
 
 #[test]
+fn outlier_scale_matches_the_python_solver_default() {
+    let outlier_module = repository_file("minimappr/core/tdoa_outlier_loss.py");
+    assert_eq!(
+        PointBakeoffConfig::default().production.tdoa_outlier_scale_s,
+        python_module_constant(&outlier_module, "DEFAULT_TDOA_OUTLIER_SCALE_SECONDS")
+    );
+}
+
+#[test]
 fn the_server_bounds_the_resolve_and_has_no_origin_backstop() {
     // The re-solve's radial search is bounded by the same envelope setting.
     let handoff = repository_file("minimappr/core/localized_render_localization.py");

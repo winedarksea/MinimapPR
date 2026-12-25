@@ -101,8 +101,13 @@ pub struct CartesianCaseInput {
     cone_radial_std_floor_m: f64,
     #[serde(default)]
     network_curvature_guard_enabled: bool,
+    #[serde(default = "default_tdoa_outlier_scale_seconds")]
+    tdoa_outlier_scale_seconds: f64,
 }
 
+fn default_tdoa_outlier_scale_seconds() -> f64 {
+    minimappr_core::tdoa_solver::outlier_limited_residuals::DEFAULT_TDOA_OUTLIER_SCALE_S
+}
 fn default_cone_radial_std_floor_m() -> f64 {
     minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M
 }
@@ -173,6 +178,7 @@ impl CartesianCaseInput {
         request.sensor_node_ids = self.sensor_node_ids;
         request.cone_radial_std_floor_m = self.cone_radial_std_floor_m;
         request.network_curvature_guard_enabled = self.network_curvature_guard_enabled;
+        request.tdoa_outlier_scale_s = self.tdoa_outlier_scale_seconds;
         request
     }
 }

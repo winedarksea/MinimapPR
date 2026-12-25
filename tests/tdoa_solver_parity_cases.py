@@ -30,6 +30,7 @@ from minimappr.core.multi_node_bearing_fusion import BearingObservation, fuse_be
 from minimappr.core.spatial_constraints import AmplitudeRatioConstraint, SpatialBearingConstraint
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
+from minimappr.core.tdoa_outlier_loss import DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
 
 GOLDEN_PATH = Path(__file__).resolve().parent / "fixtures" / "tdoa_solver_parity_goldens.npz"
 SOUND_SPEED_MPS = 343.0
@@ -59,6 +60,7 @@ def _cartesian_case(
     noise_std_s: float,
     seed: int,
     reference_sensor: str | None = None,
+    wrong_peak: tuple[int, float] | None = None,
     **extra: object,
 ) -> dict:
     rng = np.random.default_rng(seed)
@@ -77,6 +79,9 @@ def _cartesian_case(
                 "weight": float(rng.uniform(0.5, 1.0)),
             }
         )
+    if wrong_peak is not None:
+        pair_index, error_s = wrong_peak
+        measurements[pair_index]["tdoa_seconds"] += error_s
     reference = reference_sensor or sensor_ids[0]
     reference_tdoa_s = solve_reference_tdoas(
         measurements=[PairTdoaMeasurement(**measurement) for measurement in measurements],
@@ -286,6 +291,15 @@ def build_cases() -> list[dict]:
             sensor_positions=three_tetras, source_m=(40.0, 25.0, 8.0), noise_std_s=0.5 * one_sample_s,
             seed=700, network_curvature_guard_enabled=True,
         ),
+        # Outlier limit (localization_tdoa_outlier_scale_seconds): one pair of six
+        # nodes 20 ms off, limited at the default scale and not at all.
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peak=(4, 0.02),
+        ),
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peak=(4, 0.02),
+            tdoa_outlier_scale_seconds=0.0,
+        ),
     ]
     return cases
 
@@ -360,6 +374,7 @@ def run_python_case(case: dict) -> dict:
         bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
         sensor_node_ids=case.get("sensor_node_ids"),
         cone_radial_std_floor_m=case.get("cone_radial_std_floor_m", CONE_RADIAL_STD_FLOOR_M),
+        tdoa_outlier_scale_seconds=case.get("tdoa_outlier_scale_seconds", DEFAULT_TDOA_OUTLIER_SCALE_SECONDS),
         network_curvature_guard_enabled=case.get("network_curvature_guard_enabled", False),
     )
     return {

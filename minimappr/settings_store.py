@@ -442,6 +442,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_cross_node_clock_margin_sigma": float,
     "localization_cross_node_clock_margin_max_seconds": float,
     "localization_cone_radial_std_floor_m": float,
+    "localization_tdoa_outlier_scale_seconds": float,
     "localization_phase_slope_max_tau_seconds": float,
     "localization_search_height_above_sensors_m": float,
     "localization_network_curvature_guard_enabled": bool,

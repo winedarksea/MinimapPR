@@ -101,6 +101,7 @@ pub mod loop_consistency;
 pub mod measurement_types;
 pub mod network_curvature_guard;
 pub mod node_descriptor;
+pub mod outlier_limited_residuals;
 pub(crate) mod radial_range_refinement;
 pub(crate) mod robust_linear_algebra;
 pub mod scipy_trf_compatible;

@@ -762,6 +762,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             cfg.localization_compact_array_minimum_near_field_range_apertures
         ),
         cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+        tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
         network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
     )
     algorithms: dict[str, Localizer] = {
@@ -781,6 +782,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
             **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
@@ -798,6 +800,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
             **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
@@ -813,6 +816,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
             **cross_node_search_kwargs,
         ),
     }

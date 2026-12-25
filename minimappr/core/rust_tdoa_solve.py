@@ -52,6 +52,7 @@ from minimappr.core.tdoa_measurements import (
     normalized_pair_quality,
     solve_reference_tdoas,
 )
+from minimappr.core.tdoa_outlier_loss import DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
 from minimappr.models import LocalizationResult
 
 
@@ -181,6 +182,7 @@ def solve_localization_from_rust_tdoas(
     sensor_node_ids: Mapping[str, str] | None = None,
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
     network_curvature_guard_enabled: bool = False,
+    tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
@@ -256,6 +258,7 @@ def solve_localization_from_rust_tdoas(
             sensor_node_ids=sensor_node_ids,
             cone_radial_std_floor_m=cone_radial_std_floor_m,
             network_curvature_guard_enabled=network_curvature_guard_enabled,
+            tdoa_outlier_scale_seconds=tdoa_outlier_scale_seconds,
             **(
                 {"bearing_observed_obs_floor": bearing_observed_obs_floor}
                 if bearing_observed_obs_floor is not None
