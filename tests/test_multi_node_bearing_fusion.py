@@ -9,6 +9,7 @@ from minimappr.core.multi_node_bearing_fusion import (
     BearingObservation,
     fuse_bearings,
 )
+from tests.bearing_fusion_scene import cone_along as _ray, two_bird_trials
 
 
 def _obs(node_id, origin, source, *, lateral_std_m=4.0, confidence=0.8, event_ns=1_000, ttl_ns=10**15):
@@ -129,21 +130,6 @@ async def test_store_corroborators_exclude_same_node_and_respect_window() -> Non
     assert [o.node_id for o in corr] == ["b"]
 
 
-def _ray(node_id, origin, direction, *, lateral_std_m=1.0, range_prior_m=50.0, confidence=0.8):
-    """Cone given by an explicit bearing rather than a true source position."""
-    unit_direction = np.asarray(direction, dtype=np.float64)
-    return BearingObservation(
-        node_id=node_id,
-        origin_m=np.asarray(origin, dtype=np.float64),
-        direction=unit_direction / np.linalg.norm(unit_direction),
-        lateral_std_m=lateral_std_m,
-        confidence=confidence,
-        event_time_ns=0,
-        range_prior_m=range_prior_m,
-        expiry_ns=10**15,
-    )
-
-
 PRODUCTION_MAX_RANGE_M = 6000.0
 
 
@@ -222,40 +208,15 @@ def test_fused_confidence_reflects_ray_agreement() -> None:
 def _two_bird_scores(trial_count: int, seed: int) -> tuple[int, int]:
     """(recovered true-pair ranges, false promotions of cross-bird pairs).
 
-    Two birds call at once; node A hears bird 1 while node B hears either bird 1
-    (true pair, recovered when range error < 25%) or bird 2 (cross pair, any fused
-    result is a false range promotion). 2 deg bearing noise; cones stated at the
-    production 50 m bearing-projection range.
+    A true pair counts as recovered when its range error is < 25%; any fused cross
+    pair is a false range promotion.
     """
 
-    rng = np.random.default_rng(seed)
-    angular_std_rad = np.radians(2.0)
-    range_prior_m = 50.0
-
-    def noisy_cone(node_id, origin, source):
-        true_direction = (source - origin) / np.linalg.norm(source - origin)
-        direction = true_direction + rng.normal(0.0, angular_std_rad, 3)
-        return _ray(node_id, origin, direction, lateral_std_m=range_prior_m * np.tan(angular_std_rad))
-
-    def random_bird(center):
-        distance_m, azimuth = rng.uniform(20.0, 300.0), rng.uniform(0.0, 2.0 * np.pi)
-        return np.array([center[0] + distance_m * np.cos(azimuth), center[1] + distance_m * np.sin(azimuth),
-                         rng.uniform(0.0, 25.0)])
-
     recovered = false_promotions = 0
-    for _ in range(trial_count):
-        node_a, node_b = np.array([0.0, 0.0, 1.5]), np.array([rng.uniform(30.0, 100.0), 0.0, 1.5])
-        center = (node_a + node_b) / 2.0
-        bird_one, bird_two = random_bird(center), random_bird(center)
-        true_pair = fuse_bearings(
-            [noisy_cone("a", node_a, bird_one), noisy_cone("b", node_b, bird_one)], max_range_m=PRODUCTION_MAX_RANGE_M
-        )
-        if isinstance(true_pair, BearingFusionResult):
-            range_error = np.linalg.norm(true_pair.position_m - bird_one) / np.linalg.norm(bird_one - center)
-            recovered += int(range_error < 0.25)
-        cross_pair = fuse_bearings(
-            [noisy_cone("a", node_a, bird_one), noisy_cone("b", node_b, bird_two)], max_range_m=PRODUCTION_MAX_RANGE_M
-        )
+    for trial in two_bird_trials(trial_count, seed):
+        true_pair = fuse_bearings(trial.true_cones, max_range_m=PRODUCTION_MAX_RANGE_M)
+        recovered += int(isinstance(true_pair, BearingFusionResult) and trial.is_recovered(true_pair.position_m))
+        cross_pair = fuse_bearings(trial.cross_pair, max_range_m=PRODUCTION_MAX_RANGE_M)
         false_promotions += int(isinstance(cross_pair, BearingFusionResult))
     return recovered, false_promotions
 
@@ -264,10 +225,16 @@ def test_two_simultaneous_birds_false_promotions_vs_recovered_ranges() -> None:
     """Seed 7, 1000 trials: before the agreement gates 983 cross-bird pairs fused
     (701 true ranges recovered); with the gates 204 fused / 699 recovered, and with
     the weights re-evaluated at the fused range (consistent with the gate) 225 /
-    700. The re-weighted point sits nearer the closer, tighter cone, so a few more
-    cross pairs land within both cones. The remainder cross in front of both arrays
+    700. The re-weighted point sits nearer the closer, tighter cone, so more cross
+    pairs land within both cones. The remainder cross in front of both arrays
     within the cones and are geometrically indistinguishable from a real fix
-    without a label or solve ID."""
+    without a label or solve ID.
+
+    These counts do not show why the pass is kept. Over 10 seeds of this scene it
+    adds 1.6 points of false ranges (6.5 when the cones state unequal ranges), and
+    the 95 % region holds the bird in 90 % of fused pairs instead of 36 %; its
+    position gain is mostly with three nodes
+    (``scripts/measure_bearing_fusion_reweighting.py``)."""
     trial_count = 1000
     recovered, false_promotions = _two_bird_scores(trial_count, seed=7)
     assert recovered >= 0.65 * trial_count
