@@ -99,17 +99,19 @@ async def test_policy_is_evaluated_off_the_loop_and_without_the_write_guard(
 
 
 @pytest.mark.asyncio
-async def test_an_idle_cycle_never_takes_the_write_guard(storage: Storage, tmp_path: Path, monkeypatch) -> None:
+async def test_an_idle_cycle_never_opens_a_write_transaction(storage: Storage, tmp_path: Path, monkeypatch) -> None:
     await _insert_detection_with_snippet(storage, tmp_path, "det-a", timestamp_ns=RECENT_NS)
     service = CleanupService(settings=_settings(storage, tmp_path), storage=storage)
     await service.run_housekeeping_cycle(now_ns=NOW_NS)  # runs the hourly SQLite maintenance
 
-    def refuse():
-        raise AssertionError("idle housekeeping took the write guard")
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("idle housekeeping opened a write transaction")
 
-    monkeypatch.setattr(storage, "_write_guard", refuse)
+    monkeypatch.setattr(storage, "begin_batch", refuse)
+    changes_before = storage._require_db().total_changes
     summary = await service.run_housekeeping_cycle(now_ns=NOW_NS + 1)
     assert "error" not in summary["recording_objects"] and "error" not in summary["effector_snapshots"]
+    assert storage._require_db().total_changes == changes_before
 
 
 @pytest.mark.asyncio
@@ -121,18 +123,18 @@ async def test_row_deletes_release_the_guard_between_batches(storage: Storage) -
         [(f"ping-{index}",) for index in range(250)],
     )
     await db.commit()
-    guard, holds = storage._write_guard, []
+    begin_batch, batches = storage.begin_batch, []
 
-    def counting_guard():
-        holds.append(1)
-        return guard()
+    def counting_begin_batch(**kwargs):
+        batches.append(1)
+        return begin_batch(**kwargs)
 
-    storage._write_guard = counting_guard
+    storage.begin_batch = counting_begin_batch
     summary = await storage.cleanup_retention(
         now_ns=NOW_NS, tier_ttls_seconds={}, operational_ttls_seconds={"pings": 1}
     )
     assert summary["pings"] == 250
-    assert len(holds) == 3
+    assert len(batches) == 3
 
 
 @pytest.mark.asyncio
@@ -479,7 +481,7 @@ def _small_bench_config(bench, **overrides):
 @pytest.mark.parametrize("second_writer", [False, True])
 def test_simulated_node_loses_nothing_on_a_small_database(bench, tmp_path: Path, second_writer: bool) -> None:
     result = bench.run_bench(_small_bench_config(bench, second_writer=second_writer), tmp_path)
-    assert result.frames_sent > 0 and result.frames_lost == 0
+    assert result.frames_sent > 0 and result.frames_lost == result.frames_not_stored == 0
     assert result.expired_files_left == 0
     assert result.kept_files > 2000 and result.kept_files_lost == result.kept_rows_lost == 0
     assert (result.second_writer_commits > 0) is second_writer

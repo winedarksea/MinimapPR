@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from minimappr.cleanup_policy import CleanupPolicy
+from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
 from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
 from minimappr.storage import policy_retention_pass
@@ -196,3 +197,33 @@ async def test_a_batch_failing_during_shutdown_does_not_hide_the_cancellation() 
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiting
+
+
+@pytest.mark.asyncio
+async def test_housekeeping_reads_never_land_inside_a_frames_transaction(storage: Storage, tmp_path: Path) -> None:
+    """A read there pins the transaction's snapshot; once the other process
+    commits, the frame's own write fails with "database is locked"."""
+    for index in range(3):
+        await _insert_detection_with_snippet(storage, tmp_path, f"det-{index}", timestamp_ns=1)
+    settings = Settings(
+        db_path=storage.db_path, snippet_dir=tmp_path / "snippets", large_artifact_dir=tmp_path / "artifacts",
+        retention_policy_path=tmp_path / "missing.json", effector_snapshot_dir=tmp_path / "effector",
+        object_recording_raw_root_dir=tmp_path / "raw", speech_audio_dir=tmp_path / "speech",
+    )
+    service = CleanupService(settings=settings, storage=storage)
+    cycle = asyncio.create_task(service.run_housekeeping_cycle(now_ns=NOW_NS))
+    frames = 0
+    with contextlib.closing(sqlite3.connect(storage.db_path)) as other_process:
+        while not cycle.done():
+            async with storage.begin_batch():
+                await asyncio.sleep(0.003)  # time for housekeeping to slip a read in
+                other_process.execute(
+                    "INSERT INTO labels (id, name, category, source, created_ns)"
+                    " VALUES (hex(randomblob(8)), hex(randomblob(8)), 'c', 's', 1)"
+                )
+                other_process.commit()
+                await storage._require_db().execute("UPDATE labels SET created_ns = 2 WHERE id = 'frame'")
+            frames += 1
+            await asyncio.sleep(0)
+    await cycle
+    assert frames > 10

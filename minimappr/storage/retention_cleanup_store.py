@@ -55,10 +55,9 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         A failed read raises out of the iteration. Callers deleting what is
         *not* listed must let that abort them: a partial list is not an answer.
         """
-        db = self._require_db()
         last_path = ""
         while True:
-            rows = await db.execute_fetchall(
+            rows = await self.fetch_between_batches(
                 "SELECT snippet_path FROM detections WHERE snippet_path > ? ORDER BY snippet_path LIMIT ?",
                 (last_path, RETENTION_BATCHES.snippet_paths_per_page),
             )
@@ -71,26 +70,22 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
     async def paths_referenced_by_rows(self, paths: list[str]) -> set[str]:
         """Which of ``paths`` a detection or training-example row references.
 
-        Read without the guard on the shared connection, so an assembly batch
-        still in flight (uncommitted ``snippet_path = P``) counts as a reference.
+        Waits for an assembly batch still in flight, so its reference counts.
         """
-        db = self._require_db()
         referenced: set[str] = set()
         unique_paths = list(dict.fromkeys(paths))
         for start in range(0, len(unique_paths), _REFERENCED_PATH_QUERY_CHUNK):
             chunk = unique_paths[start : start + _REFERENCED_PATH_QUERY_CHUNK]
             placeholders = ",".join("?" * len(chunk))
-            rows = await (
-                await db.execute(
-                    f"""
-                    SELECT snippet_path AS path FROM detections WHERE snippet_path IN ({placeholders})
-                    UNION SELECT audio_path FROM training_examples WHERE audio_path IN ({placeholders})
-                    UNION SELECT manifest_path FROM training_examples WHERE manifest_path IN ({placeholders})
-                    UNION SELECT embedding_path FROM training_examples WHERE embedding_path IN ({placeholders})
-                    """,
-                    (*chunk, *chunk, *chunk, *chunk),
-                )
-            ).fetchall()
+            rows = await self.fetch_between_batches(
+                f"""
+                SELECT snippet_path AS path FROM detections WHERE snippet_path IN ({placeholders})
+                UNION SELECT audio_path FROM training_examples WHERE audio_path IN ({placeholders})
+                UNION SELECT manifest_path FROM training_examples WHERE manifest_path IN ({placeholders})
+                UNION SELECT embedding_path FROM training_examples WHERE embedding_path IN ({placeholders})
+                """,
+                (*chunk, *chunk, *chunk, *chunk),
+            )
             referenced.update(str(row[0]) for row in rows)
         return referenced
 
@@ -148,8 +143,8 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         db = self._require_db()
         batch_rows = batch_rows or RETENTION_BATCHES.rows_per_delete_batch
         deleted_total = 0
-        # Looking first keeps the usual "nothing expired" case free of the write
-        # guard and of SQLite's own write lock, which the API process shares.
+        # Looking first keeps the usual "nothing expired" case free of SQLite's
+        # write lock, which the API process shares.
         while await self._any_row_matches(table, where_sql, params):
             async with self.retention_write_batch():
                 cursor = await db.execute(
@@ -180,13 +175,11 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         return audio_paths
 
     async def _any_row_matches(self, table: str, where_sql: str, params: tuple[Any, ...]) -> bool:
-        return bool(
-            await self._require_db().execute_fetchall(f"SELECT 1 FROM {table} WHERE {where_sql} LIMIT 1", params)
-        )
+        return bool(await self.fetch_between_batches(f"SELECT 1 FROM {table} WHERE {where_sql} LIMIT 1", params))
 
     async def _count_rows(self, table: str, where_sql: str, params: tuple[Any, ...]) -> int:
-        rows = await self._require_db().execute_fetchall(f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", params)
-        return int(list(rows)[0][0])
+        rows = await self.fetch_between_batches(f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", params)
+        return int(rows[0][0])
 
     async def _delete_rows_and_owned_files(
         self, table: str, where_sql: str, params: tuple[Any, ...]

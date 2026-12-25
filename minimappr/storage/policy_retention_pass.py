@@ -221,7 +221,6 @@ class PolicyRetentionPassMixin(RetentionWriteBatchMixin):
         dry_run: bool,
     ) -> tuple[_ReleaseTotals, tuple[str, int]]:
         """Returns the totals and the next position (``SCAN_START`` at the end)."""
-        db = self._require_db()
         totals = _ReleaseTotals()
         position = start
         rows_left = max_rows
@@ -232,7 +231,7 @@ class PolicyRetentionPassMixin(RetentionWriteBatchMixin):
             # Before the read: a file rewritten after it is newer than the
             # decision and the unlink below leaves it alone.
             decided_at_wall_clock_ns = time.time_ns()
-            rows = list(await db.execute_fetchall(table.page_sql(), (*position, batch_rows)))
+            rows = await self.fetch_between_batches(table.page_sql(), (*position, batch_rows))
             expired = await asyncio.to_thread(_expired_rows, rows, table, policy, now_ns)
             if dry_run:
                 # Rows stay, so every path is still referenced: count only.

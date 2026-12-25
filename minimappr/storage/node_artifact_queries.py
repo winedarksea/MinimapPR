@@ -22,11 +22,10 @@ LEGACY_EFFECTOR_ARTIFACTS_BACKUP_TABLE = "effector_artifacts_backup_v1"
 
 
 async def count_node_artifacts_created_before(storage, cutoff_ns: int) -> int:
-    db = storage._require_db()
-    row = await (
-        await db.execute("SELECT COUNT(1) AS c FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),))
-    ).fetchone()
-    return int(row["c"])
+    rows = await storage.fetch_between_batches(
+        "SELECT COUNT(1) AS c FROM node_artifacts WHERE created_ns < ?", (int(cutoff_ns),)
+    )
+    return int(rows[0]["c"])
 
 
 async def delete_node_artifacts_created_before(storage, cutoff_ns: int) -> list[str]:

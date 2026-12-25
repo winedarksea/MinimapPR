@@ -38,10 +38,9 @@ async def list_transcripts_after_rowid(storage, *, after_rowid: int, limit: int)
 
 async def list_transcript_audio_references(storage) -> list[dict]:
     """``{id, audio_path, created_ns}`` of every row that references an audio file."""
-    db = storage._require_db()
-    rows = await (
-        await db.execute("SELECT id, audio_path, created_ns FROM transcripts WHERE audio_path IS NOT NULL")
-    ).fetchall()
+    rows = await storage.fetch_between_batches(
+        "SELECT id, audio_path, created_ns FROM transcripts WHERE audio_path IS NOT NULL"
+    )
     return [dict(row) for row in rows]
 
 

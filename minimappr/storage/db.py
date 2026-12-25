@@ -3328,15 +3328,10 @@ class Storage(
             await self._commit_if_needed(db)
 
     async def get_capture_session(self, session_id: str) -> dict | None:
-        db = self._require_db()
-        row = await (
-            await db.execute(
-                "SELECT * FROM capture_sessions WHERE session_id=?", (session_id,)
-            )
-        ).fetchone()
-        if row is None:
-            return None
-        return dict(row)
+        rows = await self.fetch_between_batches(
+            "SELECT * FROM capture_sessions WHERE session_id=?", (session_id,)
+        )
+        return dict(rows[0]) if rows else None
 
     async def list_capture_sessions(self, limit: int = 100) -> list[dict]:
         db = self._require_db()

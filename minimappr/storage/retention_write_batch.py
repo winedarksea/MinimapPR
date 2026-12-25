@@ -15,7 +15,7 @@ import contextlib
 import logging
 import sqlite3
 import time
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Coroutine, Sequence
 from typing import Any, TypeVar
 
 from minimappr.storage.retention_batching import RETENTION_BATCHES
@@ -49,6 +49,17 @@ def _is_lock_contention(error: sqlite3.OperationalError) -> bool:
 
 
 class RetentionWriteBatchMixin:
+    async def fetch_between_batches(self, sql: str, params: Sequence[Any] = ()) -> list[Any]:
+        """A housekeeping read that cannot land inside another task's transaction.
+
+        On the shared connection it would become part of that transaction and
+        pin its snapshot; if the other process then commits, the task's own
+        write (an ingest frame) fails with "database is locked". The guard costs
+        ingest nothing extra: the connection runs one statement at a time anyway.
+        """
+        async with self._write_guard():
+            return list(await self._require_db().execute_fetchall(sql, params))
+
     @contextlib.asynccontextmanager
     async def retention_write_batch(self) -> AsyncIterator[None]:
         async with contextlib.AsyncExitStack() as open_batch:
