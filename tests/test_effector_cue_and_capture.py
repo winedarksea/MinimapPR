@@ -162,7 +162,7 @@ async def test_a_cue_during_a_manual_hold_is_skipped_and_not_made_up_for(cam) ->
     await _queue(manager, storage)
     await _until_idle(manager)
     alert = await stored_alert(storage, "alert")
-    assert (alert["status"], alert["payload"]["failure_class"]) == ("escalated", "held_by_manual")
+    assert (alert["status"], alert["payload"]["failure_class"]) == ("sent", "held_by_manual")
     manager._runtimes["cam-1"].movement.manual_until_monotonic = 0.0
     await asyncio.sleep(0.05)
     assert "aim" not in camera.log

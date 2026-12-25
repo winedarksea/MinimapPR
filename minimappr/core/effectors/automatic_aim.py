@@ -28,6 +28,20 @@ logger = logging.getLogger(__name__)
 _NANOSECONDS = 1_000_000_000
 SHUT_DOWN_REASON = "camera_shut_down"
 SUPERSEDED_REASON = "superseded"
+# Ordinary reasons to leave a target alone. Nobody has to act on them, so they do not
+# escalate the alert; a failure, or a refusal such as "not calibrated", does.
+ROUTINE_SKIP_REASONS = frozenset(
+    {
+        SUPERSEDED_REASON,
+        SHUT_DOWN_REASON,
+        "held_by_manual",
+        "held_by_calibration",
+        "stopped",
+        "placed_at_node",
+        "bearing_only_camera_far",
+        "target_too_old",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +195,7 @@ class AutomaticAimWorkers:
 
     async def _record(self, request: CameraRequest, result: ExecutionResult) -> None:
         delivered = result.status == "COMPLETED"
+        skipped = not delivered and result.failure_class in ROUTINE_SKIP_REASONS
         if not delivered:
             logger.info(
                 "ptz node %s automatic %s: %s (%s)",
@@ -191,12 +206,13 @@ class AutomaticAimWorkers:
         try:
             await self._storage.update_alert_status(
                 alert_id=request.alert_id,
-                status=(AlertStatus.SENT if delivered else AlertStatus.ESCALATED).value,
+                status=(AlertStatus.SENT if delivered or skipped else AlertStatus.ESCALATED).value,
                 # A person may have acknowledged or dismissed it while the camera moved.
                 only_if_status=AlertStatus.SENT.value,
                 updated_ns=time.time_ns(),
                 payload_patch={
                     "delivered": delivered,
+                    "skipped": skipped,
                     "status": result.status,
                     "execution_id": result.execution_id,
                     "failure_class": result.failure_class,

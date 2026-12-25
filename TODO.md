@@ -390,8 +390,6 @@ Built: ONVIF driver, Reolink driver (view, manual control and click-to-center), 
 - [ ] **Camera watchdog** — if the server dies during a move, the camera keeps turning until the server is back. A small separate process should send the Stop.
 - [ ] **Automatic aim on the real camera** — built and tested against fakes only. Next: simulated detections, then a real sound.
 - [ ] **Skipped birds** — a rule fires once per bird, so one first heard during a manual hold is never looked at. Let the entity's rule stay open when the camera was not aimed.
-- [ ] **A manual aim is undone after 10 s** by the return-home timer (ONVIF driver).
-- [ ] **Map aiming assumes ground height 0**, which is wrong wherever the site is above sea level.
 - [ ] **Login check on the camera routes**, before a camera runs on a server that others can reach.
 - [ ] **Camera discovery and named presets.**
 - [ ] **Camera speaker and microphone** — deterrent playback, and NTP-quality audio ingest (classification only).

@@ -98,7 +98,7 @@ async def test_the_newest_waiting_target_wins_and_the_running_one_finishes(stora
     await workers.queue(await _request(storage, "third"))
 
     # Said at once, not when the camera is done.
-    assert await _outcome(storage, "second") == ("escalated", "REJECTED", "superseded")
+    assert await _outcome(storage, "second") == ("sent", "REJECTED", "superseded")
     assert await _outcome(storage, "first") == ("sent", None, None)
 
     camera.release.set()
@@ -146,7 +146,7 @@ async def test_a_target_that_grew_old_while_waiting_is_skipped(storage: Storage)
     camera.release.set()
     await _until(lambda: not workers.busy_node_ids)
     assert camera.started == [("cue", "first")]
-    assert await _outcome(storage, "waited") == ("escalated", "REJECTED", "target_too_old")
+    assert await _outcome(storage, "waited") == ("sent", "REJECTED", "target_too_old")
 
 
 @pytest.mark.asyncio
@@ -228,7 +228,7 @@ async def test_stopping_ends_every_worker_and_says_so_on_the_alerts(storage: Sto
     assert camera.ended == 1 and workers.busy_node_ids == []
     assert asyncio.all_tasks() == tasks_before
     for name in ("running", "waiting"):
-        assert await _outcome(storage, name) == ("escalated", "REJECTED", "camera_shut_down")
+        assert await _outcome(storage, name) == ("sent", "REJECTED", "camera_shut_down")
     assert await workers.queue(await _request(storage, "late")) == "camera_shut_down"
     assert workers.busy_node_ids == []
 

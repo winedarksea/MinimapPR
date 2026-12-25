@@ -144,7 +144,7 @@ async def test_the_outcome_survives_the_pipelines_own_note_on_the_alert(scene, m
     await fusion._evaluate_and_dispatch_rules(heard_detection(position_m=(5.0, 5.0, 3.0)), None)
 
     (alert,) = await _camera_alerts(storage)
-    assert (alert["status"], alert["payload"]["failure_class"]) == ("escalated", "held_by_manual")
+    assert (alert["status"], alert["payload"]["failure_class"]) == ("sent", "held_by_manual")
     assert alert["payload"]["delivered"] is False
 
 
@@ -154,7 +154,7 @@ async def test_a_skipped_target_is_explained_on_its_alert(scene) -> None:
     camera.commands.clear()
     await fusion._evaluate_and_dispatch_rules(heard_detection(reporting_modality="omni"), None)
     (alert,) = await _camera_alerts(storage)
-    assert (alert["status"], alert["payload"]["failure_class"]) == ("escalated", "placed_at_node")
+    assert (alert["status"], alert["payload"]["failure_class"]) == ("sent", "placed_at_node")
     assert not [command for command, _ in camera.commands if command == "PtzCtrl"]
 
 
@@ -171,3 +171,15 @@ async def test_an_answer_given_while_any_handler_runs_is_kept(scene) -> None:
     await fusion._evaluate_and_dispatch_rules(heard_detection(), None)
     (alert,) = await _camera_alerts(storage)
     assert (alert["status"], alert["payload"]["delivered"]) == ("dismissed", False)
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_someone_must_fix_escalates_the_alert(scene) -> None:
+    fusion, manager, storage, _, _ = scene
+    await manager.clear_calibration("cam-1")
+    await fusion._evaluate_and_dispatch_rules(heard_detection(position_m=(5.0, 5.0, 3.0)), None)
+    async with asyncio.timeout(5.0):
+        while manager._automatic_aim.busy_node_ids:
+            await asyncio.sleep(0.005)
+    (alert,) = await _camera_alerts(storage)
+    assert (alert["status"], alert["payload"]["failure_class"]) == ("escalated", "not_calibrated")

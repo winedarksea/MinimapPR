@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from minimappr.core.effector_aim_target import AimTarget, NodePositionLookup, aim_target_for
-from minimappr.core.effectors.automatic_aim import CameraRequest, CameraRequestKind
+from minimappr.core.effectors.automatic_aim import ROUTINE_SKIP_REASONS, CameraRequest, CameraRequestKind
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.rules import RuleDef
 from minimappr.interfaces import ActionDescriptor, RuleActionHandler
@@ -80,7 +80,13 @@ def _camera_node_id(action: ActionDescriptor) -> str | None:
 
 
 def _refused(reason: str) -> dict[str, Any]:
-    return {"delivered": False, "handler": EFFECTOR_DESTINATION, "status": "REJECTED", "failure_class": reason}
+    return {
+        "delivered": False,
+        "skipped": reason in ROUTINE_SKIP_REASONS,
+        "handler": EFFECTOR_DESTINATION,
+        "status": "REJECTED",
+        "failure_class": reason,
+    }
 
 
 def effector_action_errors(rules: list[RuleDef], *, saved_rules: list[dict[str, Any]]) -> list[str]:

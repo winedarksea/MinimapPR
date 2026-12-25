@@ -3564,7 +3564,8 @@ class FusionNode:
             )
             patch = result if isinstance(result, dict) else {}
             delivered = bool(patch.get("delivered", True))
-            if not delivered:
+            # "skipped": the handler chose not to act, and nobody has to do anything about it.
+            if not delivered and not patch.get("skipped", False):
                 status = "escalated"
         except Exception as exc:  # pragma: no cover - resilience path
             status = "escalated"

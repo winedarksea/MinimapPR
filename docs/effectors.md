@@ -173,8 +173,10 @@ or skipped for any other reason above, is not looked at again while it stays the
 the example: a call that was not located then does not use up the rule.
 
 **The outcome is on the alert.** Its payload has `queued: true` at once, and later `status`,
-`failure_class`, `detail` and `artifact_ids`. An alert whose action was not completed becomes
-`escalated`, unless someone answered it in the meantime: their status stays. If the server is
+`failure_class`, `detail` and `artifact_ids`. A failure, or a refusal someone has to fix
+(`not_calibrated`, `interlock:disarmed`), makes the alert `escalated`. Ordinary skips
+(`superseded`, `held_by_manual`, and the table above except a wrong clock) do not. If someone
+answered the alert in the meantime, their status stays. If the server is
 killed during a move, the alert keeps `queued` without a `status`.
 
 ## ONVIF driver behavior
