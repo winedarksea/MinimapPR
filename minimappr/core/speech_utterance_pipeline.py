@@ -156,6 +156,7 @@ class SpeechUtterancePipeline:
         )
         self._consumers: list[TranscriptConsumer] = []
         self._barred_speech_listeners: list[BarredSpeechListener] = []
+        self._barring_tasks: set[asyncio.Task[None]] = set()
         self._pending_utterances: deque[SpeechUtterance] = deque()
         self._utterance_available = asyncio.Event()
         self._worker_tasks: list[asyncio.Task[None]] = []
@@ -184,6 +185,11 @@ class SpeechUtterancePipeline:
             except Exception:  # noqa: BLE001 - the utterance itself must still be dealt with
                 self._counters["barred_speech_listener_failures"] += 1
                 logger.exception("barred speech listener failed for %s", utterance.utterance_id)
+
+    async def _bar_audio_kept_by_others_if_text_only(self, utterance: SpeechUtterance) -> None:
+        """Text only: no recording of speech this pipeline's own detector heard stays anywhere."""
+        if not self._speech_config_provider().audio_retention_enabled:
+            await self._tell_speech_is_barred(utterance)
 
     async def start(self) -> None:
         if self._worker_tasks:
@@ -264,6 +270,10 @@ class SpeechUtterancePipeline:
             dropped = self._pending_utterances.popleft()
             self._counters["utterances_dropped_queue_full"] += 1
             self._release_pin(dropped)
+            # Never judged, but still speech.
+            task = asyncio.get_running_loop().create_task(self._bar_audio_kept_by_others_if_text_only(dropped))
+            self._barring_tasks.add(task)
+            task.add_done_callback(self._barring_tasks.discard)
             total_dropped = self._counters["utterances_dropped_queue_full"]
             if total_dropped == 1 or total_dropped % _QUEUE_FULL_LOG_EVERY == 0:
                 logger.warning(
@@ -307,6 +317,7 @@ class SpeechUtterancePipeline:
             return ()
         extractions: list[tuple[TrackAttribution, ExtractedSpeechAudio]] = []
         try:
+            await self._bar_audio_kept_by_others_if_text_only(utterance)
             await self._wait_for_solves_to_settle(utterance, speech_config)
             attribution_set = await self._attribute(utterance, speech_config.capture_policy)
             if attribution_set is None:

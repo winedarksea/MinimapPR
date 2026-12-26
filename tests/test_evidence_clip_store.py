@@ -247,22 +247,6 @@ async def test_a_disk_that_fills_up_during_the_write_counts_as_low_space(setting
     assert len(caplog.records) == 1
 
 
-async def test_a_clip_that_must_wait_holds_up_no_other(settings, storage) -> None:
-    settings.evidence_clip_max_pending = 1
-    store = EvidenceClipStore(storage=storage, config_provider=settings.evidence_clip_config)
-    due_later = time.monotonic() + 60.0
-    assert store.submit(request(label="speech", not_before_monotonic=due_later)) is None
-    for _ in range(3):  # each while the first one waits
-        assert store.submit(request()) is None
-        for _ in range(500):
-            if store.snapshot()["pending_clips"] == 1:
-                break
-            await asyncio.sleep(0.01)
-    assert store.submit(request(not_before_monotonic=due_later)) == "not_saved:too_many_waiting"
-    await store.drain(5.0)
-    assert await stored(storage, "label") == ["coyote"] * 3
-
-
 async def test_an_alert_deleted_before_its_clip_was_written_leaves_no_file(settings, storage, store) -> None:
     await save(store, request(alert_ids=("alr-gone",)))
     assert files(settings) == [] and await stored(storage) == []
@@ -272,9 +256,19 @@ async def test_clips_past_the_queue_limit_are_refused_and_shutdown_gives_up_in_t
     settings.evidence_clip_max_pending = 1
     store = EvidenceClipStore(storage=storage, config_provider=settings.evidence_clip_config)
     alert_id = await raise_alert(storage)
-    assert store.submit(request(alert_ids=(alert_id,), not_before_monotonic=time.monotonic() + 60.0)) is None
-    assert store.submit(request(not_before_monotonic=time.monotonic() + 60.0)) == "not_saved:too_many_waiting"
+    disk_answers = asyncio.Event()
+
+    async def slow_permit() -> str:
+        await disk_answers.wait()
+        return "test_is_over"
+
+    assert store.submit(request(permit=slow_permit)) is None
+    await asyncio.sleep(0)  # the writer takes it up and is stuck
+    assert store.submit(request(alert_ids=(alert_id,))) is None
+    assert store.submit(request()) == "not_saved:too_many_waiting"
     assert await store.drain(0.05) is False
+    disk_answers.set()
+    await store.join()
     assert (await storage.list_alerts())[0]["audio_unavailable_reason"] == "server_stopped"
     assert files(settings) == []
 

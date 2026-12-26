@@ -22,6 +22,7 @@ from minimappr.core.rules import default_rules
 from minimappr.evidence_clip_retention import run_evidence_clip_retention, run_evidence_orphan_sweep
 from tests.entity_alert_scene import COYOTE, COYOTE_ALERT, DEN_M, SAMPLE_RATE_HZ, EntityAlertScene, entity_alert_scene
 from tests.test_alert_evidence import add_square_zone, barred_utterance
+from tests.test_speech_utterance_pipeline import _pipeline
 
 AUDIO_KEPT = {"snippet_retention_seconds": 86_400}
 NO_RULES = [{"id": "never", "when": {"labels": ["nothing"]}, "actions": [{"type": "alert"}]}]
@@ -146,6 +147,29 @@ async def test_speech_barred_by_the_speech_pipeline_takes_the_candidate_with_it(
     assert len(await clips(scene)) == 1
     await scene.fusion.alert_evidence.on_speech_barred(barred_utterance(100))
     assert await clips(scene) == []
+
+
+@pytest.mark.parametrize("speech_audio_kept", [False, True])
+async def test_text_only_speech_takes_every_kind_of_clip_with_it(tmp_path: Path, speech_audio_kept: bool) -> None:
+    scene = await entity_alert_scene(tmp_path, coyote_random_clips_per_night=5, **AUDIO_KEPT)
+    try:
+        await scene.hear(0, position_m=DEN_M, features=scored(0.9))  # an alert and a candidate
+        await scene.hear(0.1, label="Rustle", features=scored(0.01))
+        await scene.hear(500, label="Rustle", features=scored(0.01))
+        await scene.end_grace()
+        await scene.fusion.alert_evidence.clips.join()
+        clip_dir = scene.fusion.settings.evidence_clip_dir
+        assert len(list(clip_dir.glob("*"))) == 4
+        pipeline, *_ = _pipeline(
+            tmp_path=tmp_path,
+            storage=scene.storage,
+            settings_overrides={"speech_audio_retention_enabled": speech_audio_kept},
+        )
+        pipeline.add_barred_speech_listener(scene.fusion.alert_evidence.on_speech_barred)
+        await pipeline.process_utterance(barred_utterance(0))
+        assert len(list(clip_dir.glob("*"))) == (4 if speech_audio_kept else 1)
+    finally:
+        await scene.close()
 
 
 async def test_the_operators_audio_opt_outs_cover_candidates(tmp_path: Path) -> None:

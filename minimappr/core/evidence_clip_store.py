@@ -8,7 +8,6 @@ is a category of its own with a random score.
 
 Contract:
 - ``submit`` never waits for the disk; past ``max_pending_clips`` the clip is refused.
-- A clip that may not be judged yet (``not_before_monotonic``) holds up no other.
 - ``permit`` is asked right before the write and can still say no (privacy), and
   ``barred_since`` right after the row: what it knows arrives at any time.
 - Nothing is written below the free-space floor: the database shares the disk.
@@ -82,13 +81,7 @@ class EvidenceClipRequest:
     # Alerts this clip explains; it is linked from them and, for ``owned_by_alerts``, lives with them.
     alert_ids: tuple[str, ...] = ()
     permit: PermitCheck | None = None
-    # Not judged before this ``time.monotonic()``, for a check that needs late information.
-    not_before_monotonic: float = 0.0
     barred_since: ImmediatePermitCheck | None = None
-
-    @property
-    def must_wait(self) -> bool:
-        return self.not_before_monotonic > time.monotonic()
 
 
 class EvidenceClipStore:
@@ -98,7 +91,6 @@ class EvidenceClipStore:
         self._pending: deque[EvidenceClipRequest] = deque()
         self._writer_task: asyncio.Task[None] | None = None
         self._outcomes: Counter[str] = Counter()
-        self._submitted = asyncio.Event()
         # From the first clip refused for lack of space to the next one written.
         self._disk_space_low = False
 
@@ -116,13 +108,10 @@ class EvidenceClipStore:
     def submit(self, request: EvidenceClipRequest) -> str | None:
         """Queue a clip; returns the refusal status when it cannot be."""
         self._config_provider().policy_for(request.category)  # an unknown category is a bug: fail here
-        # Counted apart: a burst of clips that have to wait must not use up the room of the others.
-        same_kind = sum(pending.must_wait == request.must_wait for pending in self._pending)
-        if same_kind >= self._config_provider().max_pending_clips:
+        if len(self._pending) >= self._config_provider().max_pending_clips:
             self._outcomes[NOT_SAVED_QUEUE_FULL] += 1
             return NOT_SAVED_QUEUE_FULL
         self._pending.append(request)
-        self._submitted.set()
         if not self.busy:
             self._writer_task = asyncio.create_task(self._write_pending(), name="evidence-clip-writer")
         return None
@@ -157,11 +146,7 @@ class EvidenceClipStore:
 
     async def _write_pending(self) -> None:
         while self._pending:
-            request = next((pending for pending in self._pending if not pending.must_wait), None)
-            if request is None:
-                await self._wait_for_next_due_or_submitted()
-                continue
-            self._pending.remove(request)
+            request = self._pending.popleft()
             try:
                 status = await run_to_completion(self._save(request))
             except Exception:  # noqa: BLE001 - the writer must outlive any disk or storage error
@@ -170,14 +155,6 @@ class EvidenceClipStore:
             self._outcomes[status] += 1
             if status != EVIDENCE_SAVED:
                 await self._mark_not_saved(request, status)
-
-    async def _wait_for_next_due_or_submitted(self) -> None:
-        self._submitted.clear()
-        due_at = min(pending.not_before_monotonic for pending in self._pending)
-        try:
-            await asyncio.wait_for(self._submitted.wait(), timeout=max(0.0, due_at - time.monotonic()))
-        except TimeoutError:
-            pass  # the next one is due
 
     async def _mark_not_saved(self, request: EvidenceClipRequest, status: str) -> None:
         try:

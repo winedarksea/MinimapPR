@@ -110,7 +110,7 @@ async def test_listeners_hear_of_barred_speech_only(tmp_path, storage) -> None:
             tmp_path=tmp_path,
             storage=storage,
             zone_ids=zone_ids,
-            settings_overrides={"speech_capture_deny_zone_ids": "restroom"},
+            settings_overrides={"speech_capture_deny_zone_ids": "restroom", "speech_audio_retention_enabled": True},
         )
         pipeline.add_barred_speech_listener(broken_listener)
         pipeline.add_barred_speech_listener(listener)
@@ -125,7 +125,9 @@ async def test_listeners_hear_of_speech_barred_during_transcription(tmp_path, st
         barred.append(utterance.utterance_id)
 
     pipeline, *_ = _pipeline(
-        tmp_path=tmp_path, storage=storage, settings_overrides={"speech_capture_deny_zone_ids": "restroom"}
+        tmp_path=tmp_path,
+        storage=storage,
+        settings_overrides={"speech_capture_deny_zone_ids": "restroom", "speech_audio_retention_enabled": True},
     )
     pipeline.add_barred_speech_listener(listener)
     transcribe = pipeline._transcribe
@@ -137,6 +139,28 @@ async def test_listeners_hear_of_speech_barred_during_transcription(tmp_path, st
     pipeline._transcribe = talker_enters_the_zone
     assert await pipeline.process_utterance(make_utterance("utt-late")) is None
     assert barred == ["utt-late"]
+
+
+async def test_text_only_bars_the_audio_of_all_speech_also_of_dropped_utterances(tmp_path, storage) -> None:
+    barred: list = []
+
+    async def listener(utterance) -> None:
+        barred.append(utterance.utterance_id)
+
+    pipeline, _buffer, _engine, _consumed, settings = _pipeline(tmp_path=tmp_path, storage=storage, queue_capacity=1)
+    pipeline.add_barred_speech_listener(listener)
+    assert await pipeline.process_utterance(make_utterance("utt-heard")) is not None  # its text is kept
+    assert barred == ["utt-heard"]
+    for name in ("utt-dropped", "utt-queued"):
+        pipeline.submit_utterance(make_utterance(name))
+    await asyncio.sleep(0.05)
+    assert barred == ["utt-heard", "utt-dropped"]
+    settings.speech_audio_retention_enabled = True
+    await pipeline.process_utterance(make_utterance("utt-audio-kept"))
+    settings.speech_audio_retention_enabled, settings.stt_enabled = False, False
+    await pipeline.process_utterance(make_utterance("utt-speech-off"))
+    assert barred == ["utt-heard", "utt-dropped"]
+    pipeline.close()
 
 
 async def test_retention_off_stores_text_only_row(tmp_path, storage) -> None:
