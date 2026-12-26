@@ -91,10 +91,12 @@ def test_accepted_sockets_use_the_configured_keepalive(monkeypatch, run_mode: st
 
 
 @pytest.mark.parametrize("run_mode", ["combined", "supervised", "api", "ingest"])
-def test_every_server_waits_for_requests_only_up_to_the_configured_limit_at_shutdown(monkeypatch, run_mode: str) -> None:
-    assert _uvicorn_kwargs_for_run_mode(monkeypatch, run_mode)["timeout_graceful_shutdown"] == 8
-    monkeypatch.setenv("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS", "3")
-    assert _uvicorn_kwargs_for_run_mode(monkeypatch, run_mode)["timeout_graceful_shutdown"] == 3
+def test_no_server_cancels_requests_at_shutdown_but_each_gives_up_stalled_uploads(monkeypatch, run_mode: str) -> None:
+    """uvicorn's own limit would also cancel a write half way."""
+    monkeypatch.setenv("MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS", "3")
+    arguments = _uvicorn_kwargs_for_run_mode(monkeypatch, run_mode)
+    assert arguments.get("timeout_graceful_shutdown") is None
+    assert arguments["http"].keywords["stalled_upload_wait_seconds"] == 3
 
 
 def test_default_settings_close_a_dead_peer_within_about_a_minute() -> None:
@@ -118,7 +120,7 @@ def test_the_http_implementation_uvicorn_picks_is_kept() -> None:
 def test_protocol_factory_can_be_sent_to_a_uvicorn_worker_process() -> None:
     factory = pickle.loads(pickle.dumps(uvicorn_http_protocol(FAST_OPTIONS)))
     assert factory.func is KeepaliveHttpProtocol
-    assert factory.keywords == {"tcp_keepalive_options": FAST_OPTIONS}
+    assert factory.keywords == {"tcp_keepalive_options": FAST_OPTIONS, "stalled_upload_wait_seconds": 8.0}
 
 
 class _RefusingSocket:
