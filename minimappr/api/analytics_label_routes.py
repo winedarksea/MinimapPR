@@ -8,11 +8,12 @@ from fastapi import APIRouter, Query, Request
 
 from minimappr.api.analytics_filter_parameters import AnalyticsFilters
 from minimappr.api.analytics_window import PeriodEnd, PeriodStart, period_ns, window_answered
+from minimappr.api.client_disconnect import EndsWithItsClientRoute
 from minimappr.api.request_state import require_state
 
 DEFAULT_WINDOW = "30d"
 
-analytics_label_router = APIRouter()
+analytics_label_router = APIRouter(route_class=EndsWithItsClientRoute)
 
 
 @analytics_label_router.get("/api/v1/labels")

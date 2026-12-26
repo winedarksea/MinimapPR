@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from minimappr.api.analytics_filter_parameters import AnalyticsFilters
 from minimappr.api.analytics_window import PeriodEnd, PeriodStart, period_ns
+from minimappr.api.client_disconnect import EndsWithItsClientRoute
 from minimappr.api.request_state import require_state
 from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
 
@@ -15,7 +16,7 @@ DEFAULT_WINDOW = "30d"
 DEFAULT_PAGE_SIZE = 50
 LARGEST_PAGE_SIZE = 200
 
-analytics_detection_list_router = APIRouter()
+analytics_detection_list_router = APIRouter(route_class=EndsWithItsClientRoute)
 
 
 @analytics_detection_list_router.get("/api/v1/analytics/detections")
