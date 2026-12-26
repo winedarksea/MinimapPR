@@ -22,20 +22,6 @@ pub fn is_cop_item_selected(selection: &Option<CopSelection>, kind: CopItemKind,
         .is_some_and(|selected| selected.kind == kind && selected.id == id)
 }
 
-pub fn format_age_seconds(total_seconds: u64) -> String {
-    if total_seconds < 60 {
-        format!("{total_seconds}s")
-    } else if total_seconds < 3_600 {
-        format!("{}m {:02}s", total_seconds / 60, total_seconds % 60)
-    } else {
-        format!(
-            "{}h {:02}m",
-            total_seconds / 3_600,
-            (total_seconds % 3_600) / 60
-        )
-    }
-}
-
 pub fn health_chip_class(health: &str) -> &'static str {
     match health {
         "online" => "health-chip online",

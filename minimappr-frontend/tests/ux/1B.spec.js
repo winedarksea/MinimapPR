@@ -201,7 +201,7 @@ test("an id with reserved characters reaches the server whole", async ({ page, o
   const id = "a/b?c%d#e";
   Object.assign(scene.detections[0], { id, event_id: id });
   await open("/cop");
-  const row = page.locator("details", { hasText: "American Robin" }).first();
+  const row = page.locator("details", { has: page.locator("summary", { hasText: /American Robin.*ID score 95%/s }) });
   await row.locator("summary").click();
   await row.getByRole("button", { name: "Analyze" }).click();
   await expect(fact(page, "Node")).toHaveText("creek");
