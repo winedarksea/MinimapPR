@@ -204,6 +204,7 @@ from minimappr.interfaces import (
     TaxonomyProvider,
 )
 from minimappr.models import (
+    AlertStatus,
     DetectionEvent,
     EnvironmentSampleIn,
     GeoPoint,
@@ -3631,7 +3632,7 @@ class FusionNode:
             track_id=track.id if track else None,
             destination=descriptor.destination,
             priority=descriptor.priority,
-            status="sent",
+            status=AlertStatus.SENT.value,
             payload=payload,
             evidence_status=self.alert_evidence.initial_status(evidence) if evidence is not None else None,
         )
@@ -3642,7 +3643,7 @@ class FusionNode:
             handler = self._action_handlers.get("log")
         if handler is None:
             return
-        status = "sent"
+        status = AlertStatus.SENT.value
         patch: dict[str, Any] = {}
         try:
             result = await handler.handle(
@@ -3656,15 +3657,15 @@ class FusionNode:
             delivered = bool(patch.get("delivered", True))
             # "skipped": the handler chose not to act, and nobody has to do anything about it.
             if not delivered and not patch.get("skipped", False):
-                status = "escalated"
+                status = AlertStatus.ACTION_FAILED.value
         except Exception as exc:  # pragma: no cover - resilience path
-            status = "escalated"
+            status = AlertStatus.ACTION_FAILED.value
             patch = {"error": f"{type(exc).__name__}: {exc}"}
         await self.storage.update_alert_status(
             alert_id=alert_id,
             status=status,
             # The alert was visible while the handler ran, so a person may have answered it.
-            only_if_status="sent",
+            only_if_status=AlertStatus.SENT.value,
             updated_ns=time.time_ns(),
             payload_patch=patch,
         )

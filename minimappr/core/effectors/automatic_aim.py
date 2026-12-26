@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 _NANOSECONDS = 1_000_000_000
 SHUT_DOWN_REASON = "camera_shut_down"
 SUPERSEDED_REASON = "superseded"
-# Ordinary reasons to leave a target alone. Nobody has to act on them, so they do not
-# escalate the alert; a failure, or a refusal such as "not calibrated", does.
+# Ordinary reasons to leave a target alone. Nobody has to act on them, so the
+# alert stays "sent"; a failure, or a refusal such as "not calibrated", makes it "action_failed".
 ROUTINE_SKIP_REASONS = frozenset(
     {
         SUPERSEDED_REASON,
@@ -209,7 +209,7 @@ class AutomaticAimWorkers:
         try:
             await self._storage.update_alert_status(
                 alert_id=request.alert_id,
-                status=(AlertStatus.SENT if delivered or skipped else AlertStatus.ESCALATED).value,
+                status=(AlertStatus.SENT if delivered or skipped else AlertStatus.ACTION_FAILED).value,
                 # A person may have acknowledged or dismissed it while the camera moved.
                 only_if_status=AlertStatus.SENT.value,
                 updated_ns=time.time_ns(),

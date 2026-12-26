@@ -323,7 +323,6 @@ pub struct CopStatus {
     pub degraded_nodes: u32,
     pub offline_nodes: u32,
     pub active_tracks: u32,
-    #[serde(default, alias = "recent_alert_count")]
     pub open_alerts: u32,
     #[serde(default)]
     pub detections_last_60s: u32,
@@ -624,4 +623,26 @@ pub struct SiteOriginSnapshot {
     pub reconcile_delay_seconds: Option<f64>,
     pub mode: Option<String>,
     pub source: Option<String>,
+}
+
+#[cfg(test)]
+mod cop_status_tests {
+    use super::CopStatus;
+
+    /// The server sends both counts. While one was an alias of the other, serde refused the
+    /// body as a duplicate field and the whole status disappeared.
+    #[test]
+    fn open_and_recent_alert_counts_arrive_together() {
+        let body = r#"{"active_nodes":2,"degraded_nodes":0,"offline_nodes":1,"active_tracks":1,
+            "open_alerts":3,"recent_alert_count":7}"#;
+        let status: CopStatus = serde_json::from_str(body).expect("both counts in one body");
+        assert_eq!(status.open_alerts, 3);
+    }
+
+    #[test]
+    fn a_missing_open_count_is_not_read_as_none_open() {
+        let body = r#"{"active_nodes":2,"degraded_nodes":0,"offline_nodes":1,"active_tracks":1,
+            "recent_alert_count":7}"#;
+        assert!(serde_json::from_str::<CopStatus>(body).is_err());
+    }
 }

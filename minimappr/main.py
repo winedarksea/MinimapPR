@@ -226,6 +226,7 @@ from minimappr.calibration.bundle import build_ground_truth_payload, write_bundl
 from minimappr.calibration.bundle_validation import validate_calibration_artifact_directory
 from minimappr.calibration.embeddings import extract_embedding_npy
 from minimappr.models import (
+    OPEN_ALERT_STATUSES,
     BITReport,
     CalibrationGroundTruthEvent,
     CalibrationGroundTruthIn,
@@ -4154,11 +4155,13 @@ async def cop_status(request: Request) -> CopStatusResponse:
     )
     recent_window_ns = now_ns - 300_000_000_000
     recent_alert_count = await state.storage.recent_alert_count(since_ns=recent_window_ns)
+    open_alerts = await state.storage.count_alerts(statuses=OPEN_ALERT_STATUSES)
     return CopStatusResponse(
         active_nodes=node_counts["online_nodes"],
         degraded_nodes=node_counts["degraded_nodes"],
         offline_nodes=node_counts["offline_nodes"],
         active_tracks=active_tracks,
+        open_alerts=open_alerts,
         recent_alert_count=recent_alert_count,
     )
 

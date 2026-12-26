@@ -13,9 +13,15 @@ alert_router = APIRouter()
 
 
 @alert_router.get("/api/v1/alerts")
-async def list_alerts(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> list[dict]:
+async def list_alerts(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=1000),
+    status: list[AlertStatus] | None = Query(
+        default=None, description="Repeat for several, such as `status=sent&status=action_failed`. Applied before `limit`."
+    ),
+) -> list[dict]:
     state = require_state(request)
-    return await state.storage.list_alerts(limit=limit)
+    return await state.storage.list_alerts(limit=limit, statuses=status)
 
 
 @alert_router.patch("/api/v1/alerts/{alert_id}")

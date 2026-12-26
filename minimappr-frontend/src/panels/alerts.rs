@@ -12,7 +12,7 @@ use wasm_bindgen_futures::spawn_local;
 enum AlertFilter {
     Open,
     Sent,
-    Escalated,
+    ActionFailed,
     Acked,
     Dismissed,
     All,
@@ -23,7 +23,7 @@ impl AlertFilter {
         match self {
             Self::Open => "Open",
             Self::Sent => "Sent",
-            Self::Escalated => "Escalated",
+            Self::ActionFailed => "Action failed",
             Self::Acked => "Acked",
             Self::Dismissed => "Dismissed",
             Self::All => "All",
@@ -40,14 +40,14 @@ fn alert_severity(alert: &Alert) -> &str {
 }
 
 fn is_actionable_alert(alert: &Alert) -> bool {
-    matches!(alert_status(alert), "sent" | "escalated")
+    matches!(alert_status(alert), "sent" | "action_failed")
 }
 
 fn alert_matches_filter(alert: &Alert, filter: AlertFilter) -> bool {
     match filter {
         AlertFilter::Open => is_actionable_alert(alert),
         AlertFilter::Sent => alert_status(alert) == "sent",
-        AlertFilter::Escalated => alert_status(alert) == "escalated",
+        AlertFilter::ActionFailed => alert_status(alert) == "action_failed",
         AlertFilter::Acked => alert_status(alert) == "acknowledged",
         AlertFilter::Dismissed => alert_status(alert) == "dismissed",
         AlertFilter::All => true,
@@ -57,7 +57,7 @@ fn alert_matches_filter(alert: &Alert, filter: AlertFilter) -> bool {
 fn alert_sort_rank(alert: &Alert) -> (u8, u8, i64) {
     let status_rank = match alert_status(alert) {
         "sent" => 0,
-        "escalated" => 1,
+        "action_failed" => 1,
         "acknowledged" => 2,
         "dismissed" => 3,
         _ => 4,
@@ -137,7 +137,7 @@ pub fn AlertsPane() -> impl IntoView {
                         <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
                             <AlertFilterButton filter=AlertFilter::Open active_filter />
                             <AlertFilterButton filter=AlertFilter::Sent active_filter />
-                            <AlertFilterButton filter=AlertFilter::Escalated active_filter />
+                            <AlertFilterButton filter=AlertFilter::ActionFailed active_filter />
                             <AlertFilterButton filter=AlertFilter::Acked active_filter />
                             <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
                             <AlertFilterButton filter=AlertFilter::All active_filter />
@@ -244,11 +244,7 @@ fn AlertCard(alert: Alert) -> impl IntoView {
         let patch_status = patch_status.clone();
         move |_| patch_status("acknowledged", None)
     };
-    let dismiss = {
-        let patch_status = patch_status.clone();
-        move |_| patch_status("dismissed", Some("dismissed from COP triage"))
-    };
-    let escalate = move |_| patch_status("escalated", Some("operator escalation from COP triage"));
+    let dismiss = move |_| patch_status("dismissed", Some("dismissed from COP triage"));
 
     view! {
         <article
@@ -301,7 +297,7 @@ fn AlertCard(alert: Alert) -> impl IntoView {
                 </div>
                 <div class="alert-card-badges">
                     <span class=severity_class>{severity.clone()}</span>
-                    <span class=status_class>{status.clone()}</span>
+                    <span class=status_class>{status.replace('_', " ")}</span>
                 </div>
             </header>
 
@@ -343,13 +339,6 @@ fn AlertCard(alert: Alert) -> impl IntoView {
                     on:click=dismiss
                 >
                     "Dismiss"
-                </button>
-                <button
-                    class="btn-sm btn-danger"
-                    disabled=move || !is_actionable || is_pending.get()
-                    on:click=escalate
-                >
-                    "Escalate"
                 </button>
             </div>
 

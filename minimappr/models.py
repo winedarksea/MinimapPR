@@ -1046,6 +1046,9 @@ class CopStatusResponse(BaseModel):
     degraded_nodes: int
     offline_nodes: int
     active_tracks: int
+    # Alerts of any age that still need someone (``OPEN_ALERT_STATUSES``).
+    open_alerts: int
+    # Alerts raised in the last five minutes, whatever became of them.
     recent_alert_count: int
 
 
@@ -1216,7 +1219,12 @@ class AlertStatus(str, Enum):
     SENT = "sent"
     ACKNOWLEDGED = "acknowledged"
     DISMISSED = "dismissed"
-    ESCALATED = "escalated"
+    # The rule's action did not work; ``payload`` says why.
+    ACTION_FAILED = "action_failed"
+
+
+# Nobody has dealt with these yet. The Open list and the open count both use this.
+OPEN_ALERT_STATUSES = (AlertStatus.SENT, AlertStatus.ACTION_FAILED)
 
 
 # ---------------------------------------------------------------------------

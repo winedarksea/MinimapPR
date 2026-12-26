@@ -104,7 +104,7 @@ pub fn alert_status_badge_class(status: &str) -> &'static str {
     match status {
         "acknowledged" => "tone-badge ok",
         "dismissed" => "tone-badge neutral",
-        "escalated" => "tone-badge danger",
+        "action_failed" => "tone-badge danger",
         "sent" => "tone-badge warn",
         _ => "tone-badge neutral",
     }

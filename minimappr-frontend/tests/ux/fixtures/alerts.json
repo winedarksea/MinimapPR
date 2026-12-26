@@ -32,7 +32,7 @@
   },
   "priority": "medium",
   "rule_id": "goose-camera",
-  "status": "escalated",
+  "status": "action_failed",
   "timestamp_ns": 1781103510000000000,
   "track_id": "track-goose",
   "updated_ns": 1781103510000000000

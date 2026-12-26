@@ -174,7 +174,7 @@ async def test_an_answer_given_while_any_handler_runs_is_kept(scene) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_refusal_someone_must_fix_escalates_the_alert(scene) -> None:
+async def test_a_refusal_someone_must_fix_marks_the_alert_as_failed(scene) -> None:
     fusion, manager, storage, _, _ = scene
     await manager.clear_calibration("cam-1")
     await fusion._evaluate_and_dispatch_rules(heard_detection(position_m=(5.0, 5.0, 3.0)), None)
@@ -182,4 +182,18 @@ async def test_a_refusal_someone_must_fix_escalates_the_alert(scene) -> None:
         while manager._automatic_aim.busy_node_ids:
             await asyncio.sleep(0.005)
     (alert,) = await _camera_alerts(storage)
-    assert (alert["status"], alert["payload"]["failure_class"]) == ("escalated", "not_calibrated")
+    assert (alert["status"], alert["payload"]["failure_class"]) == ("action_failed", "not_calibrated")
+
+
+class _RaisingHandler:
+    async def handle(self, descriptor, **_: object) -> dict:
+        raise ConnectionError("no route to the camera")
+
+
+@pytest.mark.asyncio
+async def test_a_rule_action_that_raises_is_stored_as_failed_with_its_reason(scene) -> None:
+    fusion, _, storage, _, _ = scene
+    fusion.set_action_handler("effector", _RaisingHandler())
+    await fusion._evaluate_and_dispatch_rules(heard_detection(), None)
+    (alert,) = await _camera_alerts(storage)
+    assert (alert["status"], alert["payload"]["error"]) == ("action_failed", "ConnectionError: no route to the camera")

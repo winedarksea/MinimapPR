@@ -102,7 +102,7 @@ async def test_detection_triggers_alert_actions_and_lifecycle_updates(tmp_path: 
     await asyncio.sleep(0.25)
     alerts = await storage.list_alerts(limit=20)
     assert len(alerts) >= 1
-    assert all(alert["status"] in {"sent", "escalated"} for alert in alerts)
+    assert all(alert["status"] in {"sent", "action_failed"} for alert in alerts)
 
     first_id = alerts[0]["id"]
     updated = await storage.update_alert_status(

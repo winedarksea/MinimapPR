@@ -3,5 +3,6 @@
  "active_tracks": 1,
  "degraded_nodes": 0,
  "offline_nodes": 1,
+ "open_alerts": 3,
  "recent_alert_count": 3
 }
