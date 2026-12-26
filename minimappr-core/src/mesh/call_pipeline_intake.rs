@@ -107,6 +107,7 @@ impl CallPipeline {
             anchor_reference_s: detection.anchor_onset_device_sample_index.map(reference_s_of),
             onset_reference_s: &onset_reference_s,
             island_delay_s,
+            listed_only: self.regionally_uncertain_labels.is_uncertain(&detection.species_scores),
         };
         let mut decision = self.matcher.decide(&candidate, &ctx.config.matcher);
         let call_id = decision.call_id();

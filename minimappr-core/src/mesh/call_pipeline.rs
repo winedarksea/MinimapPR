@@ -14,6 +14,7 @@ use crate::protocol::{FieldMessage, NodeId};
 use super::call_solve::{CallSolveExecution, CallSolveJob};
 use super::clip_budget::IslandClipBudget;
 use super::event_matcher::EventMatcher;
+use super::regionally_uncertain_labels::RegionallyUncertainLabels;
 use super::readiness_selection::{readiness_answer_is_usable, select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
@@ -48,6 +49,8 @@ pub struct CallPipeline {
     attributing: BTreeMap<u64, attribution::AttributingCall>,
     /// Rescore requests not yet sent (drained by `tick_with_solver` and the host).
     planned_rescore_requests: Vec<OutboundMessage>,
+    /// Set by the hosting shell; empty while the session has no region.
+    pub regionally_uncertain_labels: RegionallyUncertainLabels,
 }
 
 fn island_aperture_m(ctx: &CallContext<'_>, island_id: u32) -> f64 {
@@ -308,3 +311,7 @@ mod clock_model_tests;
 #[cfg(test)]
 #[path = "call_pipeline_solve_tests.rs"]
 mod solve_tests;
+
+#[cfg(test)]
+#[path = "call_pipeline_regionally_uncertain_tests.rs"]
+mod regionally_uncertain_tests;

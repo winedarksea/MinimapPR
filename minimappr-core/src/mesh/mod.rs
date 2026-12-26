@@ -81,6 +81,7 @@ mod node_chirp_schedule_tests;
 #[cfg(test)]
 mod node_split_brain_tests;
 pub mod readiness_selection;
+pub mod regionally_uncertain_labels;
 pub mod round_diagnostics;
 pub mod session_clock_alignment;
 pub mod session_settings_application;

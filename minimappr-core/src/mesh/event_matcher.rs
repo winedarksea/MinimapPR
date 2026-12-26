@@ -119,6 +119,8 @@ pub struct CallWindow {
     /// Max-merge of the agreeing members' scores at promotion (empty
     /// unless `localizable_by_agreement`): never above their own max.
     pub agreed_species_belief: Vec<SpeciesScore>,
+    /// Holds only listed-only detections (`DetectionToMatch::listed_only`).
+    pub listed_only: bool,
 }
 
 /// One model family's strongest label on a call.
@@ -170,6 +172,9 @@ pub struct DetectionToMatch<'detection> {
     pub onset_reference_s: &'detection [f64],
     /// The island's largest propagation delay (aperture / c).
     pub island_delay_s: f64,
+    /// Fold it with its own kind only and never localize it
+    /// (`regionally_uncertain_labels`).
+    pub listed_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +262,7 @@ fn detecting_node_has_a_different_anchor(window: &CallWindow, detection: &Detect
 /// How far (anchor distance) `rule` places `detection` in `window`; None
 /// when the rule does not apply.
 fn rule_distance(window: &CallWindow, detection: &DetectionToMatch<'_>, rule: MatchRule, config: &MatcherConfig) -> Option<f64> {
-    if window.island_id != detection.island_id {
+    if window.island_id != detection.island_id || window.listed_only != detection.listed_only {
         return None;
     }
     let cross_node_tolerance_s = detection.island_delay_s + config.onset_match_margin_s;
@@ -344,7 +349,7 @@ impl EventMatcher {
     }
 
     pub fn decide(&mut self, detection: &DetectionToMatch<'_>, config: &MatcherConfig) -> MatchDecision {
-        let strong = top_score(detection.species_scores) >= config.localize_to_track_score;
+        let strong = !detection.listed_only && top_score(detection.species_scores) >= config.localize_to_track_score;
         let matched = MatchedDetection {
             node_id: detection.node_id,
             classifier_model_id: detection.classifier_model_id,
@@ -369,7 +374,7 @@ impl EventMatcher {
                 window.half_window_s = detection.half_window_s;
                 return MatchDecision::PromotedToLocalizable { call_id };
             }
-            let agreeing = if window.localizable { None } else { faint_agreement_with_joiner(window, detection.island_delay_s, &config.faint_call_agreement) };
+            let agreeing = if window.localizable || window.listed_only { None } else { faint_agreement_with_joiner(window, detection.island_delay_s, &config.faint_call_agreement) };
             if let Some(agreeing_member_indices) = agreeing {
                 // The call's shared window stays where it opened: an agreed
                 // call has anchors, so its clip is onset-centred anyway.
@@ -397,10 +402,15 @@ impl EventMatcher {
             localizable: strong,
             localizable_by_agreement: false,
             agreed_species_belief: Vec::new(),
+            listed_only: detection.listed_only,
         });
+        // Per kind, so listed-only calls never age out one that can be tracked.
         // At least the call just opened stays remembered: callers read it back.
-        while self.remembered.len() > config.remembered_window_count.max(1) {
-            self.remembered.pop_front();
+        let is_same_kind = |window: &CallWindow| window.listed_only == detection.listed_only;
+        if self.remembered.iter().filter(|window| is_same_kind(window)).count() > config.remembered_window_count.max(1) {
+            if let Some(oldest) = self.remembered.iter().position(is_same_kind) {
+                self.remembered.remove(oldest);
+            }
         }
         if strong {
             MatchDecision::NewCall { call_id }

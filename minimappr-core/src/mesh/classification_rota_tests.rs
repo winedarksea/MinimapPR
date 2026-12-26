@@ -119,6 +119,7 @@ fn matcher_folds_the_two_boundary_reports_into_one_call() {
                     anchor_reference_s: Some(anchor_s),
                     onset_reference_s: &[anchor_s],
                     island_delay_s: CLUMP_RADIUS_M / SPEED_OF_SOUND_MPS,
+                    listed_only: false,
                 },
                 &MatcherConfig::default(),
             )
