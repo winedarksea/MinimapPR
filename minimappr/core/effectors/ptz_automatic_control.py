@@ -30,6 +30,10 @@ class PtzAutomaticControlMixin:
     def has_camera(self, node_id: str) -> bool:
         return node_id in self._runtimes
 
+    def is_connected(self, node_id: str) -> bool:
+        runtime = self._runtimes.get(node_id)
+        return runtime is not None and runtime.driver is not None
+
     def camera_position_m(self, node_id: str) -> Vec3 | None:
         runtime = self._runtimes.get(node_id)
         return runtime.spec.position_m if runtime is not None else None
@@ -39,12 +43,18 @@ class PtzAutomaticControlMixin:
         return runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) if runtime is not None else 0.0
 
     async def aim_and_capture(
-        self, node_id: str, target_pos: Vec3, *, track_id: str | None = None, detection_id: str | None = None
+        self,
+        node_id: str,
+        target_pos: Vec3,
+        *,
+        track_id: str | None = None,
+        detection_id: str | None = None,
+        arrival: int | None = None,
     ) -> ExecutionResult:
         """Aim, and once the camera has arrived save a still linked to what was aimed at."""
         runtime = self._runtimes.get(node_id)
         aim = await self.slew_to_target(
-            node_id, target_pos, track_id=track_id, detection_id=detection_id, returns_home=False
+            node_id, target_pos, track_id=track_id, detection_id=detection_id, returns_home=False, arrival=arrival
         )
         if aim.status != "COMPLETED":
             return aim
@@ -89,11 +99,11 @@ class PtzAutomaticControlMixin:
         if runtime.driver is None or not hasattr(runtime.driver, "go_home"):
             return
         runtime.home_return_task = asyncio.create_task(
-            self._home_return_after_dwell(runtime),
+            self._home_return_after_dwell(runtime, self.next_arrival()),
             name=f"ptz-home-return-{runtime.spec.id}",
         )
 
-    async def _home_return_after_dwell(self, runtime: PtzRuntime) -> None:
+    async def _home_return_after_dwell(self, runtime: PtzRuntime, arrival: int) -> None:
         await asyncio.sleep(self._config.slew_dwell_seconds)
         driver = runtime.driver
         # A still that was being taken during a disarm schedules this after it.
@@ -106,7 +116,10 @@ class PtzAutomaticControlMixin:
 
         # Detached first: starting any movement cancels a pending home return.
         runtime.home_return_task = None
-        result = await self._movements.run(runtime.movement, MovementOwner.AUTOMATIC, _go_home)
+        permit = self._permit_of_cue(runtime.spec.id, arrival)
+        result = await self._movements.run(
+            runtime.movement, MovementOwner.AUTOMATIC, _go_home, refusal=self._permit_check(runtime, permit)
+        )
         if result.status != "COMPLETED":
             logger.info("ptz node %s home return did not finish: %s", runtime.spec.id, result.failure_class)
             return

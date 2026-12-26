@@ -86,14 +86,16 @@ async def require_ptz_manager(request: Request, node_id: str) -> EffectorManager
 
 
 async def require_ptz_manager_to_move(
-    request: Request, node_id: str, *, ends_follow: str | None
+    request: Request, node_id: str, *, owner: MovementOwner, reason: str, hold_id: str | None = None
 ) -> tuple[EffectorManager, MovementPermit]:
-    """For routes that turn the camera: a Stop during the node lookup or later still counts."""
+    """For routes that turn or calibrate the camera: what happens during the lookup or later still counts."""
     manager: EffectorManager = _require_storage_state(request).effector_manager
     permit = manager.movement_permit(node_id)
-    if ends_follow is not None:
-        # Now, or Follow could aim once more during the lookup.
-        manager.end_follow(node_id, ends_follow)
+    # Now, or something older could turn it once more during the lookup.
+    if hold_id is not None:
+        manager.take_camera_to_hold(node_id, permit, hold_id)
+    else:
+        manager.take_camera(node_id, permit, owner=owner, reason=reason)
     return await require_ptz_manager(request, node_id), permit
 
 
@@ -130,7 +132,9 @@ async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/aim")
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
-    manager, permit = await require_ptz_manager_to_move(request, node_id, ends_follow=MANUAL_MOVE)
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
+    )
     target_position = payload.target
     if target_position is None and payload.ground_target is not None:
         ground = manager.ground_target(node_id, *payload.ground_target)
@@ -159,8 +163,9 @@ async def stop_node_effector(node_id: str, payload: _EffectorStopBody, request: 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/move")
 async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: Request) -> JSONResponse:
-    # A hold ends Follow when it starts, not here: this can be the late repeat of an ended one.
-    manager, permit = await require_ptz_manager_to_move(request, node_id, ends_follow=None)
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE, hold_id=payload.hold_id
+    )
     return _execution_response(
         await manager.hold_to_move(
             node_id, payload.direction, speed=payload.speed, hold_id=payload.hold_id, permit=permit
@@ -170,7 +175,9 @@ async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/center")
 async def center_node_effector(node_id: str, payload: _EffectorCenterBody, request: Request) -> JSONResponse:
-    manager, permit = await require_ptz_manager_to_move(request, node_id, ends_follow=MANUAL_MOVE)
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
+    )
     return _execution_response(await manager.center_on_picture_point(node_id, payload.x, payload.y, permit=permit))
 
 

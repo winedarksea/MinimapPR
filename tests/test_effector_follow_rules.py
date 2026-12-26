@@ -21,16 +21,20 @@ from tests.alert_action_helpers import evidence, store_alert, store_located_trac
 from tests.effector_test_helpers import MockCameraDriver, effector_manager, heard_track, register_ptz_node, stored_alert
 
 _FOLLOW = "follow_with_camera"
+# The rate limit uses the wall clock and the test the monotonic one.
+_CLOCK_STEP_SECONDS = 0.002
 
 
 class _Camera(MockCameraDriver):
     def __init__(self) -> None:
         super().__init__()
-        self.aimed_monotonic: list[float] = []
+        # Of each aim: when the session last asked whether it may look, and when the aim came.
+        self.asked_and_aimed_monotonic: list[tuple[float, float]] = []
+        self.last_asked_monotonic = 0.0
         self.went_home = False
 
     async def execute(self, command) -> ExecutionResult:
-        self.aimed_monotonic.append(time.monotonic())
+        self.asked_and_aimed_monotonic.append((self.last_asked_monotonic, time.monotonic()))
         return await super().execute(command)
 
     async def go_home(self) -> None:
@@ -96,16 +100,25 @@ async def _walk(storage, steps: int, step_deg: float) -> None:
     ("reaim_seconds", "camera_seconds", "expected_seconds"), [(0.3, 0.0, 0.3), (0.05, 0.3, 0.3)], ids=["interval", "rate limit"]
 )
 async def test_it_is_no_faster_than_its_interval_and_the_cameras_rate_limit(
-    scene, reaim_seconds: float, camera_seconds: float, expected_seconds: float
+    scene, monkeypatch, reaim_seconds: float, camera_seconds: float, expected_seconds: float
 ) -> None:
     service, manager, storage, cameras = scene
+    seconds_until_next_slew = manager.seconds_until_next_slew
+
+    def _asked(node_id: str) -> float:
+        cameras[node_id].last_asked_monotonic = time.monotonic()
+        return seconds_until_next_slew(node_id)
+
+    monkeypatch.setattr(manager, "seconds_until_next_slew", _asked)
     manager._config.min_slew_interval_seconds = camera_seconds
     manager._config.follow = replace(manager._config.follow, reaim_interval_seconds=reaim_seconds)
     assert (await _follow(service, storage, "alr-1", "trk-1"))["running"] is True
     await _walk(storage, 50, 10.0)
-    aimed = cameras["cam-1"].aimed_monotonic
-    gaps = [later - earlier for earlier, later in zip(aimed, aimed[1:])]
-    assert len(gaps) >= 2 and min(gaps) >= expected_seconds - 0.01
+    aims = cameras["cam-1"].asked_and_aimed_monotonic
+    # Both limits count from after the question. From one arrival to the next would be shorter
+    # than the limit when a busy computer delays the first; from the question a delay only adds.
+    gaps = [next_aimed - asked for (asked, _), (_, next_aimed) in zip(aims, aims[1:])]
+    assert len(gaps) >= 2 and min(gaps) >= expected_seconds - _CLOCK_STEP_SECONDS
 
 
 async def test_a_turn_too_small_to_matter_is_not_made(scene) -> None:
@@ -161,7 +174,7 @@ async def test_a_cue_in_its_safety_check_when_follow_begins_does_not_turn_the_ca
     follow = asyncio.create_task(_follow(service, storage, "alr-1", "trk-1"))
     await _until(lambda: manager._runtimes["cam-1"].movement.follow is not None)
     answer.set()
-    assert (await cue).failure_class == "held_by_follow"
+    assert (await cue).failure_class == "replaced_by_follow"
     assert (await follow)["running"] is True
     assert len(cameras["cam-1"].executed) == 1
 
@@ -187,6 +200,18 @@ async def test_a_second_follow_replaces_the_first(scene) -> None:
     assert len(cameras["cam-1"].executed) == already, "the first track is not followed any more"
     await _put_track(storage, 45.0, "trk-2")
     await _until(lambda: len(cameras["cam-1"].executed) == already + 1)
+
+
+async def test_the_same_follow_asked_for_again_is_not_started_twice(scene) -> None:
+    service, manager, storage, cameras = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+    running = manager._runtimes["cam-1"].movement.follow
+    again = await service.run("alr-1", _FOLLOW, "cam-1")
+    assert (again["status"], again["failure_class"], again["running"]) == ("REJECTED", "already_running", False)
+    assert manager._runtimes["cam-1"].movement.follow is running and running.status().active
+    assert len(cameras["cam-1"].executed) == 1
+    await manager.stop_movement("cam-1")
+    assert (await service.run("alr-1", _FOLLOW, "cam-1"))["running"] is True, "it is over, so it may start again"
 
 
 async def test_a_second_follow_that_is_not_possible_leaves_the_first_alone(scene) -> None:

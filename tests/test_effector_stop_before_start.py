@@ -69,6 +69,10 @@ async def _replace_camera() -> None:
     await app.state.effector_manager.register_node(await app.state.storage.get_node_by_id("cam-1"))
 
 
+# Said truthfully: only a Stop reads "The camera was stopped".
+_REASONS = {_stop: "stopped", _disarm: "disarmed", _replace_camera: "camera_replaced"}
+
+
 def _during(monkeypatch: pytest.MonkeyPatch, owner, method: str, interruption) -> list[str]:
     """Interrupt once, while a request waits for this method."""
     real, interrupted = getattr(owner, method), []
@@ -128,9 +132,9 @@ def test_a_stop_while_the_database_is_busy_is_obeyed(
             lock.execute("COMMIT")
             lock.close()
         answer = waiting.result()
-    assert (answer.status_code, answer.json()["failure_class"]) == (409, "stopped")
+    assert (answer.status_code, answer.json()["failure_class"]) == (409, _REASONS[interruption])
     assert (camera.starts, camera.still_count) == ([], 0)
-    assert server.get(_ACTIONS).json()["history"][0]["failure_class"] == "stopped"
+    assert server.get(_ACTIONS).json()["history"][0]["failure_class"] == _REASONS[interruption]
 
 
 @pytest.mark.parametrize("interruption", [_stop, _disarm, _replace_camera])
@@ -152,7 +156,7 @@ def test_nothing_turns_when_it_happens_during_a_lookup(
 ) -> None:
     interrupted = _during(monkeypatch, app.state.storage, awaited, interruption)
     answer = _post(server, request_name)
-    assert interrupted and (answer.status_code, answer.json()["failure_class"]) == (409, "stopped")
+    assert interrupted and (answer.status_code, answer.json()["failure_class"]) == (409, _REASONS[interruption])
     time.sleep(0.05)
     assert (camera.starts, camera.still_count) == ([], 0)
 
@@ -165,16 +169,16 @@ def test_nothing_turns_when_it_happens_during_the_zone_check(
     server.patch("/api/v1/nodes/cam-1/safety", json={"no_go_zone_ids": ["neighbor"]})
     interrupted = _during(monkeypatch, app.state.effector_manager, "_target_zone_resolver", interruption)
     answer = _post(server, request_name)
-    assert interrupted and (answer.status_code, answer.json()["failure_class"]) == (409, "stopped")
+    assert interrupted and (answer.status_code, answer.json()["failure_class"]) == (409, _REASONS[interruption])
     assert (camera.starts, camera.still_count) == ([], 0)
 
 
-def test_an_automatic_aim_obeys_a_stop_during_the_zone_check(server: TestClient, camera, monkeypatch) -> None:
+def test_an_automatic_aim_obeys_a_disarm_during_the_zone_check(server: TestClient, camera, monkeypatch) -> None:
     server.patch("/api/v1/nodes/cam-1/safety", json={"no_go_zone_ids": ["neighbor"]})
     manager = app.state.effector_manager
     _during(monkeypatch, manager, "_target_zone_resolver", _disarm)
     aim = functools.partial(manager.slew_to_target, "cam-1", tuple(_TARGET), owner=MovementOwner.AUTOMATIC)
-    assert server.portal.call(aim).failure_class == "stopped"
+    assert server.portal.call(aim).failure_class == "disarmed"
     assert camera.starts == []
 
 
