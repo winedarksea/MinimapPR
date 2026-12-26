@@ -2,6 +2,7 @@
 
 use super::detection_record::DetectionRecordLoad;
 use crate::audio::bindings::render_waveform_and_spectrogram;
+use crate::audio::clip_failure::{find_clip_failure, ClipFailure};
 use wasm_bindgen::{JsCast, JsValue};
 
 const SPECTROGRAM_FFT_SIZE: u32 = 512;
@@ -31,14 +32,15 @@ impl ClipAvailability {
 pub(super) enum ClipLoad {
     Loading,
     Drawn { summary: String },
-    Failed { reason: String },
+    Failed(ClipFailure),
 }
 
 /// Decodes the clip and draws both canvases, which must be in the page.
 pub(super) async fn load_and_draw_clip(waveform_id: &str, spectrogram_id: &str, audio_url: &str) -> ClipLoad {
     match draw_clip(waveform_id, spectrogram_id, audio_url).await {
         Ok(summary) => ClipLoad::Drawn { summary },
-        Err(reason) => ClipLoad::Failed { reason },
+        // Without the server's reason; the address says more, as for the shared player.
+        Err(reason) => ClipLoad::Failed(find_clip_failure(audio_url).await.unwrap_or(ClipFailure::LoadFailed { reason })),
     }
 }
 
