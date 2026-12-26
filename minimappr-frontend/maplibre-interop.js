@@ -12,7 +12,7 @@
   let _parkedReattachObserver = null;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
-  let _highlightRing = null;
+  let _copHighlightData = { type: "FeatureCollection", features: [] };
   let _activeTheme = "dark";
   let _zoneDrawSession = null;
   let _detectionLayerHandlersInstalled = false;
@@ -45,6 +45,11 @@
   const DETECTION_CLUSTER_LAYER_ID = "detections-clusters";
   const DETECTION_CLUSTER_COUNT_LAYER_ID = "detections-cluster-count";
   const DETECTION_POINT_LAYER_ID = "detections-points";
+  const COP_HIGHLIGHT_SOURCE_ID = "cop-highlight";
+  const COP_HIGHLIGHT_OUTLINE_LAYER_ID = "cop-highlight-outline";
+  const COP_HIGHLIGHT_RING_LAYER_ID = "cop-highlight-ring";
+  // Just outside a track or node marker (34 to 40 px wide).
+  const COP_HIGHLIGHT_RING_RADIUS_PX = 24;
 
   const TILE_CACHE_NAME = "mmpr-osm-tiles-v2";
   const OSM_URLS = [
@@ -88,6 +93,7 @@
       detection: readCssColor("--mmp-sys-color-map-detection", "#f78166"),
       bearing: readCssColor("--mmp-sys-color-map-bearing", "#9ca3af"),
       omni: readCssColor("--mmp-sys-color-map-omni", "#c084fc"),
+      highlight: readCssColor("--md-sys-color-primary", "#58a6ff"),
       warn: readCssColor("--mmp-sys-color-warn", "#d29922"),
       danger: readCssColor("--mmp-sys-color-danger", "#f85149"),
       surface: readCssColor("--md-sys-color-surface-container-low", "#161b22"),
@@ -186,13 +192,14 @@
           tileSize: 256,
           attribution: "© OpenStreetMap contributors",
         },
+        [COP_HIGHLIGHT_SOURCE_ID]: { type: "geojson", data: _copHighlightData },
       },
       layers: [{
         id: "osm",
         type: "raster",
         source: "osm",
         paint,
-      }],
+      }, ...copHighlightLayers()],
     };
   }
 
@@ -439,6 +446,7 @@
     _map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "bottom-right");
     _map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
     _map.on("load", applyBasemapTheme);
+    _map.on("style.load", showCopHighlight);
     _map.on("contextmenu", function (event) {
       if (_contextMenuCallback) {
         _contextMenuCallback(event.lngLat.lat, event.lngLat.lng, event.point.x, event.point.y, []);
@@ -526,13 +534,6 @@
     const color = statusColor === colors.track && categoryColor ? categoryColor : statusColor;
     const opacity = trackOpacityForStatus(status) * (provisional ? PROVISIONAL_TRACK_OPACITY_FACTOR : 1.0);
     return { color, opacity, provisional: Boolean(provisional) };
-  }
-
-  function markerKeyForCopItem(kind, id) {
-    if (kind === "track") return "track:" + id;
-    if (kind === "detection") return "det:" + id;
-    if (kind === "node") return "node:" + id;
-    return null;
   }
 
   function emitSelection(kind, id) {
@@ -903,16 +904,6 @@
     const color = kind === "detection" ? palette().detection : palette().track;
     const data = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [coordinates] }, properties: {} }] };
 
-    // The generic selection ring has a fixed radius.  Once we have covariance,
-    // it must give way to the actual confidence contour or it visually disguises
-    // a small or elongated ellipse as a constant-sized circle.
-    const highlightLayerId = "highlight:" + kind + ":" + id;
-    if (_highlightRing === highlightLayerId) {
-      removeLayer(highlightLayerId);
-      removeLayer(highlightLayerId + "-line");
-      _highlightRing = null;
-    }
-
     upsertGeojsonLayer(layerId, layerId, data, { type: "fill", paint: { "fill-color": color, "fill-opacity": 0.14 } });
     upsertGeojsonLayer(layerId, outlineLayerId, data, {
       type: "line",
@@ -986,22 +977,53 @@
   function highlightCopItem(kind, id) {
     _highlightedCopItem = { kind, id };
     refreshMarkerStacking();
-    const marker = _markers[markerKeyForCopItem(kind, id)];
-    if (!marker) return;
-    const lngLat = marker.getLngLat();
-    const color = kind === "detection" ? palette().detection : palette().track;
-    if (_highlightRing) removeLayer(_highlightRing);
-    _highlightRing = "highlight:" + kind + ":" + id;
-    setCirclePolygon(_highlightRing, lngLat.lat, lngLat.lng, 36, color, 0.18, 2);
+  }
+
+  // Part of the base style, not added on demand: adding has to wait until no source
+  // is loading, which on a busy map can take seconds, and hover cannot wait.
+  // The ring has a fixed size on screen and no fill, so it is visible at every
+  // zoom and cannot be read as an uncertainty area.
+  function copHighlightLayers() {
+    const color = palette().highlight;
+    return [
+      {
+        id: COP_HIGHLIGHT_OUTLINE_LAYER_ID, source: COP_HIGHLIGHT_SOURCE_ID, type: "line",
+        filter: ["==", ["geometry-type"], "LineString"],
+        paint: { "line-color": color, "line-width": 3, "line-opacity": 0.95 },
+      },
+      {
+        id: COP_HIGHLIGHT_RING_LAYER_ID, source: COP_HIGHLIGHT_SOURCE_ID, type: "circle",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": COP_HIGHLIGHT_RING_RADIUS_PX, "circle-opacity": 0,
+          "circle-stroke-color": color, "circle-stroke-width": 3, "circle-stroke-opacity": 0.95,
+        },
+      },
+    ];
+  }
+
+  function setCopHighlight(dataJson) {
+    _copHighlightData = typeof dataJson === "string" ? JSON.parse(dataJson) : dataJson;
+    showCopHighlight();
+  }
+
+  // Also runs on every "style.load": before the first one there is no source.
+  function showCopHighlight() {
+    const map = ensureMap();
+    const source = map && map.getSource(COP_HIGHLIGHT_SOURCE_ID);
+    if (!source) return;
+    source.setData(_copHighlightData);
+    if (_copHighlightData.features.length === 0) return;
+    const color = palette().highlight;
+    map.setPaintProperty(COP_HIGHLIGHT_OUTLINE_LAYER_ID, "line-color", color);
+    map.setPaintProperty(COP_HIGHLIGHT_RING_LAYER_ID, "circle-stroke-color", color);
+    // Above whatever was added since.
+    map.moveLayer(COP_HIGHLIGHT_OUTLINE_LAYER_ID);
+    map.moveLayer(COP_HIGHLIGHT_RING_LAYER_ID);
   }
 
   function clearCopHighlight() {
     _highlightedCopItem = null;
-    if (_highlightRing) {
-      removeLayer(_highlightRing);
-      removeLayer(_highlightRing + "-line");
-      _highlightRing = null;
-    }
     refreshMarkerStacking();
   }
 
@@ -1391,7 +1413,7 @@
     setDetectionLayerData, clearDetectionLayer,
     setTrackMarker, setTrackVelocityVector, removeTrack, pulseTrackMarker,
     setZone, removeZone, setGdopCircle, removeGdopCircle,
-    highlightCopItem, clearCopHighlight, setCopUncertainty, clearAllCopUncertainty,
+    highlightCopItem, setCopHighlight, clearCopHighlight, setCopUncertainty, clearAllCopUncertainty,
     setBearingWedge, removeBearingWedge, clearBearingWedges,
     setHeatmapPoints, clearHeatmap,
     ensureLayer, setLayerData, setLayerVisible, removeLayer, setImageOverlay, setGeoJsonOverlay, removeMapOverlay,
@@ -1408,6 +1430,7 @@
       basemapPaintForTheme,
       canReuseExistingMap,
       canReattachParkedMap,
+      showCopHighlight,
       // Lets node tests drive the generic-layer path with a stub map.
       useMapForTest: function (map) { _map = map; },
     },
