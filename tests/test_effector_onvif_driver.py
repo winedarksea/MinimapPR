@@ -447,3 +447,20 @@ async def test_snapshot_raises_when_no_uri_and_no_rtsp_configured(tmp_path: Path
 
     with pytest.raises(OnvifPtzError):
         await driver.snapshot(dest_path=tmp_path / "out.jpg")
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_move_does_not_leave_the_status_slewing(tmp_path: Path) -> None:
+    driver = _driver(tmp_path)
+    driver._capabilities = EffectorCapabilities(
+        movement_strategies=["ContinuousMove"], selected_movement_strategy="ContinuousMove"
+    )
+    driver._media_profile_token = "prof-1"
+    driver._ptz_service = AsyncMock()
+    move = asyncio.create_task(driver.execute(EffectorCommand(target_position_m=(10.0, 0.0, 2.0))))
+    await asyncio.sleep(0.02)
+    move.cancel()
+    await asyncio.wait({move})
+    driver._ptz_service.Stop.assert_awaited_once()
+    assert (await driver.get_status())["state"] == "idle"
+    driver._ptz_service.GetStatus.assert_awaited()

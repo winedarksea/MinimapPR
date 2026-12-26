@@ -1,4 +1,4 @@
-use crate::api::{aim_ptz_node_at_position, upsert_zone};
+use crate::api::{aim_ptz_node_at_ground, upsert_zone};
 use crate::map::bindings::pan_to;
 use crate::state::{AppState, NodeStatus, SiteOriginSnapshot, ZoneDraft, ZoneSpec};
 use leptos::prelude::*;
@@ -96,8 +96,6 @@ pub fn MapContextMenu() -> impl IntoView {
                                         let armed = node.ptz_status.as_ref().map(|status| status.armed).unwrap_or(false);
                                         let disabled_reason = if target_m.is_none() {
                                             Some("Site origin required for lat/lon targeting")
-                                        } else if !armed {
-                                            Some("Camera is disarmed")
                                         } else {
                                             None
                                         };
@@ -113,11 +111,20 @@ pub fn MapContextMenu() -> impl IntoView {
                                                         return;
                                                     };
                                                     let node_id = node_id.clone();
-                                                    action_status.set(Some(format!("Slewing {node_id}...")));
+                                                    action_status.set(Some(format!("Aiming {node_id}...")));
                                                     spawn_local(async move {
-                                                        match aim_ptz_node_at_position(&node_id, target_m).await {
+                                                        let result = aim_ptz_node_at_ground(&node_id, target_m).await;
+                                                        // An aim takes seconds; the menu may be open elsewhere by now.
+                                                        let still_this_point = menu.with_untracked(|open| {
+                                                            open.as_ref().is_some_and(|open| {
+                                                                (open.lat, open.lon) == (menu_state.lat, menu_state.lon)
+                                                            })
+                                                        });
+                                                        if !still_this_point {
+                                                            return;
+                                                        }
+                                                        match result {
                                                             Ok(()) => {
-                                                                action_status.set(Some(format!("Slew command sent to {node_id}")));
                                                                 menu.set(None);
                                                             }
                                                             Err(reason) => action_status.set(Some(reason)),
@@ -324,11 +331,11 @@ fn nearby_ptz_nodes(nodes: &[NodeStatus], lat: f64, lon: f64) -> Vec<NodeStatus>
     positioned
 }
 
-fn geo_to_local_m(origin: &SiteOriginSnapshot, lat: f64, lon: f64) -> [f64; 3] {
+fn geo_to_local_m(origin: &SiteOriginSnapshot, lat: f64, lon: f64) -> [f64; 2] {
     let origin_lat_rad = origin.lat.to_radians();
     let north_m = (lat - origin.lat).to_radians() * EARTH_RADIUS_M;
     let east_m = (lon - origin.lon).to_radians() * EARTH_RADIUS_M * origin_lat_rad.cos();
-    [east_m, north_m, 0.0]
+    [east_m, north_m]
 }
 
 fn distance_m_between_points(
@@ -398,7 +405,6 @@ mod tests {
 
         assert!(local[0] > 78.0 && local[0] < 79.5);
         assert!(local[1] > 111.0 && local[1] < 112.0);
-        assert_eq!(local[2], 0.0);
     }
 
     #[test]

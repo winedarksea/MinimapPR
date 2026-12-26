@@ -14,6 +14,7 @@ mod mock;
 mod pages;
 mod panels;
 mod prefs;
+mod ptz_messages;
 mod recording;
 mod shell;
 mod state;

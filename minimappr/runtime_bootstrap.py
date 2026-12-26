@@ -29,7 +29,7 @@ from minimappr.core.capture_session import CaptureSessionManager
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.core.diagnostics import DiagnosticsService
 from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
-from minimappr.core.effector_rules import EffectorRuleActionHandler
+from minimappr.core.effector_rules import EFFECTOR_DESTINATION, EffectorRuleActionHandler
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.environment import LiveEnvironmentProvider
 from minimappr.core.federation import FederationCoordinator
@@ -49,7 +49,7 @@ from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
-from minimappr.models import GeoPoint, TrackState
+from minimappr.models import GeoPoint, TrackState, Vec3
 from minimappr.storage.db import Storage
 
 
@@ -404,7 +404,13 @@ def _wire_effector_zone_interlocks(
 
 
 def _wire_effector_rules_handler(fusion_node: FusionNode, effector_manager: EffectorManager) -> None:
-    fusion_node.set_action_handler("effector", EffectorRuleActionHandler(effector_manager))
+    async def _node_position(node_id: str) -> Vec3 | None:
+        nodes = await fusion_node.registry.list_nodes()
+        return next((node.spec.position_m for node in nodes if node.spec.id == node_id), None)
+
+    fusion_node.set_action_handler(
+        EFFECTOR_DESTINATION, EffectorRuleActionHandler(effector_manager, node_position=_node_position)
+    )
 
 
 def _build_hass_bridge(

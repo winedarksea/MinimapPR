@@ -34,6 +34,9 @@ class _MockDriver:
         dest_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg-bytes")
         return dest_path
 
+    async def live_frame(self) -> bytes:
+        return b"\xff\xd8\xff\xe0fake-live-jpeg"
+
 
 def _configure_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "test.db"))

@@ -1,140 +1,114 @@
-"""EffectorRuleActionHandler dispatch — the destination="effector" rule seam."""
+"""EffectorRuleActionHandler: what it queues, what it refuses, and which rules can be saved."""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
-
 import pytest
 
-from minimappr.core.effector_rules import EffectorRuleActionHandler
-from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effector_rules import EffectorRuleActionHandler, effector_action_errors
+from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, CameraRequest, CameraRequestKind
+from minimappr.core.rules import RuleDef, default_rules
 from minimappr.interfaces import ActionDescriptor
-from minimappr.models import DetectionEvent, TimeQuality, TrackState
+from tests.effector_test_helpers import heard_detection, heard_track
 
 
-def _track(track_id: str = "trk-1") -> TrackState:
-    return TrackState(
-        id=track_id,
-        first_seen_ns=1,
-        last_seen_ns=1,
-        position_m=(3.0, 4.0, 0.0),
-    )
+class _QueueOnlyManager:
+    """Has no way to move a camera, so a handler that tried would fail."""
+
+    automatic_aim_config = AutomaticAimConfig()
+
+    def __init__(self, refusal: str | None = None) -> None:
+        self.requests: list[CameraRequest] = []
+        self._refusal = refusal
+
+    def camera_position_m(self, node_id: str):
+        return (0.0, 0.0, 2.0)
+
+    async def queue_request(self, request: CameraRequest) -> str | None:
+        self.requests.append(request)
+        return self._refusal
 
 
-def _detection() -> DetectionEvent:
-    return DetectionEvent(
-        id="det-1",
-        event_id="det-1",
-        source_type="raw_sensor",
-        timestamp_ns=1,
-        toa_ns=1,
-        tor_ns=1,
-        time_quality=TimeQuality.FREE_RUNNING,
-        position_m=(1.0, 2.0, 0.0),
-        confidence=0.9,
-        gdop=1.0,
-        label="human",
-        label_confidence=0.9,
-        reference_sensor="node-1:ch0",
-        source_sensors=["node-1:ch0"],
-    )
+async def _handle(manager: _QueueOnlyManager, action_type: str, *, payload: dict | None = None, **event) -> dict:
+    async def _node_position(node_id: str):
+        return None
 
-
-@pytest.mark.asyncio
-async def test_handle_slews_to_track_position() -> None:
-    manager = AsyncMock()
-    manager.slew_to_target.return_value = ExecutionResult(status="COMPLETED", execution_id="ex-1")
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={"effector_id": "cam-1"})
-
-    result = await handler.handle(descriptor, track=_track())
-
-    manager.slew_to_target.assert_awaited_once_with(
-        "cam-1", (3.0, 4.0, 0.0), track_id="trk-1", detection_id=None
-    )
-    assert result == {
-        "delivered": True,
-        "handler": "effector",
-        "status": "COMPLETED",
-        "execution_id": "ex-1",
-        "failure_class": None,
-    }
+    handler = EffectorRuleActionHandler(manager, node_position=_node_position)  # type: ignore[arg-type]
+    payload = {"node_id": "cam-1"} if payload is None else payload
+    descriptor = ActionDescriptor(action_type=action_type, destination="effector", payload=payload)
+    return await handler.handle(descriptor, alert_id="alr-1", rule_id="look", **event)
 
 
 @pytest.mark.asyncio
-async def test_handle_uses_detection_position_when_no_track() -> None:
-    manager = AsyncMock()
-    manager.slew_to_target.return_value = ExecutionResult(status="COMPLETED")
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={"effector_id": "cam-1"})
+@pytest.mark.parametrize("action_type", ["cue", "cue_and_capture"])
+@pytest.mark.parametrize("payload", [{"node_id": "cam-1"}, {"effector_id": "cam-1"}])
+async def test_aiming_actions_are_queued_with_target_and_links(action_type: str, payload: dict) -> None:
+    manager, detection = _QueueOnlyManager(), heard_detection()
 
-    await handler.handle(descriptor, detection=_detection())
+    result = await _handle(manager, action_type, payload=payload, detection=detection, track=heard_track())
 
-    manager.slew_to_target.assert_awaited_once_with(
-        "cam-1", (1.0, 2.0, 0.0), track_id=None, detection_id="det-1"
-    )
-
-
-@pytest.mark.asyncio
-async def test_handle_accepts_node_id_payload() -> None:
-    manager = AsyncMock()
-    manager.slew_to_target.return_value = ExecutionResult(status="COMPLETED")
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={"node_id": "cam-node"})
-
-    await handler.handle(descriptor, track=_track())
-
-    manager.slew_to_target.assert_awaited_once_with(
-        "cam-node", (3.0, 4.0, 0.0), track_id="trk-1", detection_id=None
-    )
+    # Neither "status" nor "delivered": the worker writes those, perhaps before this is stored.
+    assert result == {"handler": "effector", "queued": True}
+    assert manager.requests == [
+        CameraRequest(
+            node_id="cam-1",
+            kind=CameraRequestKind(action_type),
+            alert_id="alr-1",
+            detection_id="det-1",
+            track_id="trk-1",
+            target_position_m=(3.0, 4.0, 0.0),
+            heard_ns=detection.timestamp_ns,
+        )
+    ]
 
 
 @pytest.mark.asyncio
-async def test_handle_capture_action_type_calls_capture() -> None:
-    manager = AsyncMock()
-    manager.capture.return_value = ExecutionResult(status="COMPLETED", result_refs=["art-1"])
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="capture", destination="effector", payload={"effector_id": "cam-1"})
-
-    result = await handler.handle(descriptor, track=_track())
-
-    manager.capture.assert_awaited_once_with("cam-1", track_id="trk-1", detection_id=None)
-    manager.slew_to_target.assert_not_called()
-    assert result["status"] == "COMPLETED"
+async def test_a_still_needs_no_position() -> None:
+    manager = _QueueOnlyManager()
+    assert (await _handle(manager, "capture"))["queued"] is True
+    await _handle(manager, "capture", detection=heard_detection(reporting_modality="omni"))
+    assert [request.aims for request in manager.requests] == [False, False]
 
 
 @pytest.mark.asyncio
-async def test_handle_missing_effector_id_short_circuits() -> None:
-    manager = AsyncMock()
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={})
-
-    result = await handler.handle(descriptor, track=_track())
-
-    assert result == {"delivered": False, "handler": "effector", "status": "missing_effector_id"}
-    manager.slew_to_target.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_handle_no_target_position_short_circuits() -> None:
-    manager = AsyncMock()
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={"effector_id": "cam-1"})
-
-    result = await handler.handle(descriptor)
-
-    assert result == {"delivered": False, "handler": "effector", "status": "no_target_position"}
+@pytest.mark.parametrize(
+    ("action_type", "payload", "event", "reason"),
+    [
+        ("cue", {}, {"detection": heard_detection()}, "missing_node_id"),
+        ("cue", None, {}, "no_target_position"),
+        ("cue_and_capture", None, {"detection": heard_detection(reporting_modality="omni")}, "placed_at_node"),
+        ("alert", None, {"detection": heard_detection()}, "unknown_action_type"),
+    ],
+)
+async def test_what_cannot_be_aimed_at_is_never_queued(action_type, payload, event, reason) -> None:
+    manager = _QueueOnlyManager()
+    result = await _handle(manager, action_type, payload=payload, **event)
+    assert (result["delivered"], result["status"], result["failure_class"]) == (False, "REJECTED", reason)
+    assert manager.requests == []
 
 
 @pytest.mark.asyncio
-async def test_handle_reports_rejected_as_not_delivered() -> None:
-    manager = AsyncMock()
-    manager.slew_to_target.return_value = ExecutionResult(status="REJECTED", failure_class="rate_limited")
-    handler = EffectorRuleActionHandler(manager)
-    descriptor = ActionDescriptor(action_type="cue", destination="effector", payload={"effector_id": "cam-1"})
+async def test_a_refusal_to_queue_reaches_the_alert() -> None:
+    result = await _handle(_QueueOnlyManager("not_found"), "cue", detection=heard_detection())
+    assert (result["delivered"], result["failure_class"]) == (False, "not_found")
 
-    result = await handler.handle(descriptor, track=_track())
 
-    assert result["delivered"] is False
-    assert result["status"] == "REJECTED"
-    assert result["failure_class"] == "rate_limited"
+def _rule(rule_id: str, action_type: str, payload: dict) -> RuleDef:
+    action = {"type": action_type, "destination": "effector", "payload": payload}
+    rule = RuleDef.from_dict({"id": rule_id, "actions": [action]})
+    assert rule is not None
+    return rule
+
+
+def test_camera_actions_that_cannot_run_are_not_saved_unless_they_already_were() -> None:
+    good = [_rule(kind, kind, {"node_id": "cam-1"}) for kind in ("cue", "capture", "cue_and_capture")]
+    bad = [_rule("typo", "que", {"node_id": "cam-1"}), _rule("nameless", "cue", {})]
+    assert effector_action_errors(good, saved_rules=[]) == []
+    errors = effector_action_errors(good + bad, saved_rules=[])
+    assert len(errors) == 2
+    assert "rules[3] (typo)" in errors[0] and "cue_and_capture" in errors[0]
+    assert "rules[4] (nameless)" in errors[1] and "node_id" in errors[1]
+    assert effector_action_errors(good + bad, saved_rules=[rule.to_dict() for rule in bad]) == []
+
+
+def test_no_default_rule_moves_a_camera() -> None:
+    assert not [rule.rule_id for rule in default_rules() for action in rule.actions if action.destination == "effector"]

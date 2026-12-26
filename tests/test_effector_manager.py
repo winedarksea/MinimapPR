@@ -3,99 +3,20 @@ interlock — all against a mock PTZ driver (no network)."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
 import pytest
 
 from minimappr.core.effectors import registry as registry_module
-from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
-from minimappr.core.effectors.registry import EffectorManager, EffectorManagerConfig
-from minimappr.models import NodeCapability, NodeSafetyConfig, NodeSpec, NodeType
+from minimappr.core.effectors.base import ExecutionResult
+from minimappr.models import NodeSafetyConfig
 from minimappr.storage.db import Storage
-
-
-class _MockDriver:
-    def __init__(self) -> None:
-        self.executed: list[EffectorCommand] = []
-        self.armed = False
-        self.snapshots: list[Path] = []
-        self.state = "idle"
-
-    async def connect(self) -> None:
-        return None
-
-    async def get_capabilities(self) -> EffectorCapabilities:
-        return EffectorCapabilities(movement_strategies=["AbsoluteMove"], selected_movement_strategy="AbsoluteMove")
-
-    async def arm(self, *, zone_id: str | None = None) -> bool:
-        self.armed = True
-        return True
-
-    async def disarm(self) -> bool:
-        self.armed = False
-        return True
-
-    async def execute(self, command: EffectorCommand) -> ExecutionResult:
-        self.executed.append(command)
-        return ExecutionResult(status="COMPLETED")
-
-    async def get_status(self) -> dict:
-        return {"state": self.state, "armed": self.armed, "pan_deg": 1.0, "tilt_deg": 2.0}
-
-    async def snapshot(self, *, dest_path: Path) -> Path:
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(b"jpeg-bytes")
-        self.snapshots.append(dest_path)
-        return dest_path
-
-
-def _node_spec(node_id: str, *, host: str | None = "192.168.1.50") -> NodeSpec:
-    transport = {"host": host} if host is not None else {}
-    return NodeSpec(
-        id=node_id,
-        node_type=NodeType.POINT,
-        position_m=(0.0, 0.0, 0.0),
-        capabilities=[NodeCapability.PTZ_CAMERA],
-        transport=transport,
-    )
-
-
-async def _register_ptz_node(
-    manager: EffectorManager,
-    storage: Storage,
-    node_id: str,
-    *,
-    host: str | None = "192.168.1.50",
-) -> None:
-    await storage.insert_node_registration(_node_spec(node_id, host=host), last_seen_ns=time.time_ns())
-    row = await storage.get_node_by_id(node_id)
-    assert row is not None
-    await manager.register_node(row)
-
-
-async def _manager(
-    tmp_path: Path,
-    *,
-    min_slew_interval_seconds: float = 3.0,
-    status_poll_interval_seconds: float = 3600.0,
-    slew_dwell_seconds: float = 10.0,
-) -> tuple[EffectorManager, Storage, list[dict]]:
-    storage = Storage(tmp_path / "effectors.db")
-    await storage.initialize()
-    events: list[dict] = []
-
-    async def _live_callback(payload: dict) -> None:
-        events.append(payload)
-
-    config = EffectorManagerConfig(
-        snapshot_dir=tmp_path / "snapshots",
-        min_slew_interval_seconds=min_slew_interval_seconds,
-        status_poll_interval_seconds=status_poll_interval_seconds,
-        slew_dwell_seconds=slew_dwell_seconds,
-    )
-    manager = EffectorManager(storage=storage, live_callback=_live_callback, config=config)
-    return manager, storage, events
+from tests.effector_test_helpers import MockCameraDriver as _MockDriver
+from tests.effector_test_helpers import effector_manager as _manager
+from tests.effector_test_helpers import ptz_node_spec as _node_spec
+from tests.effector_test_helpers import register_ptz_node as _register_ptz_node
 
 
 @pytest.mark.asyncio
@@ -505,3 +426,53 @@ async def test_register_without_transport_host_leaves_driver_none(tmp_path: Path
     status = await manager.get_status("cam-no-host")
     assert status is not None
     assert status.state == "offline"
+
+
+@pytest.mark.asyncio
+async def test_disarming_drops_a_pending_home_return(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager, storage, _ = await _manager(tmp_path, slew_dwell_seconds=0.05)
+    driver = _HomingDriver()
+    monkeypatch.setattr(registry_module, "_build_driver", lambda spec, *, snapshot_dir: driver)
+    await _register_ptz_node(manager, storage, "cam-1")
+    await manager.update_safety("cam-1", NodeSafetyConfig(require_arm_for_action=True))
+    await manager.arm("cam-1")
+    assert (await manager.slew_to_target("cam-1", (10.0, 0.0, 0.0))).status == "COMPLETED"
+    await manager.disarm("cam-1")
+    # As after a still that was being taken during the disarm.
+    manager._schedule_home_return(manager._runtimes["cam-1"])
+    await asyncio.sleep(0.15)
+    assert driver.home_calls == 0
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_still_without_its_database_row_is_not_left_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager, storage, _ = await _manager(tmp_path)
+    written = asyncio.Event()
+
+    class _StallsAfterWriting(_MockDriver):
+        async def snapshot(self, *, dest_path: Path) -> Path:
+            await super().snapshot(dest_path=dest_path)
+            written.set()
+            await asyncio.sleep(3600)
+            return dest_path
+
+    monkeypatch.setattr(registry_module, "_build_driver", lambda spec, *, snapshot_dir: _StallsAfterWriting())
+    await _register_ptz_node(manager, storage, "cam-1")
+    capture = asyncio.create_task(manager.capture("cam-1"))
+    await written.wait()
+    capture.cancel()
+    await asyncio.wait({capture})
+    assert capture.cancelled()
+    assert list(tmp_path.rglob("*.jpg")) == []
+
+    async def _refuse(**fields) -> str:
+        raise RuntimeError("the node was deleted")
+
+    monkeypatch.setattr(storage, "insert_node_artifact", _refuse)
+    manager._runtimes["cam-1"].driver = _MockDriver()
+    assert (await manager.capture("cam-1")).status == "FAILED"
+    assert list(tmp_path.rglob("*.jpg")) == []
+    await manager.stop()

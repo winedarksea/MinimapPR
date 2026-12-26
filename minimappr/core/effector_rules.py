@@ -1,33 +1,37 @@
-"""Rules-engine action handler for effector cueing (destination="effector").
+"""Rule actions for cameras (``destination: "effector"``).
 
-Registered in ``FusionNode._action_handlers`` keyed by ``"effector"`` when the
-effector subsystem is enabled; dispatch already routes by ``descriptor.destination``
-(see ``FusionNode._dispatch_rule_action`` in ``core/fusion_node.py``), so no rule-engine
-change is required. Not exercised by the default rules in v1 (no auto-cue rules
-ship yet), but present so a user can add a cue rule immediately.
+``FusionNode._dispatch_rule_action`` awaits handlers in the detection pipeline,
+so this one only decides whether there is something to aim at and queues the
+request. The camera's worker (``effectors/automatic_aim.py``) does the rest and
+writes the outcome on the alert. No default rule uses it.
 """
 
 from __future__ import annotations
 
-import logging
+import time
 from typing import Any
 
+from minimappr.core.effector_aim_target import AimTarget, NodePositionLookup, aim_target_for
+from minimappr.core.effectors.automatic_aim import ROUTINE_SKIP_REASONS, CameraRequest, CameraRequestKind
 from minimappr.core.effectors.registry import EffectorManager
+from minimappr.core.rules import RuleDef
 from minimappr.interfaces import ActionDescriptor, RuleActionHandler
 from minimappr.models import DetectionEvent, TrackState
 
-logger = logging.getLogger(__name__)
+EFFECTOR_DESTINATION = "effector"
+EFFECTOR_ACTION_TYPES = tuple(kind.value for kind in CameraRequestKind)
 
 
 class EffectorRuleActionHandler(RuleActionHandler):
-    """Handles action_type="cue"/"capture" rules with destination="effector".
+    """``cue`` aims, ``capture`` saves a still, ``cue_and_capture`` aims and then saves one.
 
-    Expects ``descriptor.payload["node_id"]`` to name the target PTZ-capable node.
-    Legacy stored rules with ``effector_id`` are still accepted.
+    ``descriptor.payload["node_id"]`` names the camera. Stored rules with the
+    older ``effector_id`` are still accepted.
     """
 
-    def __init__(self, effector_manager: EffectorManager) -> None:
+    def __init__(self, effector_manager: EffectorManager, *, node_position: NodePositionLookup) -> None:
         self._effector_manager = effector_manager
+        self._node_position = node_position
 
     async def handle(
         self,
@@ -38,32 +42,74 @@ class EffectorRuleActionHandler(RuleActionHandler):
         alert_id: str | None = None,
         rule_id: str | None = None,
     ) -> dict[str, Any]:
-        node_id = descriptor.payload.get("node_id") or descriptor.payload.get("effector_id")
+        node_id = _camera_node_id(descriptor)
         if not node_id:
-            return {"delivered": False, "handler": "effector", "status": "missing_effector_id"}
-
-        target_pos = track.position_m if track is not None else (
-            detection.position_m if detection is not None else None
+            return _refused("missing_node_id")
+        if descriptor.action_type not in EFFECTOR_ACTION_TYPES:
+            return _refused("unknown_action_type")
+        request = CameraRequest(
+            node_id=node_id,
+            kind=CameraRequestKind(descriptor.action_type),
+            alert_id=alert_id,
+            detection_id=detection.id if detection is not None else None,
+            track_id=track.id if track is not None else None,
         )
-        if target_pos is None:
-            return {"delivered": False, "handler": "effector", "status": "no_target_position"}
-
-        track_id = track.id if track is not None else None
-        detection_id = detection.id if detection is not None else None
-
-        if descriptor.action_type == "capture":
-            result = await self._effector_manager.capture(
-                node_id, track_id=track_id, detection_id=detection_id
+        if request.kind is not CameraRequestKind.CAPTURE:
+            # Before queueing, so a target of no use cannot replace a good one that waits.
+            target = await aim_target_for(
+                detection=detection,
+                track=track,
+                camera_position_m=self._effector_manager.camera_position_m(node_id),
+                node_position=self._node_position,
+                config=self._effector_manager.automatic_aim_config,
+                now_ns=time.time_ns(),
             )
-        else:
-            result = await self._effector_manager.slew_to_target(
-                node_id, target_pos, track_id=track_id, detection_id=detection_id
-            )
+            if not isinstance(target, AimTarget):
+                return _refused(target)
+            request.target_position_m = target.position_m
+            request.heard_ns = target.heard_ns
+        refusal = await self._effector_manager.queue_request(request)
+        if refusal is not None:
+            return _refused(refusal)
+        # No "status" or "delivered": the worker may already have written those.
+        return {"handler": EFFECTOR_DESTINATION, "queued": True}
 
-        return {
-            "delivered": result.status == "COMPLETED",
-            "handler": "effector",
-            "status": result.status,
-            "execution_id": result.execution_id,
-            "failure_class": result.failure_class,
-        }
+
+def _camera_node_id(action: ActionDescriptor) -> str | None:
+    return action.payload.get("node_id") or action.payload.get("effector_id")
+
+
+def _refused(reason: str) -> dict[str, Any]:
+    return {
+        "delivered": False,
+        "skipped": reason in ROUTINE_SKIP_REASONS,
+        "handler": EFFECTOR_DESTINATION,
+        "status": "REJECTED",
+        "failure_class": reason,
+    }
+
+
+def effector_action_errors(rules: list[RuleDef], *, saved_rules: list[dict[str, Any]]) -> list[str]:
+    """Camera actions that could never run.
+
+    Ones the saved file already holds pass: every save sends all rules, so
+    refusing an old one would block edits to the others.
+    """
+    already_saved = [
+        (action["type"], action["payload"])
+        for rule in saved_rules
+        for action in rule["actions"]
+        if action["destination"] == EFFECTOR_DESTINATION
+    ]
+    errors = []
+    for index, rule in enumerate(rules):
+        for action in rule.actions:
+            if action.destination != EFFECTOR_DESTINATION or (action.action_type, action.payload) in already_saved:
+                continue
+            where = f"rules[{index}] ({rule.rule_id})"
+            if action.action_type not in EFFECTOR_ACTION_TYPES:
+                known = ", ".join(EFFECTOR_ACTION_TYPES)
+                errors.append(f"{where}: unknown effector action type {action.action_type!r}; use {known}")
+            if not _camera_node_id(action):
+                errors.append(f'{where}: an effector action needs the camera, payload {{"node_id": "..."}}')
+    return errors

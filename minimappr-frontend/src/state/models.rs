@@ -239,11 +239,15 @@ pub struct PtzStatusData {
     pub state: String,
     pub pan_deg: Option<f64>,
     pub tilt_deg: Option<f64>,
+    /// Clockwise from north and above the horizon; only from a calibrated camera.
+    pub bearing_deg: Option<f64>,
+    pub elevation_deg: Option<f64>,
     pub zoom: Option<f64>,
     #[serde(default)]
     pub armed: bool,
     pub last_seen_ns: Option<i64>,
     pub active_track_id: Option<String>,
+    pub failure_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

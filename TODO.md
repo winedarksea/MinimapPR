@@ -379,7 +379,7 @@ Near-term speech work is under [Speech](#speech).
 
 - [ ] **Cross-sensor track association** with a separate uncertainty model per sensor. Everything else here depends on it.
 - [ ] **Camera** — classify snapshots and write the result back to the track; later, continuous object tracking.
-- [ ] **Cross-cueing** — any sensor can direct another. Built: the PTZ cue and capture action. Next: sample-rate and beam cueing, and a default rule that uses it.
+- [ ] **Cross-cueing** — any sensor can direct another. Built: `cue_and_capture`, which aims a camera and saves a still. Next: sample-rate and beam cueing, and a default rule that uses it.
 - [ ] **Vibration and infrasound** — footsteps, vehicles and distant events from accelerometers and barometers, plus IMU noise subtraction.
 - [ ] **Microclimate maps** interpolated from node sensors.
 - [ ] **Ultrasonic mode (96 kHz)** for bats and leaks. Firmware accepts the rate; the server side and classifiers are missing.
@@ -387,9 +387,14 @@ Near-term speech work is under [Speech](#speech).
 
 ### PTZ camera and effectors
 
-Built: ONVIF driver, slew to detection, still capture, rules action. See `docs/effectors.md`.
+Built: ONVIF driver, Reolink driver (view, manual control and click-to-center), slew to detection, still capture, rule actions with a background worker per camera. See `docs/effectors.md`.
 
-- [ ] **Test with a real Reolink camera** — only mocks so far.
+- [ ] **Reolink aiming** — calibrated and measured indoors. Next: outdoors, with a north reference better than a compass (3 degrees) and targets farther away than 3 m. Turning both axes at once (diagonal moves) could save about a second per aim.
+- [ ] **Camera motor count after a power cut** — it shifted once by 108 degrees. Reproduce it: cut the power during a turn, then compare the count with a tag before and after a full turn. Leaving one tag up would let the server check by itself.
+- [ ] **Camera watchdog** — if the server dies during a move, the camera keeps turning until the server is back. A small separate process should send the Stop.
+- [ ] **Automatic aim on the real camera** — works with made-up detections. Next: a real sound.
+- [ ] **Skipped birds** — a rule fires once per bird, so one first heard during a manual hold is never looked at. Let the entity's rule stay open when the camera was not aimed.
+- [ ] **Login check on the camera routes**, before a camera runs on a server that others can reach.
 - [ ] **Camera discovery and named presets.**
 - [ ] **Camera speaker and microphone** — deterrent playback, and NTP-quality audio ingest (classification only).
 - [ ] **Follow a moving track** with the camera, with preemption and automatic release.

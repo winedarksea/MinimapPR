@@ -36,7 +36,7 @@ use minimappr_core::stage1::noise_floor_relative_trigger::median_channel_level;
 /// Onset resolution: short enough to place a call's attack within a few
 /// milliseconds of an 80 ms window, long enough (80 samples at 16 kHz) for a
 /// block RMS that noise alone rarely lifts to the trigger level.
-const ONSET_SCAN_BLOCK_SECONDS: f64 = 0.005;
+pub(super) const ONSET_SCAN_BLOCK_SECONDS: f64 = 0.005;
 const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
 
 /// How a node's channels combine into the one level its trigger follows.

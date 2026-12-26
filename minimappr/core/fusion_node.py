@@ -3620,7 +3620,8 @@ class FusionNode:
             )
             patch = result if isinstance(result, dict) else {}
             delivered = bool(patch.get("delivered", True))
-            if not delivered:
+            # "skipped": the handler chose not to act, and nobody has to do anything about it.
+            if not delivered and not patch.get("skipped", False):
                 status = "escalated"
         except Exception as exc:  # pragma: no cover - resilience path
             status = "escalated"
@@ -3628,6 +3629,8 @@ class FusionNode:
         await self.storage.update_alert_status(
             alert_id=alert_id,
             status=status,
+            # The alert was visible while the handler ran, so a person may have answered it.
+            only_if_status="sent",
             updated_ns=time.time_ns(),
             payload_patch=patch,
         )

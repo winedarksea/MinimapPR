@@ -3,7 +3,11 @@ use crate::components::form_row::FormRow;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+mod action_suggestions;
 mod localization_choice;
+use action_suggestions::{
+    CameraActionHint, RuleActionSuggestions, ACTION_TYPE_LIST_ID, DESTINATION_LIST_ID,
+};
 use localization_choice::LocalizationChoiceField;
 
 fn parse_csv(value: &str) -> Vec<String> {
@@ -211,6 +215,7 @@ pub fn RulesView() -> impl IntoView {
 
     view! {
         <div class="page-stub rules-page">
+            <RuleActionSuggestions />
             <div class="rules-header">
                 <div>
                     <h2 style="margin:0">"Rules"</h2>
@@ -529,6 +534,7 @@ fn ActionEditor(
                 <label>"Type"
                     <input
                         type="text"
+                        list=ACTION_TYPE_LIST_ID
                         class="settings-field-input"
                         prop:value=move || {
                             rules.with(|items| {
@@ -555,6 +561,7 @@ fn ActionEditor(
                 <label>"Destination"
                     <input
                         type="text"
+                        list=DESTINATION_LIST_ID
                         class="settings-field-input"
                         prop:value=move || {
                             rules.with(|items| {
@@ -600,6 +607,7 @@ fn ActionEditor(
                 </label>
                 <button class="btn-sm btn-sm--danger" on:click=remove_action>"Remove action"</button>
             </div>
+            <CameraActionHint rules=rules index=index action_index=action_index />
             <label class="rules-payload-label">"Payload JSON"
                 <textarea
                     class="settings-field-textarea rules-payload-editor"

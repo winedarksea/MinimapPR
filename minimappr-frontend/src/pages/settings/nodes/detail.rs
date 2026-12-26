@@ -3,6 +3,8 @@
 //! before the live poll populates the shared `nodes` signal.
 
 use super::audio_pipeline::AudioPipelineSection;
+use super::camera_calibration::{CalibrationDrafts, CameraCalibration};
+use super::camera_height::CameraHeightField;
 use super::placement::{placement_applies, PlacementField};
 use super::{capability_tone, patch_node};
 use crate::api::{arm_ptz_node, disarm_ptz_node};
@@ -28,9 +30,7 @@ struct PtzStatus {
     state: String,
     #[serde(default)]
     armed: bool,
-    pan_deg: Option<f64>,
-    tilt_deg: Option<f64>,
-    zoom: Option<f64>,
+    failure_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -74,6 +74,8 @@ struct NodeDetail {
     #[serde(default)]
     overrides: serde_json::Value,
     #[serde(default)]
+    capability_config: serde_json::Value,
+    #[serde(default)]
     permissions: serde_json::Value,
     #[serde(default)]
     firmware_version: Option<String>,
@@ -97,6 +99,11 @@ impl NodeDetail {
     }
 }
 
+/// The stored capability settings as they are now: calibration changes them while the page is open.
+pub(super) async fn fetch_capability_config(node_id: &str) -> Result<serde_json::Value, String> {
+    fetch_node(node_id).await.map(|node| node.capability_config)
+}
+
 async fn fetch_node(node_id: &str) -> Result<NodeDetail, String> {
     let encoded = js_sys::encode_uri_component(node_id)
         .as_string()
@@ -116,6 +123,7 @@ pub fn NodeDetailView() -> impl IntoView {
     let params = leptos_router::hooks::use_params_map();
     let node_id = move || params.with(|params| params.get("id").unwrap_or_default());
 
+    provide_context(CalibrationDrafts::new());
     let detail: RwSignal<Option<NodeDetail>> = RwSignal::new(None);
     let load_error: RwSignal<Option<String>> = RwSignal::new(None);
 
@@ -482,12 +490,10 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
         }
     };
 
-    let state_label = status.state.clone();
-    let pan_tilt = match (status.pan_deg, status.tilt_deg) {
-        (Some(pan), Some(tilt)) => format!("pan {pan:.0}° · tilt {tilt:.0}°"),
-        _ => "position unknown".to_string(),
+    let state_label = match &status.failure_reason {
+        Some(reason) => format!("{} ({reason})", status.state),
+        None => status.state.clone(),
     };
-
     view! {
         <section class="node-section-card node-section-wide">
             <h3 class="node-section-title">"Camera / PTZ"</h3>
@@ -496,15 +502,16 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
                     {if armed { "Armed" } else { "Disarmed" }}
                 </span>
                 <span class="muted">{state_label}</span>
-                <span class="muted">{pan_tilt}</span>
                 <button class="btn-sm btn-primary" disabled=move || busy.get() on:click=toggle_arm>
                     {if armed { "Disarm" } else { "Arm" }}
                 </button>
                 {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
             </div>
             <div class="node-ptz-view">
-                <PtzLiveView node_id=node_id.clone() track_id=None on_close=Callback::new(|_| ()) />
+                <PtzLiveView node_id=node_id.clone() track_id=None />
             </div>
+            <CameraHeightField node_id=node_id.clone() capability_config=node.capability_config.clone() reload=reload />
+            <CameraCalibration node_id=node_id.clone() />
         </section>
     }
 }
@@ -526,7 +533,8 @@ struct SafetyConfig {
 #[component]
 fn SafetySection(node_id: String) -> impl IntoView {
     let require_arm = RwSignal::new(true);
-    let min_interval = RwSignal::new("0".to_string());
+    // Empty means the server's default, which is not the same as 0 (no limit).
+    let min_interval = RwSignal::new(String::new());
     // Preserve fields the form doesn't edit so a save doesn't wipe them.
     let no_go_zone_ids: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
@@ -547,7 +555,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
                     if let Ok(cfg) = resp.json::<SafetyConfig>().await {
                         require_arm.set(cfg.require_arm_for_action);
                         min_interval
-                            .set(cfg.min_action_interval_seconds.unwrap_or(0.0).to_string());
+                            .set(cfg.min_action_interval_seconds.map(|v| v.to_string()).unwrap_or_default());
                         no_go_zone_ids.set(cfg.no_go_zone_ids);
                     }
                 }
@@ -563,7 +571,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
             saved.set(false);
             let body = serde_json::json!({
                 "require_arm_for_action": require_arm.get_untracked(),
-                "min_action_interval_seconds": min_interval.get_untracked().trim().parse::<f64>().unwrap_or(0.0),
+                "min_action_interval_seconds": min_interval.get_untracked().trim().parse::<f64>().ok(),
                 "no_go_zone_ids": no_go_zone_ids.get_untracked(),
             });
             spawn_local(async move {
@@ -596,7 +604,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
             </label>
             <label class="node-inline-field">
                 "Min action interval (s)"
-                <input type="number" step="0.5" min="0" prop:value=move || min_interval.get()
+                <input type="number" step="0.5" min="0" placeholder="default" prop:value=move || min_interval.get()
                     on:input=move |ev| min_interval.set(event_target_value(&ev)) />
             </label>
             <div class="node-field-actions">

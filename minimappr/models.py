@@ -1155,7 +1155,11 @@ class RuleModel(BaseModel):
 
 
 class RulesConfigUpdate(BaseModel):
-    rules: list[RuleModel] = Field(default_factory=list)
+    # Replaces every rule, so a body that is no rule list (such as one bare rule) must
+    # be refused, not read as an empty list.
+    model_config = ConfigDict(extra="forbid")
+
+    rules: list[RuleModel]
 
 
 class RulesConfigResponse(BaseModel):
@@ -1192,10 +1196,15 @@ class PtzStatus(BaseModel):
     state: Literal["idle", "slewing", "streaming", "error", "offline"] = "offline"
     pan_deg: float | None = None
     tilt_deg: float | None = None
+    # Where it looks in the site (clockwise from north, above the horizon), once calibrated.
+    bearing_deg: float | None = None
+    elevation_deg: float | None = None
     zoom: float | None = None
     armed: bool = False
     last_seen_ns: int | None = None
     active_track_id: str | None = None
+    # Short code for why the camera is offline or in error; never exception text.
+    failure_reason: str | None = None
 
 
 class AlertStatus(str, Enum):

@@ -1,44 +1,141 @@
-use crate::api::snapshot_ptz_node;
-use futures::StreamExt;
-use gloo_timers::future::IntervalStream;
+use crate::api::{center_ptz_node, ptz_has_manual_controls, snapshot_ptz_node};
+use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzMoveControls};
+use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
 
-/// Snapshot-refresh live view for a PTZ-capable node: an `<img>` whose `src` is
-/// re-fetched on a timer (no HLS/WebRTC in v1 — see plan scope boundary),
-/// plus a "Capture still" button that persists + links an evidence artifact.
+/// Pause between one frame arriving and the next request.
+const NEXT_FRAME_DELAY_MS: u32 = 100;
+/// Slower while the camera is not answering.
+const RETRY_AFTER_ERROR_DELAY_MS: u32 = 3_000;
+
+/// Where in the picture a click landed, as fractions from its top left corner.
+/// The picture is letterboxed inside its element (`object-fit: contain`).
+fn picture_fractions(ev: &leptos::ev::MouseEvent) -> Option<(f64, f64)> {
+    let image = ev.target()?.dyn_into::<web_sys::HtmlImageElement>().ok()?;
+    contained_fractions(
+        (f64::from(ev.offset_x()), f64::from(ev.offset_y())),
+        (f64::from(image.client_width()), f64::from(image.client_height())),
+        (f64::from(image.natural_width()), f64::from(image.natural_height())),
+    )
+}
+
+fn contained_fractions(point: (f64, f64), element: (f64, f64), picture: (f64, f64)) -> Option<(f64, f64)> {
+    if picture.0 <= 0.0 || picture.1 <= 0.0 {
+        return None;
+    }
+    let scale = (element.0 / picture.0).min(element.1 / picture.1);
+    let along = |point: f64, element: f64, picture: f64| {
+        0.5 + (point - element / 2.0) / (picture * scale)
+    };
+    let x = along(point.0, element.0, picture.0);
+    let y = along(point.1, element.1, picture.1);
+    ((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)).then_some((x, y))
+}
+
+/// Snapshot-refresh live view for a PTZ-capable node, plus a "Capture still"
+/// button that persists + links an evidence artifact. Cameras that support it
+/// also get move buttons, Stop, and click-the-picture to center.
+///
+/// Frames alternate between two stacked `<img>`s: the hidden one loads the next
+/// frame and comes to the front once it has arrived. A single `<img>` goes blank
+/// for the half second each frame takes to load.
+///
+/// The pending timer is owned by the component, so closing the view stops the
+/// requests. Mount it outside any list that re-renders on live updates.
 #[component]
 pub fn PtzLiveView(
     node_id: String,
     track_id: Option<String>,
-    #[prop(into)] on_close: Callback<()>,
+    /// Without it there is no close button, for pages where the view is permanent.
+    #[prop(optional, into)] on_close: Option<Callback<()>>,
 ) -> impl IntoView {
-    let refresh_tick: RwSignal<f64> = RwSignal::new(js_sys::Date::now());
     let capturing = RwSignal::new(false);
     let capture_error: RwSignal<Option<String>> = RwSignal::new(None);
     let captured_artifact_id: RwSignal<Option<String>> = RwSignal::new(None);
 
-    Effect::new(move |_| {
-        spawn_local(async move {
-            let mut interval = IntervalStream::new(1_000);
-            while interval.next().await.is_some() {
-                refresh_tick.set(js_sys::Date::now());
-            }
-        });
+    let frame_failed = RwSignal::new(false);
+    let snapshot_url = format!(
+        "/api/v1/nodes/{}/effector/snapshot.jpg",
+        js_sys::encode_uri_component(&node_id)
+            .as_string()
+            .unwrap_or_default()
+    );
+    let next_frame_url = move || format!("{snapshot_url}?t={}", js_sys::Date::now());
+    let slot_urls: [RwSignal<Option<String>>; 2] =
+        [RwSignal::new(Some(next_frame_url())), RwSignal::new(None)];
+    let front_slot = RwSignal::new(0_usize);
+
+    let pending_refresh: StoredValue<Option<Timeout>, LocalStorage> = StoredValue::new_local(None);
+    let load_frame_into_slot = move |slot: usize, delay_ms: u32| {
+        let next_frame_url = next_frame_url.clone();
+        pending_refresh.set_value(Some(Timeout::new(delay_ms, move || {
+            slot_urls[slot].set(Some(next_frame_url()));
+        })));
+    };
+    // Dropping a gloo Timeout cancels it.
+    on_cleanup(move || {
+        pending_refresh.try_set_value(None);
     });
 
-    let img_src = {
+    let frame_slots = [0_usize, 1].map(|slot| {
+        let load_next = load_frame_into_slot.clone();
+        let retry = load_frame_into_slot.clone();
+        view! {
+            <img
+                class="effector-live-view-img"
+                class:is-front=move || front_slot.get() == slot
+                src=move || slot_urls[slot].get()
+                alt=move || if front_slot.get() == slot { "Live camera view" } else { "" }
+                on:load=move |_| {
+                    frame_failed.set(false);
+                    front_slot.set(slot);
+                    load_next(1 - slot, NEXT_FRAME_DELAY_MS);
+                }
+                on:error=move |_| {
+                    frame_failed.set(true);
+                    retry(slot, RETRY_AFTER_ERROR_DELAY_MS);
+                }
+            />
+        }
+    });
+
+    let manual_controls = RwSignal::new(false);
+    let move_message: RwSignal<Option<String>> = RwSignal::new(None);
+    {
         let node_id = node_id.clone();
-        move || {
-            format!(
-                "/api/v1/nodes/{}/effector/snapshot.jpg?t={}",
-                js_sys::encode_uri_component(&node_id)
-                    .as_string()
-                    .unwrap_or_default(),
-                refresh_tick.get()
-            )
+        let answering = camera_is_answering(node_id.clone());
+        Effect::new(move |_| {
+            answering.track();
+            if manual_controls.get_untracked() {
+                return;
+            }
+            let node_id = node_id.clone();
+            spawn_local(async move {
+                if ptz_has_manual_controls(&node_id).await {
+                    manual_controls.try_set(true);
+                }
+            });
+        });
+    }
+    let center_on_click = {
+        let node_id = node_id.clone();
+        move |ev: leptos::ev::MouseEvent| {
+            if !manual_controls.get_untracked() {
+                return;
+            }
+            let Some((x, y)) = picture_fractions(&ev) else {
+                return;
+            };
+            let node_id = node_id.clone();
+            move_message.set(Some("Centering…".to_string()));
+            spawn_local(async move {
+                move_message.try_set(center_ptz_node(&node_id, x, y).await.err());
+            });
         }
     };
+    let controls_node_id = node_id.clone();
 
     let on_capture = {
         let node_id = node_id.clone();
@@ -65,11 +162,28 @@ pub fn PtzLiveView(
         <div class="effector-live-view">
             <div class="effector-live-view-header">
                 <span class="muted" style="font-size:0.8rem">{format!("Camera: {}", node_id)}</span>
-                <button class="btn-sm" title="Close live view" on:click=move |_| on_close.run(())>
-                    "✕"
-                </button>
+                <PtzAngleReadout node_id=node_id.clone() />
+                {on_close.map(|on_close| view! {
+                    <button class="btn-sm" title="Close live view" on:click=move |_| on_close.run(())>
+                        "✕"
+                    </button>
+                })}
             </div>
-            <img class="effector-live-view-img" src=img_src alt="Live camera view" />
+            <div
+                class="effector-live-view-frame"
+                class:is-clickable=move || manual_controls.get()
+                title=move || if manual_controls.get() { "Click a point to center the camera on it" } else { "" }
+                on:click=center_on_click
+            >{frame_slots.into_iter().collect_view()}</div>
+            {move || frame_failed.get().then(|| view! {
+                <span class="daily-error" role="status">"No picture from the camera. Retrying."</span>
+            })}
+            {move || manual_controls.get().then(|| view! {
+                <PtzMoveControls node_id=controls_node_id.clone() message=move_message />
+            })}
+            {move || move_message.get().map(|text| view! {
+                <span class="muted" role="status">{text}</span>
+            })}
             <div class="effector-live-view-actions">
                 <button class="btn-sm" disabled=move || capturing.get() on:click=on_capture>
                     {move || if capturing.get() { "Capturing…" } else { "Capture still" }}
@@ -84,5 +198,20 @@ pub fn PtzLiveView(
                 })}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contained_fractions;
+
+    #[test]
+    fn clicks_map_to_the_picture_inside_its_letterbox() {
+        // A 4:3 picture in a 16:9 element has bars left and right.
+        let (element, picture) = ((160.0, 90.0), (400.0, 300.0));
+        assert_eq!(contained_fractions((80.0, 45.0), element, picture), Some((0.5, 0.5)));
+        assert_eq!(contained_fractions((20.0, 0.0), element, picture), Some((0.0, 0.0)));
+        assert_eq!(contained_fractions((5.0, 45.0), element, picture), None);
+        assert_eq!(contained_fractions((5.0, 45.0), element, (0.0, 0.0)), None);
     }
 }

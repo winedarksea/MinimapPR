@@ -6,19 +6,236 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
 
 ## Scope
 
-- The only driver is ONVIF PTZ (`minimappr/core/effectors/onvif_ptz.py`). A node becomes
-  an effector when it has the `ptz_camera` capability. No other effector hardware has a
+- There are two camera drivers: ONVIF PTZ (`minimappr/core/effectors/onvif_ptz.py`) and
+  Reolink's HTTP API (`minimappr/core/effectors/reolink_ptz.py`). A node becomes an
+  effector when it has the `ptz_camera` capability. No other effector hardware has a
   driver yet.
 - ONVIF support is the optional `onvif-zeep-async` dependency, from the `effector` or `full`
   extra. It is imported lazily, so a base install runs without it, and PTZ nodes report
   that the package is missing.
 - There is no camera discovery. You set the camera by hand in the node's `transport`:
-  `host` (required), `port` (default `80`), `username`, `password`, and an optional
-  `rtsp_url`.
+  `driver` (`onvif`, the default, or `reolink`), `host` (required), `port` (default `80`),
+  `username`, `password`, and an optional `rtsp_url` (ONVIF only).
 - The subsystem stays dormant until a PTZ node is registered. `effectors_enabled` is only a
   kill switch.
 
-## Driver behavior
+## Status, live view and credentials
+
+- **Status is cached.** A background poll (`effector_status_poll_interval_seconds`, default
+  `5.0`) asks each camera for its status. Node lists, status routes and broadcasts read the
+  last answer, so a hung camera delays nothing. `failure_reason` is a short code such as
+  `timeout`, `unreachable` or `login_rejected`.
+- **Reconnect.** A failed connect is retried with a delay that doubles up to 5 minutes,
+  because cameras lock an account after a few wrong passwords. Three failed status polls in
+  a row rebuild the driver. The armed state survives this, but not a server restart or a
+  change to `transport`.
+- **Live view.** `GET .../effector/snapshot.jpg` serves a reduced frame from memory, shared
+  by all viewers. Only `POST .../effector/snapshot` writes a file.
+- **Credentials.** No API response contains `transport`. Logs drop URLs, tokens and
+  passwords, and action failures return only a `failure_class`. The password is stored
+  unencrypted in the database, so treat copies of the database as sensitive. The camera
+  routes have no login check of their own: until they do, run a server that has a camera
+  with `MINIMAPPR_HOST=127.0.0.1`.
+
+## Reolink driver
+
+Tested against an RLC-823S1, firmware v3.1.0.4885. It provides stills, live view, status,
+manual control, click-to-center and, once [calibrated](#calibration-reolink-driver), aiming at
+tracks and map points.
+
+The camera only offers "start moving" and "stop", and reports its position in motor counts
+about 0.3 s late. On the real camera, 16 test moves ended within 0.7 degrees of the target.
+Aims of 20 to 175 degrees took 3.4 to 8.0 s, most of them about 6 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
+camera to rest, then corrects with short slow pulses to within 3 counts (0.7 degrees).
+Measured with `scripts/probe_reolink_ptz.py --move`:
+
+| | Value |
+|---|---|
+| Pan | 1600 counts per turn (0.225 degrees each), endless, wraps to 0; "right" counts up |
+| Tilt | 25 to 460; "up" counts up |
+| Shortest pulse | usually 2 to 5 counts |
+| Pan speed 1, 6, 20, 32, 48, 64 | 13, 49, 175, 306, 501, 704 counts/s |
+| Tilt speed 1, 6, 20, 32, 64 | 13, 30, 87, 138, 266 counts/s |
+| Start | the motor turns about 0.4 s after the request, when it is answered |
+| Halt after a Stop | later the faster it turned: 0.1 s at pan speed 6, 0.4 s at 32, 0.6 s at 64 |
+| Diagonal moves | work (`RightUp`, `LeftDown`); aiming does not use them |
+
+- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
+  turn. Targets end at 440, fast upward moves stop short, and a held "up" ends early.
+- **It does not stop by itself.** Every move ends with a Stop. The driver also sends one at
+  each connect and repeats an unconfirmed one at the next status poll. If the server is
+  killed or the network drops during a move, the camera keeps turning until the server
+  reaches it again. Tested on the camera: a restarted server stopped it as soon as it
+  connected, and after a power cut the camera stayed still and was reconnected.
+- The probe script turns the camera through its full range with `--move`, so someone must be
+  beside it. Without `--move` it only reads.
+
+The driver checks at connect, and then every 15 s, whether the camera would move by itself (person tracking,
+patrol, or return to guard) and then refuses to move with `camera_moves_itself:<feature>`.
+For person tracking, `bSmartTrack` is the switch. `aiTrack` names the tracking method and
+stays `1` on this model even when tracking is off.
+
+## Manual control and who may move the camera
+
+| Route (`POST .../effector/...`) | What it does |
+|---|---|
+| `move` `{direction, speed, hold_id}` | Moves while it is repeated with the same `hold_id`, about every 0.3 s. Stops 0.9 s after the last repeat, or after 30 s. |
+| `center` `{x, y}` | Turns so this point of the picture (fractions from the top left) is in the middle. |
+| `stop` `{hold_id?}` | Stops now. Skips every queue, interlock and lookup. |
+| `aim` `{track_id}`, `{target}` or `{ground_target}` | Aims at a track, a site position, or a map point (east, north). |
+
+- **One move at a time.** A manual move replaces an automatic one, and automatic aiming then
+  stays away for `effector_manual_hold_seconds` (default `120`). Stop also starts that hold.
+- `move` and `center` follow arming, but not the rate limit or the no-go zones. Only the
+  Reolink driver supports them.
+- **Map points have no height.** The server uses the ground height under the camera: its
+  position minus `capability_config.ptz_camera.height_above_ground_m`. Without either value
+  the aim is refused (`camera_position_unknown`, `camera_height_unknown`).
+- Changes to position, orientation, safety and `capability_config` reach a running camera
+  at once and keep it armed. Only a `transport` change reconnects.
+
+## Calibration (Reolink driver)
+
+Until a camera is calibrated it refuses to aim at site positions (`not_calibrated`).
+Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/calibration`.
+
+| Route | What it does |
+|---|---|
+| `POST /pointed-at` `{point: [east, north]}` | Quick: point the camera at something on the map, then send where it is. Sets the heading only, taking the mount as level. |
+| `POST /survey` | Centers every AprilTag in the current picture, one after another, and records it. **Moves the camera.** |
+| `POST /fit` `{tags: [{tag_id, position_m}], relative_to_camera}` | Fits the recorded tags to their measured positions and saves the result. |
+| `POST /fit-tape` | Same, from what a tape and a compass give (below). |
+| `POST /check` | Looks at a tag of the calibration and compares. **May move the camera.** |
+| `GET`, `DELETE` | The calibration in use and the tags recorded so far; forget both. |
+
+- **Tags** are family 36h11. `python scripts/make_april_tag_sheets.py tags.pdf` writes sheets
+  for Letter or A4; print at 100%. Finding tags needs the `effector` extra (OpenCV).
+- **How many.** One tag gives heading and tilt offset with no error check. Three also give the
+  mount's lean. Use four to six, over at least half a circle and at different heights: then
+  each tag's `error_deg_without_itself` shows a mismeasured one.
+- **Where.** The camera looks at most 8 degrees below its base, so a tag 3 m away can be at
+  most 0.4 m lower than the camera.
+- **Measure with a tape**, to the tag's center. 10 cm at 3 m is 2 degrees, and it stays in
+  every later aim.
+- **Use true north.** Bearings and the site's north axis are true, not magnetic. Set the phone's
+  compass to true north, or add the local declination (east positive) to each reading. A magnetic
+  reading puts the declination, often 5 to 15 degrees, into every aim, and no error figure shows it.
+- **Tape and compass** (`/fit-tape`), for a room without site axes. Give the lens height, each
+  tag's straight distance from the lens, height and compass bearing, and some tag-to-tag
+  distances. `core/effectors/tag_layout_fit.py` solves tag positions and mount together: the
+  camera and the tape place the tags relative to each other, and the compass only sets north.
+  Compass errors shared by all tags stay in every aim (`heading_sigma_deg` leaves them out).
+  Measurements that do not fit are listed in `doubtful_measurements`.
+
+  ```json
+  {
+    "lens_height_m": 0.33,
+    "tags": [{"tag_id": 0, "distance_m": 1.4, "height_m": 0.76, "bearing_deg": 190}],
+    "tag_distances": [{"tag_ids": [0, 3], "distance_m": 2.3}]
+  }
+  ```
+- With too few or bunched tags the fit takes the mount as level and says so
+  (`level_mount_reason`).
+- **Bad measurements save nothing.** Above 3 degrees average error, or with a tape measurement more
+  than 6 standard deviations off, the answer names the worst tag (`measurements_disagree:<tag>`).
+  A level mount that would have to tilt more than 10 degrees gives `mount_tilt_implausible`. One
+  tag fits every other mistake perfectly, so check it with `/check` on a second tag or by eye.
+- **Measured on the RLC-823S1 (2026-12-25, tags 1.1 to 2.7 m away, tape and compass fit).**
+  - Tags left out of the fit: 2.2 and 2.6 degrees off (tag 0, with the other three all more than
+    30 degrees to one side) and 1.8 and 1.9 (tag 1). This includes the tape error, about 1 degree
+    per 2.5 cm at 1.4 m. The two directions of approach differed by less than 0.5 degrees.
+  - Tag 4, never seen by the fit of tags 0 to 3: 0.1 and 0.5 degrees off, in 3.8 and 4.8 s.
+  - Tags used in the fit: 0.4 to 0.8 degrees off.
+  - True north is known to about 3 degrees only, because it came from a compass.
+- **The motor count can shift by itself.** On the RLC-823S1 it once did so by about 480 counts
+  (108 degrees), probably during a turn some hours after a power cut. It could not be
+  reproduced; over 15 further turns the count matched the picture within about a degree.
+  - `core/effectors/motor_count_monitor.py` notices a change faster than the motor can turn,
+    or one at rest. The move ends (`position_jumped`), aiming is refused
+    (`calibration_outdated:motor_count`) and recorded tags are dropped.
+  - It cannot see a blocked head whose count runs on, or a shift while the server was not
+    connected. **Run `/check` after a power cut or reconnect.** `checked_since_connect` says
+    whether that happened. More than 4 degrees off fails the check (`calibration_shifted`).
+  - A shift is saved with the calibration, so aiming stays refused after a reconnect or restart,
+    until a check passes or the tags are recorded and fitted again.
+- The result is stored in `capability_config.ptz_calibration`. Changing the camera's position,
+  flip or mirror makes it outdated, and aiming is refused (`calibration_outdated:<what>`).
+- Status then also reports `bearing_deg` (clockwise from north) and `elevation_deg`.
+- The driver takes flip off to mean the camera hangs upside down. That case is tested only in
+  calculation, not on a camera.
+
+## Automatic aim (rules)
+
+A rule can turn a camera to what was heard. No default rule does. Add one on the Rules page.
+`PUT /api/v1/rules` replaces **all** rules: read them with `GET /api/v1/rules`, append this one,
+and send the whole list back as `{"rules": [...]}`.
+
+```json
+{
+  "id": "look_at_people",
+  "scope": "detection",
+  "when": {"label_categories": ["human"], "reporting_modalities": ["localized"], "min_confidence": 0.6},
+  "actions": [
+    {"type": "cue_and_capture", "destination": "effector", "payload": {"node_id": "cam-1"}}
+  ],
+  "cooldown_seconds": 30
+}
+```
+
+Leave `"enabled": false` in it until the camera is calibrated and people know it can move.
+**Disarming does not stop a rule** unless the camera's `require_arm_for_action` is on; it is off
+by default.
+
+Tested on the RLC-823S1 (2026-12-25) with made-up detections passed to the rule engine: the still showed the
+target within 1 degree of the middle, about 9 to 11 s after it was heard (up to 3 s of that is
+the rate limit). Bursts, old and unlocated detections, a hand taking over, the manual hold and
+arming behaved as described below. Real audio has not been tested.
+
+| Action type | What it does |
+|---|---|
+| `cue` | Aims. |
+| `capture` | Saves a still from wherever the camera points. Needs no position. |
+| `cue_and_capture` | Aims, waits for arrival and saves a still linked to the detection and track. No arrival, no still. |
+
+**Not in a split deployment.** With `MINIMAPPR_PROCESS_ROLE` set to `api` and `ingest`, only the
+api process connects to cameras, so manual control and Stop work there but rules cannot aim: the
+alert says `not_found`. Automatic aim needs the default `combined` role.
+
+**The pipeline only queues.** Each camera has one background worker
+(`core/effectors/automatic_aim.py`), which exists only while there is work. It finishes the
+move it is on, then takes the target heard last. Older ones that were waiting are `superseded`.
+A target that waits for the rate limit can also be replaced. Aims go through the same
+[interlocks](#safety-interlocks) and movement ownership as before.
+
+**Which targets are used** (`core/effector_aim_target.py`):
+
+| Skipped as | When |
+|---|---|
+| `placed_at_node` | The detection was heard but not located (`spatial_display_mode` is `node_only`), so its position is the node's own. |
+| `bearing_only_camera_far` | Only a direction is known: `bearing_only`, or a range mode of `range_asymptotic`, `range_boundary` or `range_bearing_projected`. Used only when the camera is within `effector_aim_bearing_only_max_node_distance_m` (default `3.0`) of where the bearing starts. |
+| `target_too_old` | Heard more than `effector_aim_max_target_age_seconds` ago (default `20`). Checked when the rule fires and again when the worker starts. |
+| `target_time_in_future` | Dated that far ahead: the node's clock is wrong. |
+
+- The map draws `range_bearing_projected` as localized, but its distance is assumed, so for
+  aiming it counts as a bearing.
+- With `entity_reporting_enabled`, a call that was not located can be placed at an earlier
+  report of the same animal. The report's time then counts as its age.
+- A node whose clock is wrong by less than the limit cannot be told apart from a fresh or
+  slightly old detection.
+
+**During a manual hold a cue is skipped (`held_by_manual`), not kept for later.** With
+`entity_reporting_enabled`, a rule fires once per bird, so a bird first heard during a hold,
+or skipped for any other reason above, is not looked at again while it stays the same bird. Keep `"reporting_modalities": ["localized"]` as in
+the example: a call that was not located then does not use up the rule.
+
+**The outcome is on the alert.** Its payload has `queued: true` at once, and later `status`,
+`failure_class`, `detail` and `artifact_ids`. A failure, or a refusal someone has to fix
+(`not_calibrated`, `interlock:disarmed`), makes the alert `escalated`. Ordinary skips
+(`superseded`, `held_by_manual`, and the table above except a wrong clock) do not. If someone
+answered the alert in the meantime, their status stays. If the server is
+killed during a move, the alert keeps `queued` without a `status`.
+
+## ONVIF driver behavior
 
 - **Move mode.** At connect, the driver picks the first move mode the camera supports, in
   reliability order: `AbsoluteMove`, then `RelativeMove` (a delta from the `GetStatus`
@@ -29,11 +246,14 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
   `capture()` writes the JPEG under `effector_snapshot_dir` (default
   `data/effector_snapshots`) and records it as a `node_artifacts` row linked to the
   triggering track or detection.
-- **Reconnect and error state.** A failed connect is retried on each status poll
-  (`effector_status_poll_interval_seconds`, default `5.0`). The camera reports `error` when
+- **Error state.** The camera reports `error` when
   a move fails or `GetStatus` gets no answer. It returns to `idle` once `GetStatus` answers
   again.
-- **Dwell, then return home.** After a slew, the camera holds for
+- **Arrival.** `AbsoluteMove` and `RelativeMove` answer before the camera has arrived. For
+  `cue_and_capture` the driver then asks for the position until it is within 1.5 degrees of
+  the target, for at most 15 s. A camera that reports no position gives
+  `arrival_unconfirmed` and no still. Tested only against mocks.
+- **Dwell, then return home.** After an automatic aim (not a manual one), the camera holds for
   `effector_slew_dwell_seconds` (default `10.0`; `0` disables the return). It then calls
   `GotoHomePosition`, or slews to the home bearing (pan 0, tilt 0) if the camera has no home
   preset. A newer slew cancels a pending return.
@@ -45,7 +265,8 @@ so `data/config.yml` ignores them.
 ## Safety interlocks
 
 `EffectorManager._check_interlocks` (`minimappr/core/effectors/registry.py`) runs before
-every movement command. It checks the node's `safety` block, which you edit with
+every aim at a site position (rules, `aim`). `move`, `center` and calibration follow arming
+only, and `stop` skips every check. It checks the node's `safety` block, which you edit with
 `PATCH /api/v1/nodes/{node_id}/safety`:
 
 | Check | Rejection | Config |

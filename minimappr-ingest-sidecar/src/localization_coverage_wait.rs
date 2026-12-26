@@ -140,7 +140,7 @@ pub(crate) struct LocalizationWindowSpan {
 }
 
 impl LocalizationWindowSpan {
-    fn start_and_end_ns(&self) -> (i128, i128) {
+    pub(crate) fn start_and_end_ns(&self) -> (i128, i128) {
         let half_window_ns =
             ((self.window_seconds * NANOSECONDS_PER_SECOND_F64) / 2.0).round() as i128;
         (

@@ -1,7 +1,8 @@
 //! Add Node wizard: three branches — Audio/Sensor (ingest + live first-report
-//! watch), Camera/PTZ (ONVIF connect form → operator registration), and a
+//! watch), Camera/PTZ (connect form → operator registration), and a
 //! disabled Scan & Pair placeholder.
 
+use super::camera_height::{parse_height_above_ground_m, with_height_above_ground};
 use crate::api::register_node;
 use crate::state::NodeStatus;
 use leptos::prelude::*;
@@ -11,6 +12,8 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, Default)]
 struct CameraForm {
     id: String,
+    /// `transport.driver`; empty means the server default (ONVIF).
+    driver: String,
     host: String,
     port: String,
     username: String,
@@ -19,6 +22,7 @@ struct CameraForm {
     lat: String,
     lon: String,
     alt_m: String,
+    height_above_ground_m: String,
     yaw_deg: String,
     pitch_deg: String,
 }
@@ -44,19 +48,28 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
         .trim()
         .parse()
         .map_err(|_| "Longitude must be a number".to_string())?;
+    let alt_m: f64 = form
+        .alt_m
+        .trim()
+        .parse()
+        .map_err(|_| "Altitude above sea level must be a number".to_string())?;
+    let height_above_ground_m = parse_height_above_ground_m(&form.height_above_ground_m)?;
     let mut transport = serde_json::json!({
         "host": form.host.trim(),
         "port": parse_or(&form.port, 80.0) as u32,
         "username": form.username.trim(),
         "password": form.password,
     });
+    if !form.driver.is_empty() {
+        transport["driver"] = serde_json::Value::String(form.driver.clone());
+    }
     if !form.rtsp_url.trim().is_empty() {
         transport["rtsp_url"] = serde_json::Value::String(form.rtsp_url.trim().to_string());
     }
     Ok(serde_json::json!({
         "id": form.id.trim(),
         "node_type": "point",
-        "position_geo": { "lat": lat, "lon": lon, "alt_m": parse_or(&form.alt_m, 0.0) },
+        "position_geo": { "lat": lat, "lon": lon, "alt_m": alt_m },
         "orientation": {
             "yaw_deg": parse_or(&form.yaw_deg, 0.0),
             "pitch_deg": parse_or(&form.pitch_deg, 0.0),
@@ -64,6 +77,7 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
         },
         "capabilities": ["ptz_camera"],
         "transport": transport,
+        "capability_config": with_height_above_ground(&serde_json::Value::Null, height_above_ground_m),
     }))
 }
 
@@ -81,7 +95,7 @@ pub fn AddNodeWizard(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -
                 <WizardCard
                     branch="camera" active_branch=active_branch
                     icon="videocam" title="Camera / PTZ"
-                    blurb="Operator-registered ONVIF PTZ camera. Enter connection details." />
+                    blurb="Operator-registered PTZ camera (ONVIF or Reolink). Enter connection details." />
                 <div class="node-wizard-card is-disabled" aria-disabled="true">
                     <span class="material-symbols-rounded node-wizard-card-icon" aria-hidden="true">"radar"</span>
                     <div class="node-wizard-card-title">"Scan & Pair"</div>
@@ -239,6 +253,13 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
         <div class="node-branch">
             <div class="compact-form-grid">
                 <label>"Camera ID"<input type="text" prop:value=move || form.get().id on:input=move |ev| form.update(|f| f.id = event_target_value(&ev)) /></label>
+                <label>
+                    "Camera type"
+                    <select prop:value=move || form.get().driver on:change=move |ev| form.update(|f| f.driver = event_target_value(&ev))>
+                        <option value="">"ONVIF"</option>
+                        <option value="reolink">"Reolink"</option>
+                    </select>
+                </label>
                 <label>"Host / IP"<input type="text" prop:value=move || form.get().host on:input=move |ev| form.update(|f| f.host = event_target_value(&ev)) /></label>
                 <label>"Port"<input type="number" placeholder="80" prop:value=move || form.get().port on:input=move |ev| form.update(|f| f.port = event_target_value(&ev)) /></label>
                 <label>"Username"<input type="text" prop:value=move || form.get().username on:input=move |ev| form.update(|f| f.username = event_target_value(&ev)) /></label>
@@ -246,7 +267,8 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
                 <label>"RTSP URL"<input type="text" prop:value=move || form.get().rtsp_url on:input=move |ev| form.update(|f| f.rtsp_url = event_target_value(&ev)) /></label>
                 <label>"Latitude"<input type="number" step="0.000001" prop:value=move || form.get().lat on:input=move |ev| form.update(|f| f.lat = event_target_value(&ev)) /></label>
                 <label>"Longitude"<input type="number" step="0.000001" prop:value=move || form.get().lon on:input=move |ev| form.update(|f| f.lon = event_target_value(&ev)) /></label>
-                <label>"Altitude"<input type="number" step="0.1" prop:value=move || form.get().alt_m on:input=move |ev| form.update(|f| f.alt_m = event_target_value(&ev)) /></label>
+                <label>"Camera altitude above sea level (m)"<input type="number" step="0.1" prop:value=move || form.get().alt_m on:input=move |ev| form.update(|f| f.alt_m = event_target_value(&ev)) /></label>
+                <label>"Camera height above ground (m)"<input type="number" step="0.1" min="0" prop:value=move || form.get().height_above_ground_m on:input=move |ev| form.update(|f| f.height_above_ground_m = event_target_value(&ev)) /></label>
                 <label>"Home yaw"<input type="number" step="1" prop:value=move || form.get().yaw_deg on:input=move |ev| form.update(|f| f.yaw_deg = event_target_value(&ev)) /></label>
                 <label>"Home pitch"<input type="number" step="1" prop:value=move || form.get().pitch_deg on:input=move |ev| form.update(|f| f.pitch_deg = event_target_value(&ev)) /></label>
             </div>
@@ -257,5 +279,28 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
                 {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_needs_its_altitude_and_height() {
+        let mut form = CameraForm {
+            id: "cam".into(),
+            host: "192.0.2.1".into(),
+            lat: "45".into(),
+            lon: "-93".into(),
+            ..Default::default()
+        };
+        assert!(build_camera_payload(&form).unwrap_err().contains("Altitude"));
+        form.alt_m = "260".into();
+        assert!(build_camera_payload(&form).unwrap_err().contains("Height above ground"));
+        form.height_above_ground_m = "2.5".into();
+        let payload = build_camera_payload(&form).unwrap();
+        assert_eq!(payload["position_geo"]["alt_m"], 260.0);
+        assert_eq!(payload["capability_config"]["ptz_camera"]["height_above_ground_m"], 2.5);
     }
 }

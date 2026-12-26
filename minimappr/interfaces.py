@@ -333,7 +333,9 @@ class StorageBackend(Protocol):
         status: str,
         updated_ns: int,
         payload_patch: dict[str, Any] | None = None,
+        only_if_status: str | None = None,
     ) -> bool:
+        """``only_if_status`` leaves any other status as it is; the patch still applies."""
         ...
 
     async def insert_ping(

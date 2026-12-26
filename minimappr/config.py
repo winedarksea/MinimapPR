@@ -2057,6 +2057,11 @@ class Settings:
     effector_slew_dwell_seconds: float = 10.0
     effector_min_slew_interval_seconds: float = 3.0
     effector_status_poll_interval_seconds: float = 5.0
+    # How long automatic aiming leaves a camera alone after someone moved it by hand.
+    effector_manual_hold_seconds: float = 120.0
+    # Automatic aiming: see ``core/effectors/automatic_aim.py``.
+    effector_aim_max_target_age_seconds: float = 20.0
+    effector_aim_bearing_only_max_node_distance_m: float = 3.0
 
     # BLE-device-as-track subsystem. A background loop periodically trilaterates
     # BLE observations and feeds a dedicated TrackManager so BLE devices show up
@@ -3145,6 +3150,12 @@ class Settings:
             raise ValueError("MINIMAPPR_EFFECTOR_SLEW_DWELL_SECONDS must be >= 0")
         if self.effector_min_slew_interval_seconds < 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_MIN_SLEW_INTERVAL_SECONDS must be >= 0")
+        if self.effector_manual_hold_seconds < 0.0:
+            raise ValueError("MINIMAPPR_EFFECTOR_MANUAL_HOLD_SECONDS must be >= 0")
+        if self.effector_aim_max_target_age_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_EFFECTOR_AIM_MAX_TARGET_AGE_SECONDS must be > 0")
+        if self.effector_aim_bearing_only_max_node_distance_m < 0.0:
+            raise ValueError("MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M must be >= 0")
         if self.effector_status_poll_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_STATUS_POLL_INTERVAL_SECONDS must be > 0")
         if self.hass_mqtt_port < 1 or self.hass_mqtt_port > 65535:
@@ -4158,6 +4169,11 @@ class Settings:
             effector_status_poll_interval_seconds=_env_float(
                 "MINIMAPPR_EFFECTOR_STATUS_POLL_INTERVAL_SECONDS", 5.0
             ),
+            effector_manual_hold_seconds=_env_float("MINIMAPPR_EFFECTOR_MANUAL_HOLD_SECONDS", 120.0),
+            effector_aim_max_target_age_seconds=_env_float("MINIMAPPR_EFFECTOR_AIM_MAX_TARGET_AGE_SECONDS", 20.0),
+            effector_aim_bearing_only_max_node_distance_m=_env_float(
+                "MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M", 3.0
+            ),
             ble_tracking_enabled=_env_bool("MINIMAPPR_BLE_TRACKING_ENABLED", True),
             ble_tracking_period_s=_env_float("MINIMAPPR_BLE_TRACKING_PERIOD_S", 2.0),
             ble_track_association_distance_m=_env_float(
@@ -5058,6 +5074,7 @@ class Settings:
         )
 
     def effector_manager_config(self) -> EffectorManagerConfig:
+        from minimappr.core.effectors.automatic_aim import AutomaticAimConfig
         from minimappr.core.effectors.registry import EffectorManagerConfig
 
         return EffectorManagerConfig(
@@ -5065,4 +5082,9 @@ class Settings:
             min_slew_interval_seconds=self.effector_min_slew_interval_seconds,
             status_poll_interval_seconds=self.effector_status_poll_interval_seconds,
             slew_dwell_seconds=self.effector_slew_dwell_seconds,
+            manual_hold_seconds=self.effector_manual_hold_seconds,
+            automatic_aim=AutomaticAimConfig(
+                max_target_age_seconds=self.effector_aim_max_target_age_seconds,
+                bearing_only_max_node_distance_m=self.effector_aim_bearing_only_max_node_distance_m,
+            ),
         )

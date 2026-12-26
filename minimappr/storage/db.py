@@ -51,6 +51,10 @@ from minimappr.models import (
 
 logger = logging.getLogger(__name__)
 
+# At DEBUG aiosqlite logs every statement's parameters, which include camera
+# logins (``nodes.transport_json``).
+logging.getLogger("aiosqlite").setLevel(logging.INFO)
+
 
 def _finite_only(value: Any) -> Any:
     """Replace non-finite floats with None so the result is valid JSON.
@@ -2940,7 +2944,9 @@ class Storage(
         status: str,
         updated_ns: int,
         payload_patch: dict[str, Any] | None = None,
+        only_if_status: str | None = None,
     ) -> bool:
+        """``only_if_status`` leaves any other status as it is; the patch still applies."""
         db = self._require_db()
         async with self._write_guard():
             row = await (
@@ -2954,10 +2960,11 @@ class Storage(
             await db.execute(
                 """
                 UPDATE alerts
-                SET status = ?, updated_ns = ?, payload_json = ?
+                SET status = CASE WHEN ? IS NULL OR status = ? THEN ? ELSE status END,
+                    updated_ns = ?, payload_json = ?
                 WHERE id = ?
                 """,
-                (status, updated_ns, _json_dumps(payload), alert_id),
+                (only_if_status, only_if_status, status, updated_ns, _json_dumps(payload), alert_id),
             )
             await self._commit_if_needed(db)
         return True

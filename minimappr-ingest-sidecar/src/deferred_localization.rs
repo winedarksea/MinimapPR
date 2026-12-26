@@ -56,6 +56,8 @@ pub(crate) struct DeferredClassifierRender {
 struct PendingLocalization {
     span: LocalizationWindowSpan,
     first_deferred_ns: u128,
+    /// The trigger node's onset, when the window was started at it.
+    trigger_onset_time_ns: Option<i128>,
     payload_template: ComputePayload,
     classifier_render: Option<DeferredClassifierRender>,
 }
@@ -203,6 +205,7 @@ impl DeferredLocalizationScheduler {
         span: LocalizationWindowSpan,
         payload_template: ComputePayload,
         classifier_render: Option<DeferredClassifierRender>,
+        trigger_onset_time_ns: Option<i128>,
         clock_evidence: &NodeClockQualityTracker,
     ) {
         let now_ns = self.clock.now_ns();
@@ -225,9 +228,39 @@ impl DeferredLocalizationScheduler {
         state.pending.push_back(PendingLocalization {
             span,
             first_deferred_ns: now_ns,
+            trigger_onset_time_ns,
             payload_template,
             classifier_render,
         });
+    }
+
+    /// Another node heard the event at `onset_time_ns`: every solve parked on
+    /// `buffer_key` whose window starts later moves back to start there, if the
+    /// onset precedes its trigger's by no more than `max_lead_ns(trigger_node)`
+    /// (`dsp_event_first_arrival.rs`). Measured from the trigger's own onset,
+    /// not the moved window, so moves cannot chain past that lead.
+    pub(crate) fn start_no_later_than_onset(
+        &mut self,
+        buffer_key: &str,
+        onset_time_ns: i128,
+        max_lead_ns: impl Fn(&str) -> Option<i128>,
+    ) {
+        let Some(state) = self.states_by_buffer_key.get_mut(buffer_key) else {
+            return;
+        };
+        for pending in &mut state.pending {
+            let Some(trigger_onset_time_ns) = pending.trigger_onset_time_ns else {
+                continue;
+            };
+            let (window_start_ns, _) = pending.span.start_and_end_ns();
+            let trigger_node_id = &pending.payload_template.sensor_layout.reporting_node_id;
+            if onset_time_ns < window_start_ns
+                && max_lead_ns(trigger_node_id)
+                    .is_some_and(|max_lead_ns| trigger_onset_time_ns - onset_time_ns <= max_lead_ns)
+            {
+                pending.span.center_time_ns -= window_start_ns - onset_time_ns;
+            }
+        }
     }
 
     pub(crate) fn record_immediate_outcome(&mut self, stop_reason: &'static str) {

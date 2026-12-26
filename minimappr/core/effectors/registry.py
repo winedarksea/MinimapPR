@@ -12,20 +12,26 @@ import contextlib
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from minimappr.core.effectors.base import Effector, EffectorCommand, ExecutionResult
-from minimappr.core.effectors.onvif_ptz import OnvifPtzDriver
-from minimappr.interfaces import StorageBackend
-from minimappr.models import (
-    NodeCapability,
-    NodeOrientation,
-    NodeSafetyConfig,
-    PtzStatus,
-    Vec3,
+from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, AutomaticAimWorkers
+from minimappr.core.effectors.base import EffectorCommand, ExecutionResult
+from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_automatic_control import PtzAutomaticControlMixin
+from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationControlMixin
+from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
+from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
+from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
+from minimappr.core.effectors.ptz_runtime import (
+    PtzNodeSpec,
+    PtzRuntime,
+    build_ptz_driver as _build_driver,
+    ptz_spec_from_node_row,
 )
+from minimappr.interfaces import StorageBackend
+from minimappr.models import NodeCapability, NodeSafetyConfig, PtzStatus, Vec3
 
 logger = logging.getLogger(__name__)
 
@@ -34,35 +40,27 @@ TargetZoneResolver = Callable[[Vec3], Awaitable[set[str]]]
 
 
 @dataclass(slots=True)
-class PtzNodeSpec:
-    id: str
-    position_m: Vec3 | None
-    orientation: NodeOrientation
-    transport: dict[str, Any]
-    metadata: dict[str, Any]
-    properties: dict[str, Any]
-    safety: NodeSafetyConfig
-
-
-@dataclass(slots=True)
-class PtzRuntime:
-    spec: PtzNodeSpec
-    driver: Effector | None = None
-    connect_error: str | None = None
-    last_slew_ns: int | None = None
-    active_track_id: str | None = None
-    home_return_task: asyncio.Task[None] | None = None
-
-
-@dataclass(slots=True)
 class EffectorManagerConfig:
     snapshot_dir: Path
     min_slew_interval_seconds: float = 3.0
     status_poll_interval_seconds: float = 5.0
     slew_dwell_seconds: float = 10.0
+    manual_hold_seconds: float = 120.0
+    # Status refresh while the camera moves, for the live angle readout.
+    moving_status_interval_seconds: float = 0.3
+    connect_timeout_seconds: float = 15.0
+    status_timeout_seconds: float = 8.0
+    # Status failures in a row before the driver is rebuilt: an ONVIF session can
+    # stop working for good while the camera itself is fine.
+    status_failures_before_reconnect: int = 3
+    # Reconnect delay doubles up to this. A camera locks its account after a few
+    # wrong passwords, so a bad login must not be retried on every poll.
+    max_reconnect_delay_seconds: float = 300.0
+    live_frame_max_age_seconds: float = 0.1
+    automatic_aim: AutomaticAimConfig = field(default_factory=AutomaticAimConfig)
 
 
-class EffectorManager:
+class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAutomaticControlMixin):
     def __init__(
         self,
         *,
@@ -73,6 +71,13 @@ class EffectorManager:
         self._storage = storage
         self._live_callback = live_callback
         self._config = config
+        self._connections = PtzConnectionKeeper(
+            config,
+            build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir),
+            end_movement=lambda runtime: self._movements.end_current(runtime.movement),
+        )
+        self._movements = PtzMovementControl(manual_hold_seconds=config.manual_hold_seconds)
+        self._automatic_aim = AutomaticAimWorkers(self, storage=storage, config=config.automatic_aim)
         self._runtimes: dict[str, PtzRuntime] = {}
         self._lock = asyncio.Lock()
         self._poll_task: asyncio.Task[None] | None = None
@@ -84,14 +89,17 @@ class EffectorManager:
 
     async def start(self) -> None:
         nodes = await self._storage.list_nodes()
-        for row in nodes:
-            if NodeCapability.PTZ_CAMERA.value not in {str(capability) for capability in row.get("capabilities", [])}:
-                continue
-            spec = _ptz_spec_from_node_row(row)
-            await self._connect_and_register_runtime(spec, persist=False)
+        specs = [
+            ptz_spec_from_node_row(row)
+            for row in nodes
+            if NodeCapability.PTZ_CAMERA.value in {str(capability) for capability in row.get("capabilities", [])}
+        ]
+        # Together, so several unreachable cameras cost one timeout, not one each.
+        await asyncio.gather(*(self._connect_and_register_runtime(spec, persist=False) for spec in specs))
         self._ensure_poll_task()
 
     async def stop(self) -> None:
+        await self._automatic_aim.stop()
         task = self._poll_task
         self._poll_task = None
         if task is not None:
@@ -100,11 +108,10 @@ class EffectorManager:
                 await task
         async with self._lock:
             runtimes = list(self._runtimes.values())
-        for runtime in runtimes:
-            self._cancel_home_return(runtime)
+        await asyncio.gather(*(self._shut_down(runtime) for runtime in runtimes))
 
     async def register_node(self, node: dict[str, Any]) -> PtzNodeSpec:
-        spec = _ptz_spec_from_node_row(node)
+        spec = ptz_spec_from_node_row(node)
         await self._connect_and_register_runtime(spec, persist=True)
         self._ensure_poll_task()
         return spec
@@ -116,8 +123,9 @@ class EffectorManager:
         async with self._lock:
             runtime = self._runtimes.pop(node_id, None)
             registry_empty = not self._runtimes
+        await self._automatic_aim.end_camera(node_id)
         if runtime is not None:
-            self._cancel_home_return(runtime)
+            await self._shut_down(runtime)
         await self._broadcast_status(node_id)
         if registry_empty:
             # Back to fully dormant: no PTZ nodes means no background work.
@@ -130,18 +138,13 @@ class EffectorManager:
         return runtime is not None
 
     async def list_status(self) -> list[PtzStatus]:
-        results: list[PtzStatus] = []
+        """Last known status of every camera; never waits on a camera."""
         async with self._lock:
-            runtimes = list(self._runtimes.values())
-        for runtime in runtimes:
-            results.append(await self._status_for_runtime(runtime))
-        return results
+            return [runtime.current_status() for runtime in self._runtimes.values()]
 
     async def get_status(self, node_id: str) -> PtzStatus | None:
         runtime = self._runtimes.get(node_id)
-        if runtime is None:
-            return None
-        return await self._status_for_runtime(runtime)
+        return runtime.current_status() if runtime is not None else None
 
     async def get_capabilities(self, node_id: str) -> dict[str, Any] | None:
         runtime = self._runtimes.get(node_id)
@@ -150,7 +153,7 @@ class EffectorManager:
         try:
             caps = await runtime.driver.get_capabilities()
         except Exception as exc:
-            logger.debug("ptz node %s get_capabilities failed: %s", node_id, exc)
+            logger.debug("ptz node %s get_capabilities failed: %s", node_id, describe_camera_error(runtime, exc))
             return None
         return {
             "movement_strategies": caps.movement_strategies,
@@ -158,6 +161,7 @@ class EffectorManager:
             "snapshot_strategies": caps.snapshot_strategies,
             "selected_snapshot_strategy": caps.selected_snapshot_strategy,
             "has_zoom": caps.has_zoom,
+            "extra": caps.extra,
         }
 
     async def get_safety(self, node_id: str) -> NodeSafetyConfig | None:
@@ -189,8 +193,10 @@ class EffectorManager:
         try:
             accepted = await runtime.driver.arm(zone_id=zone_id)
         except Exception as exc:
-            logger.warning("ptz node %s arm failed: %s", node_id, exc)
-            return ExecutionResult(status="FAILED", failure_class=type(exc).__name__, detail=str(exc))
+            logger.warning("ptz node %s arm failed: %s", node_id, describe_camera_error(runtime, exc))
+            return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
+        if accepted:
+            runtime.armed = True
         await self._broadcast_status(node_id)
         if not accepted:
             return ExecutionResult(status="REJECTED", failure_class="driver_refused")
@@ -200,11 +206,15 @@ class EffectorManager:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        runtime.cancel_home_return()
+        await self._movements.end_current(runtime.movement)
         try:
             accepted = await runtime.driver.disarm()
         except Exception as exc:
-            logger.warning("ptz node %s disarm failed: %s", node_id, exc)
-            return ExecutionResult(status="FAILED", failure_class=type(exc).__name__, detail=str(exc))
+            logger.warning("ptz node %s disarm failed: %s", node_id, describe_camera_error(runtime, exc))
+            return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
+        if accepted:
+            runtime.armed = False
         await self._broadcast_status(node_id)
         if not accepted:
             return ExecutionResult(status="REJECTED", failure_class="driver_refused")
@@ -218,6 +228,8 @@ class EffectorManager:
         track_id: str | None = None,
         detection_id: str | None = None,
         execution_id: str | None = None,
+        owner: MovementOwner = MovementOwner.AUTOMATIC,
+        returns_home: bool = True,
     ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
@@ -237,14 +249,23 @@ class EffectorManager:
             )
 
         command = EffectorCommand(target_position_m=target_pos, track_id=track_id, detection_id=detection_id)
-        result = await runtime.driver.execute(command)
+        driver = runtime.driver
+        result = await self._movements.run(
+            runtime.movement,
+            owner,
+            lambda: driver.execute(command),
+            on_started=lambda: self._movement_started(runtime),
+        )
         if execution_id is not None:
             result.execution_id = execution_id
         if result.status == "COMPLETED":
             runtime.last_slew_ns = time.time_ns()
             runtime.active_track_id = track_id
-            self._schedule_home_return(runtime)
+            # A person who aimed the camera wants it to stay there.
+            if owner == MovementOwner.AUTOMATIC and returns_home:
+                self._schedule_home_return(runtime)
         await self._broadcast_status(node_id)
+        self._refresh_status_in_background(runtime)
         return result
 
     async def capture(
@@ -271,25 +292,35 @@ class EffectorManager:
 
         now_ns = time.time_ns()
         dest_path = self._config.snapshot_dir / f"{node_id}-{now_ns}.jpg"
+        insert: asyncio.Future[str] | None = None
         try:
             await runtime.driver.snapshot(dest_path=dest_path)  # type: ignore[attr-defined]
-        except Exception as exc:
-            logger.warning("ptz node %s snapshot failed: %s", node_id, exc)
+            insert = asyncio.ensure_future(
+                self._storage.insert_node_artifact(
+                    node_id=node_id,
+                    track_id=track_id,
+                    detection_id=detection_id,
+                    kind="snapshot",
+                    path=str(dest_path),
+                    created_ns=now_ns,
+                )
+            )
+            artifact_id = await asyncio.shield(insert)
+        except BaseException as exc:
+            if insert is not None:
+                await asyncio.wait({insert})
+            if insert is None or insert.cancelled() or insert.exception() is not None:
+                # Cleanup goes by database rows, so a file without one would stay for good.
+                dest_path.unlink(missing_ok=True)
+            if not isinstance(exc, Exception):
+                raise
+            logger.warning("ptz node %s snapshot failed: %s", node_id, describe_camera_error(runtime, exc))
             return ExecutionResult(
                 status="FAILED",
                 execution_id=execution_id or uuid.uuid4().hex,
-                failure_class=f"{type(exc).__name__}",
-                detail=str(exc),
+                failure_class=short_failure_reason(exc),
             )
 
-        artifact_id = await self._storage.insert_node_artifact(
-            node_id=node_id,
-            track_id=track_id,
-            detection_id=detection_id,
-            kind="snapshot",
-            path=str(dest_path),
-            created_ns=now_ns,
-        )
         await self._broadcast_status(node_id)
         return ExecutionResult(
             status="COMPLETED",
@@ -297,19 +328,15 @@ class EffectorManager:
             result_refs=[artifact_id],
         )
 
-    async def snapshot_live(self, node_id: str) -> Path | None:
-        """Grab a fresh frame for the snapshot-refresh <img> live view.
+    async def live_frame(self, node_id: str) -> bytes | None:
+        """Current picture for the live view, from memory and shared by all viewers.
 
-        Overwrites a single per-node file rather than persisting an
-        artifact record — this is a live-view poll, not an evidence capture
-        (see ``capture()`` for the persisted/linked variant).
+        Nothing is written to disk; ``capture()`` is the persisted, linked still.
         """
         runtime = self._runtimes.get(node_id)
-        if runtime is None or runtime.driver is None or not hasattr(runtime.driver, "snapshot"):
+        if runtime is None or runtime.driver is None or runtime.live_frame is None:
             return None
-        dest_path = self._config.snapshot_dir / f"{node_id}-live.jpg"
-        await runtime.driver.snapshot(dest_path=dest_path)  # type: ignore[attr-defined]
-        return dest_path
+        return await runtime.live_frame.get()
 
     # ------------------------------------------------------------------
 
@@ -321,24 +348,11 @@ class EffectorManager:
     ) -> str | None:
         """Pre-execution safety gate for camera movement commands."""
         safety = runtime.spec.safety
-        if safety.require_arm_for_action:
-            status = await self._status_for_runtime(runtime)
-            if not status.armed:
-                return "interlock:disarmed"
+        if safety.require_arm_for_action and not runtime.armed:
+            return "interlock:disarmed"
 
-        if runtime.last_slew_ns is None:
-            rate_limit_rejection = None
-        else:
-            min_interval_s = (
-                safety.min_action_interval_seconds
-                if safety.min_action_interval_seconds is not None
-                else self._config.min_slew_interval_seconds
-            )
-            min_interval_ns = int(min_interval_s * 1_000_000_000)
-            elapsed_ns = time.time_ns() - runtime.last_slew_ns
-            rate_limit_rejection = "rate_limited" if elapsed_ns < min_interval_ns else None
-        if rate_limit_rejection is not None:
-            return rate_limit_rejection
+        if runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) > 0.0:
+            return "rate_limited"
 
         if safety.no_go_zone_ids and self._target_zone_resolver is not None:
             target_zone_ids = await self._target_zone_resolver(target_pos)
@@ -347,17 +361,11 @@ class EffectorManager:
                 return "interlock:no_go_zone"
         return None
 
-    def _cancel_home_return(self, runtime: PtzRuntime) -> None:
-        task = runtime.home_return_task
-        runtime.home_return_task = None
-        if task is not None:
-            task.cancel()
-
     def _schedule_home_return(self, runtime: PtzRuntime) -> None:
         """After a configurable dwell on the slewed-to target, return the
         camera to its home bearing. A newer slew supersedes (cancels) any
         pending return; dwell <= 0 disables the behavior."""
-        self._cancel_home_return(runtime)
+        runtime.cancel_home_return()
         if self._config.slew_dwell_seconds <= 0.0:
             return
         if runtime.driver is None or not hasattr(runtime.driver, "go_home"):
@@ -370,15 +378,23 @@ class EffectorManager:
     async def _home_return_after_dwell(self, runtime: PtzRuntime) -> None:
         await asyncio.sleep(self._config.slew_dwell_seconds)
         driver = runtime.driver
-        if driver is None:
+        # A still that was being taken during a disarm schedules this after it.
+        if driver is None or (runtime.spec.safety.require_arm_for_action and not runtime.armed):
             return
-        try:
+
+        async def _go_home() -> ExecutionResult:
             await driver.go_home()  # type: ignore[attr-defined]
-        except Exception as exc:
-            logger.warning("ptz node %s home return failed: %s", runtime.spec.id, exc)
+            return ExecutionResult(status="COMPLETED")
+
+        # Detached first: starting any movement cancels a pending home return.
+        runtime.home_return_task = None
+        result = await self._movements.run(runtime.movement, MovementOwner.AUTOMATIC, _go_home)
+        if result.status != "COMPLETED":
+            logger.info("ptz node %s home return did not finish: %s", runtime.spec.id, result.failure_class)
             return
         runtime.active_track_id = None
         await self._broadcast_status(runtime.spec.id)
+        self._refresh_status_in_background(runtime)
 
     async def _connect_and_register_runtime(self, spec: PtzNodeSpec, *, persist: bool) -> None:
         if persist:
@@ -389,18 +405,21 @@ class EffectorManager:
                 metadata=spec.metadata,
             )
 
-        runtime = PtzRuntime(spec=spec)
-        driver = _build_driver(spec, snapshot_dir=self._config.snapshot_dir)
-        if driver is not None:
-            try:
-                await driver.connect()
-                runtime.driver = driver
-            except Exception as exc:
-                runtime.connect_error = str(exc)
-                logger.warning("ptz node %s failed to connect: %s", spec.id, exc)
+        # Known before it is connected, which can take a while: a node edit or deletion in
+        # the meantime must reach it. ``connecting`` keeps the status poll from connecting too.
+        runtime = PtzRuntime(spec=spec, connecting=True)
         async with self._lock:
+            replaced = self._runtimes.get(spec.id)
             self._runtimes[spec.id] = runtime
+        # The old driver stops the camera and logs out before the new one connects.
+        if replaced is not None:
+            await self._shut_down(replaced)
+        await self._connections.try_connect(runtime)
         await self._broadcast_status(spec.id)
+
+    async def _shut_down(self, runtime: PtzRuntime) -> None:
+        await self._movements.end_current(runtime.movement)
+        await self._connections.shut_down(runtime)
 
     def _ensure_poll_task(self) -> None:
         if not self._runtimes:
@@ -412,54 +431,36 @@ class EffectorManager:
     async def _poll_loop(self) -> None:
         while True:
             await asyncio.sleep(self._config.status_poll_interval_seconds)
-            try:
-                await self._poll_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # One bad driver/cycle must never kill the status loop.
-                logger.warning("ptz status poll iteration failed", exc_info=True)
+            await self._poll_once()
 
     async def _poll_once(self) -> None:
         async with self._lock:
             runtimes = list(self._runtimes.values())
-        for runtime in runtimes:
-            if runtime.driver is None:
-                await self._attempt_reconnect(runtime)
+        # Together, so a hung camera delays only its own status.
+        outcomes = await asyncio.gather(*(self._poll_runtime(runtime) for runtime in runtimes), return_exceptions=True)
+        for runtime, outcome in zip(runtimes, outcomes):
+            # One bad driver must never kill the status loop.
+            if isinstance(outcome, Exception):
+                logger.warning(
+                    "ptz node %s status poll failed: %s", runtime.spec.id, describe_camera_error(runtime, outcome)
+                )
+
+    async def _poll_runtime(self, runtime: PtzRuntime) -> None:
+        if runtime.driver is not None:
+            await self._connections.refresh_status(runtime)
+            await self._remember_motor_count_state(runtime)
+        if self._connections.should_reconnect(runtime):
+            await self._connections.try_connect(runtime)
+        await self._broadcast_status(runtime.spec.id)
+
+    def _refresh_status_in_background(self, runtime: PtzRuntime) -> None:
+        async def _refresh_and_broadcast() -> None:
+            await self._connections.refresh_status(runtime)
             await self._broadcast_status(runtime.spec.id)
 
-    async def _attempt_reconnect(self, runtime: PtzRuntime) -> None:
-        driver = _build_driver(runtime.spec, snapshot_dir=self._config.snapshot_dir)
-        if driver is None:
-            return
-        try:
-            await driver.connect()
-        except Exception as exc:
-            runtime.connect_error = str(exc)
-            logger.debug("ptz node %s reconnect attempt failed: %s", runtime.spec.id, exc)
-            return
-        runtime.driver = driver
-        runtime.connect_error = None
-        logger.info("ptz node %s connected after retry", runtime.spec.id)
-
-    async def _status_for_runtime(self, runtime: PtzRuntime) -> PtzStatus:
-        if runtime.driver is None:
-            return PtzStatus(node_id=runtime.spec.id, state="offline", armed=False)
-        try:
-            raw = await runtime.driver.get_status()
-        except Exception as exc:
-            logger.debug("ptz node %s get_status failed: %s", runtime.spec.id, exc)
-            return PtzStatus(node_id=runtime.spec.id, state="error", armed=False)
-        return PtzStatus(
-            node_id=runtime.spec.id,
-            state=raw.get("state", "offline"),
-            pan_deg=raw.get("pan_deg"),
-            tilt_deg=raw.get("tilt_deg"),
-            zoom=raw.get("zoom"),
-            armed=bool(raw.get("armed", False)),
-            last_seen_ns=time.time_ns(),
-            active_track_id=raw.get("active_track_id") or runtime.active_track_id,
-        )
+        task = asyncio.create_task(_refresh_and_broadcast(), name=f"ptz-status-refresh-{runtime.spec.id}")
+        runtime.background_tasks.add(task)
+        task.add_done_callback(runtime.background_tasks.discard)
 
     async def _broadcast_status(self, node_id: str) -> None:
         if self._live_callback is None:
@@ -475,7 +476,7 @@ class EffectorManager:
                 "state": "deleted",
             }
         else:
-            status = await self._status_for_runtime(runtime)
+            status = runtime.current_status()
             status_payload = status.model_dump(mode="json")
             payload = {
                 "type": "node_capability_status",
@@ -489,35 +490,3 @@ class EffectorManager:
             await self._live_callback(payload)
         except Exception:
             logger.debug("ptz status broadcast failed for %s", node_id, exc_info=True)
-
-
-def _ptz_spec_from_node_row(row: dict[str, Any]) -> PtzNodeSpec:
-    orientation_row = row.get("orientation") or {}
-    return PtzNodeSpec(
-        id=row["id"],
-        position_m=tuple(row["position_m"]) if row.get("position_m") else None,
-        orientation=NodeOrientation.model_validate(orientation_row),
-        transport=dict(row.get("transport") or {}),
-        metadata=dict(row.get("metadata") or {}),
-        properties=dict(row.get("properties") or {}),
-        safety=NodeSafetyConfig.model_validate(row.get("safety") or {}),
-    )
-
-
-def _build_driver(spec: PtzNodeSpec, *, snapshot_dir: Path) -> Effector | None:
-    transport = spec.transport or {}
-    host = transport.get("host")
-    if not host:
-        logger.warning("ptz node %s has no transport.host; driver not created", spec.id)
-        return None
-    return OnvifPtzDriver(
-        effector_id=spec.id,
-        host=host,
-        port=int(transport.get("port", 80)),
-        username=str(transport.get("username", "")),
-        password=str(transport.get("password", "")),
-        camera_pos=spec.position_m or (0.0, 0.0, 0.0),
-        camera_orientation=spec.orientation,
-        snapshot_dir=snapshot_dir,
-        rtsp_url=transport.get("rtsp_url"),
-    )

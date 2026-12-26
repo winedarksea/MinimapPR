@@ -1,6 +1,7 @@
 //! Dispatch decisions for a buffered manifest: cadence/cooldown/render
 //! gates and the `ComputePayload` they produce.
 
+use super::dsp_event_first_arrival::onset_aligned_trigger_time_ns;
 use super::dsp_same_sound_gate::array_crossing_seconds;
 use super::*;
 use crate::dsp_detection_funnel_counters::{record_detection_funnel, TriggerRejectionReason};
@@ -409,6 +410,9 @@ impl DspWorker {
                 sound_speed_mps: owned.effective_sound_speed_mps,
             },
         );
+        if timing_gates.event_trigger.is_none() {
+            self.start_parked_events_at_first_arrival(&owned, node_frame, buffered.end_ns);
+        }
         // Taken before a coverage deferral clears `run_srp`: the parked
         // template solves for this same trigger.
         let trigger_attempt_kind = timing_gates.solve_attempt_kind();
@@ -682,6 +686,7 @@ impl DspWorker {
                 span,
                 template,
                 deferred_classifier_render,
+                onset_aligned_trigger_time_ns(timing_gates.event_trigger, timing_gates.event_frame),
                 &self.node_clock_quality,
             );
         }
