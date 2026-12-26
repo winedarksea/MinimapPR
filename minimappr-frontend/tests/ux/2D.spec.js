@@ -1,5 +1,6 @@
 // Zones: adding, renaming, reshaping and deleting them, with mouse, touch and keyboard.
 const { expect, test } = require("./support/harness");
+const { showPanel } = require("./support/live-map-panels");
 const {
   DELETE_ZONE, PUT_ZONE, ZONE_USAGE, button, centerOf, drag, drawnRing,
   editor, expectSamePlaces, geoAt, openZone, openZones, points, serveZones, sides, waitForStillMap, waitForTwoPolls, zonesSection,
@@ -85,6 +86,7 @@ test.describe("touch", () => {
     serveZones(api, scene);
     await open("/cop");
     await waitForStillMap(page);
+    await showPanel(page, "Birds & calls");
     const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
     await heading.scrollIntoViewIfNeeded();
     if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.tap();
