@@ -246,6 +246,10 @@ Owns: `src/panels/detections.rs`, `src/panels/tracks.rs`, `src/panels/alerts.rs`
 `highlightCopItem` in `maplibre-interop.js`, `src/map/bindings.rs` for it.
 Checked: `highlightCopItem` looks up a DOM marker `det:<id>`, but detections are GeoJSON features, so hover highlights nothing today; it needs feature state or a filter layer.
 
+**What it provides** (`src/`): `panels/live_row.rs` (`LiveRow`: keyed row, open while selected; `row_record_memo` for a row's newest record;
+`end_cop_hover_with_the_row`), `panels/live_clock.rs` (`ticking_now_ms()`, so ages move between polls), `layers/cop_highlight.rs` (the map highlight
+of the hovered, else selected item, birds included; `detection_map_anchor`), `<DetectionAudioActions has_audio=false>` (Analyze without Play).
+
 1. Click American Robin, then hover Song Sparrow: the selected item stays American Robin; leaving the row changes nothing. (M4)
 2. Hovering a detection row visibly highlights that feature on the map, and leaving removes it. Same for tracks and alerts with a position. (M4)
 3. Open the American Robin row, then deliver a poll with a new detection on top: the open row is still American Robin, with the same id. Also when a row above is removed. (new)

@@ -249,3 +249,16 @@
   }
 }
 
+/* The card's name is a button, so that the keyboard can select the card. */
+.alert-card-select {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.alert-card-select:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}

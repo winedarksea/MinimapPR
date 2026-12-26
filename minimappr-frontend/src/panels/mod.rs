@@ -4,6 +4,8 @@ pub mod config;
 pub mod contributors;
 pub mod detections;
 pub mod heard_nearby_tray;
+pub mod live_clock;
+pub mod live_row;
 pub mod node_status;
 pub mod ptz_controls;
 pub mod ptz_view;

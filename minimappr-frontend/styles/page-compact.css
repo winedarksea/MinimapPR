@@ -155,3 +155,37 @@
   white-space: nowrap;
 }
 
+/* Live rows: name and age on the first line, what is known on the second, so a
+   long species name is not cut off by the facts about it. */
+.live-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.live-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  min-width: 0;
+}
+.live-row-facts {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+.live-row-delay {
+  color: var(--mmp-sys-color-warn);
+  font-size: var(--md-sys-typescale-label-small-size);
+  white-space: normal;
+}
+.compact-row > summary.live-row-summary:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: -2px;
+}
+.list-scope-note {
+  margin: 0;
+  padding: var(--mmp-density-gap-xs) var(--mmp-density-pad-panel);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}

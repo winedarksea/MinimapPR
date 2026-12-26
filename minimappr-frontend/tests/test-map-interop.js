@@ -213,6 +213,24 @@ test("generic layer upserts while the style loads coalesce and keep the latest d
   interop._test.useMapForTest(null);
 });
 
+test("the highlight reaches the map while other sources are loading", () => {
+  const interop = globalThis.mapInterop;
+  const map = stubMap(); // isStyleLoaded() stays false
+  const moved = [];
+  map.moveLayer = (id) => moved.push(id);
+  map.setPaintProperty = () => {};
+  const highlight = { type: "FeatureCollection", features: [{ id: "call-0" }] };
+  interop._test.useMapForTest(map);
+  interop.setCopHighlight(JSON.stringify(highlight)); // no style yet: kept for "style.load"
+  map.addSource("cop-highlight", { data: null });
+  interop._test.showCopHighlight();
+  assert.deepEqual(map.getSource("cop-highlight").data, highlight);
+  assert.equal(moved.length, 2);
+  interop.setCopHighlight(JSON.stringify({ type: "FeatureCollection", features: [] }));
+  assert.deepEqual(map.getSource("cop-highlight").data.features, []);
+  interop._test.useMapForTest(null);
+});
+
 const trackColors = {
   track: "#track",
   trackCoasting: "#coasting",
