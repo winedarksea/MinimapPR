@@ -64,15 +64,14 @@ impl OpenAlertCount {
 }
 
 pub fn open_alert_count_memo(state: &AppState) -> Memo<OpenAlertCount> {
-    let (alerts, cop_status, status_changes) = (state.alerts, state.cop_status, state.alert_status_changes);
+    let (alerts, open_alert_summary, status_changes) = (state.alerts, state.open_alert_summary, state.alert_status_changes);
     let list_health = state.feed_health.of(PolledFeed::Alerts);
     let summary_health = state.feed_health.of(PolledFeed::CopStatus);
     Memo::new(move |_| {
         let listed = alerts.with(|alerts| alerts.iter().filter(|alert| is_open_alert(alert)).count());
-        let summary_order = summary_health.with(|health| health.answered_request_order);
-        let handled_since = status_changes.with(|changes| changes.closed_after(summary_order));
-        let summary_total = cop_status.with(|status| {
-            status.as_ref().map(|status| (status.open_alerts as usize).saturating_sub(handled_since))
+        let summary_total = open_alert_summary.get().map(|summary| {
+            let handled_since = status_changes.with(|changes| changes.closed_after(summary.request_order));
+            summary.total.saturating_sub(handled_since)
         });
         list_health.with(|list_health| {
             summary_health.with(|summary| OpenAlertCount::new(listed, list_health, summary_total, summary))

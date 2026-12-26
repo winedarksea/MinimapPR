@@ -161,6 +161,8 @@ pub struct AppState {
     pub feed_health: FeedHealthSignals,
     /// Alerts handled on this page, which running requests do not know of yet.
     pub alert_status_changes: RwSignal<alert_status_changes::AlertStatusChanges>,
+    /// The server's number of open alerts, from the last summary that no such change overlapped.
+    pub open_alert_summary: RwSignal<Option<alert_status_changes::OpenAlertSummary>>,
     pub map_context_menu: RwSignal<Option<MapContextMenuState>>,
     /// The zone being drawn or reshaped on the map.
     pub zone_draft: RwSignal<Option<ZoneDraft>>,
@@ -233,6 +235,7 @@ impl AppState {
             review_drafts: RwSignal::new(ReviewDrafts::default()),
             feed_health: FeedHealthSignals::new(),
             alert_status_changes: RwSignal::new(Default::default()),
+            open_alert_summary: RwSignal::new(None),
             map_context_menu: RwSignal::new(None),
             zone_draft: RwSignal::new(None),
             hass_status: RwSignal::new(None),

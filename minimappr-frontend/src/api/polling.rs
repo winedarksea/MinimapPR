@@ -10,10 +10,11 @@ use super::live_feed_settings::{
 use super::overlays::MapOverlay;
 use super::transcript_feed::refresh_transcripts;
 use crate::state::alert_feed::{replace_handled_alerts, replace_open_alerts};
+use crate::state::alert_status_changes::OpenAlertSummary;
 use crate::state::feed_health::FeedAnswer;
 use crate::state::feeds::replace_feed;
 use crate::state::track_live_merge::merge_polled_tracks;
-use crate::state::{AppState, PolledFeed, Track, MAX_FEED_LEN};
+use crate::state::{AppState, CopStatus, PolledFeed, Track, MAX_FEED_LEN};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use std::collections::HashSet;
@@ -97,7 +98,15 @@ async fn refresh_omni_detection_summaries(state: &AppState) {
 }
 
 async fn refresh_cop_status(state: &AppState) {
-    refresh_feed(state, PolledFeed::CopStatus, "/api/v1/cop/status", read_record, |status| {
+    refresh_feed(state, PolledFeed::CopStatus, "/api/v1/cop/status", read_record, |status: CopStatus| {
+        let request_order =
+            state.feed_health.of(PolledFeed::CopStatus).with_untracked(|health| health.answered_request_order);
+        // Whether such an answer has the change already cannot be told: keep the number before it.
+        let is_doubtful =
+            state.alert_status_changes.with_untracked(|changes| changes.may_be_in_answer_asked_at(request_order));
+        if !is_doubtful {
+            state.open_alert_summary.set(Some(OpenAlertSummary { total: status.open_alerts as usize, request_order }));
+        }
         state.cop_status.set(Some(status));
     })
     .await;
