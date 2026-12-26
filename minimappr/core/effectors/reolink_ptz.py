@@ -229,6 +229,18 @@ class ReolinkPtzDriver:
         return True
 
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
+        refusal = self.aim_refusal()
+        if refusal is not None:
+            return refusal
+        try:
+            direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
+        except CalibrationError as exc:
+            return ExecutionResult(status="REJECTED", failure_class=exc.reason)
+        await self.turn_to_counts(*self.counts_at(*self.calibration.mount.pan_and_elevation(direction)))
+        return ExecutionResult(status="COMPLETED")
+
+    def aim_refusal(self) -> ExecutionResult | None:
+        """Why no aim at a site position would work now, wherever it is."""
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
@@ -237,12 +249,7 @@ class ReolinkPtzDriver:
         outdated_by = self.calibration_outdated_by()
         if outdated_by:
             return ExecutionResult(status="REJECTED", failure_class=f"calibration_outdated:{outdated_by[0]}")
-        try:
-            direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
-        except CalibrationError as exc:
-            return ExecutionResult(status="REJECTED", failure_class=exc.reason)
-        await self.turn_to_counts(*self.counts_at(*self.calibration.mount.pan_and_elevation(direction)))
-        return ExecutionResult(status="COMPLETED")
+        return None
 
     def movement_refusal(self) -> ExecutionResult | None:
         if self._self_movement_sources:
