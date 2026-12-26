@@ -179,10 +179,12 @@ pub fn CallListView() -> impl IntoView {
     });
     let heading = NodeRef::<leptos::html::H2>::new();
     filters.focus_heading_when_shown(heading);
+    let toolbar = NodeRef::<leptos::html::Div>::new();
+    filters.focus_followed_link_when_shown(toolbar);
 
     view! {
         <div class="labels-view">
-            <div class="daily-toolbar">
+            <div class="daily-toolbar" node_ref=toolbar>
                 <h2 class="daily-window-label call-list-name" tabindex="-1" node_ref=heading>
                     {move || label.get().unwrap_or_else(|| "All labels".into())}
                 </h2>
