@@ -8,7 +8,6 @@ is a category of its own with a random score.
 
 Contract:
 - ``submit`` never waits for the disk; past ``max_pending_clips`` the clip is refused.
-- A clip that may not be judged yet (``not_before_monotonic``) holds up no other.
 - ``permit`` is asked right before the write and can still say no (privacy), and
   ``barred_since`` right after the row: what it knows arrives at any time.
 - Nothing is written below the free-space floor: the database shares the disk.
@@ -39,7 +38,6 @@ from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.evidence_clip_queries import (
     EVIDENCE_NOT_SAVED_PREFIX,
     EVIDENCE_SAVED,
-    NOT_SAVED_QUOTA,
     EvidenceClipRow,
 )
 from minimappr.storage.retention_batching import RETENTION_BATCHES
@@ -79,18 +77,11 @@ class EvidenceClipRequest:
     label_confidence: float | None = None
     detection_id: str | None = None
     source_node_id: str | None = None
-    contains_speech: bool = False
     details: dict[str, Any] = field(default_factory=dict)
     # Alerts this clip explains; it is linked from them and, for ``owned_by_alerts``, lives with them.
     alert_ids: tuple[str, ...] = ()
     permit: PermitCheck | None = None
-    # Not judged before this ``time.monotonic()``, for a check that needs late information.
-    not_before_monotonic: float = 0.0
     barred_since: ImmediatePermitCheck | None = None
-
-    @property
-    def must_wait(self) -> bool:
-        return self.not_before_monotonic > time.monotonic()
 
 
 class EvidenceClipStore:
@@ -100,7 +91,6 @@ class EvidenceClipStore:
         self._pending: deque[EvidenceClipRequest] = deque()
         self._writer_task: asyncio.Task[None] | None = None
         self._outcomes: Counter[str] = Counter()
-        self._submitted = asyncio.Event()
         # From the first clip refused for lack of space to the next one written.
         self._disk_space_low = False
 
@@ -118,13 +108,10 @@ class EvidenceClipStore:
     def submit(self, request: EvidenceClipRequest) -> str | None:
         """Queue a clip; returns the refusal status when it cannot be."""
         self._config_provider().policy_for(request.category)  # an unknown category is a bug: fail here
-        # Counted apart: a burst of clips that have to wait must not use up the room of the others.
-        same_kind = sum(pending.must_wait == request.must_wait for pending in self._pending)
-        if same_kind >= self._config_provider().max_pending_clips:
+        if len(self._pending) >= self._config_provider().max_pending_clips:
             self._outcomes[NOT_SAVED_QUEUE_FULL] += 1
             return NOT_SAVED_QUEUE_FULL
         self._pending.append(request)
-        self._submitted.set()
         if not self.busy:
             self._writer_task = asyncio.create_task(self._write_pending(), name="evidence-clip-writer")
         return None
@@ -159,11 +146,7 @@ class EvidenceClipStore:
 
     async def _write_pending(self) -> None:
         while self._pending:
-            request = next((pending for pending in self._pending if not pending.must_wait), None)
-            if request is None:
-                await self._wait_for_next_due_or_submitted()
-                continue
-            self._pending.remove(request)
+            request = self._pending.popleft()
             try:
                 status = await run_to_completion(self._save(request))
             except Exception:  # noqa: BLE001 - the writer must outlive any disk or storage error
@@ -172,14 +155,6 @@ class EvidenceClipStore:
             self._outcomes[status] += 1
             if status != EVIDENCE_SAVED:
                 await self._mark_not_saved(request, status)
-
-    async def _wait_for_next_due_or_submitted(self) -> None:
-        self._submitted.clear()
-        due_at = min(pending.not_before_monotonic for pending in self._pending)
-        try:
-            await asyncio.wait_for(self._submitted.wait(), timeout=max(0.0, due_at - time.monotonic()))
-        except TimeoutError:
-            pass  # the next one is due
 
     async def _mark_not_saved(self, request: EvidenceClipRequest, status: str) -> None:
         try:
@@ -194,13 +169,17 @@ class EvidenceClipStore:
         if withheld_reason is not None:
             return f"{EVIDENCE_NOT_SAVED_PREFIX}{withheld_reason}"
         quota_period = policy.quota_period(request.event_time_ns)
-        if not await self._storage.evidence_quota_admits(
+        min_spacing_ns = int(policy.min_spacing_seconds * NANOSECONDS_PER_SECOND)
+        refusal = await self._storage.evidence_quota_refusal(
             category=request.category,
             quota_period=quota_period,
+            event_time_ns=request.event_time_ns,
             score=request.score,
             max_clips=policy.max_clips_per_period,
-        ):
-            return NOT_SAVED_QUOTA
+            min_spacing_ns=min_spacing_ns,
+        )
+        if refusal is not None:
+            return refusal
 
         clip_id = f"{EVIDENCE_CLIP_ID_PREFIX}{uuid.uuid4().hex}"
         clip_path = config.clip_dir / f"{clip_id}{EVIDENCE_CLIP_SUFFIX}"
@@ -228,12 +207,14 @@ class EvidenceClipStore:
             source_node_id=request.source_node_id,
             file_name=clip_path.name,
             clip_ns=int(request.audio.duration_seconds * NANOSECONDS_PER_SECOND),
-            contains_speech=request.contains_speech,
             details=request.details,
         )
         try:
             outcome = await self._storage.insert_evidence_clip(
-                row, max_clips=policy.max_clips_per_period, alert_ids=request.alert_ids
+                row,
+                max_clips=policy.max_clips_per_period,
+                min_spacing_ns=min_spacing_ns,
+                alert_ids=request.alert_ids,
             )
         except Exception:
             # Not on cancellation: the commit may have landed. The orphan sweep decides then.

@@ -251,6 +251,8 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_RETENTION_ALERTS_SECONDS` (default `2592000`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_ENVIRONMENT_SECONDS` (default `604800`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_DROPPED_TRACKS_SECONDS` (default `604800`, `-1` disables cleanup)
+- `MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS` (default `7776000`, `-1` disables cleanup): lost-audio records and daily
+  totals, served by `GET /api/v1/audio-outages`
 
 **Site geometry**
 - `MINIMAPPR_SITE_ORIGIN_SOURCE` (`auto` default; uses the midpoint of active nodes with GPS `position_geo` when available, otherwise the configured fallback coordinates)
@@ -282,6 +284,7 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_BIRDNET_GEO_MIN_CONFIDENCE` (default `0.01`; BirdNET geo-model occurrence threshold used to build the site-specific species allow-list from `MINIMAPPR_SITE_ORIGIN_LAT/LON`)
 - `MINIMAPPR_DETECTION_MIN_CONFIDENCE` (default `0.4`; hides lower-confidence detections from detection APIs/UI and soundscape rendering)
 - `MINIMAPPR_OMNI_SCAN_INTERVAL_SECONDS` (default `30.0`)
+- `MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`): around an outage, a scan reads only the audio not scanned before, in a clip of at least this length
 - `MINIMAPPR_STT_MODEL_ID` (default `onnx-community/moonshine-base-ONNX`)
 
 **Environment / speed of sound**

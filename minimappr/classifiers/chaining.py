@@ -7,7 +7,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, EmbeddingClassifier
+from minimappr.classifiers.coyote_score import WINNER_IF_REJECTED_FEATURE
 from minimappr.models import ClassificationResult
+
+_NO_LABEL = ("", "unknown")
+# Mirrors ``drone_head.QUALIFIED_LABELS_FEATURE`` (that module needs onnxruntime only when built).
+_QUALIFIED_LABELS_FEATURE = "qualified_labels"
 
 
 @dataclass(slots=True)
@@ -32,6 +37,9 @@ class ChainedClassifier(AudioClassifier):
     real (not ``""``/``"unknown"``) and its weighted confidence strictly
     exceeds the current winner. ``winner_member`` names the winning stage when
     one won; the key is absent when the base label stands.
+
+    A stage label in ``reviewed_labels`` may still be rejected by whoever sees the
+    other classifiers' results; the result then carries what wins without it.
     """
 
     def __init__(
@@ -40,10 +48,16 @@ class ChainedClassifier(AudioClassifier):
         stages: list[ChainStage] | None = None,
         *,
         category_for_label=None,
+        reviewed_labels: frozenset[str] = frozenset(),
     ) -> None:
         self._base = base_classifier
         self._stages = stages or []
         self._category_for_label = category_for_label or (lambda _: "unknown")
+        self._reviewed_labels = reviewed_labels
+
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self._base.gives_coyote_score
 
     def close(self) -> None:
         self._base.close()
@@ -63,6 +77,7 @@ class ChainedClassifier(AudioClassifier):
         winner_label = base.label
         winner_conf = float(base.confidence)
         winner_stage_id: str | None = None
+        stage_results: list[tuple[ChainStage, ClassificationResult]] = []
 
         base_category = str(self._category_for_label(base.label)).strip().lower()
         for stage in self._stages:
@@ -85,6 +100,7 @@ class ChainedClassifier(AudioClassifier):
                 result = stage.classifier.classify_embedding(np.asarray(frames))
             else:
                 result = stage.classifier.classify(samples, sample_rate_hz)
+            stage_results.append((stage, result))
             chain_meta.append(
                 {
                     "stage_id": stage.stage_id,
@@ -96,7 +112,7 @@ class ChainedClassifier(AudioClassifier):
                 combined_scores[f"{stage.stage_id}:{key}"] = float(value) * stage.score_weight
 
             weighted_conf = float(result.confidence) * stage.score_weight
-            if result.label not in ("", "unknown") and weighted_conf > winner_conf:
+            if result.label not in _NO_LABEL and weighted_conf > winner_conf:
                 winner_conf = weighted_conf
                 winner_label = result.label
                 winner_stage_id = stage.stage_id
@@ -113,6 +129,8 @@ class ChainedClassifier(AudioClassifier):
             feature_summary["chain"] = chain_meta
         if winner_stage_id is not None:
             feature_summary["winner_member"] = winner_stage_id
+            if winner_label.strip().lower() in self._reviewed_labels:
+                feature_summary[WINNER_IF_REJECTED_FEATURE] = _winner_without_label(base, stage_results, winner_label)
         return ClassificationResult(
             label=winner_label,
             confidence=float(np.clip(winner_conf, 0.0, 1.0)),
@@ -120,3 +138,15 @@ class ChainedClassifier(AudioClassifier):
             features=feature_summary,
         )
 
+
+def _winner_without_label(
+    base: ClassificationResult, stage_results: list[tuple[ChainStage, ClassificationResult]], rejected_label: str
+) -> dict[str, object]:
+    label, confidence, member_id = base.label, float(base.confidence), None
+    for stage, result in stage_results:
+        offered = result.features.get(_QUALIFIED_LABELS_FEATURE) or {result.label: result.confidence}
+        for offered_label, offered_confidence in offered.items():
+            weighted_conf = float(offered_confidence) * stage.score_weight
+            if offered_label not in (*_NO_LABEL, rejected_label) and weighted_conf > confidence:
+                label, confidence, member_id = offered_label, weighted_conf, stage.stage_id
+    return {"label": label, "confidence": float(np.clip(confidence, 0.0, 1.0)), "winner_member": member_id}

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from minimappr.core.speech_contracts import SpeechUtterance
+from minimappr.evidence_clip_retention import run_evidence_clip_retention
 from minimappr.models import ClassificationResult
 from minimappr.storage.evidence_clip_queries import AUDIO_SOURCE_EVIDENCE, AUDIO_SOURCE_NONE
 from minimappr.utils.audio import read_wav_mono
@@ -162,7 +163,7 @@ async def test_a_result_below_the_display_threshold_never_keeps_audio(tmp_path: 
             label_category="wildlife",
         )
         assert reason == scene.fusion.alert_evidence._withheld_at_capture(
-            classified, retention_tier="short", suppressed_by_zone=False, contains_speech=False
+            classified, retention_tier="short", suppressed_by_zone=False
         )
     finally:
         await scene.close()
@@ -206,7 +207,7 @@ SPEECH = "speech"
 SPEECH_RULE = [
     {
         "id": "any",
-        "when": {"labels": [SPEECH], "min_confidence": 0.5},
+        "when": {"labels": [SPEECH, "coyote"], "min_confidence": 0.5},
         "actions": [{"type": "alert", "destination": "cop"}],
     }
 ]
@@ -240,73 +241,41 @@ async def add_square_zone(scene: EntityAlertScene, zone_id: str, center_m, half_
     )
 
 
-async def test_speech_audio_is_kept_only_when_the_operator_keeps_speech_audio(tmp_path: Path) -> None:
-    scene = await speech_scene(tmp_path, speech_audio_retention_enabled=False)
+@pytest.mark.parametrize("speech_audio_kept", [False, True])
+@pytest.mark.parametrize(
+    "call",
+    [{"label": SPEECH}, {"label": SPEECH, "position_m": DEN_M}, {"position_m": DEN_M, "extra_scores": {"Speech": 0.9}},
+     {"position_m": DEN_M, "extra_scores": {"Conversation": 0.9}}],
+    ids=["label", "localized_label", "score", "unknown_category_score"],
+)
+async def test_what_the_classifier_takes_for_speech_never_withholds_audio(
+    tmp_path: Path, speech_audio_kept: bool, call: dict
+) -> None:
+    """Owner's decision: YAMNet is not accurate enough for privacy. The speech pipeline is, see below."""
+    scene = await speech_scene(
+        tmp_path, speech_audio_retention_enabled=speech_audio_kept, speech_capture_deny_zone_ids="den"
+    )
     try:
-        await scene.hear(0, label=SPEECH, position_m=DEN_M)
-        assert await refused(scene) == "speech_audio_not_kept"
+        await add_square_zone(scene, "den", DEN_M, 2.0)  # bars what the speech pipeline hears, no label
+        await scene.hear(0, **call)
+        await scene.end_grace()
+        (alert,) = await scene.alerts("any")
+        assert alert["audio_source"] == AUDIO_SOURCE_EVIDENCE
+        await run_evidence_clip_retention(
+            settings=scene.fusion.settings, storage=scene.storage, now_ns=time.time_ns() + 1, dry_run=False
+        )
+        assert len(clip_files(scene)) == 1
     finally:
         await scene.close()
 
 
-async def test_permitted_speech_is_kept(tmp_path: Path) -> None:
+async def test_an_exclusion_zone_bars_speech_as_any_other_sound(tmp_path: Path) -> None:
     scene = await speech_scene(tmp_path)
     try:
+        await add_square_zone(scene, "private", DEN_M, 2.0, zone_type="exclusion_zone")
         await scene.hear(0, label=SPEECH, position_m=DEN_M)
-        (alert,) = await scene.alerts("any")
-        assert alert["audio_source"] == AUDIO_SOURCE_EVIDENCE
-    finally:
-        await scene.close()
-
-
-async def test_speech_from_a_no_recording_zone_is_not_kept(tmp_path: Path) -> None:
-    scene = await speech_scene(tmp_path, speech_capture_deny_zone_ids="den")
-    try:
-        await add_square_zone(scene, "den", DEN_M, 2.0)
-        await scene.hear(0, label=SPEECH, position_m=DEN_M)
-        assert await refused(scene) == "skip_deny_zone"
-    finally:
-        await scene.close()
-
-
-async def test_speech_of_unknown_direction_near_a_no_recording_zone_is_not_kept(tmp_path: Path) -> None:
-    """Commit 824c451e: the talker may be anywhere around the node, also in the zone."""
-    scene = await speech_scene(tmp_path, speech_capture_deny_zone_ids="porch", speech_capture_bearing_range_m=10.0)
-    try:
-        await add_square_zone(scene, "porch", (8.0, 0.0, 0.0), 2.0)  # the node itself is outside it
-        await scene.hear(0, label=SPEECH)
-        assert await refused(scene) == "skip_unknown_direction_near_deny_zone"
-    finally:
-        await scene.close()
-
-
-async def test_speech_of_unknown_direction_far_from_any_such_zone_is_kept(tmp_path: Path) -> None:
-    scene = await speech_scene(tmp_path, speech_capture_deny_zone_ids="porch", speech_capture_bearing_range_m=10.0)
-    try:
-        await add_square_zone(scene, "porch", (80.0, 0.0, 0.0), 2.0)
-        await scene.hear(0, label=SPEECH)
-        (alert,) = await scene.alerts("any")
-        assert alert["audio_source"] == AUDIO_SOURCE_EVIDENCE
-    finally:
-        await scene.close()
-
-
-async def test_speech_heard_under_another_label_is_speech(tmp_path: Path) -> None:
-    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, **AUDIO_KEPT)
-    try:
-        await scene.hear(0, position_m=DEN_M, extra_scores={"Speech": 0.7})
-        assert await refused(scene) == "speech_audio_not_kept"
-    finally:
-        await scene.close()
-
-
-@pytest.mark.parametrize("label", ["Conversation", "Whispering", "Narration, monologue", "Babbling", "Singing", "Child singing"])
-async def test_voices_that_detections_file_as_unknown_are_speech_for_evidence(tmp_path: Path, label: str) -> None:
-    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, **AUDIO_KEPT)
-    try:
-        assert scene.fusion.taxonomy_provider.category_for_label(label) == "unknown"
-        await scene.hear(0, position_m=DEN_M, extra_scores={label: 0.7})
-        assert await refused(scene) == "speech_audio_not_kept"
+        await scene.end_grace()
+        assert clip_files(scene) == []
     finally:
         await scene.close()
 

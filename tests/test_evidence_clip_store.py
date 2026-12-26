@@ -247,22 +247,6 @@ async def test_a_disk_that_fills_up_during_the_write_counts_as_low_space(setting
     assert len(caplog.records) == 1
 
 
-async def test_a_clip_that_must_wait_holds_up_no_other(settings, storage) -> None:
-    settings.evidence_clip_max_pending = 1
-    store = EvidenceClipStore(storage=storage, config_provider=settings.evidence_clip_config)
-    due_later = time.monotonic() + 60.0
-    assert store.submit(request(label="speech", not_before_monotonic=due_later)) is None
-    for _ in range(3):  # each while the first one waits
-        assert store.submit(request()) is None
-        for _ in range(500):
-            if store.snapshot()["pending_clips"] == 1:
-                break
-            await asyncio.sleep(0.01)
-    assert store.submit(request(not_before_monotonic=due_later)) == "not_saved:too_many_waiting"
-    await store.drain(5.0)
-    assert await stored(storage, "label") == ["coyote"] * 3
-
-
 async def test_an_alert_deleted_before_its_clip_was_written_leaves_no_file(settings, storage, store) -> None:
     await save(store, request(alert_ids=("alr-gone",)))
     assert files(settings) == [] and await stored(storage) == []
@@ -272,9 +256,19 @@ async def test_clips_past_the_queue_limit_are_refused_and_shutdown_gives_up_in_t
     settings.evidence_clip_max_pending = 1
     store = EvidenceClipStore(storage=storage, config_provider=settings.evidence_clip_config)
     alert_id = await raise_alert(storage)
-    assert store.submit(request(alert_ids=(alert_id,), not_before_monotonic=time.monotonic() + 60.0)) is None
-    assert store.submit(request(not_before_monotonic=time.monotonic() + 60.0)) == "not_saved:too_many_waiting"
+    disk_answers = asyncio.Event()
+
+    async def slow_permit() -> str:
+        await disk_answers.wait()
+        return "test_is_over"
+
+    assert store.submit(request(permit=slow_permit)) is None
+    await asyncio.sleep(0)  # the writer takes it up and is stuck
+    assert store.submit(request(alert_ids=(alert_id,))) is None
+    assert store.submit(request()) == "not_saved:too_many_waiting"
     assert await store.drain(0.05) is False
+    disk_answers.set()
+    await store.join()
     assert (await storage.list_alerts())[0]["audio_unavailable_reason"] == "server_stopped"
     assert files(settings) == []
 
@@ -313,7 +307,10 @@ async def test_old_evidence_is_deleted_with_its_file_and_new_is_kept(settings, s
 
 
 async def test_a_category_this_revision_does_not_know_still_ages_out(settings, storage) -> None:
-    await save(candidate_store(settings, storage, max_clips=5), request(category=CANDIDATE))
+    unknown = "from_a_newer_version"
+    policy = EvidenceCategoryPolicy(unknown, 5, max_age_seconds=86_400.0)
+    config = EvidenceClipConfig(settings.evidence_clip_dir, 32, 10**9, 0, {unknown: policy})
+    await save(EvidenceClipStore(storage=storage, config_provider=lambda: config), request(category=unknown))
     await housekeeping(settings, storage)
     assert len(files(settings)) == 1
     await housekeeping(settings, storage, after_seconds=2 * RETENTION_SECONDS)
@@ -354,23 +351,6 @@ async def test_files_without_a_row_are_swept_after_the_grace_period(settings, st
     assert (await housekeeping(settings, storage, dry_run=True))["orphan_sweep"]["orphan_files_found"] == 2
     assert (await housekeeping(settings, storage))["orphan_sweep"]["orphan_files_deleted"] == 2
     assert files(settings) == sorted(["evd-new.wav", "notes.wav", kept])
-
-
-async def test_speech_in_evidence_goes_when_speech_audio_may_no_longer_be_kept(settings, storage, store) -> None:
-    settings.stt_enabled = settings.speech_audio_retention_enabled = True
-    settings.speech_audio_retention_seconds = 600.0
-    speech_alert, other_alert = await raise_alert(storage), await raise_alert(storage)
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True), request(alert_ids=(other_alert,)))
-    await housekeeping(settings, storage)
-    assert len(files(settings)) == 2
-    settings.speech_audio_retention_enabled = False
-    await housekeeping(settings, storage)
-    assert await stored(storage, "contains_speech") == [0]
-    settings.speech_audio_retention_enabled = True
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True))
-    await housekeeping(settings, storage, after_seconds=601.0)  # past the speech limit, not past the alert limit
-    assert await stored(storage, "contains_speech") == [0]
-    assert files(settings) == await stored(storage)
 
 
 def write_policy(settings: Settings, *rules: dict) -> None:

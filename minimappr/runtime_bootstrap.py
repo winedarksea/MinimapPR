@@ -30,6 +30,7 @@ from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.core.diagnostics import DiagnosticsService
 from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.core.effector_rules import EFFECTOR_DESTINATION, EffectorRuleActionHandler
+from minimappr.core.host_clock import host_uptime_seconds
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.environment import LiveEnvironmentProvider
 from minimappr.core.federation import FederationCoordinator
@@ -552,7 +553,8 @@ async def _start_combined_runtime_background_tasks(
     await fusion_node.start()
     await federation.start()
 
-    app.state.event_loop_stall_monitor = EventLoopStallMonitor()
+    app.state.event_loop_stall_monitor = EventLoopStallMonitor(monotonic_seconds=host_uptime_seconds)
+    fusion_node.set_event_loop_stall_monitor(app.state.event_loop_stall_monitor)
     task_handles.event_loop_stall_monitor_task = asyncio.create_task(
         app.state.event_loop_stall_monitor.run_forever()
     )

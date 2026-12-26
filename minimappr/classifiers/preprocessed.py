@@ -17,6 +17,10 @@ class PreprocessedClassifier(AudioClassifier):
     preprocessor: AudioPreprocessor
     profile_name: str
 
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self.classifier.gives_coyote_score
+
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         conditioned = self.preprocessor.process_window(samples, sample_rate_hz)
         return self.classifier.classify(conditioned, sample_rate_hz)

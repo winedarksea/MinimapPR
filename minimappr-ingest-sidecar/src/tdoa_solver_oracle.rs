@@ -13,7 +13,7 @@ use minimappr_core::tdoa_solver::bearing_fusion::{
     fuse_bearings, BearingFusionConfig, BearingObservation,
 };
 use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{
-    solve_cartesian_tdoa, CartesianRefinementEngine, CartesianTdoaSolveRequest, NodePositionUncertainty,
+    solve_cartesian_tdoa, CartesianRefinementEngine, CartesianTdoaSolveRequest, ClockOffsetUncertainty, NodePositionUncertainty,
     BEARING_OBSERVED_OBS_FACTOR_FLOOR, DEFAULT_FAR_FIELD_INITIAL_RANGE_M,
 };
 use minimappr_core::tdoa_solver::far_field_model_selection::{
@@ -120,6 +120,9 @@ struct CartesianCaseInput {
     /// Node -> stated 1-sigma position error (m); needs `sensor_node_ids`.
     #[serde(default)]
     node_position_std_m: Option<BTreeMap<String, f64>>,
+    /// Node -> stated 1-sigma clock offset (s); needs `sensor_node_ids`.
+    #[serde(default)]
+    clock_offset_std_s: Option<BTreeMap<String, f64>>,
     #[serde(default)]
     far_field_max_range_m: Option<f64>,
 }
@@ -203,7 +206,10 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
     request.bearing_observed_obs_floor = input.bearing_observed_obs_floor;
     request.canopy_height_prior = None;
     request.refinement_engine = CartesianRefinementEngine::ScipyTrfParity;
-    request.clock_offset_uncertainty = None;
+    request.clock_offset_uncertainty = input.clock_offset_std_s.map(|clock_offset_std_s| ClockOffsetUncertainty {
+        sensor_clock_ids: input.sensor_node_ids.clone().unwrap_or_default(),
+        clock_offset_std_s,
+    });
     request.plane_mirror_covariance_enabled = true;
     request.compact_array_guard = CompactArrayGuardSettings {
         curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,

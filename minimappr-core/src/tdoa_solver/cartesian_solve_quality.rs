@@ -359,7 +359,11 @@ pub fn finalize_cartesian_solution(
     if let Some(node_position_term_m2) = node_position_covariance_m2(inputs) {
         covariance_m2 += node_position_term_m2;
     }
-    if let Some(supplementary_term_m2) = cartesian_supplementary_covariance_m2(inputs) {
+    // A cone or a capped axis is not the pair covariance the clock term corrects. Plain least
+    // squares has the same flaw; there it is left as it was (Python alike).
+    let base_is_pair_covariance = !bearing_cone_applied && singular_values.iter().all(|value| *value > EPSILON);
+    let clock_correlation_enabled = base_is_pair_covariance || request.tdoa_outlier_scale_s <= 0.0;
+    if let Some(supplementary_term_m2) = cartesian_supplementary_covariance_m2(inputs, clock_correlation_enabled) {
         covariance_m2 += supplementary_term_m2;
     }
     Ok(CartesianTdoaSolve {

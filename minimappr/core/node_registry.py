@@ -19,6 +19,7 @@ from minimappr.core.node_override_application import (
     operator_override_position_std_m,
 )
 from minimappr.core.cross_node_timing_trust import CrossNodeExcludedSensorIds
+from minimappr.core.node_latest_clock_quality import NodeLatestClockQuality
 from minimappr.core.pair_timing_uncertainty import (
     ClockUncertaintyPolicy,
     NodeClockEvidence,
@@ -87,6 +88,8 @@ class NodeRegistry:
         # Latest clock report per node; the cross-node TDOA pair weights derive
         # from it (core/pair_timing_uncertainty.py).
         self._node_clock_evidence: dict[str, NodeClockEvidence] = {}
+        # What single-node detections report (the omni scan has no frame of its own).
+        self.latest_clock_quality = NodeLatestClockQuality()
         self._overrides: dict[str, NodeOverrides] = {}
         # Nodes whose placement authority resolved to untrusted (plan 4I): their
         # registration position is a placeholder no cross-node solve may use.
@@ -313,6 +316,7 @@ class NodeRegistry:
         async with self._lock:
             self._nodes.pop(node_id, None)
             self._node_clock_evidence.pop(node_id, None)
+            self.latest_clock_quality.forget(node_id)
             self._node_position_std_m.pop(node_id, None)
             self._unplaced_node_ids.discard(node_id)
             # The overrides lived on the deleted row; a returning node starts unpinned.

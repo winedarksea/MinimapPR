@@ -83,6 +83,9 @@ pub struct RuleCondition {
     pub transcript_contains: Vec<String>,
     #[serde(default)]
     pub min_confidence: Option<f64>,
+    /// Replaces `min_confidence` for calls that carry a candidate score.
+    #[serde(default)]
+    pub min_candidate_score: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

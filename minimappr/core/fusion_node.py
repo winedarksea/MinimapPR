@@ -50,6 +50,8 @@ from minimappr.core.bearing_fusion_partial_constraints import (
 )
 from minimappr.core.bearing_fusion_track_velocity import track_velocity_on_cone
 from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer, coverage_stats_for_mask
+from minimappr.core.audio_outage_recorder import AudioOutageRecorder
+from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.core.beamforming import create_beamformer
 from minimappr.core.classification_chunking import ClassificationChunkingPolicy
 from minimappr.core.classification import ClassificationOrchestrator, ClassifiedResult
@@ -148,7 +150,8 @@ from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistr
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.pipeline_drop_summary import ORDINARY_DROP_REASONS, PipelineDropSummary
-from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
+from minimappr.core.omni_scan_new_audio import OmniScanNewAudioTracker
+from minimappr.core.pipeline_realtime import DetectionDelaySource, PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
     LEGACY_PRIOR_PROJECTED,
@@ -174,6 +177,7 @@ from minimappr.core.time_bound_label_fanout import python_direct_time_bound_clas
 from minimappr.core.detector_family_settings import python_direct_score_pooling_request
 from minimappr.core.absorbed_call_rules import AbsorbedCallRuleQueue
 from minimappr.core.alert_evidence import EVIDENCE_PAYLOAD_KEY, AlertEvidenceRecorder
+from minimappr.core.coyote_candidate_recorder import CoyoteCandidateRecorder
 from minimappr.core.heard_call_evidence import HeardCallEvidence
 from minimappr.core.entity_reporting_coordinator import build_entity_reporting_coordinator  # Field Mode W3-entity
 from minimappr.core.retention import RetentionPolicy
@@ -589,6 +593,7 @@ class FusionNode:
         )
         # --- end Field Mode W3-entity ---
         self.alert_evidence = AlertEvidenceRecorder(self)
+        self.coyote_candidates = CoyoteCandidateRecorder(self)
         self._action_handlers = action_handlers or {
             "cop": WebsocketRuleActionHandler(live_callback),
             "log": LoggingRuleActionHandler(),
@@ -609,6 +614,7 @@ class FusionNode:
         # One same-event gate for the broadband trigger and every family (plan 2C).
         same_event_gate = same_event_gate_from_settings(settings)
         impulse_family_enabled = bool(settings.localization_impulse_family_enabled)
+        self._audio_outage_recorder = AudioOutageRecorder(storage, settings.audio_outage_recorder_config())
         self._ingest_processor = IngestProcessor(
             localization_config=self.localization_config,
             fusion_config=self.fusion_config,
@@ -635,6 +641,7 @@ class FusionNode:
             node_position_kde_sample_interval_seconds=settings.node_position_kde_sample_interval_seconds,
             node_position_kde_sample_count_cap=settings.node_position_kde_sample_count_cap,
             pending_bit_report_limit=settings.ingest_pending_bit_report_limit,
+            audio_outage_recorder=self._audio_outage_recorder,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
             # The impulse family (plan 2A) needs its short-block sub-decision even
@@ -723,6 +730,8 @@ class FusionNode:
             },
             snippet_max_age_resolver=_build_snippet_max_age_resolver(settings),
             event_stale_seconds=settings.event_stale_seconds,
+            coyote_candidate_min_score=lambda: settings.coyote_candidate_min_score,
+            non_event_animal_min_score=lambda: settings.non_event_animal_min_score,
         )
 
         self._candidate_counter = itertools.count(1)
@@ -815,6 +824,7 @@ class FusionNode:
         self._omni_scanner: Any = None
         self._omni_scanner_rebind_task: asyncio.Task | None = None
         self._omni_scanner_wanted = False
+        self._omni_scan_new_audio_tracker = OmniScanNewAudioTracker()
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -833,6 +843,7 @@ class FusionNode:
 
         self._stopping = False
         await self._ingest_processor.hydrate_position_estimator_states()
+        await self._audio_outage_recorder.start()
         corrected_label_names = await correct_persisted_birdnet_species_label_categories(
             self.storage, self.taxonomy_provider
         )
@@ -889,6 +900,7 @@ class FusionNode:
                 sink=self.ingest_continuous_scan_result,
                 high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
                 noise_floor_gate_config=self.settings.omni_scan_noise_floor_gate_config(),
+                new_audio_tracker=self._omni_scan_new_audio_tracker,
             )
             await self._omni_scanner.start()
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
@@ -1053,6 +1065,9 @@ class FusionNode:
         self._rules_workers.clear()
         if not await self._ingest_processor.drain_background_writes(join_timeout_s):
             self._last_error = "Timeout saving pending node metadata during shutdown"
+        # After the node rows, which the records reference.
+        if not await self._audio_outage_recorder.stop(join_timeout_s):
+            self._last_error = "Timeout saving audio loss records during shutdown"
 
     # ------------------------------------------------------------------
     # Ingest — delegates to IngestProcessor
@@ -1207,7 +1222,7 @@ class FusionNode:
             # is retained below in classification features instead of
             # inventing a value outside the persisted DetectionEvent contract.
             source_type="raw_sensor",
-            time_quality=TimeQuality.FREE_RUNNING,
+            time_quality=self.registry.latest_clock_quality.get(node.id) or TimeQuality.FREE_RUNNING,
             source_observation_ids=[],
         )
         localization_branch = LocalizationBranch(
@@ -1277,6 +1292,7 @@ class FusionNode:
         )
         if detection_product is None:
             return
+        detection_product.delay_source = DetectionDelaySource.OMNI_SCAN
         await self._process_rules_and_delivery(detection_product)
 
     async def _ingest_request(
@@ -1347,6 +1363,7 @@ class FusionNode:
                 "absorbed_call_rules_max": absorbed_call_rules_max,
             },
             "alert_evidence": self.alert_evidence.snapshot(),
+            "coyote_candidates": self.coyote_candidates.snapshot(),
             "workers": {
                 "configured": max(1, self.fusion_config.worker_count),
                 "localization_running": sum(1 for task in self._localization_workers if not task.done()),
@@ -1356,6 +1373,7 @@ class FusionNode:
             "last_trigger_ns": self._ingest_processor.last_trigger_ns,
             "trigger_funnel": self._ingest_processor.trigger_funnel_snapshot(),
             "ingest_metadata_writer": self._ingest_processor.metadata_writer_snapshot(),
+            "audio_outage_recorder": self._audio_outage_recorder.snapshot(),
             "last_error": self._last_error,
             "registered_nodes": len(nodes),
             "metrics": asdict(self._metrics),
@@ -1376,6 +1394,10 @@ class FusionNode:
         metrics.localization_excluded_sensor_recent_counts_by_sensor = recent_by_sensor
         metrics.localization_excluded_sensor_recent_counts_by_reason = counts_by_reason(recent_by_sensor)
         metrics.localization_excluded_sensor_recent_window_seconds = ledger.recent_window_seconds
+
+    def set_event_loop_stall_monitor(self, monitor: EventLoopStallMonitor) -> None:
+        """Lets outage records say whether this server was stalled at the time."""
+        self._audio_outage_recorder.set_event_loop_stall_monitor(monitor)
 
     def queue_bit_report(self, report: dict[str, Any]) -> None:
         """Save a BIT report raised on the audio path without waiting for storage."""
@@ -3168,6 +3190,16 @@ class FusionNode:
                 "localization_range_observability": localization_range_observability,
             },
         )
+        # Before reporting decides: a merged or suppressed clip can hold a call as well.
+        self.coyote_candidates.consider(
+            product=product,
+            classified=classified,
+            reporting_modality=reporting_modality,
+            spatial_display_mode=spatial_display_mode,
+            position_m=localization_position_m,
+            source_node_id=source_node_id,
+            audio_quality=audio_quality,
+        )
         if decision_is_entity_routed:
             decision = await self.entity_reporting.decide(
                 event_time_ns=product.candidate.event_time_ns,
@@ -3510,7 +3542,9 @@ class FusionNode:
         await self.live_callback(payload)
         self._metrics.detections_emitted += 1
         self._metrics.last_detection_emission_ns = time.time_ns()
-        self._realtime_tracker.record_completed(event_time_ns=product.event_time_ns)
+        self._realtime_tracker.record_completed(
+            event_time_ns=product.event_time_ns, source=product.delay_source
+        )
 
         # --- Field Mode W3-entity --- each rule fires once per entity (grace-aware).
         if self.entity_reporting is not None and self.entity_reporting.applies_to(detection.label_category):

@@ -58,6 +58,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
+from minimappr.api.process_memory_routes import collect_process_memory_by_role, process_memory_router
 from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
 from minimappr.api.config_patch_validation import (
     REDACTED_SECRET_PLACEHOLDER,
@@ -74,6 +75,7 @@ from minimappr.api.recording_routes import recording_router  # recording objects
 from minimappr.api.effector_calibration_routes import effector_calibration_router
 from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
+from minimappr.api.audio_outage_routes import audio_outage_router
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -198,6 +200,11 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
+from minimappr.core.rule_upgrades import (
+    candidate_score_errors,
+    saved_rule_as_read_now,
+    with_conditions_the_client_does_not_know,
+)
 from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
 from minimappr.core.site_origin import (
     SOURCE_GPS_ANCHOR,
@@ -1708,7 +1715,9 @@ app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/
 app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/calibration/*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
+app.include_router(audio_outage_router)  # GET /api/v1/audio-outages
 app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*
+app.include_router(process_memory_router)  # /api/v1/diagnostics/process-memory
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
@@ -3000,6 +3009,7 @@ async def get_config(request: Request) -> dict:
         "omni_scan_interval_seconds": settings.omni_scan_interval_seconds,
         "omni_scan_window_seconds": settings.omni_scan_window_seconds,
         "omni_scan_min_rms": settings.omni_scan_min_rms,
+        "omni_scan_shortest_clip_seconds": settings.omni_scan_shortest_clip_seconds,
         "omni_scan_clearest_channel_gate_enabled": settings.omni_scan_clearest_channel_gate_enabled,
         "yamnet_min_confidence": settings.yamnet_min_confidence,
         "detection_min_confidence": settings.detection_min_confidence,
@@ -3406,7 +3416,7 @@ def _rules_config_payload_from_file(config_path: Path) -> tuple[list[dict[str, A
         for item in raw.get("rules", []):
             if not isinstance(item, dict):
                 continue
-            rule = RuleDef.from_dict(item)
+            rule = RuleDef.from_dict(saved_rule_as_read_now(item))
             if rule is not None:
                 rules.append(rule.to_dict())
         return (rules or default_rules_as_dicts()), "file"
@@ -3492,18 +3502,23 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
     settings: Settings = state.settings
 
     config_path = settings.rules_config_path
+    saved_rules, _source = _rules_config_payload_from_file(config_path)
     parsed_rules: list[RuleDef] = []
     errors: list[str] = []
     for index, rule_model in enumerate(payload.rules):
-        raw_rule = rule_model.model_dump(mode="json")
+        raw_rule = with_conditions_the_client_does_not_know(
+            rule_model.model_dump(mode="json"),
+            sent_conditions=rule_model.when.model_fields_set,
+            saved_rules=saved_rules,
+        )
         parsed = RuleDef.from_dict(raw_rule)
         if parsed is None:
             errors.append(f"rules[{index}]: invalid rule")
         else:
             parsed_rules.append(parsed)
-    saved_rules, _source = _rules_config_payload_from_file(config_path)
     errors.extend(reporting_modality_errors(parsed_rules, saved_rules=saved_rules))
     errors.extend(effector_action_errors(parsed_rules, saved_rules=saved_rules))
+    errors.extend(candidate_score_errors([rule.to_dict() for rule in parsed_rules]))
     if errors:
         raise HTTPException(status_code=422, detail=errors)
     canonical_rules = [rule.to_dict() for rule in parsed_rules]
@@ -4632,6 +4647,9 @@ async def get_system_diagnostics(request: Request) -> dict:
     settings: Settings = state.settings
     diagnostics = await asyncio.to_thread(system_info.collect, db_path=settings.db_path, start_ns=process_start_ns())
     diagnostics["process_role"] = settings.process_role
+    memory_by_role = await collect_process_memory_by_role(state, diagnostics["process"])
+    if memory_by_role is not None:
+        diagnostics["process_memory_by_role"] = memory_by_role
     diagnostics["http_server"] = {"open_connections": open_connection_count()}
     ingest_concurrency = getattr(state, "ingest_concurrency", None)
     capture_available, capture_unavailable_reason = _capture_pipeline_status(state)

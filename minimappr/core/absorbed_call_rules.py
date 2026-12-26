@@ -16,6 +16,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from minimappr.classifiers.coyote_score import coyote_score_from_features
 from minimappr.core.fusion_stage_carriers import LocalizedCandidate
 from minimappr.core.heard_call_evidence import HeardCallEvidence
 from minimappr.models import DetectionEvent, TrackState
@@ -118,6 +119,7 @@ class AbsorbedCallRuleQueue:
                 "label_category": classified.label_category,
                 "iff_category": classified.iff_category,
                 "label_confidence": classified.classification.confidence,
+                "candidate_score": coyote_score_from_features(classified.classification.features),
             }
         )
         # Nothing stores this call: its audio exists only here, until the rules have seen it.

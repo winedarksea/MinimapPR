@@ -125,8 +125,8 @@ def test_birdnet_segment_rows_group_by_segment_in_time_order() -> None:
 
 
 class _FakeDirectBirdNET:
-    def predict_rows(self, audio: np.ndarray) -> list[dict]:
-        return list(BIRDNET_ROWS)
+    def predict_rows_and_coyote_score(self, audio: np.ndarray) -> tuple[list[dict], None]:
+        return list(BIRDNET_ROWS), None
 
 
 def _direct_birdnet() -> BirdNETClassifier:

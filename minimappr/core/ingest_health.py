@@ -26,6 +26,10 @@ _COUNTER_KEYS = (
 )
 
 
+# Capture gaps inside the node, which no link problem explains.
+_OUTAGE_COUNTER_KEYS = (*_COUNTER_KEYS, "runner_continuity_violations")
+
+
 @dataclass(slots=True)
 class IngestHealthSnapshot:
     boot_id: int | None = None
@@ -46,6 +50,49 @@ def runner_stats_from_timing_diagnostics(timing_diagnostics: dict | None) -> dic
         stats["transport_health"] = dict(transport_health)
 
     return stats or None
+
+
+def node_link_snapshot(timing_diagnostics: dict | None) -> dict[str, Any] | None:
+    """The failure counters and link state a node reported with one frame.
+
+    A subset of the input in the same shape, so a stored snapshot reads like a frame's.
+    """
+    if not isinstance(timing_diagnostics, dict):
+        return None
+    snapshot: dict[str, Any] = {
+        key: value
+        for key in _OUTAGE_COUNTER_KEYS
+        if (value := IngestHealthClassifier._optional_int(timing_diagnostics.get(key))) is not None
+    }
+    failure_stage = timing_diagnostics.get("runner_last_publish_failure_stage")
+    if failure_stage is not None:
+        snapshot["runner_last_publish_failure_stage"] = str(failure_stage)
+    transport_health = timing_diagnostics.get("transport_health")
+    if isinstance(transport_health, dict):
+        # A signal strength of 0 is what a node without a reading sends.
+        link_state = {
+            key: value
+            for key in ("wifi_rssi_dbm", "boot_id")
+            if (value := IngestHealthClassifier._optional_int(transport_health.get(key)))
+        }
+        if link_state:
+            snapshot["transport_health"] = link_state
+    return snapshot or None
+
+
+def failure_counter_changes(before: dict[str, Any] | None, after: dict[str, Any] | None) -> dict[str, int]:
+    """Change per counter between two ``node_link_snapshot`` results.
+
+    A counter missing on one side or lower afterwards (the node restarted) is
+    left out: no figure is better than a wrong one.
+    """
+    if not before or not after:
+        return {}
+    return {
+        key: after[key] - before[key]
+        for key in _OUTAGE_COUNTER_KEYS
+        if key in before and key in after and after[key] >= before[key]
+    }
 
 
 class IngestHealthClassifier:

@@ -219,6 +219,8 @@ async def _assemble_once(
     snippet_retention_seconds: float,
     with_compact_embedding: bool = True,
     existing_detection: dict | None = None,
+    label: str = "house sparrow",
+    label_confidence: float = 0.9,
 ):
     from minimappr.audio_processing.chain import NodePreprocessorFactory
     from minimappr.config import Settings
@@ -265,9 +267,9 @@ async def _assemble_once(
         capability_tier="full_3d",
         localization_method="gcc_phat",
         environment={},
-        classification_label="house sparrow",
-        classification_confidence=0.9,
-        classification_scores={"house sparrow": 0.9},
+        classification_label=label,
+        classification_confidence=label_confidence,
+        classification_scores={label: label_confidence},
         classification_features={
             "winner_member": "yamnet",
             **({COMPACT_EMBEDDING_FEATURE_KEY: compact} if with_compact_embedding else {}),
@@ -344,6 +346,33 @@ async def test_snippet_upgrade_without_embedding_clears_the_previous_vector(tmp_
         assert upgraded.detection.id == first.detection.id
         assert upgraded.detection.snippet_path is not None
         assert await storage.get_detection_embedding(first.detection.id) is None
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("earlier_label", "label", "keeps_earlier_audio"),
+    [("house sparrow", "Silence", False), ("house sparrow", "Hiss", True), ("Silence", "Silence", True)],
+)
+async def test_a_row_relabelled_to_a_non_event_leaves_no_audio_behind(
+    tmp_path: Path, monkeypatch, earlier_label: str, label: str, keeps_earlier_audio: bool
+) -> None:
+    storage = Storage(tmp_path / "relabel.db")
+    await storage.initialize()
+    try:
+        first = await _assemble_once(tmp_path, storage, monkeypatch, snippet_retention_seconds=3600.0)
+        snippet_file = Path(first.detection.snippet_path)
+        existing = {**await storage.get_detection(first.detection.id), "label": earlier_label}
+        await _assemble_once(
+            tmp_path, storage, monkeypatch, snippet_retention_seconds=3600.0,
+            existing_detection=existing, label=label, label_confidence=0.1,
+        )
+        row = await storage.get_detection(first.detection.id)
+        assert row["label"] == label
+        assert snippet_file.exists() is (row["snippet_path"] is not None) is keeps_earlier_audio
+        embedding = await storage.get_detection_embedding(first.detection.id)
+        assert (embedding is not None) is keeps_earlier_audio
     finally:
         await storage.close()
 

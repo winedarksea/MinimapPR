@@ -14,6 +14,7 @@ from scipy.signal import resample_poly
 
 from minimappr.classifiers.base import AudioClassifier
 from minimappr.classifiers.birdnet_segment_rows import birdnet_pooling_features
+from minimappr.classifiers.coyote_score import COYOTE_SCIENTIFIC_NAME, coyote_score_features
 from minimappr.classifiers.score_pooling import (
     DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
     ClassifierScorePoolingRequest,
@@ -170,7 +171,7 @@ class BirdNETClassifier(AudioClassifier):
             except Exception as exc:  # noqa: BLE001 - optional fast path
                 logger.warning(
                     "BirdNET direct inference unavailable (%s); "
-                    "falling back to the session pipeline.",
+                    "falling back to the session pipeline, which gives no coyote score.",
                     exc,
                 )
                 self._direct = None
@@ -234,16 +235,22 @@ class BirdNETClassifier(AudioClassifier):
             return 0.0
         return self.clips_batched / self.batches_dispatched
 
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self._direct is not None and self._direct.has_coyote
+
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         if self._closed:
             raise RuntimeError("BirdNETClassifier has been closed")
 
         pooling_request = current_classifier_score_pooling_request()
         if self._direct is not None:
-            return self._build_result(
-                self._direct.predict_rows(self._to_model_rate(samples, sample_rate_hz)),
-                pooling_request,
+            rows, coyote_score = self._direct.predict_rows_and_coyote_score(
+                self._to_model_rate(samples, sample_rate_hz)
             )
+            result = self._build_result(rows, pooling_request)
+            result.features.update(coyote_score_features(coyote_score))
+            return result
 
         if not self._batching_enabled:
             return self._run_single(self._to_model_rate(samples, sample_rate_hz), pooling_request)
@@ -634,6 +641,9 @@ class _DirectBirdNET:
             keep = [i for i, name in enumerate(species) if name in allowed]
             if keep:
                 self._allowed_indices = np.asarray(keep, dtype=np.int64)
+        self._coyote_index = next(
+            (index for index, name in enumerate(species) if name.split("_", 1)[0] == COYOTE_SCIENTIFIC_NAME), None
+        )
 
         # One interpreter per pooled slot: a TFLite interpreter is not
         # thread-safe, and the fusion stage classifies from several workers.
@@ -655,25 +665,34 @@ class _DirectBirdNET:
 
         self._segment_fn = _resolve_segment_fn()
 
+    @property
+    def has_coyote(self) -> bool:
+        return self._coyote_index is not None
+
     def predict_rows(self, audio: np.ndarray) -> list[dict[str, Any]]:
         """Score one clip, returning rows shaped like the session path's table."""
+        return self.predict_rows_and_coyote_score(audio)[0]
+
+    def predict_rows_and_coyote_score(self, audio: np.ndarray) -> tuple[list[dict[str, Any]], float | None]:
+        """Also the coyote's best segment, before the site list, top-k and confidence floor."""
         audio = np.ascontiguousarray(audio, dtype=np.float32)
         if audio.ndim != 1:
             audio = audio.reshape(-1)
         if audio.size == 0:
-            return []
+            return [], None
 
         spans = list(
             self._segment_fn(int(audio.size), self._segment_samples, self._overlap_samples)
         )
         if not spans:
-            return []
+            return [], None
 
         entry = self._pool.get()
         try:
             interpreter, input_index, output_index = entry
             buffer = np.zeros((1, self._segment_samples), dtype=np.float32)
             rows: list[dict[str, Any]] = []
+            coyote_score: float | None = None
             for start, end in spans:
                 segment = audio[start:end]
                 # The graph has a fixed 3 s input; a truncated tail segment is
@@ -684,6 +703,9 @@ class _DirectBirdNET:
                 interpreter.set_tensor(input_index, buffer)
                 interpreter.invoke()
                 logits = interpreter.get_tensor(output_index)[0]
+                if self._coyote_index is not None:
+                    segment_score = float(1.0 / (1.0 + np.exp(-float(logits[self._coyote_index]))))
+                    coyote_score = segment_score if coyote_score is None else max(coyote_score, segment_score)
                 rows.extend(
                     self._rows_for_segment(
                         logits,
@@ -691,7 +713,7 @@ class _DirectBirdNET:
                         end_time=end / _BIRDNET_SAMPLE_RATE_HZ,
                     )
                 )
-            return rows
+            return rows, coyote_score
         finally:
             self._pool.put(entry)
 

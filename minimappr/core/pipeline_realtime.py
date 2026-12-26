@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 
@@ -12,6 +13,36 @@ from typing import Any
 class _StageState:
     queued_event_times_ns: OrderedDict[str, int]
     inflight_event_times_ns: dict[str, int]
+
+
+class DetectionDelaySource(str, Enum):
+    """What produced a detection. The two delays are not comparable: a trigger is
+    worked on at once, a scan reads audio that is up to one scan interval old."""
+
+    TRIGGER = "trigger"
+    OMNI_SCAN = "omni_scan"
+
+
+@dataclass(slots=True)
+class _CompletedDelay:
+    last_event_time_ns: int | None = None
+    last_lag_ns: int | None = None
+    max_lag_ns: int = 0
+    count: int = 0
+
+    def record(self, *, event_time_ns: int, lag_ns: int) -> None:
+        self.last_event_time_ns = int(event_time_ns)
+        self.last_lag_ns = lag_ns
+        self.max_lag_ns = max(self.max_lag_ns, lag_ns)
+        self.count += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "last_completed_event_time_ns": self.last_event_time_ns,
+            "last_completed_lag_seconds": _seconds_from_ns(self.last_lag_ns),
+            "max_completed_lag_seconds": _seconds_from_ns(self.max_lag_ns),
+            "completed_events": self.count,
+        }
 
 
 class PipelineRealtimeTracker:
@@ -26,10 +57,8 @@ class PipelineRealtimeTracker:
             stage_name: _StageState(queued_event_times_ns=OrderedDict(), inflight_event_times_ns={})
             for stage_name in stage_names
         }
-        self._last_completed_event_time_ns: int | None = None
-        self._last_completed_lag_ns: int | None = None
-        self._max_completed_lag_ns: int = 0
-        self._completed_count: int = 0
+        self._completed = _CompletedDelay()
+        self._completed_by_source = {source: _CompletedDelay() for source in DetectionDelaySource}
 
     def mark_enqueued(self, *, stage_name: str, item_id: str, event_time_ns: int) -> None:
         self._stages[stage_name].queued_event_times_ns[item_id] = int(event_time_ns)
@@ -52,13 +81,17 @@ class PipelineRealtimeTracker:
     def mark_finished(self, *, stage_name: str, item_id: str) -> None:
         self._stages[stage_name].inflight_event_times_ns.pop(item_id, None)
 
-    def record_completed(self, *, event_time_ns: int, completed_time_ns: int | None = None) -> None:
+    def record_completed(
+        self,
+        *,
+        event_time_ns: int,
+        completed_time_ns: int | None = None,
+        source: DetectionDelaySource = DetectionDelaySource.TRIGGER,
+    ) -> None:
         finished_ns = completed_time_ns if completed_time_ns is not None else time.time_ns()
         lag_ns = max(0, int(finished_ns) - int(event_time_ns))
-        self._last_completed_event_time_ns = int(event_time_ns)
-        self._last_completed_lag_ns = lag_ns
-        self._max_completed_lag_ns = max(self._max_completed_lag_ns, lag_ns)
-        self._completed_count += 1
+        for delay in (self._completed, self._completed_by_source[source]):
+            delay.record(event_time_ns=event_time_ns, lag_ns=lag_ns)
 
     def snapshot(self, now_ns: int | None = None) -> dict[str, Any]:
         now = now_ns if now_ns is not None else time.time_ns()
@@ -95,10 +128,11 @@ class PipelineRealtimeTracker:
             "now_ns": now,
             "stages": stages,
             "pipeline_seconds_behind_realtime": _lag_seconds(now, oldest_pipeline_event_time_ns),
-            "last_completed_event_time_ns": self._last_completed_event_time_ns,
-            "last_completed_lag_seconds": _seconds_from_ns(self._last_completed_lag_ns),
-            "max_completed_lag_seconds": _seconds_from_ns(self._max_completed_lag_ns),
-            "completed_events": self._completed_count,
+            # Both sources together, as before the split.
+            **self._completed.snapshot(),
+            "completed_by_source": {
+                source.value: delay.snapshot() for source, delay in self._completed_by_source.items()
+            },
         }
 
 

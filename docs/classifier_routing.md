@@ -38,6 +38,11 @@ default runs YAMNet only, so the drone head rides it.
 windows and RMS-gates that mix before inference. The default minimum RMS is
 `0.001` (`MINIMAPPR_OMNI_SCAN_MIN_RMS`). A normalized sum preserves the gate's
 amplitude scale while retaining the SNR benefit for coherent sources.
+Audio is scanned once: a node that has sent nothing new is skipped, and around an
+outage only the new part is scanned, in a clip of at least
+`MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`, capped at half the scan
+interval and half the window). `t3t4_alarm` needs 12-15 s, so it still gets the whole
+window, and reports an alarm only if new audio is part of it.
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
   this is how the drone head rides YAMNet for free in every context where
@@ -93,6 +98,34 @@ shows.
 Missing an **optional** backend (birdnet, moonshine) drops that member with one
 INFO log. Missing a **required** backend (yamnet, or a drone-head model file on
 a non-trimmed install) raises at startup with a remediation message.
+
+## Coyote score
+
+BirdNET's location filter removes "Coyote", so its coyote peak is read before that filter
+and stored with every clip it hears (`coyote_score` in the detection's features). BirdNET
+already runs on localized renders and the omni path, so this costs no extra inference.
+
+- **Label.** The drone head's `coyote` wins only from `coyote_label_min_score` (0.2) on.
+  Below it the next label wins, and `coyote_label_rejected_confidence` records the head's
+  confidence. Drone thresholds are not involved. When BirdNET is off or did not load, the
+  head's label stands and the log warns once. Continuous clips run no BirdNET, so they
+  give no coyote label while another path scores the same sound.
+- **Alert.** `min_candidate_score` of a rule replaces its `min_confidence` for coyote calls
+  that have a score. Only rules that name the label `coyote` accept it. A saved `coyote_alert` without this field is read with 0.2; the file is
+  not rewritten. An explicit `null` turns it off.
+- **Clips for review.** From `coyote_candidate_min_score` (0.05) on, the audio goes to the
+  evidence store as `coyote_candidate`, whatever the label: the best 40 per night, noon to
+  noon, for 180 days. Of clips less than `coyote_candidate_spacing_seconds` (60) apart
+  only the best stays, so a call or a bout does not fill the night. Five random others are
+  kept as `coyote_random_sample`, wind and silence included, to find what the score
+  misses. At 2.9 MB per 30 s clip, 45 a night for 180 days are about 23 GB at most.
+  Exclusion
+  zones, speech barred by the speech pipeline, retention rules for coyotes and the global
+  audio opt-out bar a candidate. A classifier's speech label bars no evidence clip, for
+  alerts or for review.
+
+The bars come from 70 labelled clips with only three real bouts. BirdNET 3 uses another
+scale: check the bars again before switching.
 
 ## Clip kinds, score pooling and timed labels (use-case plan)
 

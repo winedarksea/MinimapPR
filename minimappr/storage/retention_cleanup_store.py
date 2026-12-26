@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.detection_owned_files import (
     FileUnlinkOutcome,
     collect_detection_owned_file_paths,
@@ -40,6 +41,16 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
     ("alerts", "alerts", "timestamp_ns <= ?"),
     ("environment", "environment", "timestamp_ns <= ?"),
     ("dropped_tracks", "tracks", "status = 'dropped' AND last_seen_ns <= ?"),
+    # Also while still open: a node away for that long is not coming back. If it
+    # does, its record is written again, complete.
+    (
+        "audio_outages",
+        "audio_outages",
+        "server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
+    ),
+    ("audio_streams", "audio_streams", "last_audio_ns <= ?"),
+    # By the end of the day, so a day is not cut short.
+    ("audio_loss_daily", "audio_loss_daily", f"day_start_ns <= ? - {NANOSECONDS_PER_DAY}"),
 )
 # Deleting these rows also deletes files.
 _TABLES_OWNING_FILES = frozenset({"detections", "large_artifacts"})
@@ -105,6 +116,27 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         released = [path for path in paths if path not in referenced]
         return await asyncio.to_thread(
             unlink_file_paths, released, dry_run=dry_run, modified_before_ns=decided_at_wall_clock_ns
+        )
+
+    async def release_detection_snippet(self, detection_id: str) -> None:
+        """Take one row's audio away: path, embedding and file."""
+        db = self._require_db()
+        async with self._write_guard():
+            decided_at_wall_clock_ns = time.time_ns()
+            row = await (
+                await db.execute(
+                    "SELECT snippet_path FROM detections WHERE id = ? AND snippet_path IS NOT NULL", (detection_id,)
+                )
+            ).fetchone()
+            if row is None:
+                return
+            await db.execute(
+                "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?", (detection_id,)
+            )
+            await self._delete_detection_embeddings_in_transaction([detection_id])
+            await self._commit_if_needed(db)
+        await self._unlink_released_paths(
+            [str(row["snippet_path"])], decided_at_wall_clock_ns=decided_at_wall_clock_ns
         )
 
     async def cleanup_expired_snippets(self, now_ns: int) -> int:
@@ -240,6 +272,9 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "alerts": 0,
             "environment": 0,
             "dropped_tracks": 0,
+            "audio_outages": 0,
+            "audio_streams": 0,
+            "audio_loss_daily": 0,
             "file_delete_errors": 0,
         }
         operational_ttls = operational_ttls_seconds or {}

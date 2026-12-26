@@ -52,7 +52,6 @@ class HeardCallEvidence:
     audio: HeldClipAudio | None
     # Why there is no audio; None when there is.
     audio_withheld_reason: str | None = None
-    contains_speech: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -703,6 +703,9 @@ class DetectionEvent(BaseModel):
     label_category: str = "unknown"
     iff_category: Literal["friendly", "unknown", "hostile"] = "unknown"
     label_confidence: float
+    # How strongly the call's own score source (``classifiers/coyote_score.py``) supports a rare
+    # species, for alert rules. None: not scored. Live only; a row has it in feature_summary.
+    candidate_score: float | None = None
     # NOT sound pressure level. This is 20*log10(rms) + the node's calibration gain
     # offset, i.e. a level relative to digital full scale, so values are normally
     # negative (field data: -40 to -59). It was called ``spl_db`` for a long time,
@@ -1137,6 +1140,8 @@ class RuleConditionModel(BaseModel):
     source_types: list[str] = Field(default_factory=list)
     transcript_contains: list[str] = Field(default_factory=list)
     min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    # Only for rules that name coyotes; judges scored coyote calls instead of ``min_confidence``.
+    min_candidate_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class RuleModel(BaseModel):

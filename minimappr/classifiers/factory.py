@@ -26,9 +26,15 @@ from minimappr.classifiers.base import AudioClassifier
 from minimappr.classifiers.birdnet_two_threshold import DisplayThresholdAnnotatingClassifier
 from minimappr.classifiers.chaining import ChainStage, ChainedClassifier
 from minimappr.classifiers.composite import CompositeClassifier, CompositeMember
+from minimappr.classifiers.coyote_score import (
+    REVIEWED_CHAIN_LABELS,
+    CoyoteLabelReview,
+    CoyoteReviewedClassifier,
+)
 from minimappr.classifiers.heuristic import HeuristicClassifier
 from minimappr.classifiers.preprocessed import PreprocessedClassifier
 from minimappr.classifiers.routing import (
+    CONTEXT_CONTINUOUS_CLIP,
     CONTEXT_DETECTION_TRIGGER,
     ChainSpec,
     ClassifierSpec,
@@ -43,6 +49,7 @@ from minimappr.audio_processing.profiles import (
     load_audio_processing_configuration,
     profile_fingerprint,
 )
+from minimappr.core.coyote_candidate_config import DEFAULT_COYOTE_LABEL_MIN_SCORE
 from minimappr.core.taxonomy import label_category_for_name
 
 try:
@@ -115,14 +122,28 @@ def create_context_classifier(
             f"(configured run={list(context_spec.run)!r}, unavailable={unavailable_member_ids!r}); "
             "configure at least one available backend for it."
         )
+    # A continuous clip is never scored, but the survey render of the same sound is, if some
+    # context has a classifier that really loaded and scores. Asked late: contexts are built in turn.
+    coyote_review = CoyoteLabelReview(
+        min_score=lambda: float(getattr(settings, "coyote_label_min_score", DEFAULT_COYOTE_LABEL_MIN_SCORE)),
+        unscored_label_stands=lambda: context != CONTEXT_CONTINUOUS_CLIP
+        or not any(member is not None and member.gives_coyote_score for member in built_members_by_id.values()),
+    )
     if len(members) == 1:
-        return members[0].classifier
+        (member,) = members
+        if context == CONTEXT_CONTINUOUS_CLIP and isinstance(member.classifier, ChainedClassifier):
+            return CoyoteReviewedClassifier(member.member_id, member.classifier, coyote_review)
+        if isinstance(member.classifier, ChainedClassifier):
+            logger.warning(
+                "Classifier context %r has no BirdNET: its coyote labels are not checked and get no coyote score", context
+            )
+        return member.classifier
     # Members may advertise safety-critical labels (e.g. the T3/T4 alarm
     # detector) that must not be masked by a higher-scoring sibling.
     priority_labels: frozenset[str] = frozenset()
     for member in members:
         priority_labels |= getattr(member.classifier, "PRIORITY_LABELS", frozenset())
-    return CompositeClassifier(members, priority_labels=priority_labels)
+    return CompositeClassifier(members, priority_labels=priority_labels, review_results=coyote_review)
 
 
 def create_context_classifiers(
@@ -231,6 +252,7 @@ def _build_member(
         base_classifier=base,
         stages=stages,
         category_for_label=label_category_for_name,
+        reviewed_labels=REVIEWED_CHAIN_LABELS,
     )
 
 
