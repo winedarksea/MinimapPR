@@ -171,7 +171,8 @@ const zoomTo = (page, zoom) => page.evaluate(({ zoom, geo }) => {
 const labelOffset = (page, index) => birdLabel(page, `bird-${index}`).evaluate((label, geo) => {
   const map = globalThis.__uxMaps.at(-1);
   const [canvas, box, point] = [map.getCanvas().getBoundingClientRect(), label.getBoundingClientRect(), map.project(geo)];
-  return [Math.round(box.x - canvas.x - point.x), Math.round(box.y + box.height / 2 - canvas.y - point.y)];
+  // Adding zero turns -0 into 0.
+  return [Math.round(box.x - canvas.x - point.x) + 0, Math.round(box.y + box.height / 2 - canvas.y - point.y) + 0];
 }, [ROBIN_POSITION.lon, ROBIN_POSITION.lat + index * ROW_STEP_LAT]);
 
 /** Ids of the listed birds that are not inside the width of the open list, one below the other. */
