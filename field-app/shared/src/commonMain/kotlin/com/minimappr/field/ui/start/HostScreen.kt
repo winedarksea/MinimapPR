@@ -2,6 +2,9 @@ package com.minimappr.field.ui.start
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +22,7 @@ fun HostScreen(
     onHost: (HostingChoice) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onSetUpRelay: () -> Unit = {},
 ) {
     StartFlowScaffold(
         title = HOST_SCREEN_TITLE,
@@ -39,6 +43,13 @@ fun HostScreen(
                 testTag = cardTag,
                 supportingContent = { HostCardDetails(card, readinessTag) },
             )
+            // Beside the card, not in it: the card itself is one disabled touch target.
+            if (card.offersRelaySetup) {
+                FilledTonalButton(
+                    onClick = onSetUpRelay,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.HOST_RELAY_SETUP),
+                ) { Text(RelaySetupCopy.TITLE) }
+            }
         }
     }
 }

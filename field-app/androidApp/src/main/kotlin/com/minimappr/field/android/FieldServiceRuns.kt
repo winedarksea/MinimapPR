@@ -47,6 +47,9 @@ interface FieldServiceRun {
     fun stop()
     fun dumpLines(): List<String>
     fun mark(label: String) = Unit
+
+    /** A permission was granted during the run: use it without a restart. Idempotent. */
+    fun adoptGrantedPermissions() = Unit
 }
 
 class ChirpLabServiceRun(private val controller: ChirpLabController) : FieldServiceRun {
@@ -174,4 +177,9 @@ class SessionServiceRun(
     }
 
     override fun mark(label: String) = Unit
+
+    /** Null runner: it is still starting and reads the permissions itself. */
+    override fun adoptGrantedPermissions() {
+        runner?.adoptGrantedPermissions()
+    }
 }

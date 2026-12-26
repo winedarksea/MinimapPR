@@ -103,7 +103,7 @@ class FieldSettingsController(
 
     private fun commitRelayAddress() {
         val draft = local.value.relayAddressDraft ?: return
-        // Blank means "use the build's relay", which the store holds as null (it rejects a blank string).
+        // Blank means "no relay", which the store holds as null (it rejects a blank string).
         val relayUrl = draft.trim().ifEmpty { null }
         saveSettingsEdit(FieldSettingField.RELAY_URL, onApplied = { it.copy(relayAddressDraft = null) }) {
             it.copy(device = it.device.copy(relayUrl = relayUrl))

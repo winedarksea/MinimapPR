@@ -32,7 +32,7 @@ object FieldKotlinOwnedSettingsChecks {
             }
             val relayUrl = device.relayUrl
             if (relayUrl != null && relayUrl.isBlank()) {
-                add(violation(FieldSettingField.RELAY_URL, "blank relay address (use none for the build default)"))
+                add(violation(FieldSettingField.RELAY_URL, "blank relay address (leave it unset for no relay)"))
             }
         }
 

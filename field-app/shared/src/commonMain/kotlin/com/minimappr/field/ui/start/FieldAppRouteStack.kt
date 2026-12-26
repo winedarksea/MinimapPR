@@ -10,6 +10,9 @@ enum class FieldAppRoute {
     START,
     JOIN,
     HOST,
+
+    /** The relay address, from Host or Join; back returns there. */
+    RELAY_SETUP,
     SETTINGS,
 
     /** Settings > About > Developer tools > Chirp lab (the legacy developer tabs, opened on Chirp lab). */
@@ -19,14 +22,14 @@ enum class FieldAppRoute {
     DEVELOPER_SYNC_STATUS,
     ;
 
-    /** Join / Host only make sense before a run; they are dropped once one starts. */
-    val isSessionEntryChoice: Boolean get() = this == JOIN || this == HOST
+    /** Join / Host (and relay setup on top of them) only make sense before a run; they are dropped once one starts. */
+    val isSessionEntryChoice: Boolean get() = this == JOIN || this == HOST || this == RELAY_SETUP
 }
 
 /**
  * The app's back stack: never empty, [START] at the bottom. Immutable so the
  * Compose state holding it changes only by replacement. No navigation
- * library: six routes and one root do not need one.
+ * library: seven routes and one root do not need one.
  */
 data class FieldAppRouteStack(val routes: List<FieldAppRoute> = listOf(FieldAppRoute.START)) {
     init {

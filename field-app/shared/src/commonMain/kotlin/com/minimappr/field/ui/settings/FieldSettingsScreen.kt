@@ -33,9 +33,9 @@ data class FieldSettingsNavigation(
 
 /** Settings bound to a [FieldSettingsController]. */
 @Composable
-fun FieldSettingsRoute(controller: FieldSettingsController, navigation: FieldSettingsNavigation, modifier: Modifier = Modifier) {
+fun FieldSettingsRoute(controller: FieldSettingsController, navigation: FieldSettingsNavigation, modifier: Modifier = Modifier, permissionsSection: @Composable () -> Unit = {}) {
     val state by controller.state.collectAsState()
-    FieldSettingsScreen(state = state, onIntent = controller::onIntent, navigation = navigation, modifier = modifier)
+    FieldSettingsScreen(state = state, onIntent = controller::onIntent, navigation = navigation, modifier = modifier, permissionsSection = permissionsSection)
 }
 
 /** Stateless Settings screen: renders [state], reports user actions through [onIntent]. */
@@ -45,6 +45,7 @@ fun FieldSettingsScreen(
     onIntent: (FieldSettingsIntent) -> Unit,
     navigation: FieldSettingsNavigation,
     modifier: Modifier = Modifier,
+    permissionsSection: @Composable () -> Unit = {},
 ) {
     Surface(modifier = modifier.fillMaxSize().testTag(FieldSettingsTestTags.SCREEN)) {
         Column(
@@ -66,6 +67,7 @@ fun FieldSettingsScreen(
                 )
             }
             FieldSettingsPhoneSection(state.phone, onIntent)
+            permissionsSection()
             FieldSettingsSoundCategoriesSection(state.soundCategories, onIntent)
             FieldSettingsChirpsSection(state.chirps, onIntent)
             FieldSettingsConnectionSection(state.connection, onIntent)

@@ -13,11 +13,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -27,15 +23,18 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import com.minimappr.field.session.entry.JoinTarget
+import com.minimappr.field.ui.components.FieldBanner
+import com.minimappr.field.ui.components.FieldBannerAction
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldEmptyState
 import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.theme.FieldSpacing
+import com.minimappr.field.ui.theme.FieldStatusTone
 
 /**
  * Live list of Wi-Fi sessions (one tap joins), then "Enter a code" for a
  * cellular session, then "Enter address" under Advanced for networks that
- * block discovery.
+ * block discovery. [draft] holds the typed text and outlives this screen.
  */
 @Composable
 fun JoinScreen(
@@ -44,6 +43,12 @@ fun JoinScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     configuration: StartFlowConfiguration = StartFlowConfiguration(),
+    draft: JoinEntryDraft,
+    onDraftChange: (JoinEntryDraft) -> Unit,
+    cellularAvailability: CellularJoinAvailability,
+    onSetUpRelay: () -> Unit,
+    /** The local-network prompt, where Android needs one to list sessions. */
+    nearbySessionsPermission: @Composable () -> Unit = {},
 ) {
     StartFlowScaffold(
         title = JoinScreenCopy.TITLE,
@@ -52,12 +57,15 @@ fun JoinScreen(
         backButton = StartFlowBackButton(onBack, StartFlowTestTags.JOIN_BACK),
     ) {
         FieldSectionHeader(JoinScreenCopy.NEARBY_HEADER, supportingText = JoinScreenCopy.NEARBY_SUPPORTING.takeIf { rows.isNotEmpty() })
+        nearbySessionsPermission()
         if (rows.isEmpty()) {
             FieldEmptyState(JoinEmptyStateText.TITLE, JoinEmptyStateText.MESSAGE, testTag = StartFlowTestTags.JOIN_EMPTY)
         }
         rows.forEach { row -> JoinSessionRowCard(row) { onJoin(row.session.joinTarget) } }
-        JoinCodeSection(configuration, onJoin)
-        JoinAddressSection(configuration, onJoin)
+        FieldSectionHeader(JoinScreenCopy.CODE_HEADER, supportingText = JoinScreenCopy.CODE_SUPPORTING)
+        CellularJoinNotice(cellularAvailability, onSetUpRelay)
+        JoinCodeEntry(configuration, draft, onDraftChange, canSubmit = cellularAvailability != CellularJoinAvailability.NeedsRelayAddress, onJoin)
+        JoinAddressSection(configuration, draft, onDraftChange, onJoin)
     }
 }
 
@@ -74,16 +82,37 @@ private fun JoinSessionRowCard(row: JoinSessionRow, onClick: () -> Unit) {
 }
 
 @Composable
-private fun JoinCodeSection(configuration: StartFlowConfiguration, onJoin: (JoinTarget) -> Unit) {
+private fun CellularJoinNotice(availability: CellularJoinAvailability, onSetUpRelay: () -> Unit) {
+    val (message, relayAction) = when (availability) {
+        CellularJoinAvailability.Available -> return
+        CellularJoinAvailability.NeedsRelayAddress -> RelaySetupCopy.NEEDED_BEFORE_CODE to RelaySetupCopy.TITLE
+        is CellularJoinAvailability.Doubtful ->
+            availability.explanation to RelaySetupCopy.CHANGE_ADDRESS.takeIf { availability.relayAddressMayBeWrong }
+    }
+    FieldBanner(
+        message = message,
+        tone = FieldStatusTone.WARNING,
+        action = relayAction?.let { FieldBannerAction(it, onSetUpRelay, StartFlowTestTags.JOIN_RELAY_SETUP) },
+        testTag = StartFlowTestTags.JOIN_CELLULAR_NOTICE,
+    )
+}
+
+@Composable
+private fun JoinCodeEntry(
+    configuration: StartFlowConfiguration,
+    draft: JoinEntryDraft,
+    onDraftChange: (JoinEntryDraft) -> Unit,
+    canSubmit: Boolean,
+    onJoin: (JoinTarget) -> Unit,
+) {
     val formatter = remember(configuration) { JoinCodeInputFormatter(configuration) }
-    var typedCode by rememberSaveable { mutableStateOf("") }
-    val displayed = formatter.display(typedCode)
-    val submit = { if (formatter.isComplete(typedCode)) onJoin(JoinTarget.Code(displayed)) }
-    FieldSectionHeader(JoinScreenCopy.CODE_HEADER, supportingText = JoinScreenCopy.CODE_SUPPORTING)
+    val displayed = formatter.display(draft.typedCode)
+    val codeCanBeJoined = canSubmit && formatter.isComplete(draft.typedCode)
+    val submit = { if (codeCanBeJoined) onJoin(JoinTarget.Code(displayed)) }
     OutlinedTextField(
         // The cursor stays at the end because the formatter may insert the separator.
         value = TextFieldValue(displayed, selection = TextRange(displayed.length)),
-        onValueChange = { typedCode = formatter.compact(it.text) },
+        onValueChange = { onDraftChange(draft.copy(typedCode = formatter.compact(it.text))) },
         label = { Text(JoinScreenCopy.CODE_LABEL) },
         placeholder = { Text(configuration.joinCodeExample) },
         singleLine = true,
@@ -94,26 +123,30 @@ private fun JoinCodeSection(configuration: StartFlowConfiguration, onJoin: (Join
     )
     FilledTonalButton(
         onClick = submit,
-        enabled = formatter.isComplete(typedCode),
+        enabled = codeCanBeJoined,
         modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.JOIN_CODE_SUBMIT),
     ) { Text(JoinScreenCopy.CODE_SUBMIT) }
 }
 
 @Composable
-private fun JoinAddressSection(configuration: StartFlowConfiguration, onJoin: (JoinTarget) -> Unit) {
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
-    var typedAddress by rememberSaveable { mutableStateOf("") }
+private fun JoinAddressSection(
+    configuration: StartFlowConfiguration,
+    draft: JoinEntryDraft,
+    onDraftChange: (JoinEntryDraft) -> Unit,
+    onJoin: (JoinTarget) -> Unit,
+) {
+    val showAdvanced = draft.advancedIsShown
     TextButton(
-        onClick = { showAdvanced = !showAdvanced },
+        onClick = { onDraftChange(draft.copy(advancedIsShown = !showAdvanced)) },
         modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.JOIN_ADVANCED_TOGGLE),
     ) { Text(if (showAdvanced) JoinScreenCopy.ADVANCED_HIDE else JoinScreenCopy.ADVANCED_SHOW) }
     if (!showAdvanced) return
-    val trimmedAddress = typedAddress.trim()
+    val trimmedAddress = draft.typedAddress.trim()
     val submit = { if (trimmedAddress.isNotEmpty()) onJoin(JoinTarget.Address(trimmedAddress)) }
     Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         OutlinedTextField(
-            value = typedAddress,
-            onValueChange = { typedAddress = it },
+            value = draft.typedAddress,
+            onValueChange = { onDraftChange(draft.copy(typedAddress = it)) },
             label = { Text(JoinScreenCopy.ADDRESS_LABEL) },
             placeholder = { Text(configuration.joinAddressExample) },
             supportingText = { Text(JoinScreenCopy.ADDRESS_SUPPORTING) },

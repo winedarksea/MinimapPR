@@ -20,8 +20,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Android 17 local network protection; requested at runtime on SDK >= 37. -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Below targetSdk 37, INTERNET implies local network access and Android's
+         guidance is not to declare ACCESS_LOCAL_NETWORK. Declare it here when
+         targetSdk becomes 37; runtimePermissionExists() then starts asking. -->
 
     <!-- usesCleartextTraffic: the LAN session is ws:// to an arbitrary
          private IP (unsealed dev transport; a domain-config cannot match IP

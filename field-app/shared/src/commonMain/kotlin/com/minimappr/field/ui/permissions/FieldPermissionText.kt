@@ -1,0 +1,77 @@
+package com.minimappr.field.ui.permissions
+
+import com.minimappr.field.permissions.FieldPermissionStanding
+import com.minimappr.field.permissions.FieldRuntimePermission
+
+/** What a permission is for, in the words shown before Android's own dialog. */
+object FieldPermissionText {
+    const val CONTINUE = "Continue"
+    const val TRY_AGAIN = "Try again"
+    const val OPEN_ANDROID_SETTINGS = "Open Android settings"
+    const val ALLOW = "Allow"
+    const val NOT_NOW = "Not now"
+    const val BACK = "Back"
+    const val SETTINGS_SECTION = "Permissions"
+    const val ALLOWED = "Allowed"
+    const val NOT_ALLOWED = "Not allowed"
+    const val NOT_ASKED = "Not asked yet"
+
+    fun name(permission: FieldRuntimePermission): String = when (permission) {
+        FieldRuntimePermission.MICROPHONE -> "Microphone"
+        FieldRuntimePermission.NOTIFICATIONS -> "Notifications"
+        FieldRuntimePermission.LOCATION -> "Location"
+        FieldRuntimePermission.LOCAL_NETWORK -> "Local network"
+        FieldRuntimePermission.MOTION -> "Physical activity"
+    }
+
+    fun purpose(permission: FieldRuntimePermission): String = when (permission) {
+        FieldRuntimePermission.MICROPHONE ->
+            "Field listens through the microphone to name birds and other sounds around you. When you listen solo, the sound stays on this phone."
+        FieldRuntimePermission.NOTIFICATIONS ->
+            "Shows the latest bird, drone and gunshot alerts, and a Stop button while the screen is off. Listening works without it."
+        FieldRuntimePermission.LOCATION ->
+            "Marks birds that are unusual where you are, and places the phones of a session on the map. Approximate is enough for the birds. Listening works without it."
+        FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a Wi-Fi session."
+        FieldRuntimePermission.MOTION ->
+            "Lets a session tell walking from handling the phone, so it knows when a phone has moved. The session works without it."
+    }
+
+    /** Title of the screen a waiting start shows. */
+    fun entryTitle(permission: FieldRuntimePermission, standing: FieldPermissionStanding): String =
+        if (standing == FieldPermissionStanding.NOT_ASKED) "${name(permission)} needed" else "${name(permission)} not allowed"
+
+    /** What the user can do about [standing]; null when the purpose and the button say it all. */
+    fun wayForward(permission: FieldRuntimePermission, standing: FieldPermissionStanding): String? = when (standing) {
+        FieldPermissionStanding.NOT_ASKED -> "Android asks you next."
+        FieldPermissionStanding.REFUSED_CAN_ASK_AGAIN -> "Without it this can't start. You can try again."
+        FieldPermissionStanding.REFUSED_MAYBE_FOR_GOOD ->
+            "Without it this can't start. Try again, or if Android doesn't ask, allow \"${name(permission)}\" in Android settings and come back."
+        FieldPermissionStanding.REFUSED_FOR_GOOD ->
+            "Android won't ask again. Allow \"${name(permission)}\" in Android settings, then come back here."
+        FieldPermissionStanding.GRANTED, FieldPermissionStanding.NOT_NEEDED_ON_THIS_ANDROID -> null
+    }
+
+    fun standingLabel(standing: FieldPermissionStanding): String = when (standing) {
+        FieldPermissionStanding.GRANTED, FieldPermissionStanding.NOT_NEEDED_ON_THIS_ANDROID -> ALLOWED
+        FieldPermissionStanding.NOT_ASKED -> NOT_ASKED
+        FieldPermissionStanding.REFUSED_CAN_ASK_AGAIN,
+        FieldPermissionStanding.REFUSED_MAYBE_FOR_GOOD,
+        FieldPermissionStanding.REFUSED_FOR_GOOD,
+        -> NOT_ALLOWED
+    }
+}
+
+/** Stable tags for the device tests. */
+object FieldPermissionTestTags {
+    const val ENTRY_SCREEN = "field-permission-entry"
+    const val ENTRY_EXPLANATION = "field-permission-entry-explanation"
+    const val ENTRY_ASK = "field-permission-entry-ask"
+    const val ENTRY_OPEN_SETTINGS = "field-permission-entry-open-settings"
+    const val ENTRY_BACK = "field-permission-entry-back"
+    const val SETTINGS_SECTION = "field-permission-settings"
+
+    fun card(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}"
+    fun cardAllow(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}-allow"
+    fun cardNotNow(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}-not-now"
+    fun settingsAction(permission: FieldRuntimePermission) = "field-permission-settings-${permission.wireName}"
+}

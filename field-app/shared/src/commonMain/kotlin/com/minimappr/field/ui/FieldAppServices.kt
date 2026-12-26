@@ -1,6 +1,8 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.models.FieldModelStore
+import com.minimappr.field.permissions.FieldPermissionFlow
+import com.minimappr.field.permissions.NoRuntimePermissionsPlatform
 import com.minimappr.field.session.entry.SessionEntryCoordinator
 import com.minimappr.field.settings.FieldSettingsValidator
 import com.minimappr.field.settings.FieldUserSettingsStore
@@ -19,4 +21,6 @@ class FieldAppServices(
     val settingsValidator: FieldSettingsValidator,
     val classifierChainEditor: ClassifierChainEditor,
     val appVersionText: String,
+    /** Runtime permissions; the default never asks (platforms and tests without them). */
+    val permissions: FieldPermissionFlow = FieldPermissionFlow(NoRuntimePermissionsPlatform),
 )

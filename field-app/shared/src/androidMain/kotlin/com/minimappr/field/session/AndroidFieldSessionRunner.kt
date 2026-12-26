@@ -118,12 +118,12 @@ class AndroidFieldSessionRunner(
     private var recording: FieldRunRecording? = null
     private var advertiser: AndroidNsdHostAdvertiser? = null
     private var browser: AndroidNsdHostBrowser? = null
-    private var conditionMonitor: AndroidDeviceConditionMonitor? = null
+    @Volatile private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
     /** Owned here, not by the service scope: cancelled in [stop] before the device closes. */
     private var labelNameLoggingJob: Job? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
-    private var locationAndRegion: AndroidSessionLocationAndRegion? = null
+    @Volatile private var locationAndRegion: AndroidSessionLocationAndRegion? = null
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
     private val mutableLocationStatus = MutableStateFlow<FieldLocationStatus?>(null)
 
@@ -332,6 +332,12 @@ class AndroidFieldSessionRunner(
         host ?: throw SessionEntryFailedException(SessionEntryFailure.NoHostFound)
         Log.i(LOG_TAG, "joining NSD host ${host.serviceName} at ${host.hostAddress}:${host.port}")
         return DiscoveredLanHostAddress("${host.hostAddress}:${host.port}", host.sessionIdHex)
+    }
+
+    /** A permission was granted during the run: use it without a restart. Idempotent. */
+    fun adoptGrantedPermissions() {
+        locationAndRegion?.startLocation()
+        conditionMonitor?.startStepDetector()
     }
 
     /** Idempotent. Audio first (playback outcomes still reach the device), then device, transport and files. */

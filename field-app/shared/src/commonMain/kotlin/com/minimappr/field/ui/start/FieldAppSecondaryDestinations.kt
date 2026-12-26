@@ -10,14 +10,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldDeveloperTools
 import com.minimappr.field.ui.FieldScreen
 import com.minimappr.field.ui.ROW_SPACING
+import com.minimappr.field.ui.permissions.FieldPermissionSettingsSection
 import com.minimappr.field.ui.settings.FieldSettingsController
 import com.minimappr.field.ui.settings.FieldSettingsNavigation
 import com.minimappr.field.ui.settings.FieldSettingsRoute
@@ -48,7 +55,19 @@ internal fun FieldSettingsDestination(
             scope = scope,
         )
     }
-    FieldSettingsRoute(controller, FieldSettingsNavigation(onBack = onBack, onOpenChirpLab = onOpenChirpLab, onOpenSyncStatus = onOpenSyncStatus))
+    val settings by services.settingsStore.settings.collectAsState()
+    val flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies
+    var flaggedUnusualBirdsBefore by remember { mutableStateOf(flagsUnusualBirds) }
+    LaunchedEffect(flagsUnusualBirds) {
+        // Only on switching it on here: it is on by default, and opening Settings asks nothing.
+        if (flagsUnusualBirds && !flaggedUnusualBirdsBefore) services.permissions.askBecauseFeatureWasSwitchedOn(FieldRuntimePermission.LOCATION)
+        flaggedUnusualBirdsBefore = flagsUnusualBirds
+    }
+    FieldSettingsRoute(
+        controller,
+        FieldSettingsNavigation(onBack = onBack, onOpenChirpLab = onOpenChirpLab, onOpenSyncStatus = onOpenSyncStatus),
+        permissionsSection = { FieldPermissionSettingsSection(services.permissions) },
+    )
 }
 
 /** The legacy developer tabs on a themed, inset, scrolling surface; [onBack] null when back is the platform's. */
