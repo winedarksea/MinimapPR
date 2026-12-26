@@ -1,11 +1,19 @@
-use crate::audio::detection_actions::DetectionAudioActions;
-use crate::pages::analysis::AnalysisFilters;
-use gloo_net::http::Request;
+use crate::analysis_filters::RollingWindow;
+use crate::audio::detection_actions::{audio_analysis_href, DetectionAudioActions};
+use crate::event_text::{age_text, id_score_text};
+use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::filter_address::{
+    filter_summary_text, shared_request_parameters, AnalysisFilters, AnalysisPage, WindowButton,
+};
+use crate::state::AppState;
+use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use leptos_router::components::A;
-use leptos_router::hooks::use_params_map;
 use serde::Deserialize;
+
+const LABEL_WINDOWS: [RollingWindow; 4] =
+    [RollingWindow::OneDay, RollingWindow::SevenDays, RollingWindow::ThirtyDays, RollingWindow::OneYear];
+const RECENT_CALLS_SHOWN: u32 = 50;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct LabelSummary {
@@ -43,49 +51,25 @@ struct LabelDetailResponse {
 
 #[component]
 pub fn LabelSummaryView() -> impl IntoView {
-    let data: RwSignal<Option<LabelsResponse>> = RwSignal::new(None);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-    let window = RwSignal::new("30d".to_string());
-    let classifier = use_context::<AnalysisFilters>()
-        .expect("AnalysisFilters context provided by AnalysisLayout")
-        .classifier;
-
-    let reload = move |w: String, cls: Option<String>| {
-        let mut url = format!("/api/v1/analytics/labels?window={}", w);
-        if let Some(c) = cls {
-            url.push_str(&format!("&classifier={}", js_sys::encode_uri_component(&c)));
-        }
-        spawn_local(async move {
-            match Request::get(&url).send().await {
-                Ok(resp) if resp.ok() => match resp.json::<LabelsResponse>().await {
-                    Ok(d) => data.set(Some(d)),
-                    Err(e) => error.set(Some(format!("parse: {e}"))),
-                },
-                Ok(resp) => error.set(Some(format!("HTTP {}", resp.status()))),
-                Err(e) => error.set(Some(e.to_string())),
-            }
-        });
-    };
-
-    Effect::new(move |_| {
-        let w = window.get();
-        let cls = classifier.get();
-        reload(w, cls);
+    let filters = use_context::<AnalysisFilters>().expect("AnalysisFilters context provided by AnalysisLayout");
+    let request_address = Memo::new(move |_| {
+        filters.is_open(AnalysisPage::Labels).then(|| label_request_address(filters, "/api/v1/analytics/labels"))
     });
+    let answer = load_analysis_answer::<LabelsResponse>(request_address);
 
     view! {
         <div class="labels-view">
             <div class="daily-toolbar">
-                <WindowButton window=window label="24h" />
-                <WindowButton window=window label="7d" />
-                <WindowButton window=window label="30d" />
-                <WindowButton window=window label="365d" />
-                <span class="daily-error">{move || error.get().unwrap_or_default()}</span>
+                <WindowButtons filters />
+                <FilterSummary filters />
+                <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
             </div>
 
             {move || {
-                let Some(d) = data.get() else {
-                    return view! { <div class="empty-state">"Loading…"</div> }.into_any();
+                let d = match answer.get() {
+                    AnalysisAnswer::Loaded(labels) => labels,
+                    AnalysisAnswer::Loading => return view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                    AnalysisAnswer::Failed(_) => return ().into_any(),
                 };
                 if d.labels.is_empty() {
                     return view! { <div class="empty-state">"No detections in window"</div> }.into_any();
@@ -108,8 +92,8 @@ pub fn LabelSummaryView() -> impl IntoView {
                             {d.labels.into_iter().map(|row| {
                                 let frac = (row.count as f64) / (max_count as f64);
                                 let width = format!("{}%", (frac * 100.0).round() as u32);
-                                let last_age = row.last_seen_ns.map(format_age_ns).unwrap_or_else(|| "—".into());
-                                let href = format!("/analysis/labels/{}", row.label);
+                                let last_age = age_text(row.last_seen_ns, js_sys::Date::now());
+                                let label = row.label.clone();
                                 view! {
                                     <tr>
                                         <td><strong>{row.label.clone()}</strong></td>
@@ -121,9 +105,7 @@ pub fn LabelSummaryView() -> impl IntoView {
                                         <td class="mono">{row.node_count.unwrap_or(0)}</td>
                                         <td class="mono">{last_age}</td>
                                         <td>
-                                            <A href=href>
-                                                <span class="btn-sm">"Detail →"</span>
-                                            </A>
+                                            <LabelHistoryLink filters label />
                                         </td>
                                     </tr>
                                 }
@@ -137,75 +119,88 @@ pub fn LabelSummaryView() -> impl IntoView {
 }
 
 #[component]
-fn WindowButton(window: RwSignal<String>, label: &'static str) -> impl IntoView {
-    let is_active = move || window.get() == label;
-    view! {
-        <button
-            class="btn-sm"
-            class:active=is_active
-            on:click=move |_| window.set(label.to_string())
-        >{label}</button>
-    }
-}
-
-#[component]
 pub fn LabelDetailView() -> impl IntoView {
-    let params = use_params_map();
-    let label = move || params.read().get("id").unwrap_or_default();
-    let data: RwSignal<Option<LabelDetailResponse>> = RwSignal::new(None);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-
-    Effect::new(move |_| {
-        let lbl = label();
-        if lbl.is_empty() {
-            return;
-        }
-        let url = format!(
-            "/api/v1/analytics/labels/{}?window=30d&recent_limit=50",
-            js_sys::encode_uri_component(&lbl),
-        );
-        spawn_local(async move {
-            match Request::get(&url).send().await {
-                Ok(resp) if resp.ok() => match resp.json::<LabelDetailResponse>().await {
-                    Ok(d) => data.set(Some(d)),
-                    Err(e) => error.set(Some(format!("parse: {e}"))),
-                },
-                Ok(resp) => error.set(Some(format!("HTTP {}", resp.status()))),
-                Err(e) => error.set(Some(e.to_string())),
-            }
-        });
+    let filters = use_context::<AnalysisFilters>().expect("AnalysisFilters context provided by AnalysisLayout");
+    let label = Memo::new(move |_| filters.label_of_history());
+    let request_address = Memo::new(move |_| {
+        label.get().map(|label| {
+            let path = format!("/api/v1/analytics/labels/{}", encode_uri_component_pure(&label));
+            format!("{}&recent_limit={RECENT_CALLS_SHOWN}", label_request_address(filters, &path))
+        })
     });
+    let answer = load_analysis_answer::<LabelDetailResponse>(request_address);
 
     view! {
         <div class="labels-view">
             <div class="daily-toolbar">
-                <A href="/analysis/labels"><span class="btn-sm">"← All labels"</span></A>
-                <span class="daily-window-label">{label}</span>
-                <span class="daily-error">{move || error.get().unwrap_or_default()}</span>
+                <A href=move || filters.address_with_filters("/analysis/labels")>
+                    <span class="btn-sm">"← All labels"</span>
+                </A>
+                <span class="daily-window-label label-detail-name">
+                    {move || label.get().unwrap_or_else(|| "The address names no label".into())}
+                </span>
+                <WindowButtons filters />
+                <FilterSummary filters />
+                <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
             </div>
-            {move || {
-                let Some(d) = data.get() else {
-                    return view! { <div class="empty-state">"Loading…"</div> }.into_any();
-                };
-                if d.total == 0 {
-                    return view! { <div class="empty-state">"No detections for this label in the last 30 days"</div> }.into_any();
+            {move || match answer.get() {
+                _ if label.get().is_none() => ().into_any(),
+                AnalysisAnswer::Loading => view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                AnalysisAnswer::Failed(_) => ().into_any(),
+                AnalysisAnswer::Loaded(detail) if detail.total == 0 => {
+                    view! { <div class="empty-state">"No detections of this label with these filters"</div> }.into_any()
                 }
-                view! { <LabelDetailBody data=d /> }.into_any()
+                AnalysisAnswer::Loaded(detail) => view! { <LabelDetailBody data=detail /> }.into_any(),
             }}
         </div>
     }
 }
 
+/// Opened by us, not by the router's own click handler: see `AnalysisFilters::open`.
+#[component]
+fn LabelHistoryLink(filters: AnalysisFilters, label: String) -> impl IntoView {
+    let address = Memo::new(move |_| filters.label_history_address(&label));
+    let on_click = move |event: web_sys::MouseEvent| {
+        let is_plain_click = event.button() == 0
+            && !(event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key());
+        if is_plain_click {
+            event.prevent_default();
+            filters.open(&address.get_untracked(), true);
+        }
+    };
+    view! {
+        // Runs before the router's listener, which is on the window and leaves a handled click alone.
+        <a href=move || address.get() on:click=on_click>
+            <span class="btn-sm">"Detail →"</span>
+        </a>
+    }
+}
+
+/// `path` with the period, zone and classifier the page shows.
+fn label_request_address(filters: AnalysisFilters, path: &str) -> String {
+    let window = filters.rolling_window().as_parameter();
+    format!("{path}?window={window}{}", shared_request_parameters(&filters.values()))
+}
+
+#[component]
+fn WindowButtons(filters: AnalysisFilters) -> impl IntoView {
+    LABEL_WINDOWS.map(|window| view! { <WindowButton filters window /> }).collect_view()
+}
+
+#[component]
+fn FilterSummary(filters: AnalysisFilters) -> impl IntoView {
+    view! {
+        <span class="analysis-filter-summary">
+            {move || filter_summary_text(filters.rolling_window().as_text(), &filters.values())}
+        </span>
+    }
+}
+
 #[component]
 fn LabelDetailBody(data: LabelDetailResponse) -> impl IntoView {
-    let last_seen = data
-        .last_seen_ns
-        .map(format_age_ns)
-        .unwrap_or_else(|| "—".into());
-    let first_seen = data
-        .first_seen_ns
-        .map(format_age_ns)
-        .unwrap_or_else(|| "—".into());
+    let now_ms = js_sys::Date::now();
+    let last_seen = age_text(data.last_seen_ns, now_ms);
+    let first_seen = age_text(data.first_seen_ns, now_ms);
     let hour_max = *data.hour_histogram.iter().max().unwrap_or(&1).max(&1);
     let dow_max = *data.dow_histogram.iter().max().unwrap_or(&1).max(&1);
     let month_max = *data.month_histogram.iter().max().unwrap_or(&1).max(&1);
@@ -220,7 +215,7 @@ fn LabelDetailBody(data: LabelDetailResponse) -> impl IntoView {
                 <div class="panel-header">"Overview"</div>
                 <div style="padding:12px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px">
                     <div class="node-detail-label">"Total"</div>
-                    <div class="mono">{data.total}</div>
+                    <div class="mono label-detail-total">{data.total}</div>
                     <div class="node-detail-label">"First seen"</div>
                     <div class="mono">{first_seen}</div>
                     <div class="node-detail-label">"Last seen"</div>
@@ -286,22 +281,20 @@ fn LabelDetailBody(data: LabelDetailResponse) -> impl IntoView {
 #[component]
 fn RecentDetList(detections: Vec<crate::state::Detection>) -> impl IntoView {
     view! {
-        <table class="data-table">
+        <table class="data-table label-recent-table">
             <thead>
                 <tr>
-                    <th>"Time"</th>
+                    <th>"Heard"</th>
                     <th>"Node"</th>
-                    <th>"Conf"</th>
+                    <th>"ID score"</th>
                     <th>"Audio"</th>
                 </tr>
             </thead>
             <tbody>
                 {detections.into_iter().map(|d| {
-                    let age = d.report_time_ns.map(format_age_ns).unwrap_or_else(|| "—".into());
+                    let age = age_text(d.sound_time_ns, js_sys::Date::now());
                     let node = d.node_id.clone().unwrap_or_else(|| "—".into());
-                    let conf = d.label_confidence.or(d.confidence)
-                        .map(|c| format!("{:.0}%", c * 100.0))
-                        .unwrap_or_else(|| "—".into());
+                    let conf = id_score_text(d.label_confidence);
                     let has_audio = d.has_audio.unwrap_or(false) || d.snippet_path.is_some();
                     let eid = d.event_id.clone();
                     view! {
@@ -312,10 +305,10 @@ fn RecentDetList(detections: Vec<crate::state::Detection>) -> impl IntoView {
                             <td>
                                 {if has_audio {
                                     view! {
-                                        <DetectionAudioActions event_id=eid.clone() />
+                                        <DetectionAudioActions event_id=eid />
                                     }.into_any()
                                 } else {
-                                    view! { <span style="color:var(--text-muted)">"-"</span> }.into_any()
+                                    view! { <AnalyzeWithoutAudio event_id=eid /> }.into_any()
                                 }}
                             </td>
                         </tr>
@@ -326,17 +319,22 @@ fn RecentDetList(detections: Vec<crate::state::Detection>) -> impl IntoView {
     }
 }
 
-fn format_age_ns(ts_ns: i64) -> String {
-    let now_ms = js_sys::Date::now();
-    let sample_ms = ts_ns as f64 / 1_000_000.0;
-    let age_s = ((now_ms - sample_ms) / 1000.0).max(0.0);
-    if age_s < 60.0 {
-        format!("{:.0}s ago", age_s)
-    } else if age_s < 3600.0 {
-        format!("{:.0}m ago", age_s / 60.0)
-    } else if age_s < 86400.0 {
-        format!("{:.1}h ago", age_s / 3600.0)
-    } else {
-        format!("{:.1}d ago", age_s / 86400.0)
+/// A call without a clip still has its scores, location evidence and review.
+#[component]
+fn AnalyzeWithoutAudio(event_id: String) -> impl IntoView {
+    let state = use_context::<AppState>().expect("AppState");
+    let page_address = audio_analysis_href(&event_id);
+    view! {
+        <span class="muted">"No audio "</span>
+        <button class="btn-sm" on:click=move |_| {
+            state.audio_drawer_detection_id.set(Some(event_id.clone()));
+            state.audio_drawer_track_id.set(None);
+            state.audio_drawer_open.set(true);
+        }>
+            "Analyze"
+        </button>
+        <A href=page_address attr:title="Open the analysis page">
+            <span class="btn-sm">"⤢"</span>
+        </A>
     }
 }

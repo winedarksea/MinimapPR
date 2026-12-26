@@ -25,7 +25,7 @@ from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin
 from minimappr.storage.detection_matrix_queries import DetectionMatrixQueriesMixin
 from minimappr.storage.heatmap_queries import HeatmapQueriesMixin
 from minimappr.storage.housekeeping_indexes import ensure_housekeeping_indexes
-from minimappr.storage.json_columns import json_dumps as _json_dumps, json_loads as _json_loads
+from minimappr.storage.json_columns import json_dumps as _json_dumps, json_loads as _json_loads, json_object
 from minimappr.storage.label_detail_queries import LabelDetailQueriesMixin
 from minimappr.storage.label_summary_queries import LabelSummaryQueriesMixin
 from minimappr.storage.detection_owned_files import unlink_file_paths
@@ -3531,7 +3531,7 @@ class Storage(
             zone_ids=_json_loads(row["zone_ids_json"], []),
             tdoa_s=_json_loads(row["tdoa_json"], {}),
             classifier_scores=_json_loads(row["classifier_scores_json"], {}),
-            feature_summary=_json_loads(row["feature_summary_json"], {}),
+            feature_summary=json_object(row["feature_summary_json"]),
             review_state=row["review_state"] or "unreviewed",
             review_label_id=row["review_label_id"],
             review_label=row["review_label"],

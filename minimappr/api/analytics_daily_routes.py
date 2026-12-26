@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from minimappr.api.analytics_window import require_time_zone
 from minimappr.api.request_state import require_state
 from minimappr.config import Settings
+from minimappr.core.analytics_time_buckets import (
+    NANOSECONDS_PER_SECOND,
+    day_hour_edges,
+    local_iso_text,
+    rolling_hour_edges,
+)
 
 analytics_daily_router = APIRouter()
 
@@ -25,83 +35,61 @@ async def get_analytics_daily(
     """Daily detection activity matrix.
 
     Two modes:
-    - rolling (default): `[end-hours, end]` snapped to hour boundaries;
-      `end` defaults to now.
-    - calendar: `date=YYYY-MM-DD` → 00:00 to 24:00 local on that date.
+    - rolling (default): the `hours` elapsed hours up to and including the local
+      hour of `end`, which defaults to now.
+    - calendar: `date=YYYY-MM-DD` → that local day, 23 to 25 hours long.
 
-    Response cache-control: 30s (set by the client via frontend `fetch`).
+    `hours` in the answer is the number of buckets; `bucket_starts` are their
+    start instants in local time with the offset of that instant. `today` is the
+    current date in the zone.
     """
-    from datetime import datetime, timedelta, timezone as _tz
-    try:
-        from zoneinfo import ZoneInfo
-        tz_info = ZoneInfo(tz)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid tz '{tz}': {exc}") from exc
-
+    time_zone = require_time_zone(tz)
     state = require_state(request)
     settings: Settings = state.settings
+    now = datetime.fromtimestamp(time.time_ns() // NANOSECONDS_PER_SECOND, time_zone)
 
-    bucket_ns = 3600 * 1_000_000_000
     mode: Literal["rolling", "calendar"]
     if date is not None:
         mode = "calendar"
-        try:
-            y, m, d = (int(p) for p in date.split("-"))
-            start_local = datetime(y, m, d, tzinfo=tz_info)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid date '{date}': {exc}") from exc
-        end_local = start_local + timedelta(hours=24)
-        num_buckets = 24
+        edges = _calendar_edges(date, time_zone)
     else:
         mode = "rolling"
-        now_utc = datetime.now(tz=_tz.utc)
-        if end is None:
-            end_local = now_utc.astimezone(tz_info)
-        else:
-            try:
-                parsed = datetime.fromisoformat(end.replace("Z", "+00:00"))
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid end '{end}': {exc}") from exc
-            end_local = parsed.astimezone(tz_info) if parsed.tzinfo else parsed.replace(tzinfo=tz_info)
-        # Snap end up to the next hour boundary (rolling window ends at "current hour").
-        end_local = end_local.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-        num_buckets = hours
-        start_local = end_local - timedelta(hours=num_buckets)
-
-    start_ns = int(start_local.astimezone(_tz.utc).timestamp() * 1e9)
-    end_ns = int(end_local.astimezone(_tz.utc).timestamp() * 1e9)
+        edges = _rolling_edges(end, hours, now, time_zone)
 
     labels, counts, bucket_totals = await state.storage.detection_matrix(
-        start_ns=start_ns,
-        end_ns=end_ns,
-        bucket_ns=bucket_ns,
+        bucket_edges_ns=[edge * NANOSECONDS_PER_SECOND for edge in edges],
         min_label_confidence=settings.detection_min_confidence,
         max_labels=max_labels,
         classifier=classifier,
     )
-
-    # Back-fill empty matrix shape when there's nothing to show, so the client
-    # still gets a 24-wide row of zeros rather than length-0 arrays.
-    if not labels:
-        counts = []
-        bucket_totals = [0] * num_buckets
-
-    # Generate bucket_starts (ISO in the requested tz for display).
-    bucket_starts = [
-        (start_local + timedelta(hours=i)).isoformat(timespec="seconds")
-        for i in range(num_buckets)
-    ]
-    label_totals = [sum(row) for row in counts]
-
+    headings = [local_iso_text(edge, time_zone) for edge in edges]
     return {
         "mode": mode,
         "tz": tz,
-        "hours": num_buckets,
-        "start": start_local.isoformat(timespec="seconds"),
-        "end": end_local.isoformat(timespec="seconds"),
-        "bucket_starts": bucket_starts,
+        "today": now.date().isoformat(),
+        "hours": len(edges) - 1,
+        "start": headings[0],
+        "end": headings[-1],
+        "bucket_starts": headings[:-1],
         "labels": labels,
         "counts": counts,
-        "label_totals": label_totals,
+        "label_totals": [sum(row) for row in counts],
         "bucket_totals": bucket_totals,
     }
+
+
+def _calendar_edges(date: str, time_zone: ZoneInfo) -> list[int]:
+    try:
+        return day_hour_edges(datetime.strptime(date, "%Y-%m-%d").date(), time_zone)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid date '{date}': {exc}") from exc
+
+
+def _rolling_edges(end: str | None, hours: int, now: datetime, time_zone: ZoneInfo) -> list[int]:
+    try:
+        last_included = now if end is None else datetime.fromisoformat(end.replace("Z", "+00:00"))
+        if last_included.tzinfo is None:
+            last_included = last_included.replace(tzinfo=time_zone)
+        return rolling_hour_edges(last_included.astimezone(time_zone), hours)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid end '{end}': {exc}") from exc

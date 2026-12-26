@@ -36,6 +36,8 @@ dependencies = [
     "aiosqlite>=0.21,<1.0",
     "httpx>=0.28,<1.0",
     "pyyaml>=6.0,<7.0",
+    # Time zones of the Analysis pages on hosts without a system database (Windows, slim images).
+    "tzdata>=2025.2",
     # tensorflow-metal 1.2.0 on Apple Silicon requires tensorflow==2.18.*;
     # loosen the lower bound so Mac installs are not blocked.
     "tensorflow>=2.18,<3.0",

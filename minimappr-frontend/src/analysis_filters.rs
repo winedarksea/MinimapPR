@@ -40,6 +40,17 @@ impl RollingWindow {
         }
     }
 
+    /// "Last 7 days"
+    pub fn as_text(self) -> &'static str {
+        match self {
+            Self::OneHour => "Last hour",
+            Self::OneDay => "Last 24 hours",
+            Self::SevenDays => "Last 7 days",
+            Self::ThirtyDays => "Last 30 days",
+            Self::OneYear => "Last 365 days",
+        }
+    }
+
     fn from_parameter(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|window| window.as_parameter() == value)
     }
@@ -77,6 +88,20 @@ impl CalendarDay {
             return None;
         }
         Self::new(value[..4].parse().ok()?, value[5..7].parse().ok()?, value[8..].parse().ok()?)
+    }
+
+    pub fn next(self) -> Option<Self> {
+        Self::new(self.year, self.month, self.day + 1)
+            .or_else(|| Self::new(self.year, self.month + 1, 1))
+            .or_else(|| Self::new(self.year + 1, 1, 1))
+    }
+
+    pub fn previous(self) -> Option<Self> {
+        if self.day > 1 {
+            return Self::new(self.year, self.month, self.day - 1);
+        }
+        let (year, month) = if self.month > 1 { (self.year, self.month - 1) } else { (self.year - 1, 12) };
+        (28..=31).rev().find_map(|day| Self::new(year, month, day))
     }
 
     pub fn as_iso(self) -> String {
@@ -253,5 +278,18 @@ mod tests {
         assert!(CalendarDay::new(2026, 2, 29).is_none());
         assert!(CalendarDay::new(2100, 2, 29).is_none());
         assert!(CalendarDay::from_iso("+026-01-01").is_none());
+    }
+
+    #[test]
+    fn days_follow_each_other_across_months_and_years() {
+        for (day, next) in [
+            ("2026-06-09", "2026-06-10"), ("2026-04-30", "2026-05-01"), ("2024-02-28", "2024-02-29"),
+            ("2026-02-28", "2026-03-01"), ("2026-12-31", "2027-01-01"),
+        ] {
+            let (day, next) = (CalendarDay::from_iso(day).unwrap(), CalendarDay::from_iso(next).unwrap());
+            assert_eq!((day.next(), next.previous()), (Some(next), Some(day)));
+        }
+        assert_eq!(CalendarDay::new(9_999, 12, 31).unwrap().next(), None);
+        assert_eq!(CalendarDay::new(1, 1, 1).unwrap().previous(), None);
     }
 }

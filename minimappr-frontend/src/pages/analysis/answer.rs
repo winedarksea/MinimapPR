@@ -1,0 +1,69 @@
+//! Loads the answer to the filters now in the address.
+
+use gloo_net::http::{Request, Response};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnalysisAnswer<T> {
+    Loading,
+    Failed(String),
+    Loaded(T),
+}
+
+impl<T> AnalysisAnswer<T> {
+    pub fn failure_text(&self) -> String {
+        match self {
+            Self::Failed(reason) => reason.clone(),
+            Self::Loading | Self::Loaded(_) => String::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    detail: String,
+}
+
+/// Asks again whenever `request_address` changes (`None`: nothing to ask). The
+/// old answer goes at once, and a late one is dropped: either would stand under
+/// filters it does not answer.
+pub fn load_analysis_answer<T>(request_address: Memo<Option<String>>) -> RwSignal<AnalysisAnswer<T>>
+where
+    T: DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    let answer = RwSignal::new(AnalysisAnswer::Loading);
+    Effect::new(move |_| {
+        let Some(address) = request_address.get() else { return };
+        answer.set(AnalysisAnswer::Loading);
+        spawn_local(async move {
+            let loaded = match fetch::<T>(&address).await {
+                Ok(value) => AnalysisAnswer::Loaded(value),
+                Err(reason) => AnalysisAnswer::Failed(reason),
+            };
+            // `None` as well when the page was left meanwhile.
+            if request_address.try_get_untracked().flatten().as_deref() == Some(address.as_str()) {
+                answer.set(loaded);
+            }
+        });
+    });
+    answer
+}
+
+async fn fetch<T: DeserializeOwned>(address: &str) -> Result<T, String> {
+    let response = Request::get(address).send().await.map_err(|error| format!("Could not load: {error}"))?;
+    if !response.ok() {
+        return Err(refusal_text(&response).await);
+    }
+    response.json::<T>().await.map_err(|error| format!("Unreadable answer: {error}"))
+}
+
+async fn refusal_text(response: &Response) -> String {
+    let status = response.status();
+    match response.json::<Refusal>().await {
+        Ok(refusal) => format!("{} (HTTP {status})", refusal.detail),
+        Err(_) => format!("Could not load (HTTP {status})"),
+    }
+}
