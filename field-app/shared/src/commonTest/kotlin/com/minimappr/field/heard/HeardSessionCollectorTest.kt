@@ -228,6 +228,23 @@ class HeardSessionCollectorTest {
     }
 
     @Test
+    fun uncertainCallsAreLeftOutBeforeCertainOnes() {
+        val collector = collector(HeardSessionConfiguration(maximumCallCount = 3))
+        val calls = listOf(robin(1), vagrant(2), robin(3), vagrant(4), vagrant(5), vagrant(6))
+        fun status(now: Int) = poll(now.toLong(), calls.take(now)).copy(regional = LiveTestPictures.regionWhereWrensAreRare)
+        for (now in 1..6) collector.absorbAt(now.toLong(), status(now))
+        val heard = collector.finishAt(6, status(6))
+        assertEquals(listOf(6L, 3L, 1L), heard.capturedAtSeconds())
+        assertEquals(3, heard.leftOutCallCount)
+    }
+
+    @Test
+    fun onlyCertainCallsStillLoseTheOldest() {
+        val heard = collector(HeardSessionConfiguration(maximumCallCount = 2)).finishAt(4, poll(4, listOf(robin(1), robin(2), robin(3))).copy(regional = LiveTestPictures.regionWhereWrensAreRare))
+        assertEquals(listOf(3L, 2L), heard.capturedAtSeconds())
+    }
+
+    @Test
     fun aCallLeftOutAtTheLimitStaysOutWhenItReturns() {
         val collector = collector(HeardSessionConfiguration(maximumCallCount = 3))
         for (now in 1..6) collector.absorbAt(now.toLong(), poll(now.toLong(), listOf(robin(now))))

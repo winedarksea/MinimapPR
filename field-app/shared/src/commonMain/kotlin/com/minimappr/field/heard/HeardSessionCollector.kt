@@ -1,6 +1,7 @@
 package com.minimappr.field.heard
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.sessionSpeciesNames
@@ -120,9 +121,11 @@ class HeardSessionCollector(
         if (successor == null) collected.addLast(fresh) else collected.add(collected.indexOf(successor), fresh)
     }
 
+    /** Uncertain ones first, so that many of them push no certain bird off the list. */
     private fun leaveOutOldest() {
         while (collected.size > configuration.maximumCallCount) {
-            val oldest = collected.removeFirst()
+            val oldestUncertain = collected.indexOfFirst { it.named.regionalMark == FieldRegionalMark.UNCERTAIN }
+            val oldest = collected.removeAt(maxOf(oldestUncertain, 0))
             leftOutCallCount += 1
             // An id two hosts gave out belongs to the later call.
             if (collectedByCallId[oldest.named.callId] === oldest) {
