@@ -29,6 +29,11 @@ class PtzFollowControlMixin:
     def follow_config(self) -> FollowConfig:
         return self._config.follow
 
+    def follows_for_alert(self, node_id: str, alert_id: str) -> bool:
+        runtime = self._runtimes.get(node_id)
+        running = runtime.movement.follow if runtime is not None else None
+        return running is not None and running.subject.alert_id == alert_id
+
     def start_follow(
         self, node_id: str, *, permit: MovementPermit, subject: FollowSubject, locate: LocateTrack
     ) -> FollowSession | str:
@@ -39,8 +44,7 @@ class PtzFollowControlMixin:
         refusal = self._permit_refusal(runtime, permit)
         if refusal is not None:
             return refusal
-        running = runtime.movement.follow
-        if running is not None and subject.alert_id is not None and running.subject.alert_id == subject.alert_id:
+        if subject.alert_id is not None and self.follows_for_alert(node_id, subject.alert_id):
             # A second click, or one by somebody who does not know that it runs. It is no new wish.
             return ALREADY_RUNNING
 

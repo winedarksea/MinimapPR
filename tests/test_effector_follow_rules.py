@@ -281,13 +281,15 @@ async def test_the_same_follow_asked_for_again_is_not_started_twice(scene) -> No
     assert (await service.run("alr-1", _FOLLOW, "cam-1"))["running"] is True, "it is over, so it may start again"
 
 
-async def test_a_second_follow_that_is_not_possible_leaves_the_first_alone(scene) -> None:
-    service, manager, storage, _ = scene
+async def test_a_second_follow_that_is_not_possible_ends_the_first_as_a_refused_aim_does(scene) -> None:
+    service, manager, storage, cameras = scene
     await _follow(service, storage, "alr-1", "trk-1")
     await storage.upsert_track(heard_track(id="gone", status="dropped"))
     await store_alert(storage, "alr-2", track_id="gone", heard=evidence())
     assert (await service.run("alr-2", _FOLLOW, "cam-1"))["failure_class"] == "track_lost"
-    assert manager._runtimes["cam-1"].movement.follow.subject.alert_id == "alr-1"
+    assert manager._runtimes["cam-1"].movement.follow is None
+    assert await _ending(service, "alr-1") == ("COMPLETED", None, "replaced_by_follow")
+    assert len(cameras["cam-1"].executed) == 1
 
 
 async def test_two_cameras_follow_apart_from_each_other(scene) -> None:

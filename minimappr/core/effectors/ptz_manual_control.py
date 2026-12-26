@@ -84,7 +84,7 @@ class PtzManualControlMixin:
         """Only the start of a hold takes the camera, not a repeat, which can be late."""
         runtime = self._runtimes.get(node_id)
         if runtime is not None and runtime.movement.is_new_hold(hold_id):
-            self.take_camera(node_id, permit, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE)
+            self.take_camera(node_id, permit, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE, hold_id=hold_id)
 
     async def center_on_picture_point(
         self, node_id: str, x_fraction: float, y_fraction: float, *, permit: MovementPermit | None = None

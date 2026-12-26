@@ -10,7 +10,7 @@ import asyncio
 import time
 from typing import Any, Callable
 
-from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras
+from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras, take_meant_camera
 from minimappr.core.alert_actions.camera_target import (
     DIRECTION_HEARD,
     LIVE_TRACK,
@@ -21,6 +21,7 @@ from minimappr.core.alert_actions.camera_target import (
 from minimappr.core.alert_actions.contract import ActionOffer, ActionOutcome, AlertSubject, refused
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.follow_endings import MANUAL_MOVE
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
 
@@ -59,9 +60,8 @@ class CameraAlertActions:
             ]
         return offers
 
-    def state_at_arrival(self) -> dict[str, MovementPermit]:
-        # Of every camera: which one is meant can take a lookup.
-        return self._manager().movement_permits()
+    def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> dict[str, MovementPermit]:
+        return take_meant_camera(self._manager(), target_id, reason=MANUAL_MOVE)
 
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]

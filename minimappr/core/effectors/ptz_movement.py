@@ -62,8 +62,11 @@ class MovementState:
     # The newest request by a person, as numbered on arrival, and what it was for.
     taken_by_arrival: int = 0
     taken_for: str = MANUAL_MOVE
+    # The held button that took it. Its repeats can overtake each other before it starts.
+    taken_by_hold_id: str | None = None
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hold_id: str | None = None
+    starting_hold_id: str | None = None
     hold_renewed_monotonic: float = 0.0
     # A renewal can arrive after the Stop that ended its hold.
     ended_hold_ids: deque[str] = field(default_factory=lambda: deque(maxlen=32))
@@ -75,14 +78,24 @@ class MovementState:
         if follow is not None:
             follow.end(reason)
 
-    def take(self, arrival: int, owner: MovementOwner, reason: str) -> None:
+    def take(self, arrival: int, owner: MovementOwner, reason: str, *, hold_id: str | None = None) -> None:
         """A person wants the camera now: what was asked for earlier may not move it any more."""
         if arrival <= self.taken_by_arrival:
             return
-        self.taken_by_arrival, self.taken_for = arrival, reason
+        if hold_id is not None and hold_id == self.taken_by_hold_id:
+            # Nobody takes it from themselves: the first request of this hold still stands.
+            return
+        self.end_waiting_hold()
+        self.taken_by_arrival, self.taken_for, self.taken_by_hold_id = arrival, reason, hold_id
         self.end_follow(reason)
         if self.is_moving and self.owner <= owner:
             self.task.cancel()
+
+    def end_waiting_hold(self) -> None:
+        """Also one that has not started: a repeat that is still looked up must not start it later."""
+        hold_id, self.taken_by_hold_id = self.taken_by_hold_id, None
+        if hold_id is not None:
+            self.ended_hold_ids.append(hold_id)
 
     def is_new_hold(self, hold_id: str) -> bool:
         return hold_id != self.hold_id and hold_id not in self.ended_hold_ids
@@ -184,9 +197,11 @@ class PtzMovementControl:
         ``move_until(expired)`` moves until ``expired()`` is true. Returns at once.
         """
         if hold_id in state.ended_hold_ids:
-            return _rejected("hold_ended")
+            # What ended it while this request was looked up; nothing for a repeat that came later.
+            reason = refusal() if refusal is not None else None
+            return _rejected(reason or "hold_ended")
         state.hold_renewed_monotonic = time.monotonic()
-        if state.hold_id == hold_id and state.is_moving:
+        if state.hold_id == hold_id and (state.is_moving or state.starting_hold_id == hold_id):
             self._extend_manual_hold(state)
             return ExecutionResult(status="COMPLETED")
         if state.hold_id == hold_id:
@@ -213,7 +228,12 @@ class PtzMovementControl:
         previous_hold_id, state.hold_id = state.hold_id, hold_id
         if previous_hold_id is not None:
             state.ended_hold_ids.append(previous_hold_id)
-        outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started, refusal)
+        state.starting_hold_id = hold_id
+        try:
+            outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started, refusal)
+        finally:
+            if state.starting_hold_id == hold_id:
+                state.starting_hold_id = None
         if isinstance(outcome, ExecutionResult):
             # Or a renewal would take whatever is moving instead for this hold.
             state.ended_hold_ids.append(hold_id)
@@ -230,6 +250,7 @@ class PtzMovementControl:
         state.end_follow(STOPPED)
         state.stop_count += 1
         state.stop_reason = STOPPED
+        state.end_waiting_hold()
         for ended in {hold_id, state.hold_id} - {None}:
             state.ended_hold_ids.append(ended)
         state.hold_id = None
@@ -260,6 +281,7 @@ class PtzMovementControl:
     async def end_current(self, state: MovementState, reason: str) -> None:
         """For disarm and shutdown: end Follow and the running move, and drop one still waiting."""
         state.end_follow(reason)
+        state.end_waiting_hold()
         state.stop_count += 1
         state.stop_reason = reason
         await self._cancel_current(state)

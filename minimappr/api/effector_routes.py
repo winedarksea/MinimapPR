@@ -86,15 +86,24 @@ async def require_ptz_manager(request: Request, node_id: str) -> EffectorManager
 
 
 async def require_ptz_manager_to_move(
-    request: Request, node_id: str, *, owner: MovementOwner, reason: str, hold_id: str | None = None
+    request: Request,
+    node_id: str,
+    *,
+    owner: MovementOwner,
+    reason: str,
+    hold_id: str | None = None,
+    takes_only_at_rest: bool = False,
 ) -> tuple[EffectorManager, MovementPermit]:
-    """For routes that turn or calibrate the camera: what happens during the lookup or later still counts."""
+    """For routes that turn or calibrate the camera: what happens during the lookup or later still counts.
+
+    ``takes_only_at_rest``: for a request that is refused while the camera turns, and must not halt it.
+    """
     manager: EffectorManager = _require_storage_state(request).effector_manager
     permit = manager.movement_permit(node_id)
     # Now, or something older could turn it once more during the lookup.
     if hold_id is not None:
         manager.take_camera_to_hold(node_id, permit, hold_id)
-    else:
+    elif not (takes_only_at_rest and manager.is_turning(node_id)):
         manager.take_camera(node_id, permit, owner=owner, reason=reason)
     return await require_ptz_manager(request, node_id), permit
 
