@@ -44,7 +44,7 @@ pub struct ReviewDraft {
 }
 
 impl ReviewDraft {
-    fn from_saved(saved: &SavedReview) -> Self {
+    pub fn from_saved(saved: &SavedReview) -> Self {
         let first_present = |first: &Option<String>, second: &Option<String>| first.clone().or_else(|| second.clone());
         Self {
             label: first_present(&saved.review_label, &saved.label).unwrap_or_default(),
@@ -63,10 +63,41 @@ impl ReviewDraft {
     }
 }
 
+/// The separately edited parts of a draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewField {
+    Label,
+    Category,
+    Notes,
+    TrainingUse,
+}
+
+impl ReviewField {
+    const ALL: [Self; 4] = [Self::Label, Self::Category, Self::Notes, Self::TrainingUse];
+
+    fn differs_between(self, one: &ReviewDraft, other: &ReviewDraft) -> bool {
+        match self {
+            Self::Label => one.label != other.label,
+            Self::Category => one.category != other.category,
+            Self::Notes => one.notes != other.notes,
+            Self::TrainingUse => one.training_use != other.training_use,
+        }
+    }
+
+    fn copy(self, from: &ReviewDraft, to: &mut ReviewDraft) {
+        match self {
+            Self::Label => to.label.clone_from(&from.label),
+            Self::Category => to.category.clone_from(&from.category),
+            Self::Notes => to.notes.clone_from(&from.notes),
+            Self::TrainingUse => to.training_use = from.training_use,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewDraftStatus {
-    /// No record yet, or its load failed (`reason`). There is no draft.
-    NotLoaded { load_error: Option<String> },
+    /// No record yet, so there is no draft. Why is known to whoever loads it.
+    NotLoaded,
     /// The draft equals what the server has.
     Loaded,
     /// It holds unsaved changes.
@@ -88,56 +119,78 @@ struct DraftEntry {
     saved: SavedReview,
     draft: ReviewDraft,
     save: SaveProgress,
+    /// Edited here while the server's value changed too.
+    changed_elsewhere: Vec<ReviewField>,
 }
 
 impl DraftEntry {
+    /// Fields still equal to `reference` follow the server's new value; the others are the person's.
+    fn update_untouched_fields(&mut self, reference: &ReviewDraft, on_server: &ReviewDraft) {
+        for field in ReviewField::ALL {
+            if !field.differs_between(&self.draft, reference) {
+                field.copy(on_server, &mut self.draft);
+            }
+        }
+    }
+
+    fn unsaved_fields(&self) -> Vec<ReviewField> {
+        let on_server = ReviewDraft::from_saved(&self.saved);
+        ReviewField::ALL.into_iter().filter(|field| field.differs_between(&self.draft, &on_server)).collect()
+    }
+
     fn is_unchanged(&self) -> bool {
-        self.draft == ReviewDraft::from_saved(&self.saved)
+        self.unsaved_fields().is_empty()
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReviewDrafts {
     entries: HashMap<String, DraftEntry>,
-    load_errors: HashMap<String, String>,
 }
 
 impl ReviewDrafts {
-    /// A record arrived. A draft with unsaved changes, being saved, or whose save
-    /// failed is kept; an untouched one follows the server. A record read before the
-    /// last save, but arriving after it, is ignored: it would show the old review.
+    /// A record arrived. Fields the person has not edited follow the server, edited ones are
+    /// kept; see `fields_changed_elsewhere`. A record read before the last save, but arriving
+    /// after it, is ignored: it would show the old review.
     pub fn load_succeeded(&mut self, detection_id: &str, saved: SavedReview) {
-        self.load_errors.remove(detection_id);
+        let on_server = ReviewDraft::from_saved(&saved);
         match self.entries.get_mut(detection_id) {
             Some(entry) if saved.review_updated_ns < entry.saved.review_updated_ns => {}
             Some(entry) => {
-                let follows_server = entry.is_unchanged() && entry.save == SaveProgress::Idle;
-                entry.saved = saved;
-                if follows_server {
-                    entry.draft = ReviewDraft::from_saved(&entry.saved);
+                let known_before = ReviewDraft::from_saved(&entry.saved);
+                for field in ReviewField::ALL {
+                    let is_clash = field.differs_between(&entry.draft, &known_before)
+                        && field.differs_between(&known_before, &on_server);
+                    if is_clash && !entry.changed_elsewhere.contains(&field) {
+                        entry.changed_elsewhere.push(field);
+                    }
                 }
+                entry.update_untouched_fields(&known_before, &on_server);
+                entry.saved = saved;
             }
             None => {
-                let draft = ReviewDraft::from_saved(&saved);
-                self.entries
-                    .insert(detection_id.to_string(), DraftEntry { saved, draft, save: SaveProgress::Idle });
+                let entry =
+                    DraftEntry { saved, draft: on_server, save: SaveProgress::Idle, changed_elsewhere: Vec::new() };
+                self.entries.insert(detection_id.to_string(), entry);
             }
         }
     }
 
-    /// Leaves a draft from an earlier load in place; see `load_error`.
-    pub fn load_failed(&mut self, detection_id: &str, reason: impl Into<String>) {
-        self.load_errors.insert(detection_id.to_string(), reason.into());
+    /// Edited here, changed on the server since, and still different.
+    pub fn fields_changed_elsewhere(&self, detection_id: &str) -> Vec<ReviewField> {
+        self.entries.get(detection_id).map_or_else(Vec::new, |entry| {
+            entry.unsaved_fields().into_iter().filter(|field| entry.changed_elsewhere.contains(field)).collect()
+        })
     }
 
-    /// Why the last load failed, also when an earlier load left a usable draft.
-    pub fn load_error(&self, detection_id: &str) -> Option<&str> {
-        self.load_errors.get(detection_id).map(String::as_str)
+    /// Where the draft differs from what the server has.
+    pub fn unsaved_fields(&self, detection_id: &str) -> Vec<ReviewField> {
+        self.entries.get(detection_id).map_or_else(Vec::new, DraftEntry::unsaved_fields)
     }
 
     pub fn status(&self, detection_id: &str) -> ReviewDraftStatus {
         let Some(entry) = self.entries.get(detection_id) else {
-            return ReviewDraftStatus::NotLoaded { load_error: self.load_errors.get(detection_id).cloned() };
+            return ReviewDraftStatus::NotLoaded;
         };
         match &entry.save {
             SaveProgress::InFlight { .. } => ReviewDraftStatus::Saving,
@@ -191,13 +244,13 @@ impl ReviewDrafts {
         let Some(entry) = self.entries.get_mut(detection_id) else {
             return;
         };
-        let typed_while_saving =
-            matches!(&entry.save, SaveProgress::InFlight { sent } if *sent != entry.draft);
+        let sent = match std::mem::replace(&mut entry.save, SaveProgress::Idle) {
+            SaveProgress::InFlight { sent } => sent,
+            SaveProgress::Idle | SaveProgress::Failed { .. } => entry.draft.clone(),
+        };
+        entry.update_untouched_fields(&sent, &ReviewDraft::from_saved(&saved));
         entry.saved = saved;
-        entry.save = SaveProgress::Idle;
-        if !typed_while_saving {
-            entry.draft = ReviewDraft::from_saved(&entry.saved);
-        }
+        entry.changed_elsewhere.clear();
     }
 
     pub fn save_failed(&mut self, detection_id: &str, reason: impl Into<String>) {
@@ -223,18 +276,15 @@ mod tests {
     #[test]
     fn nothing_can_be_typed_or_sent_before_the_record_is_loaded() {
         let mut drafts = ReviewDrafts::default();
-        assert_eq!(drafts.status("a"), ReviewDraftStatus::NotLoaded { load_error: None });
+        assert_eq!(drafts.status("a"), ReviewDraftStatus::NotLoaded);
         assert!(!drafts.edit("a", |draft| draft.notes = "lost".to_string()));
         assert_eq!(drafts.begin_save("a"), None);
         assert_eq!(drafts.draft("a"), None);
 
-        drafts.load_failed("a", "HTTP 500");
-        assert_eq!(drafts.status("a"), ReviewDraftStatus::NotLoaded { load_error: Some("HTTP 500".to_string()) });
         assert!(!drafts.can_submit("a"));
 
         drafts.load_succeeded("a", SavedReview::default());
         assert_eq!(drafts.status("a"), ReviewDraftStatus::Loaded);
-        assert_eq!(drafts.load_error("a"), None);
         assert_eq!(drafts.draft("a").unwrap().label, "");
     }
 
@@ -274,6 +324,38 @@ mod tests {
         drafts.load_succeeded("a", saved("American Robin", Some("later")));
         assert_eq!(drafts.draft("a").unwrap().notes, "mine");
         assert_eq!(drafts.saved("a").unwrap().review_notes.as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn a_newer_record_updates_what_was_not_edited_and_reports_a_clash() {
+        let mut drafts = ReviewDrafts::default();
+        drafts.load_succeeded("a", saved("American Robin", None));
+        drafts.edit("a", |draft| draft.label = "Song Sparrow".to_string());
+        let elsewhere = SavedReview {
+            review_label: Some("Veery".to_string()),
+            review_updated_ns: Some(5),
+            ..saved("American Robin", Some("from the phone"))
+        };
+        drafts.load_succeeded("a", elsewhere.clone());
+        let draft = drafts.draft("a").unwrap();
+        assert_eq!((draft.label.as_str(), draft.notes.as_str()), ("Song Sparrow", "from the phone"));
+        assert_eq!(drafts.fields_changed_elsewhere("a"), [ReviewField::Label]);
+        // The same record again keeps the notice; taking over the other value ends it.
+        drafts.load_succeeded("a", elsewhere);
+        assert_eq!(drafts.fields_changed_elsewhere("a"), [ReviewField::Label]);
+        drafts.edit("a", |draft| draft.label = "Veery".to_string());
+        assert!(drafts.fields_changed_elsewhere("a").is_empty());
+    }
+
+    #[test]
+    fn after_a_failed_save_a_newer_record_still_reaches_untouched_fields() {
+        let mut drafts = ReviewDrafts::default();
+        drafts.load_succeeded("a", saved("American Robin", None));
+        drafts.edit("a", |draft| draft.label = "Song Sparrow".to_string());
+        drafts.begin_save("a");
+        drafts.save_failed("a", "HTTP 503");
+        drafts.load_succeeded("a", saved("American Robin", Some("from the phone")));
+        assert_eq!(drafts.begin_save("a").unwrap().notes, "from the phone");
     }
 
     #[test]

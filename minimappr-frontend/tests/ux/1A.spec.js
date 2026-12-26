@@ -207,16 +207,17 @@ test("reopening shows the server's answer", async ({ page, open, api, scene }) =
 
 test("an answer to an older load does not undo a save", async ({ page, open, api, scene }) => {
   await openRobinCalls(open);
+  const before = structuredClone(scene.detections.find((call) => call.id === "call-0"));
+  const undo = api.override(DETAIL, () => ({ status: 200, json: before, delayMs: SLOW_ANSWER_MS }));
+  await button(await analyze(page), "Close").click();
+  undo();
   const drawer = await analyze(page);
   await labelField(drawer).fill("Song Sparrow");
-  const before = structuredClone(scene.detections.find((call) => call.id === "call-0"));
-  api.override(DETAIL, () => ({ status: 200, json: before, delayMs: 1500 }));
-  await drawer.getByRole("link", { name: "Expand" }).click();
-  await button(page, "Confirm").click();
+  await button(drawer, "Confirm").click();
   await expect(reviewForms(page)).toContainText("Stored: confirmed as Song Sparrow");
-  await expect(page.locator(".audio-meta").first()).toContainText("Event"); // The late answer is in.
+  await page.waitForTimeout(SLOW_ANSWER_MS + 500); // The older answer has arrived.
   await expect(reviewForms(page)).toContainText("Stored: confirmed as Song Sparrow");
-  await expect(labelField(page)).toHaveValue("Song Sparrow");
+  await expect(labelField(drawer)).toHaveValue("Song Sparrow");
 });
 
 test("two detections keep their own drafts and save to their own ids", async ({ page, open, api }) => {
@@ -260,6 +261,8 @@ test("after Reject the typed label is still what Confirm sends", async ({ page, 
   await button(page, "Reject").click();
   await expect(reviewForms(page)).toContainText("Stored: rejected");
   await expect(labelField(page)).toHaveValue("Song Sparrow");
+  await expect(reviewForms(page)).toContainText("The label “Song Sparrow” is not part of the rejection");
+  await expect(reviewForms(page)).not.toContainText("Unsaved changes");
   await button(page, "Confirm").click();
   await expect(reviewForms(page)).toContainText("Stored: confirmed as Song Sparrow");
   expect(api.requestsTo(REVIEW)[1].body.review_label).toBe("Song Sparrow");
@@ -299,4 +302,76 @@ test("a failed list of known labels is said, and typing still works", async ({ p
   await button(page, "Load labels again").click();
   await expect(page.getByLabel("Known label").locator("option", { hasText: "Blue Jay" })).toHaveCount(1);
   await expect(reviewForms(page)).not.toContainText("Known labels could not be loaded");
+});
+
+test("reopening waits for the server before anything can be sent", async ({ page, open, api, scene }) => {
+  await openRobinCalls(open);
+  let drawer = await analyze(page);
+  await expect(labelField(drawer)).toHaveValue("American Robin");
+  await button(drawer, "Close").click();
+  const changedElsewhere = {
+    ...structuredClone(scene.detections.find((call) => call.id === "call-0")),
+    review_state: "confirmed", review_label: "Veery", review_notes: "written on the phone", review_updated_ns: scene.clock.now_ns,
+  };
+  api.override(DETAIL, () => ({ status: 200, json: changedElsewhere, delayMs: SLOW_ANSWER_MS }));
+  drawer = await analyze(page);
+  for (const name of ["Confirm", "Correct", "Reject", "Save unconfirmed"]) {
+    await expect(button(drawer, name)).toBeDisabled();
+    await button(drawer, name).click({ force: true });
+  }
+  expect(api.requestsTo(REVIEW)).toHaveLength(0);
+  await expect(button(drawer, "Confirm")).toBeEnabled({ timeout: SLOW_ANSWER_MS * 2 });
+  await expect(drawer.getByLabel("Notes")).toHaveValue("written on the phone");
+  await button(drawer, "Confirm").click();
+  await expect.poll(() => api.requestsTo(REVIEW).length).toBe(1);
+  expect(api.requestsTo(REVIEW)[0].body).toMatchObject({ review_label: "Veery", review_notes: "written on the phone" });
+});
+
+test("a change made elsewhere joins an unsaved draft, and a clash is said", async ({ page, open, api, scene }) => {
+  await openRobinCalls(open);
+  let drawer = await analyze(page);
+  await labelField(drawer).fill("Song Sparrow");
+  await button(drawer, "Close").click();
+  scene.detections.concat(scene.analytics_label_detail.recent).filter((call) => call.id === "call-0").forEach((call) =>
+    Object.assign(call, {
+      review_state: "confirmed", review_label: "Veery", review_label_category: "wildlife",
+      review_notes: "written on the phone", review_updated_ns: scene.clock.now_ns,
+    }));
+  drawer = await analyze(page);
+  await expect(drawer.getByLabel("Notes")).toHaveValue("written on the phone");
+  await expect(labelField(drawer)).toHaveValue("Song Sparrow");
+  await expect(reviewForms(page).getByRole("alert")).toContainText("Label was also changed elsewhere, to “Veery”");
+  await button(drawer, "Confirm").click();
+  await expect(reviewForms(page)).toContainText("Review saved");
+  await expect(reviewForms(page).getByRole("alert")).toHaveCount(0);
+  expect(api.requestsTo(REVIEW)[0].body).toMatchObject({
+    review_label: "Song Sparrow", review_notes: "written on the phone",
+  });
+});
+
+test("an older failed load does not block the loaded form", async ({ page, open, api }) => {
+  await openRobinCalls(open);
+  const undo = api.override(DETAIL, { status: 500, json: { detail: "slow failure" }, delayMs: 2000 });
+  await button(await analyze(page), "Close").click();
+  undo();
+  const drawer = await analyze(page);
+  await expect(labelField(drawer)).toHaveValue("American Robin");
+  await page.waitForTimeout(2500); // The older answer has arrived.
+  await expect(button(drawer, "Confirm")).toBeEnabled();
+  await expect(reviewForms(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("notes are limited, and a refusal does not repeat the input", async ({ page, open, api }) => {
+  await openCallPage(open);
+  await expect(page.getByLabel("Notes")).toHaveAttribute("maxlength", "4000");
+  await page.getByLabel("Notes").fill("x".repeat(4000));
+  await expect(reviewForms(page)).toContainText("Notes can have at most 4000 characters");
+  api.override(REVIEW, ({ body }) => ({
+    status: 422,
+    json: { detail: [{ loc: ["body", "review_notes"], msg: "String is too long", input: body.review_notes }] },
+  }));
+  await button(page, "Confirm").click();
+  await expect(reviewForms(page).getByRole("alert")).toHaveText(
+    "Not saved: HTTP 422: review_notes: String is too long. What you entered is kept; try again.",
+  );
 });

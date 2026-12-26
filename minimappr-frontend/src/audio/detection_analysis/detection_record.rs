@@ -83,10 +83,10 @@ pub(super) fn load_detection_record_on_mount(
         spawn_local(async move {
             let answer = fetch_detection_record(&detection_id).await;
             // The store is keyed by detection, so it takes the answer also after this view is gone.
-            drafts.update(|drafts| match &answer {
-                Ok((_, saved_review)) => drafts.load_succeeded(&detection_id, saved_review.clone()),
-                Err(reason) => drafts.load_failed(&detection_id, reason.clone()),
-            });
+            // A failure belongs to this load alone: another view may have the record already.
+            if let Ok((_, saved_review)) = &answer {
+                drafts.update(|drafts| drafts.load_succeeded(&detection_id, saved_review.clone()));
+            }
             // Another number: a newer load took over. `None`: the view was closed meanwhile, and
             // reading a disposed signal would panic.
             if reload_request.try_get_untracked() != Some(request_number) {

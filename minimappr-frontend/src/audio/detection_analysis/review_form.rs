@@ -1,15 +1,18 @@
 //! The review form of one detection: label, category, notes, training choice and decision.
 //!
 //! It shows and sends the draft in `state.review_drafts` and never reads the page's elements.
-//! Whoever shows it loads the record into that store (`detection_record`) and may listen for
-//! the outcome of a save.
+//! Whoever shows it loads the record into that store (`detection_record`), says how that load
+//! stands, and may listen for the outcome of a save.
 
 use super::label_suggestions::{suggested_category_for_label, LabelSuggestionSignals};
-use super::review_request::{stored_review_text, training_choice_explanation, ReviewDecision};
+use super::review_request::{
+    stored_review_text, training_choice_explanation, ReviewDecision, NOTES_MAX_CHARACTERS,
+};
 use super::review_save::{save_review, ReviewSaveOutcome};
 use super::review_state_badge::ReviewStateBadge;
+use super::review_status_text::{changed_elsewhere_text, draft_status_text};
 use crate::state::review_drafts::{ReviewDraft, ReviewDraftStatus, TrainingUse};
-use crate::state::{AppState, ReviewState};
+use crate::state::AppState;
 use leptos::prelude::*;
 
 const TRAINING_CHOICES: [(TrainingUse, &str, &str); 3] = [
@@ -18,11 +21,21 @@ const TRAINING_CHOICES: [(TrainingUse, &str, &str); 3] = [
     (TrainingUse::NegativeExample, "negative", "Negative / background example"),
 ];
 
+/// The load made for the form now shown. The store may hold the review from an earlier one, but
+/// sending that before this load has answered could erase what somebody else wrote since.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReviewRecordLoad {
+    Loading,
+    Failed { reason: String },
+    Loaded,
+}
+
 #[component]
 pub fn DetectionReviewForm(
     detection_id: String,
     /// Makes this form's element ids its own.
     element_id_prefix: String,
+    #[prop(into)] record_load: Signal<ReviewRecordLoad>,
     on_reload_requested: Callback<()>,
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) -> impl IntoView {
@@ -38,13 +51,20 @@ pub fn DetectionReviewForm(
     let draft = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.draft(id).cloned())));
     let saved = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.saved(id).cloned())));
     let status = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.status(id))));
-    let load_error =
-        Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.load_error(id).map(str::to_string))));
+    let unsaved_fields = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.unsaved_fields(id))));
+    let changed_elsewhere =
+        Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.fields_changed_elsewhere(id))));
 
+    let load_failure = move || {
+        record_load.with(|load| match load {
+            ReviewRecordLoad::Failed { reason } => Some(reason.clone()),
+            ReviewRecordLoad::Loading | ReviewRecordLoad::Loaded => None,
+        })
+    };
     let is_loaded = move || draft.with(Option::is_some);
     let is_saving = move || status.get() == ReviewDraftStatus::Saving;
     let cannot_send = move |decision: ReviewDecision| {
-        load_error.with(Option::is_some)
+        record_load.with(|load| *load != ReviewRecordLoad::Loaded)
             || !draft.with(|draft| draft.as_ref().is_some_and(|draft| decision.is_possible_for(draft)))
     };
     let shown_label = move || draft.with(|draft| draft.as_ref().map(|draft| draft.label.clone()).unwrap_or_default());
@@ -96,7 +116,7 @@ pub fn DetectionReviewForm(
                 <h3>"Review"</h3>
                 <ReviewStateBadge detection_id=badge_detection_id />
             </div>
-            {move || load_error.get().map(|reason| view! {
+            {move || load_failure().map(|reason| view! {
                 <div class="daily-error" role="alert">
                     {format!("The detection could not be loaded: {reason}. Nothing can be saved until it is.")}
                     " "
@@ -186,6 +206,7 @@ pub fn DetectionReviewForm(
                 <label class="detection-review-notes">
                     <span>"Notes"</span>
                     <textarea
+                        maxlength=NOTES_MAX_CHARACTERS.to_string()
                         disabled=move || !is_loaded()
                         prop:value=shown_notes
                         on:input=move |event| {
@@ -194,6 +215,12 @@ pub fn DetectionReviewForm(
                         }
                     ></textarea>
                 </label>
+                // The browser cuts off a longer paste without a word.
+                {move || (shown_notes().encode_utf16().count() >= NOTES_MAX_CHARACTERS).then(|| view! {
+                    <p class="muted detection-review-explanation">
+                        {format!("Notes can have at most {NOTES_MAX_CHARACTERS} characters; anything longer is cut off.")}
+                    </p>
+                })}
                 <label class="review-training-toggle">
                     <span>"Training dataset"</span>
                     <select
@@ -268,19 +295,22 @@ pub fn DetectionReviewForm(
                 {move || was_just_saved.get().then_some("Review saved. ")}
                 {move || saved.with(|saved| saved.as_ref().map(stored_review_text))}
                 " "
-                {move || match status.get() {
-                    ReviewDraftStatus::NotLoaded { load_error: None } => "Loading the review…",
-                    ReviewDraftStatus::Saving => "Saving…",
-                    ReviewDraftStatus::Dirty
-                        if saved.with(|saved| {
-                            saved.as_ref().is_some_and(|saved| saved.review_state == ReviewState::Rejected)
-                        }) => "Unsaved changes. A rejection stores no label.",
-                    ReviewDraftStatus::Dirty => "Unsaved changes.",
-                    ReviewDraftStatus::NotLoaded { .. }
-                    | ReviewDraftStatus::Loaded
-                    | ReviewDraftStatus::SaveFailed { .. } => "",
+                {move || match record_load.get() {
+                    ReviewRecordLoad::Loading => Some("Loading the latest review…".to_string()),
+                    ReviewRecordLoad::Failed { .. } => None,
+                    ReviewRecordLoad::Loaded => draft_status_text(
+                        &status.get(),
+                        saved.with(|saved| saved.as_ref().map(|saved| saved.review_state)).unwrap_or_default(),
+                        &unsaved_fields.get(),
+                        &shown_label(),
+                    ),
                 }}
             </div>
+            {move || {
+                let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
+                changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
+                    .map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
+            }}
             {move || match status.get() {
                 ReviewDraftStatus::SaveFailed { reason } => Some(view! {
                     <div class="daily-error" role="alert">

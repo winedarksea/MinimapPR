@@ -8,6 +8,8 @@ use crate::state::review_drafts::{ReviewDraft, SavedReview, TrainingUse};
 use crate::state::ReviewState;
 use serde_json::{json, Value};
 
+/// The server's limit (`DetectionReviewUpdateRequest.review_notes`).
+pub(super) const NOTES_MAX_CHARACTERS: usize = 4000;
 const CATEGORY_WHEN_LEFT_EMPTY: &str = "unknown";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
