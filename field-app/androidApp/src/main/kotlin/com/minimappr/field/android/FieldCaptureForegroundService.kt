@@ -44,7 +44,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -173,9 +173,10 @@ class FieldCaptureForegroundService : Service() {
     }
 
     /**
-     * Re-posts the notification when the newest bird (or its bearing)
-     * changes, and on an age ticker so "just now" moves on to "1 min ago"
-     * even when no new bird arrives. The age is worded from the freshest
+     * Re-posts the notification when Live's headline call (or its bearing)
+     * changes or leaves the picture (back to the idle text), and on an age
+     * ticker so "just now" moves on to "1 min ago" even when no new bird
+     * arrives. The age is worded from the freshest
      * call time, and the post is distinct on the rendered title and text
      * only: the call time shifts on every clock-model refit, which must not
      * re-post an unchanged notification.
@@ -191,9 +192,9 @@ class FieldCaptureForegroundService : Service() {
         val newestBirds = FieldServiceStatusBoard.status
             .map { status -> status.session?.picture?.notificationSpecies(status.sessionSpeciesNames(), appConfiguration.liveView, status.regional) }
             .distinctUntilChanged()
-            .filterNotNull()
+            .dropWhile { it == null } // startForeground already posted the idle text
         combine(newestBirds, ageTicks) { newestBird, _ ->
-            newestBird.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
+            newestBird?.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
         }
             .distinctUntilChanged { previous, next -> previous.rendersSameAs(next) }
             .collect { worded -> FieldCaptureNotification.update(this, worded) }

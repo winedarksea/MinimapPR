@@ -71,7 +71,7 @@ class LivePictureModelTest {
         assertEquals(4.0, row.ageSeconds)
         assertEquals(0.8f, row.bestScore)
         assertNotNull(row.bearingText)
-        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)", 96 * SECOND_NS), p.notificationSpecies(names, configuration))
+        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)", callId = 2u, newestCallSessionTimeNs = 96 * SECOND_NS), p.notificationSpecies(names, configuration))
         val stale = picture(
             listOf(bearing(0.7, partnerId, 10 * SECOND_NS)),
             emptyList(),

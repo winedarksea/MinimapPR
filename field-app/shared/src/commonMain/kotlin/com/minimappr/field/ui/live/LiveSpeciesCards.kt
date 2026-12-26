@@ -46,7 +46,7 @@ data class LiveSpeciesCard(
     /** One entry per bird or call the scene drew for this species, newest first; never empty. */
     val locations: List<LiveSoundLocation>,
     val category: FieldSoundCategory,
-    /** The range model says this species is unlikely here this week: muted and listed after the others. */
+    /** The range model says this species is unlikely here this week: muted and marked, in its place by time. */
     val unlikelyHere: Boolean = false,
 )
 

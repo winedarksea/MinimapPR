@@ -22,7 +22,8 @@ object FieldSettingsUserFacingText {
     fun phoneNameSupporting(length: Int, maximum: Int) = "Shown to other phones. $length/$maximum"
     const val FLAG_UNUSUAL_SPECIES = "Flag birds unusual here"
     const val FLAG_UNUSUAL_SPECIES_SUPPORTING =
-        "Greys out and lists last any species the range model says is unlikely at your location this week. Nothing is hidden."
+        "Greys out and marks any species the range model says is unlikely at your location this week, in its place in the list. " +
+            "Such a species is reported only on a strong match."
     const val REGIONAL_STATUS_OFF = "Off: every species is shown the same way."
     const val REGIONAL_STATUS_NO_MODEL = "Range model not downloaded: nothing is flagged."
     const val REGIONAL_STATUS_NO_LOCATION = "No location yet: nothing is flagged."

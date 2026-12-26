@@ -37,6 +37,9 @@ object LiveUserFacingText {
     const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
     fun bestAndLastConfidence(best: String, last: String) = "$best best · $last last"
 
+    /** In place of an age when the call cannot be placed on the session clock. */
+    const val RECEIVED_TIME_UNKNOWN = "received, time unknown"
+
     // Status line
     const val LISTENING = "Listening"
     const val STARTING_SESSION = "Starting session…"
@@ -103,6 +106,9 @@ object LiveUserFacingText {
     const val NOTHING_HEARD_YET = "Nothing heard yet."
     const val SHOW = "Show"
     const val HIDE = "Hide"
+    /** [totalCount] is every row the picture still holds, not only the ones the cap hides. */
+    fun showAllRecent(totalCount: Int) = "Show all recent ($totalCount)"
+    const val SHOW_FEWER = "Show fewer"
     fun otherSoundsHeader(count: Int) = "Other sounds ($count)"
 
     // Invite card

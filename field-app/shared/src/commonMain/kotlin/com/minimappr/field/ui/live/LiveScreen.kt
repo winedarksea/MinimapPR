@@ -57,7 +57,7 @@ fun LiveScreen(
             LiveInviteCard(state, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
         }
         LiveSceneSection(model, visibleHighlight, sceneRenderer, configuration)
-        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.gunshotExplosionCards, model.birdCards, model.otherSoundCards), visibleHighlight) { key ->
+        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.gunshotExplosionCards, model.birdCards, model.otherSoundCards), configuration, visibleHighlight) { key ->
             highlightedSoundKey = if (highlightedSoundKey == key) null else key
         }
     }
