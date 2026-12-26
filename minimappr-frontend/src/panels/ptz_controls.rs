@@ -1,6 +1,7 @@
 //! Hold-to-move buttons, Stop and the live angle readout for a PTZ camera.
 
-use crate::api::{move_ptz_node, stop_ptz_node};
+use crate::api::move_ptz_node;
+use crate::camera_movements::{use_camera_movements, CameraMovements, StopCameraButton, StopState};
 use crate::state::AppState;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -41,6 +42,7 @@ struct HeldMove {
     /// The button's direction and the id of this press.
     pressed: StoredValue<Option<(&'static str, String)>>,
     message: RwSignal<Option<String>>,
+    cameras: CameraMovements,
 }
 
 impl HeldMove {
@@ -55,6 +57,7 @@ impl HeldMove {
         self.release(node_id.clone());
         self.pressed.set_value(Some((direction, hold_id.clone())));
         self.message.set(None);
+        self.cameras.give_way_to_held_move(&node_id);
         spawn_local(async move {
             while self.is_held(&hold_id) {
                 if let Err(reason) = move_ptz_node(&node_id, direction, &speed, &hold_id).await {
@@ -74,10 +77,8 @@ impl HeldMove {
         let Some((_, hold_id)) = self.pressed.try_update_value(Option::take).flatten() else {
             return;
         };
-        spawn_local(async move {
-            if let Err(reason) = stop_ptz_node(&node_id, Some(&hold_id)).await {
-                self.message.try_set(Some(reason));
-            }
+        self.cameras.release_held_move(node_id, hold_id, move |problem| {
+            self.message.try_set(Some(problem));
         });
     }
 
@@ -96,7 +97,10 @@ impl HeldMove {
 
 #[component]
 pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> impl IntoView {
-    let held = HeldMove { pressed: StoredValue::new(None), message };
+    let cameras = use_camera_movements();
+    let held = HeldMove { pressed: StoredValue::new(None), message, cameras };
+    let stop_state = cameras.stop_state(&node_id);
+    let stopped_camera_id = node_id.clone();
     let speed = RwSignal::new("normal".to_string());
     let node_id = StoredValue::new(node_id);
     on_cleanup(move || {
@@ -105,14 +109,10 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
         }
     });
 
-    let stop_now = move || {
+    // Stop also ends the hold here, or its next renewal would start the camera again.
+    let forget_hold = move || {
         held.pressed.set_value(None);
         message.set(None);
-        spawn_local(async move {
-            if let Err(reason) = stop_ptz_node(&node_id.get_value(), None).await {
-                message.try_set(Some(format!("Stop failed: {reason}")));
-            }
-        });
     };
 
     let move_buttons = MOVE_BUTTONS.map(|(direction, label, icon, area)| {
@@ -155,21 +155,16 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
         <div class="ptz-controls">
             <div class="ptz-pad" role="group" aria-label="Move camera">
                 {move_buttons.into_iter().collect_view()}
-                <button
-                    type="button"
-                    class="btn-sm ptz-stop-button"
-                    title="Stop the camera now"
-                    // On press, not on release: a click would come a tenth of a second later.
-                    on:pointerdown=move |_| stop_now()
-                    on:keydown=move |ev| {
-                        if matches!(ev.key().as_str(), " " | "Enter") { stop_now(); }
-                    }
-                    // Screen readers and voice control send only a click. A second Stop does no harm.
-                    on:click=move |_| stop_now()
-                >
-                    "Stop"
-                </button>
+                <StopCameraButton
+                    camera_id=stopped_camera_id.clone()
+                    camera_name=stopped_camera_id
+                    text="Stop"
+                    on_press=Callback::new(move |()| forget_hold())
+                />
             </div>
+            {move || stop_state.get().filter(|stop| matches!(stop, StopState::NotConfirmed { .. })).map(|stop| view! {
+                <span class="daily-error" role="alert">{stop.text()}</span>
+            })}
             <label class="node-inline-field">
                 "Speed"
                 <select prop:value=move || speed.get() on:change=move |ev| speed.set(event_target_value(&ev))>

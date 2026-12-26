@@ -22,7 +22,7 @@ pub(super) fn AudioAnalysisHeader(
 ) -> impl IntoView {
     let file_name = format!("{analysis_id}.wav");
     let can_offer_clip = Memo::new(move |_| {
-        clip_availability.get() == ClipAvailability::Saved && !matches!(clip_load.get(), ClipLoad::Failed { .. })
+        clip_availability.get() == ClipAvailability::Saved && !matches!(clip_load.get(), ClipLoad::Failed(_))
     });
     let transport = move || {
         can_offer_clip.get().then(|| {
@@ -145,9 +145,9 @@ fn SavedClip(
         {move || match clip_load.get() {
             ClipLoad::Loading => view! { <span class="muted">"Loading clip…"</span> }.into_any(),
             ClipLoad::Drawn { summary } => view! { <span class="muted">{summary}</span> }.into_any(),
-            ClipLoad::Failed { reason } => view! {
+            ClipLoad::Failed(failure) => view! {
                 <div class="daily-error" role="alert">
-                    {format!("The clip could not be loaded: {reason}.")}
+                    {format!("{}.", failure.text().trim_end_matches('.'))}
                     " "
                     <button type="button" class="btn-sm" on:click=retry>"Try again"</button>
                 </div>

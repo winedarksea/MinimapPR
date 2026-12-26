@@ -1,4 +1,5 @@
-//! Why a clip did not play. An audio element only says "error", so the address is asked once more.
+//! Why a clip did not play. An audio element only says "error", and the drawing
+//! code only "HTTP 404", so the address is asked once more.
 
 use crate::api::http_failure_text;
 use gloo_net::http::Request;
@@ -25,19 +26,20 @@ impl ClipFailure {
     }
 }
 
-pub async fn find_clip_failure(url: &str) -> ClipFailure {
+/// `None`: the clip arrives, so the fault is elsewhere.
+pub async fn find_clip_failure(url: &str) -> Option<ClipFailure> {
     let response = match Request::get(url).send().await {
         Ok(response) => response,
         Err(error) => {
             log::warn!("{url}: {error}");
-            return ClipFailure::LoadFailed { reason: "no connection to the server".to_string() };
+            return Some(ClipFailure::LoadFailed { reason: "no connection to the server".to_string() });
         }
     };
     let status = response.status();
     if response.ok() {
-        return ClipFailure::LoadFailed { reason: "it arrived, but the browser could not play it".to_string() };
+        return None;
     }
-    failure_of(status, http_failure_text(response).await)
+    Some(failure_of(status, http_failure_text(response).await))
 }
 
 /// `line` is "HTTP 404: reason", or only "HTTP 404".

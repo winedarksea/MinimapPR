@@ -9,6 +9,7 @@ mod feed_request;
 mod hass;
 mod heatmap;
 mod http_failure;
+mod limited_request;
 mod linked_call;
 mod live_feed_settings;
 mod overlays;

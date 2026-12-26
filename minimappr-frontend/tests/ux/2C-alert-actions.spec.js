@@ -9,6 +9,15 @@ const GET_ACTIONS = "GET /api/v1/alerts/:id/actions";
 const POST_ACTION = "POST /api/v1/alerts/:id/actions";
 const STOP = "POST /api/v1/nodes/:id/effector/stop";
 
+/** Over every page; one line and one Stop per camera. */
+const strip = (page) => page.getByRole("region", { name: "Moving cameras" });
+const stopButton = (page, camera = "Barn camera") => strip(page).getByRole("button", { name: `Stop ${camera}`, exact: true });
+const answerLater = () => {
+  let finish;
+  const finished = new Promise((resolve) => { finish = resolve; });
+  return { finish, finished };
+};
+
 const HEARD = {
   basis: "where_heard", label: "American Robin", track_id: null, position_m: [10, 0, 2], heard_from_node_id: null,
   bearing_deg: null, heard_ns: secondsAgoNs(600), age_seconds: 600,
@@ -81,7 +90,7 @@ test("pointing sends one request, shows it as running with Stop, and its result 
   // Reachable with the menu closed, too.
   await actionsButton(alert).click();
   await expect(panelOf(alert)).toHaveCount(0);
-  await alert.getByRole("button", { name: "Stop Barn camera" }).click();
+  await stopButton(page).click();
   await expect.poll(() => api.requestsTo(STOP).length).toBeGreaterThan(0);
   expect(api.requestsTo(STOP)[0].params.id).toBe("cam-1");
   await expect(alert).toContainText("Running");
@@ -91,7 +100,7 @@ test("pointing sends one request, shows it as running with Stop, and its result 
   await expect(alert).toContainText("Done");
   await point.dispatchEvent("click", { detail: 1 });
   await expect(alert).toContainText("Done: Point to where it was heard: Barn camera");
-  await expect(alert.getByRole("button", { name: "Stop Barn camera" })).toHaveCount(0);
+  await expect(strip(page)).toHaveCount(0);
   await nextPolls(page, api);
   await expect(alert).toContainText("Done: Point to where it was heard: Barn camera");
   expect(api.requestsTo(POST_ACTION).map((request) => request.body)).toEqual([{ action: "point_camera", target_id: "cam-1" }]);
@@ -143,20 +152,163 @@ test("no answer, and an unfinished row, read as unknown, never as failed or done
   await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
   await expect(alert).toContainText("Outcome unknown: Point to where it was heard: Barn camera");
   await expect(alert).toContainText("The camera may have moved.");
-  await expect(alert.getByRole("button", { name: "Stop Barn camera" })).toBeVisible();
+  await expect(stopButton(page)).toBeVisible();
   await expect(alert).not.toContainText(/Done|Failed:/);
 });
 
-test("a request that runs elsewhere is shown with Stop", async ({ page, open, api }) => {
-  const running = outcome({ id: "act-2", status: "UNFINISHED", finished_ns: null, running: true, requested_ns: secondsAgoNs(4) });
-  api.override(GET_ACTIONS, offers([pointCamera()], [running]));
+test("a camera that somebody else moves is in the strip until it has ended", async ({ page, open, api }) => {
+  const row = outcome({ id: "act-2", status: "UNFINISHED", finished_ns: null, running: true, requested_ns: secondsAgoNs(4) });
+  const undo = api.override(GET_ACTIONS, offers([pointCamera()], [row]));
   api.override(STOP, { status: 409, json: { status: "FAILED", failure_class: "unreachable" } });
   await open("/cop");
   const alert = card(page, "alert-open");
   await actionsButton(alert).click();
   await expect(panelOf(alert)).toContainText("Still running");
-  await panelOf(alert).getByRole("button", { name: "Stop Barn camera" }).click();
-  await expect(alert).toContainText("Stop failed: The camera cannot be reached on the network.");
+  await actionsButton(alert).click();
+  await stopButton(page).click();
+  await expect(strip(page)).toContainText("Stop not confirmed: The camera cannot be reached on the network. Sending it again.");
+  api.override(STOP, { json: { status: "COMPLETED" } });
+  await expect(strip(page)).toContainText("Stop confirmed.");
+  undo();
+  api.override(GET_ACTIONS, offers([pointCamera()], [{ ...row, status: "REJECTED", failure_class: "stopped", running: false }]));
+  await expect(strip(page)).toHaveCount(0);
+});
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test.describe(`${viewport.width} px`, () => {
+    test.use({ viewport });
+    test("Stop stays in reach when the card, the alert and the page are gone", async ({ page, open, api, scene }) => {
+      const { finish, finished } = answerLater();
+      api.override(GET_ACTIONS, offers([pointCamera()]));
+      api.override(POST_ACTION, async () => { await finished; return { json: outcome({ status: "REJECTED", failure_class: "stopped", reason: "Stopped." }) }; });
+      api.override(STOP, { json: { status: "COMPLETED" } });
+      await open("/cop");
+      const alert = card(page, "alert-open");
+      await expect(alert).toBeAttached();
+      // At phone width other panels lie over the card; that is not what is tested here.
+      await actionsButton(alert).evaluate((button) => button.click());
+      await panelOf(alert).getByRole("button", { name: /^Point to where/ }).evaluate((button) => button.click());
+      await expect(stopButton(page)).toBeInViewport({ ratio: 1 });
+      await alert.getByRole("button", { name: "Ack" }).evaluate((button) => button.click());
+      await expect(alert).toHaveCount(0);
+      await expect(stopButton(page)).toBeInViewport({ ratio: 1 });
+      scene.alerts.splice(0);
+      await nextPolls(page, api);
+      await expect(stopButton(page)).toBeInViewport({ ratio: 1 });
+      await page.evaluate(() => { document.querySelector('a[href="/settings"], a[href^="/settings"]').click(); });
+      await expect(page).toHaveURL(/settings/);
+      await expect(strip(page)).toContainText("Barn camera");
+      expect(api.requestsTo(STOP)).toHaveLength(0);
+      await stopButton(page).click();
+      await expect.poll(() => api.requestsTo(STOP).length).toBeGreaterThan(0);
+      finish();
+      await expect(strip(page)).toHaveCount(0);
+    });
+  });
+}
+
+test("a Stop without an answer is repeated without waiting, and called not confirmed", async ({ page, open, api }) => {
+  const running = answerLater();
+  api.override(GET_ACTIONS, offers([pointCamera()]));
+  api.override(POST_ACTION, async () => { await running.finished; return { json: outcome() }; });
+  const undo = api.override(STOP, { delayMs: 60_000, json: { status: "COMPLETED" } });
+  await open("/cop");
+  const alert = card(page, "alert-open");
+  await actionsButton(alert).click();
+  await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
+  await stopButton(page).click();
+  await expect(strip(page)).toContainText("Stop not confirmed: no answer yet. Sending it again.", { timeout: 6_000 });
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 8_000 }).toBeGreaterThan(4);
+  undo();
+  api.override(STOP, { json: { status: "COMPLETED" } });
+  await expect(strip(page)).toContainText("Stop confirmed.");
+  running.finish();
+  await expect(strip(page)).toHaveCount(0);
+  const sent = api.requestsTo(STOP).length;
+  await page.waitForTimeout(3_000);
+  expect(api.requestsTo(STOP)).toHaveLength(sent);
+});
+
+test("one press, by pointer or key, leaves one repeating Stop; nothing new starts meanwhile", async ({ page, open, api }) => {
+  const running = answerLater();
+  const sentAtMs = [];
+  api.override(GET_ACTIONS, offers([pointCamera()]));
+  api.override(POST_ACTION, async () => { await running.finished; return { json: outcome() }; });
+  api.override(STOP, () => { sentAtMs.push(Date.now()); return { json: { status: "COMPLETED" } }; });
+  await open("/cop");
+  const alert = card(page, "alert-open");
+  await actionsButton(alert).click();
+  await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
+  // On press, before the button is let go.
+  await stopButton(page).hover();
+  await page.mouse.down();
+  await expect.poll(() => sentAtMs.length).toBe(1);
+  await page.mouse.up();
+  await stopButton(page).press("Enter");
+  await stopButton(page).press("Space");
+  // Another alert may not send the camera off while it is being stopped.
+  const other = card(page, "alert-failed");
+  await actionsButton(other).click();
+  await expect(panelOf(other)).toContainText("Not now: this camera is being stopped.");
+  await panelOf(other).getByRole("button", { name: /^Point to where/ }).evaluate((button) => button.click());
+  await page.waitForTimeout(1_000);
+  const before = sentAtMs.length;
+  await page.waitForTimeout(5_000);
+  // One loop sends one each second; the four presses above must not have left more.
+  expect(sentAtMs.length - before).toBeGreaterThanOrEqual(3);
+  expect(sentAtMs.length - before).toBeLessThanOrEqual(6);
+  expect(api.requestsTo(POST_ACTION)).toHaveLength(1);
+  running.finish();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("another action does not clear an unknown outcome or its Stop; a confirmed Stop does", async ({ page, open, api }) => {
+  api.override(GET_ACTIONS, offers([pointCamera(), pointCamera({ target_id: "cam-2", target_name: "Gate camera" })]));
+  let isLost = true;
+  api.override(POST_ACTION, () =>
+    isLost ? { status: 502, body: "<html>", contentType: "text/html" } : { json: outcome({ target_id: "cam-2" }) });
+  api.override(STOP, { json: { status: "COMPLETED" } });
+  await open("/cop");
+  const alert = card(page, "alert-open");
+  await actionsButton(alert).click();
+  await panelOf(alert).getByRole("button", { name: /Barn camera$/ }).click();
+  await expect(alert).toContainText("Outcome unknown: Point to where it was heard: Barn camera");
+  isLost = false;
+  await panelOf(alert).getByRole("button", { name: /Gate camera$/ }).click();
+  await expect(alert).toContainText("Done: Point to where it was heard: Gate camera");
+  await expect(alert).toContainText("Outcome unknown: Point to where it was heard: Barn camera");
+  await expect(stopButton(page, "Gate camera")).toHaveCount(0);
+  await expect(stopButton(page)).toBeVisible();
+  await expect(strip(page)).toContainText("Outcome unknown, it may still turn");
+  await stopButton(page).click();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("the Stop of the camera panel is repeated and reported too", async ({ page, open, api, scene }) => {
+  const [camera] = scene.nodes;
+  camera.capabilities = [...camera.capabilities, "ptz_camera"];
+  api.override("GET /api/v1/nodes/:id/effector/status", { json: { capabilities: { extra: { manual_controls: true } }, status: { state: "idle" } } });
+  api.override("GET /api/v1/nodes/:id/effector/snapshot.jpg", { status: 503, json: { detail: "No picture" } });
+  api.override("GET /api/v1/nodes/:id/effector/calibration", { status: 404, json: { detail: "No camera" } });
+  api.override("POST /api/v1/nodes/:id/effector/move", { json: { status: "COMPLETED" } });
+  api.override(STOP, { delayMs: 60_000, json: { status: "COMPLETED" } });
+  api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
+  api.override("GET /api/v1/nodes/:id/safety", { status: 503, json: { detail: "Not part of this test" } });
+  await open(`/settings/nodes/${camera.id}`);
+  const stop = page.locator(".ptz-pad").getByRole("button", { name: "Stop", exact: true });
+  await stop.click();
+  await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer yet", { timeout: 6_000 });
+  await expect(stopButton(page, camera.id)).toBeVisible();
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 8_000 }).toBeGreaterThan(4);
+  // The other half: letting go of a move button.
+  const releases = () => api.requestsTo(STOP).filter((request) => request.body.hold_id);
+  const up = page.locator(".ptz-pad").getByRole("button", { name: "Look up" });
+  await up.hover();
+  await page.mouse.down();
+  await expect.poll(() => api.requestsTo("POST /api/v1/nodes/:id/effector/move").length).toBeGreaterThan(0);
+  await page.mouse.up();
+  await expect.poll(() => releases().length, { timeout: 8_000 }).toBeGreaterThan(2);
+  await expect(page.getByText("Stop not confirmed: no answer")).toBeVisible();
 });
 
 test("Enter and Space on the menu button never run an action, held keys neither", async ({ page, open, api }) => {

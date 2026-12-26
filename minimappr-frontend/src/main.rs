@@ -6,6 +6,7 @@ mod analysis_filters;
 mod api;
 mod audio;
 mod browser_time_zone;
+mod camera_movements;
 mod components;
 mod event_text;
 #[cfg(feature = "field-pwa")]
@@ -46,6 +47,7 @@ fn App() -> impl IntoView {
     let state = AppState::new();
     provide_context(state.clone());
     audio::shared_player::provide_shared_player();
+    camera_movements::provide_camera_movements();
     panels::alert_actions::provide_alert_work();
 
     // Bootstrap WS + polling — live data flows regardless of which page is active.
@@ -97,7 +99,10 @@ fn App() -> impl IntoView {
                 </Routes>
                 <audio::drawer::AudioAnalysisDrawer />
             </div>
-            <audio::shared_player::SharedPlayerBar />
+            <div class="page-strips">
+                <camera_movements::CameraStrip />
+                <audio::shared_player::SharedPlayerBar />
+            </div>
         </Router>
     }
 }
