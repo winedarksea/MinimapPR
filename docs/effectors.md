@@ -358,19 +358,27 @@ The first reason counts. It is in `detail` of the row when Follow had aimed at l
 | `disarmed`, `camera_reconnected`, `camera_replaced`, `camera_removed` | What it says; `camera_replaced` is a new `transport`. |
 | `track_lost` | Dropped, gone, or not heard for `effector_aim_max_target_age_seconds`. |
 | `track_heard_only`, `track_direction_only` | Still heard, but without a measured place. |
+| `track_not_measured` | Still heard, but no update said for `effector_aim_max_target_age_seconds` that its distance was measured. |
 | `replaced_by_follow` | A second Follow on this camera. One that is refused at once leaves the first alone. |
 | `follow_time_limit`, `server_shutdown` | |
 
 - **A refusal at a later aim is final** (no-go zone, rate limit, camera error): the row gets that `status`
   and `failure_class`, with `detail` `followed_until_refused`. Nothing is tried again.
+- **A manual aim ends Follow even if that aim is then refused**: the person wants the camera for something else.
 - An update that does not say how its distance was found is not aimed at. The camera waits for the next
-  one until the last measured place is too old.
+  one until the last measured place is too old (20 s by default), then Follow ends as `track_not_measured`.
 - **It follows one track id.** Another track of the same species never takes over.
 - Rule cues for this camera are skipped as `held_by_follow`. Other cameras are not affected.
 - After a crash the row stays `UNFINISHED` with `running` false, and nothing moves.
 - `GET /api/v1/nodes/{id}/effector/status` has `follow`: the latest session, with `active`, `track_id`,
   `label`, `alert_id`, `started_ns`, `until_ns`, `ended_ns`, `ended_reason` and `ended_reason_text`. The live
   status broadcasts have it too. It is forgotten at a restart; the row is not.
+
+**In the browser** the server's `follow` status alone puts a line with *Stop* into the strip over every page,
+whoever asked for it. On the page that asked, the line is there from the press, before the first aim. The
+browser never aims again by itself; while Follow runs it only reads the alert's history every 3 s. The alert's
+card and list say "Ended" with the reason, never "Done", and the camera panel shows the followed track, *Stop*, and
+why the last Follow ended. If the node list cannot be loaded, the strip says that the camera may still turn.
 
 In code, `MovementState.follow` is the only session that may aim. `end_follow(reason)` takes it away before
 anything is awaited, and every aim is compared with it after each wait and again before the first motor

@@ -14,7 +14,7 @@ from minimappr.core.alert_actions.contract import (
     OngoingAction,
     refused,
 )
-from minimappr.core.effectors.follow_endings import TRACK_LOST, TRACK_NOT_MEASURED
+from minimappr.core.effectors.follow_endings import TRACK_NOT_MEASURED
 from minimappr.core.effectors.follow_session import FollowSubject
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
@@ -136,7 +136,7 @@ class _FollowedTrack:
             return target.position_m
         if target != TRACK_NOT_MEASURED:
             return target
-        return TRACK_LOST if time.time_ns() - self._latest.heard_ns > self._max_age_ns else None
+        return TRACK_NOT_MEASURED if time.time_ns() - self._latest.heard_ns > self._max_age_ns else None
 
     def described(self) -> dict[str, Any]:
         return self._latest.described(now_ns=time.time_ns())
