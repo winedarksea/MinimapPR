@@ -32,7 +32,6 @@ test("R1: Confirm sends what the open editor shows", async ({ page, open, api })
 
   const [review] = api.requestsTo("PATCH /api/v1/detections/:id/review");
   expect(review.params.id).toBe("call-0");
-  faultUntil("1A");
   expect(review.body).toMatchObject({
     review_state: "confirmed", review_label: "Song Sparrow", review_notes: "irregular chirr",
   });

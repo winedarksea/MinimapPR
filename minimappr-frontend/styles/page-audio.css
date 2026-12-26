@@ -122,6 +122,16 @@
   font-weight: 700;
 }
 
+.detection-review-actions [aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.detection-review-explanation {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-medium-size);
+}
+
 /* In-COP audio analysis drawer (right-side slide-over) */
 .audio-drawer-root {
   position: fixed;

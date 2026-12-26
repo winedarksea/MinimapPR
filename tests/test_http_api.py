@@ -536,6 +536,37 @@ def test_confirmed_review_materializes_negative_training_example_and_unconfirmed
         assert asyncio.run(client.app.state.storage.get_training_example(detection_id)) is None
 
 
+def test_rejected_review_keeps_a_negative_mark_and_no_training_clip(monkeypatch, tmp_path: Path) -> None:
+    """The review form sends the kind without a promotion and tells the reader exactly this."""
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=3600)
+
+    with TestClient(app) as client:
+        _ingest_single_frame(client, start_time_ns=time.time_ns())
+        detection_id = _wait_for_detections(client)[0]["id"]
+        review_url = f"/api/v1/detections/{detection_id}/review"
+        promoted = client.patch(review_url, json={"review_state": "confirmed", "promote_to_training": True})
+        assert promoted.status_code == 200
+        assert (tmp_path / "training" / f"{detection_id}.wav").exists()
+
+        rejected = client.patch(
+            review_url,
+            json={
+                "review_state": "rejected",
+                "review_label": None,
+                "review_label_category": None,
+                "review_notes": "wind",
+                "training_example_kind": "negative",
+            },
+        )
+        assert rejected.status_code == 200
+        stored = client.get(f"/api/v1/detections/{detection_id}").json()
+        assert stored["review_state"] == "rejected"
+        assert stored["training_example_kind"] == "negative"
+        assert stored["promote_to_training"] is False
+        assert not (tmp_path / "training" / f"{detection_id}.wav").exists()
+        assert asyncio.run(client.app.state.storage.get_training_example(detection_id)) is None
+
+
 def test_training_promotion_rejects_missing_audio_without_changing_review(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=3600)
 

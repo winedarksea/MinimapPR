@@ -127,8 +127,8 @@ pub(super) fn render_waveform_and_spectrogram_once_metadata_loaded(
             .await
             {
                 Ok(v) => {
-                    // Discard if a newer render cycle has taken over.
-                    if render_gen.get_untracked() != gen {
+                    // Discard if a newer render cycle has taken over or the view is gone.
+                    if render_gen.try_get_untracked() != Some(gen) {
                         return;
                     }
                     let dur = js_sys::Reflect::get(
@@ -148,7 +148,7 @@ pub(super) fn render_waveform_and_spectrogram_once_metadata_loaded(
                     }
                 }
                 Err(e) => {
-                    if render_gen.get_untracked() == gen {
+                    if render_gen.try_get_untracked() == Some(gen) {
                         error.set(Some(format!("render: {e:?}")));
                     }
                 }

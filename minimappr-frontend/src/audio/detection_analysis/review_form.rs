@@ -1,234 +1,179 @@
-//! Review form: label, category, notes and training choice, and their save.
+//! The review form of one detection: label, category, notes, training choice and decision.
+//!
+//! It shows and sends the draft in `state.review_drafts` and never reads the page's elements.
+//! Whoever shows it loads the record into that store (`detection_record`) and may listen for
+//! the outcome of a save.
 
-use super::detection_record::{review_state_class, Detection};
-use super::label_suggestions::{
-    load_label_suggestions_into, suggested_category_for_label, LabelSuggestion,
-};
+use super::label_suggestions::{suggested_category_for_label, LabelSuggestionSignals};
+use super::review_request::{stored_review_text, training_choice_explanation, ReviewDecision};
+use super::review_save::{save_review, ReviewSaveOutcome};
+use super::review_state_badge::ReviewStateBadge;
+use crate::state::review_drafts::{ReviewDraft, ReviewDraftStatus, TrainingUse};
+use crate::state::{AppState, ReviewState};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
-use wasm_bindgen::JsCast;
 
-fn training_kind_for_review(review_state: &str, selected_kind: &str) -> Option<String> {
-    (review_state == "confirmed" && selected_kind != "none").then(|| selected_kind.to_string())
-}
-
-fn form_value(id: &str) -> String {
-    web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id(id))
-        .and_then(|element| {
-            element
-                .clone()
-                .dyn_into::<web_sys::HtmlInputElement>()
-                .ok()
-                .map(|input| input.value())
-                .or_else(|| {
-                    element
-                        .dyn_into::<web_sys::HtmlTextAreaElement>()
-                        .ok()
-                        .map(|input| input.value())
-                })
-        })
-        .unwrap_or_default()
-}
+const TRAINING_CHOICES: [(TrainingUse, &str, &str); 3] = [
+    (TrainingUse::NotIncluded, "none", "Do not include"),
+    (TrainingUse::PositiveExample, "positive", "Positive example"),
+    (TrainingUse::NegativeExample, "negative", "Negative / background example"),
+];
 
 #[component]
-pub(super) fn DetectionReviewPanel(
+pub fn DetectionReviewForm(
     detection_id: String,
-    detection: RwSignal<Option<Detection>>,
+    /// Makes this form's element ids its own.
+    element_id_prefix: String,
+    on_reload_requested: Callback<()>,
+    on_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) -> impl IntoView {
-    let label_input_id = format!("review-label-{detection_id}");
-    let category_input_id = format!("review-category-{detection_id}");
-    let notes_input_id = format!("review-notes-{detection_id}");
-    let datalist_id = format!("review-label-options-{detection_id}");
+    let drafts = use_context::<AppState>().expect("AppState").review_drafts;
+    let badge_detection_id = detection_id.clone();
+    let id = StoredValue::new(detection_id);
+    let datalist_id = format!("{element_id_prefix}-review-label-options");
+    let label_input = NodeRef::<leptos::html::Input>::new();
 
-    let label_value = RwSignal::new(String::new());
-    let selected_known_label = RwSignal::new(String::new());
-    let category_value = RwSignal::new(String::new());
-    let notes_value = RwSignal::new(String::new());
-    let training_example_kind = RwSignal::new("none".to_string());
-    let suggestions = RwSignal::new(Vec::<LabelSuggestion>::new());
-    let pending = RwSignal::new(false);
-    let review_message = RwSignal::new(None::<String>);
-    let review_error = RwSignal::new(None::<String>);
-    let label_input_id_for_submit = label_input_id.clone();
-    let category_input_id_for_submit = category_input_id.clone();
-    let notes_input_id_for_submit = notes_input_id.clone();
+    let known_labels = LabelSuggestionSignals::new();
+    known_labels.load();
 
-    Effect::new(move |_| {
-        if let Some(d) = detection.get() {
-            label_value.set(
-                d.review_label
-                    .clone()
-                    .or(d.label.clone())
-                    .unwrap_or_default(),
-            );
-            selected_known_label.set(
-                d.review_label
-                    .clone()
-                    .or(d.label.clone())
-                    .unwrap_or_default(),
-            );
-            category_value.set(
-                d.review_label_category
-                    .clone()
-                    .or(d.label_category.clone())
-                    .unwrap_or_else(|| "unknown".to_string()),
-            );
-            notes_value.set(d.review_notes.clone().unwrap_or_default());
-            training_example_kind.set(if d.promote_to_training {
-                d.training_example_kind
-                    .unwrap_or_else(|| "positive".to_string())
-            } else {
-                "none".to_string()
-            });
-        }
-    });
+    let draft = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.draft(id).cloned())));
+    let saved = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.saved(id).cloned())));
+    let status = Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.status(id))));
+    let load_error =
+        Memo::new(move |_| drafts.with(|drafts| id.with_value(|id| drafts.load_error(id).map(str::to_string))));
 
-    Effect::new(move |_| spawn_local(load_label_suggestions_into(suggestions)));
+    let is_loaded = move || draft.with(Option::is_some);
+    let is_saving = move || status.get() == ReviewDraftStatus::Saving;
+    let cannot_send = move |decision: ReviewDecision| {
+        load_error.with(Option::is_some)
+            || !draft.with(|draft| draft.as_ref().is_some_and(|draft| decision.is_possible_for(draft)))
+    };
+    let shown_label = move || draft.with(|draft| draft.as_ref().map(|draft| draft.label.clone()).unwrap_or_default());
+    let shown_category =
+        move || draft.with(|draft| draft.as_ref().map(|draft| draft.category.clone()).unwrap_or_default());
+    let shown_notes = move || draft.with(|draft| draft.as_ref().map(|draft| draft.notes.clone()).unwrap_or_default());
+    let shown_training_use =
+        move || draft.with(|draft| draft.as_ref().map(|draft| draft.training_use).unwrap_or_default());
 
-    let submit_review = move |review_state: &'static str, include_label: bool| {
-        if pending.get_untracked() {
-            return;
-        }
-
-        let detection_id = detection_id.clone();
-        let label = form_value(&label_input_id_for_submit).trim().to_string();
-        let category = form_value(&category_input_id_for_submit).trim().to_string();
-        let notes = form_value(&notes_input_id_for_submit).trim().to_string();
-        let selected_training_kind = training_example_kind.get_untracked();
-        let selected_training_kind =
-            training_kind_for_review(review_state, &selected_training_kind);
-        let promote = selected_training_kind.is_some();
-        let detection = detection;
-
-        let mut payload = serde_json::json!({
-            "review_state": review_state,
-            "review_notes": if notes.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(notes) },
-            "promote_to_training": promote,
+    let was_just_saved = RwSignal::new(false);
+    let edit = move |change: &dyn Fn(&mut ReviewDraft)| {
+        was_just_saved.set(false);
+        drafts.update(|drafts| {
+            id.with_value(|id| drafts.edit(id, change));
         });
-        if let Some(training_kind) = selected_training_kind {
-            payload["training_example_kind"] = serde_json::Value::String(training_kind);
-        }
-        if include_label && !label.is_empty() {
-            payload["review_label"] = serde_json::Value::String(label);
-            payload["review_label_category"] = serde_json::Value::String(if category.is_empty() {
-                "unknown".to_string()
-            } else {
-                category
-            });
-        } else if review_state == "rejected" {
-            payload["review_label"] = serde_json::Value::Null;
-            payload["review_label_category"] = serde_json::Value::Null;
-        }
-
-        pending.set(true);
-        review_error.set(None);
-        review_message.set(None);
-
-        spawn_local(async move {
-            match crate::api::patch_detection_review(&detection_id, payload).await {
-                Ok(value) => match serde_json::from_value::<Detection>(value) {
-                    Ok(updated) => {
-                        detection.set(Some(updated));
-                        review_message.set(Some(if promote {
-                            "Review saved; training example stored".to_string()
-                        } else {
-                            "Review saved".to_string()
-                        }));
-                    }
-                    Err(error) => review_error.set(Some(format!("parse: {error}"))),
-                },
-                Err(error) => review_error.set(Some(error)),
+    };
+    let set_label = move |label: String| {
+        let known_category =
+            known_labels.suggestions.with_untracked(|labels| suggested_category_for_label(labels, &label));
+        edit(&|draft| {
+            draft.label = label.clone();
+            if let Some(category) = &known_category {
+                draft.category = category.clone();
             }
-            pending.set(false);
         });
     };
-
-    let save_unconfirmed_review = {
-        let submit_review = submit_review.clone();
-        move |_| submit_review("unreviewed", true)
+    let submit = move |decision: ReviewDecision| {
+        save_review(drafts, id.get_value(), decision, was_just_saved, on_outcome);
     };
-    let confirm_review = {
-        let submit_review = submit_review.clone();
-        move |_| submit_review("confirmed", true)
+    // A correction needs another label than the model's; without one, ask for it.
+    let correct = move || {
+        let is_model_label = saved.with_untracked(|saved| {
+            let model_label = saved.as_ref().and_then(|saved| saved.label.as_deref()).unwrap_or_default();
+            draft.with_untracked(|draft| {
+                draft.as_ref().is_none_or(|draft| ["", model_label].contains(&draft.label.trim()))
+            })
+        });
+        if !is_model_label {
+            submit(ReviewDecision::Confirm);
+        } else if let Some(input) = label_input.get_untracked() {
+            let _ = input.focus();
+            input.select();
+        }
     };
-    let reject_review = move |_| submit_review("rejected", false);
 
     view! {
         <aside class="audio-meta detection-review-card">
             <div class="detection-review-header">
                 <h3>"Review"</h3>
-                {move || {
-                    detection.get().map(|d| {
-                        let state = d.review_state.unwrap_or_else(|| "unreviewed".to_string());
-                        let state_class = review_state_class(&state);
-                        view! { <span class=state_class>{state}</span> }
-                    })
-                }}
+                <ReviewStateBadge detection_id=badge_detection_id />
             </div>
+            {move || load_error.get().map(|reason| view! {
+                <div class="daily-error" role="alert">
+                    {format!("The detection could not be loaded: {reason}. Nothing can be saved until it is.")}
+                    " "
+                    <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
+                        "Try again"
+                    </button>
+                </div>
+            })}
             <div class="detection-review-grid">
                 <label>
                     <span>"Label"</span>
                     <input
-                        id=label_input_id.clone()
+                        node_ref=label_input
                         list=datalist_id.clone()
                         type="text"
-                        prop:value=move || label_value.get()
-                        on:input=move |event| {
-                            let value = event_target_value(&event);
-                            label_value.set(value.clone());
-                            if let Some(category) = suggested_category_for_label(
-                                &suggestions.get_untracked(),
-                                &value,
-                            ) {
-                                selected_known_label.set(value);
-                                category_value.set(category);
-                            } else {
-                                selected_known_label.set(String::new());
-                            }
-                        }
+                        disabled=move || !is_loaded()
+                        prop:value=shown_label
+                        on:input=move |event| set_label(event_target_value(&event))
                     />
                 </label>
                 <label>
                     <span>"Known label"</span>
                     <select
-                        prop:value=move || selected_known_label.get()
-                        on:change=move |event| {
-                            let selected_label = event_target_value(&event);
-                            selected_known_label.set(selected_label.clone());
-                            label_value.set(selected_label.clone());
-                            if let Some(category) = suggested_category_for_label(
-                                &suggestions.get_untracked(),
-                                &selected_label,
-                            ) {
-                                category_value.set(category);
-                            }
-                        }
+                        disabled=move || !is_loaded()
+                        on:change=move |event| set_label(event_target_value(&event))
                     >
-                        <option value="">"Select a known label…"</option>
-                        {move || suggestions.get().into_iter().map(|suggestion| {
+                        // Each option follows the draft itself: a value set on the select is lost
+                        // when it arrives before the options.
+                        <option
+                            value=""
+                            disabled=true
+                            prop:selected=move || {
+                                let label = shown_label();
+                                !known_labels.suggestions.with(|labels| labels.iter().any(|known| known.name == label))
+                            }
+                        >
+                            "Select a known label…"
+                        </option>
+                        {move || known_labels.suggestions.get().into_iter().map(|suggestion| {
                             let label = suggestion.name;
                             let category = suggestion.category.unwrap_or_else(|| "unknown".to_string());
                             let display = match suggestion.count {
                                 Some(count) => format!("{label} — {category} · {count}"),
                                 None => format!("{label} — {category}"),
                             };
-                            view! { <option value=label>{display}</option> }
+                            let option_label = label.clone();
+                            view! {
+                                <option value=label prop:selected=move || shown_label() == option_label>
+                                    {display}
+                                </option>
+                            }
                         }).collect_view()}
                     </select>
                 </label>
+                {move || known_labels.load_error.get().map(|reason| view! {
+                    <div class="daily-error" role="status">
+                        {format!("Known labels could not be loaded: {reason}. You can still type a label.")}
+                        " "
+                        <button type="button" class="btn-sm" on:click=move |_| known_labels.load()>
+                            "Load labels again"
+                        </button>
+                    </div>
+                })}
                 <label>
                     <span>"Category"</span>
                     <input
-                        id=category_input_id.clone()
                         type="text"
-                        prop:value=move || category_value.get()
-                        on:input=move |event| category_value.set(event_target_value(&event))
+                        disabled=move || !is_loaded()
+                        prop:value=shown_category
+                        on:input=move |event| {
+                            let category = event_target_value(&event);
+                            edit(&|draft| draft.category = category.clone());
+                        }
                     />
                 </label>
                 <datalist id=datalist_id>
-                    {move || suggestions.get().into_iter().map(|suggestion| {
+                    {move || known_labels.suggestions.get().into_iter().map(|suggestion| {
                         let label = suggestion.name;
                         let category = suggestion.category.unwrap_or_else(|| "unknown".to_string());
                         let display = match suggestion.count {
@@ -241,71 +186,109 @@ pub(super) fn DetectionReviewPanel(
                 <label class="detection-review-notes">
                     <span>"Notes"</span>
                     <textarea
-                        id=notes_input_id.clone()
-                        prop:value=move || notes_value.get()
-                        on:input=move |event| notes_value.set(event_target_value(&event))
+                        disabled=move || !is_loaded()
+                        prop:value=shown_notes
+                        on:input=move |event| {
+                            let notes = event_target_value(&event);
+                            edit(&|draft| draft.notes = notes.clone());
+                        }
                     ></textarea>
                 </label>
                 <label class="review-training-toggle">
                     <span>"Training dataset"</span>
                     <select
-                        prop:value=move || training_example_kind.get()
-                        on:change=move |event| training_example_kind.set(event_target_value(&event))
+                        disabled=move || !is_loaded()
+                        on:change=move |event| {
+                            let chosen = event_target_value(&event);
+                            if let Some((training_use, ..)) =
+                                TRAINING_CHOICES.iter().find(|(_, value, _)| *value == chosen)
+                            {
+                                edit(&|draft| draft.training_use = *training_use);
+                            }
+                        }
                     >
-                        <option value="none">"Do not include"</option>
-                        <option value="positive">"Positive example"</option>
-                        <option value="negative">"Negative / background example"</option>
+                        {TRAINING_CHOICES.map(|(training_use, value, text)| view! {
+                            <option value=value prop:selected=move || shown_training_use() == training_use>
+                                {text}
+                            </option>
+                        }).collect_view()}
                     </select>
                 </label>
+                {move || {
+                    let has_stored_clip = saved.with(|saved| saved.as_ref().is_some_and(|saved| saved.promote_to_training));
+                    training_choice_explanation(shown_training_use(), has_stored_clip)
+                        .map(|text| view! { <p class="muted detection-review-explanation">{text}</p> })
+                }}
             </div>
+            // `aria-disabled` while saving: a disabled button would lose the keyboard focus, and
+            // the store refuses a second save anyway.
             <div class="detection-review-actions">
                 <button
-                    class="btn-sm"
-                    disabled=move || pending.get()
-                    on:click=save_unconfirmed_review
-                >
-                    "Save unconfirmed"
-                </button>
-                <button
+                    type="button"
                     class="btn-sm btn-primary"
-                    disabled=move || pending.get()
-                    on:click=confirm_review
+                    title="The call is what the label above says"
+                    disabled=move || cannot_send(ReviewDecision::Confirm)
+                    aria-disabled=move || is_saving().to_string()
+                    on:click=move |_| submit(ReviewDecision::Confirm)
                 >
                     "Confirm"
                 </button>
                 <button
+                    type="button"
+                    class="btn-sm"
+                    title="Save the changed label as confirmed; goes to the label first when it is still the model's"
+                    disabled=move || cannot_send(ReviewDecision::Reject)
+                    aria-disabled=move || is_saving().to_string()
+                    on:click=move |_| correct()
+                >
+                    "Correct"
+                </button>
+                <button
+                    type="button"
                     class="btn-sm btn-danger"
-                    disabled=move || pending.get()
-                    on:click=reject_review
+                    title="The model was wrong; stores no label"
+                    disabled=move || cannot_send(ReviewDecision::Reject)
+                    aria-disabled=move || is_saving().to_string()
+                    on:click=move |_| submit(ReviewDecision::Reject)
                 >
                     "Reject"
                 </button>
+                <button
+                    type="button"
+                    class="btn-sm"
+                    title="Keep label and notes, decide later"
+                    disabled=move || cannot_send(ReviewDecision::LeaveUnreviewed)
+                    aria-disabled=move || is_saving().to_string()
+                    on:click=move |_| submit(ReviewDecision::LeaveUnreviewed)
+                >
+                    "Save unconfirmed"
+                </button>
             </div>
-            {move || review_message.get().map(|message| view! {
-                <span class="review-status-ok">{message}</span>
-            })}
-            {move || review_error.get().map(|message| view! {
-                <span class="daily-error">{message}</span>
-            })}
+            <div role="status" class="detection-review-explanation">
+                {move || was_just_saved.get().then_some("Review saved. ")}
+                {move || saved.with(|saved| saved.as_ref().map(stored_review_text))}
+                " "
+                {move || match status.get() {
+                    ReviewDraftStatus::NotLoaded { load_error: None } => "Loading the review…",
+                    ReviewDraftStatus::Saving => "Saving…",
+                    ReviewDraftStatus::Dirty
+                        if saved.with(|saved| {
+                            saved.as_ref().is_some_and(|saved| saved.review_state == ReviewState::Rejected)
+                        }) => "Unsaved changes. A rejection stores no label.",
+                    ReviewDraftStatus::Dirty => "Unsaved changes.",
+                    ReviewDraftStatus::NotLoaded { .. }
+                    | ReviewDraftStatus::Loaded
+                    | ReviewDraftStatus::SaveFailed { .. } => "",
+                }}
+            </div>
+            {move || match status.get() {
+                ReviewDraftStatus::SaveFailed { reason } => Some(view! {
+                    <div class="daily-error" role="alert">
+                        {format!("Not saved: {reason}. What you entered is kept; try again.")}
+                    </div>
+                }),
+                _ => None,
+            }}
         </aside>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::training_kind_for_review;
-
-    #[test]
-    fn only_confirmed_reviews_can_create_training_examples() {
-        assert_eq!(
-            training_kind_for_review("confirmed", "positive"),
-            Some("positive".to_string())
-        );
-        assert_eq!(
-            training_kind_for_review("confirmed", "negative"),
-            Some("negative".to_string())
-        );
-        assert_eq!(training_kind_for_review("unreviewed", "positive"), None);
-        assert_eq!(training_kind_for_review("confirmed", "none"), None);
     }
 }
