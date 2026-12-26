@@ -35,7 +35,9 @@ pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
 pub use limited_request::{send_within, Answer};
-pub use live_feed_settings::{FEED_REQUEST_TIMEOUT_MS, HANDLED_ALERT_LIST_LIMIT, OPEN_ALERT_LIST_LIMIT, TRACK_LIST_LIMIT};
+pub use live_feed_settings::{
+    ANALYSIS_REQUEST_TIMEOUT_MS, HANDLED_ALERT_LIST_LIMIT, OPEN_ALERT_LIST_LIMIT, TRACK_LIST_LIMIT,
+};
 pub use linked_call::{get_linked_call, LinkedCallAnswer};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,

@@ -2,14 +2,15 @@
 
 use crate::pages::analysis::answer::{fetch_analysis_answer, load_analysis_answer, AnalysisAnswer, LoadFailure};
 use crate::pages::analysis::call_table::CallTable;
+use crate::pages::analysis::current_request::CurrentRequest;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons, LABEL_WINDOWS};
 use crate::pages::analysis::links::{label_heatmap_address, label_history_address, AddressLink};
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use crate::pages::analysis::period::period_request_parameters;
 use crate::state::Detection;
 use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde::Deserialize;
 
 const CALLS_PER_PAGE: u32 = 50;
@@ -124,6 +125,11 @@ pub fn CallListView() -> impl IntoView {
         });
     });
 
+    let next_page_request = CurrentRequest::new();
+    Effect::new(move |_| {
+        request_address.track();
+        next_page_request.abort();
+    });
     let load_more = move |_| {
         let Some(address) = request_address.get_untracked() else { return };
         let cursor = listed.with_untracked(|listed| {
@@ -137,7 +143,7 @@ pub fn CallListView() -> impl IntoView {
                 listed.next_page = NextPage::Loading;
             }
         });
-        spawn_local(async move {
+        next_page_request.replace_with(async move {
             if is_list_ended {
                 let first_page = fetch_analysis_answer::<CallPage>(&address).await;
                 if request_address.try_get_untracked().flatten().as_deref() != Some(address.as_str()) {
@@ -202,9 +208,9 @@ pub fn CallListView() -> impl IntoView {
                 {move || listed.with(|listed| listed.as_ref().map(ListedCalls::total_text))}
             </p>
             {move || match answer.get() {
-                AnalysisAnswer::Loading => Some(view! { <div class="empty-state">"Loading…"</div> }),
+                AnalysisAnswer::Loading => Some(view! { <div class="empty-state"><LoadingNotice /></div> }.into_any()),
                 AnalysisAnswer::Loaded(page) if page.detections.is_empty() => {
-                    Some(view! { <div class="empty-state">"No calls with these filters"</div> })
+                    Some(view! { <div class="empty-state">"No calls with these filters"</div> }.into_any())
                 }
                 AnalysisAnswer::Failed(_) | AnalysisAnswer::Loaded(_) => None,
             }}

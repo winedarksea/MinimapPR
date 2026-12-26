@@ -7,6 +7,7 @@ use crate::pages::analysis::filter_address::{shared_request_parameters, Analysis
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons};
 use crate::pages::analysis::keyboard_place::wait_until_in_document;
 use crate::pages::analysis::links::{calls_address, label_history_address, AddressLink};
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use crate::pages::analysis::period::period_request_parameters;
 use crate::url_encoding::encode_uri_component_pure;
 use gloo_timers::future::TimeoutFuture;
@@ -111,9 +112,11 @@ pub fn GeoHeatmapView() -> impl IntoView {
     let label = Memo::new(move |_| filters.values().label);
     let map_message = move || {
         answer.with(|answer| match answer {
-            AnalysisAnswer::Loading => Some("Loading…"),
-            AnalysisAnswer::Failed(_) => Some("The heatmap could not be loaded"),
-            AnalysisAnswer::Loaded(heatmap) => heatmap.bins.is_empty().then_some("No located calls in this period"),
+            AnalysisAnswer::Loading => Some(view! { <LoadingNotice /> }.into_any()),
+            AnalysisAnswer::Failed(_) => Some("The heatmap could not be loaded".into_any()),
+            AnalysisAnswer::Loaded(heatmap) => {
+                heatmap.bins.is_empty().then(|| "No located calls in this period".into_any())
+            },
         })
     };
 
