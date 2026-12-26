@@ -1153,6 +1153,8 @@ class Settings:
     retention_detection_metadata_seconds: int = 63_072_000
     # PTZ ``capture`` snapshots are alert evidence: same 30 d as alert audio/rows.
     retention_effector_snapshot_seconds: int = 2_592_000
+    # What people asked to be done with an alert (``alert_actions``). Goes with its alert at the latest.
+    retention_alert_actions_seconds: int = 2_592_000
     ingest_spool_dir: Path = Path("data/spool")
     ingest_spool_ready_ttl_seconds: float = 60.0
     ingest_spool_failed_ttl_seconds: float = 86_400.0
@@ -2792,6 +2794,7 @@ class Settings:
             "retention_alert_audio_seconds",
             "retention_detection_metadata_seconds",
             "retention_effector_snapshot_seconds",
+            "retention_alert_actions_seconds",
         ):
             if getattr(self, field_name) <= 0:
                 raise ValueError(f"{field_name} must be > 0")
@@ -3327,6 +3330,7 @@ class Settings:
             retention_alert_audio_seconds=_env_int("MINIMAPPR_RETENTION_ALERT_AUDIO_SECONDS", 2_592_000),
             retention_detection_metadata_seconds=_env_int("MINIMAPPR_RETENTION_DETECTION_METADATA_SECONDS", 63_072_000),
             retention_effector_snapshot_seconds=_env_int("MINIMAPPR_RETENTION_EFFECTOR_SNAPSHOT_SECONDS", 2_592_000),
+            retention_alert_actions_seconds=_env_int("MINIMAPPR_RETENTION_ALERT_ACTIONS_SECONDS", 2_592_000),
             ingest_spool_dir=Path(_env_str("MINIMAPPR_INGEST_SPOOL_DIR", "data/spool")),
             ingest_spool_ready_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_READY_TTL_SECONDS", 60.0),
             ingest_spool_failed_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_FAILED_TTL_SECONDS", 86_400.0),

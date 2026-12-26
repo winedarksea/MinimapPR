@@ -16,6 +16,7 @@ import aiosqlite
 from pydantic import ValidationError
 
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
+from minimappr.storage.alert_action_store import AlertActionStoreMixin, ensure_alert_action_table
 from minimappr.storage.alert_status_schema import ensure_alert_status_index, retire_escalated_status
 from minimappr.storage.alert_store import AlertStoreMixin
 from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
@@ -95,6 +96,7 @@ class Storage(
     AudioOutageStoreMixin,
     EvidenceClipStoreMixin,
     AlertStoreMixin,
+    AlertActionStoreMixin,
     DetectionMatrixQueriesMixin,
     LabelSummaryQueriesMixin,
     LabelDetailQueriesMixin,
@@ -654,6 +656,7 @@ class Storage(
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
         await ensure_alert_status_index(db)
+        await ensure_alert_action_table(db)
         await ensure_audio_outage_tables(db)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
@@ -1749,6 +1752,8 @@ class Storage(
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
+                    -- Track numbers start again with the server; the row is then a new track's.
+                    first_seen_ns=excluded.first_seen_ns,
                     last_seen_ns=excluded.last_seen_ns,
                     x=excluded.x,
                     y=excluded.y,

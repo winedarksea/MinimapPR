@@ -45,7 +45,7 @@ async def aim_target_for(
         # same animal (``entity_rule_evidence``). ``toa_ns`` then stays the report's.
         heard_ns = min(detection.timestamp_ns, detection.toa_ns)
     elif track is not None:
-        position = _vec3(track.position_m) if _is_located(track) else PLACED_AT_NODE_REASON
+        position = _vec3(track.position_m) if track_is_located(track) else PLACED_AT_NODE_REASON
         heard_ns = track.last_seen_ns
     else:
         return "no_target_position"
@@ -64,8 +64,8 @@ async def _detection_target(
 ) -> Vec3 | str:
     if detection.spatial_display_mode == "node_only":
         return PLACED_AT_NODE_REASON
-    if not _is_direction_only(detection):
-        use_track = track is not None and _is_located(track)
+    if not detection_is_direction_only(detection):
+        use_track = track is not None and track_is_located(track)
         return _vec3(track.position_m if use_track else detection.position_m)
     if camera_position_m is None:
         return "camera_position_unknown"
@@ -80,7 +80,7 @@ async def _detection_target(
     return _vec3(raw_fix or detection.position_m)
 
 
-def _is_direction_only(detection: DetectionEvent) -> bool:
+def detection_is_direction_only(detection: DetectionEvent) -> bool:
     # The map draws "range_bearing_projected" as localized, but its distance is assumed too.
     return detection.spatial_display_mode == "bearing_only" or range_mode_is_unobservable(
         detection.feature_summary.get("localization_range_projection_mode")
@@ -97,7 +97,7 @@ async def _bearing_origin(detection: DetectionEvent, node_position: NodePosition
     return await node_position(detection.source_node_id)
 
 
-def _is_located(track: TrackState) -> bool:
+def track_is_located(track: TrackState) -> bool:
     return track.capability_tier in TRACKER_LOCALIZABLE_CAPABILITY_TIERS
 
 

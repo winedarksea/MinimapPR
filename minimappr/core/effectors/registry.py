@@ -24,6 +24,7 @@ from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationContr
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
 from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
 from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
+from minimappr.core.effectors.ptz_requested_aim import PtzRequestedAimMixin
 from minimappr.core.effectors.ptz_runtime import (
     PtzNodeSpec,
     PtzRuntime,
@@ -60,7 +61,9 @@ class EffectorManagerConfig:
     automatic_aim: AutomaticAimConfig = field(default_factory=AutomaticAimConfig)
 
 
-class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAutomaticControlMixin):
+class EffectorManager(
+    PtzManualControlMixin, PtzRequestedAimMixin, PtzCalibrationControlMixin, PtzAutomaticControlMixin
+):
     def __init__(
         self,
         *,
@@ -230,6 +233,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
         execution_id: str | None = None,
         owner: MovementOwner = MovementOwner.AUTOMATIC,
         returns_home: bool = True,
+        on_started: Callable[[], None] | None = None,
     ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
@@ -250,11 +254,14 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
 
         command = EffectorCommand(target_position_m=target_pos, track_id=track_id, detection_id=detection_id)
         driver = runtime.driver
+
+        def _started() -> None:
+            self._movement_started(runtime)
+            if on_started is not None:
+                on_started()
+
         result = await self._movements.run(
-            runtime.movement,
-            owner,
-            lambda: driver.execute(command),
-            on_started=lambda: self._movement_started(runtime),
+            runtime.movement, owner, lambda: driver.execute(command), on_started=_started
         )
         if execution_id is not None:
             result.execution_id = execution_id
