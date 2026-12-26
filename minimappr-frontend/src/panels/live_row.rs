@@ -4,6 +4,7 @@
 use crate::map::bindings::pan_to;
 use crate::state::{AppState, CopItemKind};
 use crate::ui::{cop_sidebar_element_id, is_cop_item_selected};
+use crate::workspace::live_map_panels::{use_shown_live_map_panel, LiveMapPanel};
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 
@@ -112,9 +113,17 @@ pub fn LiveRow(
 
 #[component]
 pub fn CenterOnMapButton(#[prop(into)] map_anchor: Signal<Option<(f64, f64)>>, title: &'static str) -> impl IntoView {
+    let shown_panel = use_shown_live_map_panel();
     move || {
         map_anchor.get().map(|(lat, lon)| view! {
-            <button class="btn-sm" title=title on:click=move |_| pan_to(lat, lon)>
+            <button
+                class="btn-sm"
+                title=title
+                on:click=move |_| {
+                    shown_panel.show(LiveMapPanel::Map);
+                    pan_to(lat, lon);
+                }
+            >
                 "Show on map"
             </button>
         })

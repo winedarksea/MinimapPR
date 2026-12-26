@@ -24,6 +24,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeNodeMarker")]
     pub fn remove_node_marker(node_id: &str);
 
+    /// While on, the next tap opens the menu of that place and selects nothing.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setMapPointPicking")]
+    pub fn set_map_point_picking(is_picking: bool);
+
     /// `evidence_text` is the word for "a node heard it and nothing more is known".
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setNodeHeardOnlyChip")]
     pub fn set_node_heard_only_chip(node_id: &str, lat: f64, lon: f64, evidence_text: &str, call_count: u32);

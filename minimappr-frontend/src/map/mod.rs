@@ -1,5 +1,6 @@
 pub mod bindings;
 mod location_legend;
+mod map_point_button;
 
 use crate::layers::{all_layer_defs, LayerDef};
 use crate::state::MapLayerVisibility;
@@ -169,6 +170,7 @@ pub fn MapPanel() -> impl IntoView {
             <div class="leaflet-container-wrap">
                 <div id="mmp-map"></div>
                 <div class="map-overlay-stack map-overlay-bottom-left">
+                    <map_point_button::MapPointButton />
                     <MapLayerControls />
                     <button
                         type="button"

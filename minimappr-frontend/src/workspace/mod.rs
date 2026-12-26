@@ -3,7 +3,9 @@ pub mod dock;
 pub mod dock_section;
 mod dock_widths;
 pub mod layout;
+pub mod live_map_panels;
 mod map_warning_banner;
+pub mod panel_switcher;
 pub mod registry;
 pub mod section_status;
 pub mod status_ribbon;
@@ -28,6 +30,7 @@ use dock_section::{DockSection, HeadingTone, SectionHeading};
 use dock_widths::DockWidths;
 use layout::{DockSide, WorkspaceLayout};
 use leptos::prelude::*;
+use live_map_panels::{use_shown_live_map_panel, LiveMapPanel};
 use map_warning_banner::MapWarningBanner;
 use registry::DrawerId;
 use status_ribbon::StatusRibbon;
@@ -80,6 +83,10 @@ pub fn MapWorkspace() -> impl IntoView {
         .save();
     });
 
+    let shown_panel = use_shown_live_map_panel();
+    shown_panel.show_map_while_drawing(state.zone_draft);
+    shown_panel.open_alert_section_with_its_panel(alerts_open);
+
     let nodes = state.nodes;
     let node_count = Signal::derive(move || nodes.with(Vec::len));
     let node_heading = Signal::derive(move || nodes.with(|nodes| node_health_heading(nodes)));
@@ -97,6 +104,7 @@ pub fn MapWorkspace() -> impl IntoView {
     let show_open_alerts = Callback::new(move |()| {
         alert_filter.set(AlertFilter::Open);
         alerts_open.set(true);
+        shown_panel.show(LiveMapPanel::Alerts);
     });
     let zone_count = Signal::derive(move || state.zones.with(Vec::len));
     let has_node_with = move |capabilities: &'static [&'static str]| {
@@ -115,7 +123,11 @@ pub fn MapWorkspace() -> impl IntoView {
     let speech_line_count = Signal::derive(move || state.modality.speech_lines.with(|lines| lines.len()));
 
     view! {
-        <main class="cop-workspace" style=move || dock_widths.style_properties()>
+        <main
+            class="cop-workspace"
+            data-live-map-panel=move || shown_panel.get().style_name()
+            style=move || dock_widths.style_properties()
+        >
             <div class="cop-workspace-map">
                 <MapPanel />
             </div>
