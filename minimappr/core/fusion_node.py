@@ -63,6 +63,7 @@ from minimappr.core.classification_priority import (
     score_significance,
 )
 from minimappr.core.detection_progress import DetectionProgressTracker
+from minimappr.core.detection_progress_settings import detection_progress_limits_from_settings
 from minimappr.core.degradation import CapabilityDegradationModel
 from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.geo import LocalCoordinateFrame
@@ -803,7 +804,9 @@ class FusionNode:
         self._realtime_tracker = PipelineRealtimeTracker(
             ("localization", "classification", "rules")
         )
-        self._detection_progress = DetectionProgressTracker(("localization", "classification", "rules"))
+        self._detection_progress = DetectionProgressTracker(
+            ("localization", "classification", "rules"), detection_progress_limits_from_settings(settings)
+        )
         self._classification_chunking_policy = self._build_classification_chunking_policy()
         self._backpressure_warning_last_logged_s: dict[str, float] = {}
         self._backpressure_warning_interval_seconds = 5.0

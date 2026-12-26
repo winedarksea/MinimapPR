@@ -53,6 +53,7 @@ from minimappr.core.fusion_node import FusionNode
 from minimappr.core.height_constrained_localization_settings import HEIGHT_CONSTRAINED_SETTING_KEYS
 from minimappr.core.localization_overhaul_config import RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
 from minimappr.core.position_observation_config import position_observation_config_from_settings
+from minimappr.core.detection_progress_settings import DETECTION_PROGRESS_SETTING_KEYS
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_SETTING_KEYS
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.core.localization_pair_coverage import SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS
@@ -247,6 +248,7 @@ def _domain_owned_python_ingest_restart_keys() -> set[str]:
     keys |= _allowlisted(CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
     keys |= _allowlisted(FRONT_END_FIDELITY_SETTING_KEYS)
     keys |= _allowlisted(SENSOR_PARTICIPATION_SETTING_KEYS)
+    keys |= _allowlisted(DETECTION_PROGRESS_SETTING_KEYS)
     keys |= _allowlisted(DETECTOR_FAMILY_SETTING_KEYS)
     keys |= _allowlisted(FAINT_CONTINUOUS_DETECTION_SETTING_KEYS)
     # The omni scanner is built in FusionNode.start(), not __init__.

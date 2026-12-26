@@ -113,6 +113,7 @@ from minimappr.core.detector_family_settings import detector_family_flat_config_
 from minimappr.core.faint_continuous_detection_settings import faint_continuous_detection_flat_config_entries
 from minimappr.core.fast_target_tracking_settings import fast_target_tracking_flat_config_entries
 from minimappr.core.front_end_fidelity_settings import front_end_fidelity_flat_config_entries
+from minimappr.core.detection_progress_settings import detection_progress_flat_config_entries
 from minimappr.core.sensor_participation_settings import sensor_participation_flat_config_entries
 from minimappr.core.height_constrained_localization_settings import height_constrained_flat_config_entries
 from minimappr.core.localization_overhaul_config import localization_overhaul_flat_config_entries
@@ -3311,6 +3312,7 @@ async def get_config(request: Request) -> dict:
         **continuous_classifier_clip_flat_config_entries(settings),
         **front_end_fidelity_flat_config_entries(settings),  # use-case Wave 4
         **sensor_participation_flat_config_entries(settings),  # per-channel solve participation
+        **detection_progress_flat_config_entries(settings),
         **height_constrained_flat_config_entries(settings),  # three-point-node height band
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),

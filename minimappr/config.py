@@ -27,6 +27,7 @@ from minimappr.core import continuous_classifier_clip_settings as continuous_cla
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import coyote_candidate_config as coyote_defaults
 from minimappr.core import evidence_clip_config as evidence_clip_defaults
+from minimappr.core import detection_progress_settings as detection_progress_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -2329,6 +2330,18 @@ class Settings:
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_CLIPPING_SAMPLE_FRACTION
     )
     # --- end per-channel solve participation ---
+    # --- detection health in the fusion status --- meanings: core/detection_progress_settings.py.
+    detection_health_quiet_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_QUIET_SECONDS
+    detection_health_stall_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_STALL_SECONDS
+    detection_health_failure_window_seconds: float = (
+        detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_SECONDS
+    )
+    detection_health_failure_window_max_items: int = (
+        detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS
+    )
+    detection_health_failure_min_items: int = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS
+    detection_health_failure_share: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_SHARE
+    # --- end detection health ---
     # --- three-point-node height-constrained solve --- meanings: core/height_constrained_localization_settings.py.
     localization_height_constrained_enabled: bool = height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_ENABLED
     localization_height_constrained_source_z_min_m: float = (
@@ -3050,6 +3063,9 @@ class Settings:
         sensor_participation_errors = sensor_participation_defaults.sensor_participation_setting_errors(self)
         if sensor_participation_errors:
             raise ValueError("; ".join(sensor_participation_errors))
+        detection_progress_errors = detection_progress_defaults.detection_progress_setting_errors(self)
+        if detection_progress_errors:
+            raise ValueError("; ".join(detection_progress_errors))
         height_constrained_errors = height_constrained_defaults.height_constrained_setting_errors(self)
         if height_constrained_errors:
             raise ValueError("; ".join(height_constrained_errors))
@@ -4574,6 +4590,7 @@ class Settings:
         )
         kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
         kwargs.update(sensor_participation_defaults.sensor_participation_settings_from_env())
+        kwargs.update(detection_progress_defaults.detection_progress_settings_from_env())
         kwargs.update(height_constrained_defaults.height_constrained_settings_from_env())
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
