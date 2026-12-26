@@ -279,6 +279,10 @@ pub struct FusionHealth {
     pub seconds_since_last_emission: Option<f64>,
     #[serde(default)]
     pub seconds_since_last_trigger: Option<f64>,
+    #[serde(default)]
+    pub detection_stop_reason: Option<String>,
+    #[serde(default)]
+    pub sounds_heard_none_recognised: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]

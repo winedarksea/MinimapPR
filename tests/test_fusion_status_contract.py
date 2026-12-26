@@ -38,10 +38,16 @@ def test_a_drought_reaches_the_client(client) -> None:
     metrics = app.state.fusion_node._metrics
     metrics.last_trigger_enqueue_ns = time.time_ns()
     metrics.last_detection_emission_ns = metrics.last_trigger_enqueue_ns - 120 * 1_000_000_000
+    quiet = client.get("/api/v1/fusion/status").json()["health"]
+    assert quiet["active_drought"] is False, "a trigger without a detection alone is no stop"
+    app.state.fusion_node._record_stage_enqueue(
+        stage_name="localization", item_id="evt-waiting", event_time_ns=time.time_ns() - 90 * 1_000_000_000
+    )
 
     status = client.get("/api/v1/fusion/status").json()
 
     assert status["health"]["active_drought"] is True
+    assert status["health"]["detection_stop_reason"] == "triggers_not_processed"
     assert status["health"]["seconds_since_last_emission"] >= 120.0
     assert isinstance(status["buffer_state"], list)
     assert status["trigger_funnel"].keys() == app.state.fusion_node._ingest_processor.trigger_funnel_snapshot().keys()
