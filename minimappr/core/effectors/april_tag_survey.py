@@ -27,6 +27,9 @@ class TagSurveyConfig:
     still_delay_seconds: float = 0.8
     still_attempts: int = 3
     at_rest_counts: int = 1
+    # The first turn from the picture's edge lands off center when the assumed view
+    # angle is wrong; each further one starts nearer the middle, where that matters less.
+    centering_attempts: int = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,8 +120,7 @@ async def survey_tags_in_view(camera: SurveyCamera, config: TagSurveyConfig | No
             continue
         sighting: TagSighting | None = TagSighting(tag, start)
         if len(seen) > 1 or not _is_centered(tag, config):
-            await camera.turn_to_counts(pan_counts, tilt_counts)
-            sighting = await _look_again(camera, tag.tag_id, config)
+            sighting = await _center(camera, TagSighting(tag, start), config)
         if sighting is None:
             missed.append(tag.tag_id)
         else:
@@ -128,10 +130,20 @@ async def survey_tags_in_view(camera: SurveyCamera, config: TagSurveyConfig | No
     return TagSurveyResult(sightings, missed + out_of_reach)
 
 
-async def _look_again(camera: SurveyCamera, tag_id: int, config: TagSurveyConfig) -> TagSighting | None:
-    position, seen = await _tags_at_rest(camera, config)
-    centered = [found for found in seen if found.tag_id == tag_id and _is_centered(found, config)]
-    return TagSighting(centered[0], position) if centered else None
+async def _center(camera: SurveyCamera, sighting: TagSighting, config: TagSurveyConfig) -> TagSighting | None:
+    for _ in range(config.centering_attempts):
+        pan_counts, tilt_counts = camera.counts_facing(sighting.position, sighting.tag.x, sighting.tag.y)
+        if not camera.can_reach(tilt_counts):
+            return None
+        await camera.turn_to_counts(pan_counts, tilt_counts)
+        position, seen = await _tags_at_rest(camera, config)
+        found = next((tag for tag in seen if tag.tag_id == sighting.tag.tag_id), None)
+        if found is None:
+            return None
+        sighting = TagSighting(found, position)
+        if _is_centered(found, config):
+            return sighting
+    return None
 
 
 async def _tags_at_rest(camera: SurveyCamera, config: TagSurveyConfig) -> tuple[ReolinkPosition, list[SeenTag]]:

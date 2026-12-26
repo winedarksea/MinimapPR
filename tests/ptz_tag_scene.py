@@ -10,13 +10,15 @@ import numpy as np
 from minimappr.core.effectors.ptz_mount_calibration import MountModel, direction_to, unit_direction
 
 _WIDTH, _HEIGHT = 1920, 1080
-_HALF_WIDTH = math.tan(math.radians(31.0))
 _TAG_PIXELS = 400
 DEGREES_PER_COUNT = 0.225
 
 
 class TagScene:
-    def __init__(self, mount: MountModel, camera_m, tags_m: dict[int, tuple], *, tag_size_m: float = 0.16) -> None:
+    def __init__(
+        self, mount: MountModel, camera_m, tags_m: dict[int, tuple], *, tag_size_m: float = 0.16, view_deg: float = 62.0
+    ) -> None:
+        self.half_width = math.tan(math.radians(view_deg / 2.0))
         self.mount, self.camera_m, self.tags_m, self.tag_size_m = mount, np.array(camera_m, float), tags_m, tag_size_m
 
     def looks_along(self, pan_counts: int, tilt_counts: int) -> np.ndarray:
@@ -61,12 +63,11 @@ class TagScene:
             picture = np.where(covered > 127, drawn, picture)
         return cv2.imencode(".jpg", picture)[1].tobytes()
 
-    @staticmethod
-    def _pixel(offset, forward, right, up) -> tuple[float, float]:
+    def _pixel(self, offset, forward, right, up) -> tuple[float, float]:
         depth = offset @ forward
         return (
-            _WIDTH / 2 * (1 + offset @ right / depth / _HALF_WIDTH),
-            _HEIGHT / 2 - _WIDTH / 2 * (offset @ up / depth / _HALF_WIDTH),
+            _WIDTH / 2 * (1 + offset @ right / depth / self.half_width),
+            _HEIGHT / 2 - _WIDTH / 2 * (offset @ up / depth / self.half_width),
         )
 
 

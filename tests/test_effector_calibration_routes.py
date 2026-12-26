@@ -57,7 +57,7 @@ def _no_wait(sleep):
 
 
 def _survey_all(client: TestClient, camera: _SceneCamera) -> dict:  # noqa: F811
-    for tag_id, point_m in _TAGS_M.items():
+    for tag_id, point_m in camera.scene.tags_m.items():
         camera.look_near(point_m)
         answer = client.post(f"{_BASE}/calibration/survey")
         assert answer.status_code == 200, answer.json()
@@ -92,6 +92,16 @@ def test_tags_calibrate_the_camera_so_it_hits_other_points(client: TestClient, c
         "point_too_close",
         "rate_limited",
     }
+
+
+def test_a_wider_lens_than_assumed_still_centers_every_tag(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    # Raised, because the first estimate of a tag at the lowest reach can fall below it.
+    tags_m = {tag_id: (east, north, up + 0.4) for tag_id, (east, north, up) in _TAGS_M.items()}
+    camera.scene = TagScene(camera.scene.mount, _CAMERA_M, tags_m, view_deg=80.0)
+    _survey_all(client, camera)
+    report = client.post(f"{_BASE}/calibration/fit", json={"tags": _measured(tags_m)}).json()["state"]
+    assert report["calibration"]["report"]["rms_error_deg"] < 0.6
 
 
 def test_offsets_from_the_camera_give_the_same_result(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
