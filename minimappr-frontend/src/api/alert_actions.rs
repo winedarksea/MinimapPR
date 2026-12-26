@@ -1,17 +1,14 @@
 //! What a person does with an alert: its status, and the actions of
 //! "Alert actions" in docs/effectors.md.
 
-use super::http_failure::failure_line;
+use super::limited_request::{send_within, Answer};
 use crate::url_encoding::encode_uri_component_pure;
-use futures::future::{select, Either};
-use gloo_net::http::{Request, RequestBuilder};
-use gloo_timers::future::TimeoutFuture;
+use gloo_net::http::Request;
 use serde::Deserialize;
 
 const REQUEST_TIMEOUT_MS: u32 = 10_000;
 /// Longer than the server's own limits: 60 s to aim and 60 s for the photo.
 const ACTION_TIMEOUT_MS: u32 = 150_000;
-const MILLISECONDS_PER_SECOND: u32 = 1_000;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct AimedAt {
@@ -98,48 +95,6 @@ pub enum ActionAnswer {
     /// Refused before anything was tried.
     NotAccepted(String),
     Unknown(String),
-}
-
-struct Answer {
-    status: u16,
-    body: String,
-}
-
-impl Answer {
-    fn is_ok(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-
-    fn failure_text(&self) -> String {
-        failure_line(self.status, &self.body)
-    }
-}
-
-/// The answer, or in words why there is none.
-async fn send_within(limit_ms: u32, request: RequestBuilder, json_body: Option<String>) -> Result<Answer, String> {
-    let abort = web_sys::AbortController::new().map_err(|error| format!("{error:?}"))?;
-    let request = request.abort_signal(Some(&abort.signal()));
-    let request = match json_body {
-        Some(body) => request.header("Content-Type", "application/json").body(body),
-        None => request.build(),
-    }
-    .map_err(|error| error.to_string())?;
-    let answer = Box::pin(async {
-        let response = request.send().await.map_err(|error| {
-            log::warn!("{error}");
-            "no connection to the server".to_string()
-        })?;
-        let status = response.status();
-        let body = response.text().await.map_err(|error| format!("answer cut off: {error}"))?;
-        Ok(Answer { status, body })
-    });
-    match select(answer, TimeoutFuture::new(limit_ms)).await {
-        Either::Left((outcome, _)) => outcome,
-        Either::Right(((), _)) => {
-            abort.abort();
-            Err(format!("no answer within {} s", limit_ms / MILLISECONDS_PER_SECOND))
-        }
-    }
 }
 
 fn alert_url(alert_id: &str) -> String {

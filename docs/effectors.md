@@ -314,10 +314,12 @@ in between and nobody knows how it went. Rows are deleted after `retention_alert
 (default 30 days), or with their alert.
 
 **In the browser.** *Actions* on an alert card asks for the list when it is opened, not with each poll.
-While a request runs, the card shows it with *Stop*, also with the list closed. Stop is sent at once and
-repeated each second until the request ends, in case it overtook the request. The result stays on the
-card until the page is reloaded; after that it is in the list under "Asked before". No answer from the
-server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown".
+While a camera request runs, or nobody knows how it ended, a strip over every page names the camera and
+has its *Stop*, whatever list or page is open. Stop is sent at once and repeated each second, without
+waiting for the answer before, until it is confirmed and the request has ended. After 2 s without a
+confirmation the strip says "Stop not confirmed" and why. Until then no other action can be started for
+that camera. Stop in the camera panel works the same way. The result of a request stays on the card
+until the page is reloaded; after that it is in the list under "Asked before". No answer from the server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown".
 
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is

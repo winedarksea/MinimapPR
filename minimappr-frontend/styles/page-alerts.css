@@ -284,7 +284,6 @@
 }
 .alert-action-panel p,
 .alert-action-progress p { margin: 0; }
-.alert-action-progress .btn-sm { margin-top: 6px; }
 .alert-action-list,
 .alert-action-history ul {
   display: grid;
