@@ -1,6 +1,7 @@
 //! HTTP calls to the MinimapPR server, grouped by domain. Callers use the
 //! `crate::api::...` paths re-exported here.
 
+mod alert_actions;
 mod camera_calibration;
 mod detection_review;
 mod feed_records;
@@ -18,6 +19,10 @@ mod refusal_text;
 mod rules;
 mod transcript_feed;
 
+pub use alert_actions::{
+    get_alert_actions, patch_alert_status, run_alert_action, ActionAnswer, ActionOffer, ActionRecord, AimedAt,
+    AlertActions, RequestProblem,
+};
 pub use camera_calibration::{
     camera_calibration_action, get_camera_calibration, CalibrationAction,
 };
@@ -99,42 +104,5 @@ pub async fn upsert_zone(zone: ZoneSpec) -> Result<(), String> {
         Ok(())
     } else {
         Err(resp.text().await.unwrap_or_default())
-    }
-}
-
-pub async fn patch_alert_status(
-    alert_id: &str,
-    status: &str,
-    reason: Option<&str>,
-) -> Result<String, String> {
-    let encoded_alert_id = js_sys::encode_uri_component(alert_id);
-    let encoded_status = js_sys::encode_uri_component(status);
-    let mut url = format!("/api/v1/alerts/{encoded_alert_id}?status={encoded_status}");
-    if let Some(reason) = reason.filter(|value| !value.is_empty()) {
-        let encoded_reason = js_sys::encode_uri_component(reason)
-            .as_string()
-            .unwrap_or_default();
-        url.push_str("&reason=");
-        url.push_str(&encoded_reason);
-    }
-
-    let resp = Request::patch(&url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-
-    if resp.ok() {
-        let payload = resp
-            .json::<serde_json::Value>()
-            .await
-            .map_err(|error| error.to_string())?;
-        let next_status = payload
-            .get("status")
-            .and_then(|value| value.as_str())
-            .unwrap_or(status);
-        Ok(next_status.to_string())
-    } else {
-        let body = resp.text().await.unwrap_or_default();
-        Err(body)
     }
 }

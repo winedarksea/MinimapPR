@@ -28,6 +28,7 @@ pub(super) fn AudioAnalysisHeader(
                 <button
                     class="play-btn"
                     title="Play / Pause audio"
+                    aria-label=move || if is_playing.get() { "Pause this clip" } else { "Play this clip" }
                     disabled=move || matches!(clip_load.get(), ClipLoad::Failed { .. })
                     on:click=move |_| toggle_player(&player_id)
                 >

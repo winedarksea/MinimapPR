@@ -313,6 +313,12 @@ anything moves, with `status` `UNFINISHED`. If it stays so while `running` is fa
 in between and nobody knows how it went. Rows are deleted after `retention_alert_actions_seconds`
 (default 30 days), or with their alert.
 
+**In the browser.** *Actions* on an alert card asks for the list when it is opened, not with each poll.
+While a request runs, the card shows it with *Stop*, also with the list closed. Stop is sent at once and
+repeated each second until the request ends, in case it overtook the request. The result stays on the
+card until the page is reloaded; after that it is in the list under "Asked before". No answer from the
+server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown".
+
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is
 refused with `bridge_in_other_process`.

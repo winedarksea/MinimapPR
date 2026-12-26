@@ -262,3 +262,64 @@
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }
+
+/* What a person can do with an alert (`panels/alert_actions`). */
+.alert-action-menu { display: contents; }
+.alert-action-panel,
+.alert-action-progress {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.alert-action-panel {
+  display: grid;
+  gap: var(--mmp-density-gap-sm);
+  padding: 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 6px;
+}
+.alert-action-panel p,
+.alert-action-progress p { margin: 0; }
+.alert-action-progress .btn-sm { margin-top: 6px; }
+.alert-action-list,
+.alert-action-history ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.alert-action-list li {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+.alert-action-list .btn-sm {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
+.alert-action-list .btn-sm[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+.alert-action-explanation {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.alert-action-history h4 {
+  margin: 0 0 4px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.alert-action-reload { justify-self: start; }
+.alert-action-outcome {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.alert-action-outcome.is-good strong { color: var(--mmp-sys-color-ok); }
+.alert-action-outcome.is-bad strong { color: var(--mmp-sys-color-danger); }
+.alert-action-outcome.is-unknown strong,
+.alert-action-outcome.is-running strong { color: var(--mmp-sys-color-warn); }
+.alert-rule-outcome { color: var(--md-sys-color-on-surface-variant); }

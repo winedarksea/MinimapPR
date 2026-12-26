@@ -218,7 +218,8 @@
 }
 
 /* ═══ Audio player ══════════════════════════════════════════════ */
-audio { display: none; }
+/* The shared player has a bar of its own; the review view uses the browser's controls. */
+audio:not([controls]) { display: none; }
 
 /* ═══ Empty states ══════════════════════════════════════════════ */
 .empty-state {

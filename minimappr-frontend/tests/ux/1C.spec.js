@@ -147,7 +147,7 @@ test("a call without audio can be reviewed but not played", async ({ page, open 
   await expect(cardinal.getByRole("button", { name: "Analyze" })).toBeVisible();
   await expect(cardinal.getByTitle("Play detection audio")).toHaveCount(0);
   await expect(cardinal.getByRole("button", { name: "Download" })).toHaveCount(0);
-  await expect(cardinal).toContainText("No audio available");
+  await expect(cardinal).toContainText("Clip unavailable");
   await cardinal.getByRole("button", { name: "Analyze" }).click();
   await expect(page.getByRole("dialog", { name: "Audio analysis drawer" })).toBeVisible();
 });

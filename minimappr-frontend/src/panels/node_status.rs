@@ -9,7 +9,7 @@ pub use facts::{audio_status_label, local_position_text, node_position_text};
 pub use timing_text::time_quality_label_and_color;
 
 use super::node_delete::NodeDeleteControl;
-use crate::audio::detection_actions::play_audio_url;
+use crate::audio::shared_player::{use_shared_player, SharedPlayer};
 use crate::components::encoded_link::EncodedLink;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::row_record_memo;
@@ -41,10 +41,12 @@ fn sparkline_path(rms_history: &[f64]) -> Option<String> {
     (!points.is_empty()).then(|| format!("M {}", points.join(" L ")))
 }
 
-fn play_node_audio(node_id: &str, channel: Option<u32>) {
+fn play_node_audio(player: SharedPlayer, node_id: &str, channel: Option<u32>) {
+    let heard = channel.map(|channel| format!("channel {}", channel + 1)).unwrap_or_else(|| "all channels".to_string());
+    let name = format!("{node_id}, {heard}, last {RECENT_AUDIO_SECONDS} s");
     let node_id = encode_uri_component_pure(node_id);
     let channel = channel.map(|channel| format!("&channel={channel}")).unwrap_or_default();
-    play_audio_url(&format!("/api/v1/nodes/{node_id}/audio/recent?seconds={RECENT_AUDIO_SECONDS}{channel}"));
+    player.play(format!("/api/v1/nodes/{node_id}/audio/recent?seconds={RECENT_AUDIO_SECONDS}{channel}"), name);
 }
 
 /// Ids of the nodes whose details are open.
@@ -108,6 +110,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
             });
         }
     };
+    let player = use_shared_player();
     let (mix_id, channel_id, delete_id) = (node_id.clone(), node_id.clone(), node_id.clone());
 
     view! {
@@ -139,7 +142,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
                 </div>
             })}
             <div class="node-actions">
-                <button class="btn-sm" on:click=move |_| play_node_audio(&mix_id, None)>"▶ Mix"</button>
+                <button class="btn-sm" on:click=move |_| play_node_audio(player, &mix_id, None)>"▶ Mix"</button>
                 <span class="node-action-hint">
                     {move || match channels.get() {
                         0 => "No channel telemetry".to_string(),
@@ -159,7 +162,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
                         {move || (0..channels.get()).map(|channel| {
                             let node_id = channel_id.clone();
                             view! {
-                                <button class="btn-sm" on:click=move |_| play_node_audio(&node_id, Some(channel))>
+                                <button class="btn-sm" on:click=move |_| play_node_audio(player, &node_id, Some(channel))>
                                     {format!("Ch {}", channel + 1)}
                                 </button>
                             }
