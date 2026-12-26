@@ -6,6 +6,7 @@ mod map_warning_banner;
 pub mod registry;
 pub mod section_status;
 pub mod status_ribbon;
+pub mod zones;
 pub mod zones_pane;
 
 use crate::inspector::SelectedItemSection;
@@ -28,6 +29,7 @@ use leptos::prelude::*;
 use map_warning_banner::MapWarningBanner;
 use registry::DrawerId;
 use status_ribbon::StatusRibbon;
+use zones::editor::ZoneEditor;
 use zones_pane::ZonesPane;
 
 /// Open alerts only: the list also holds handled ones, behind its filters.
@@ -140,6 +142,7 @@ pub fn MapWorkspace() -> impl IntoView {
             <div class="workspace-center">
                 <StatusRibbon show_open_alerts />
                 <MapWarningBanner />
+                <ZoneEditor />
                 <HeardNearbyTray />
             </div>
 
@@ -217,7 +220,6 @@ pub fn MapWorkspace() -> impl IntoView {
             </WorkspaceDock>
 
             <context_menu::MapContextMenu />
-            <context_menu::ZoneDraftDialog />
         </main>
     }
 }

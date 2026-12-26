@@ -80,6 +80,24 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeZone")]
     pub fn remove_zone(zone_id: &str);
 
+    /// `on_event(kind, index, lat, lon)`: what is done to the points; see `OutlineEvent`.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "beginZoneDraft")]
+    pub fn begin_zone_draft(on_event: &js_sys::Function);
+
+    /// JSON text `{points, selected, clicks_add_points, is_locked}`.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "showZoneDraft")]
+    pub fn show_zone_draft(state: &str);
+
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "endZoneDraft")]
+    pub fn end_zone_draft();
+
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "fitMapToZoneDraft")]
+    pub fn fit_map_to_zone_draft();
+
+    /// `[lat, lon]` of the middle of what no dock or panel covers; `None` before there is a map.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "freeMapCenter")]
+    pub fn free_map_center() -> Option<Vec<f64>>;
+
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "panTo")]
     pub fn pan_to(lat: f64, lon: f64);
 

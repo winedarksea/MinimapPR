@@ -7,6 +7,9 @@
   background: var(--md-sys-color-surface-dim);
 }
 
+/* Markers have z-indexes of their own; without this they cover the docks and panels. */
+.cop-workspace .maplibregl-map { isolation: isolate; }
+
 .cop-workspace-map,
 .cop-workspace .map-column,
 .cop-workspace .leaflet-container-wrap {
@@ -248,65 +251,6 @@
 .map-context-empty,
 .map-context-status {
   color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-label-small-size);
-}
-
-.zone-draft-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: var(--mmp-z-modal);
-  display: grid;
-  place-items: center;
-  padding: var(--mmp-density-gap-lg);
-  background: var(--mmp-scrim-strong);
-  pointer-events: auto;
-}
-
-.zone-draft-dialog {
-  width: min(420px, calc(100vw - 24px));
-  display: grid;
-  gap: 0.7rem;
-  padding: 0.85rem;
-  border: 1px solid var(--mmp-glass-border);
-  border-radius: 8px;
-  background: var(--md-sys-color-surface-container);
-  box-shadow: var(--md-sys-elevation-4);
-}
-
-.zone-draft-header,
-.zone-draft-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-}
-
-.zone-draft-header h3 {
-  margin: 0.25rem 0 0;
-  font-size: var(--md-sys-typescale-title-medium-size);
-}
-
-.zone-draft-field {
-  display: grid;
-  gap: 0.3rem;
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-label-medium-size);
-  font-weight: 800;
-}
-
-.zone-draft-field input,
-.zone-draft-field select {
-  min-height: 36px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
-  color: var(--md-sys-color-on-surface);
-  background: var(--md-sys-color-surface-container-high);
-}
-
-.zone-draft-dialog code {
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--md-sys-typescale-mono);
   font-size: var(--md-sys-typescale-label-small-size);
 }
 

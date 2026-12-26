@@ -31,9 +31,6 @@
   background: var(--md-sys-color-surface-container-high, #30363d);
   box-shadow: inset 3px 0 0 var(--md-sys-color-primary);
 }
-.compact-list button.zone-row-occupied {
-  box-shadow: inset 3px 0 0 var(--mmp-severity-medium);
-}
 .compact-row > summary {
   display: flex;
   align-items: center;
