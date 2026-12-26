@@ -1,11 +1,13 @@
 //! Marks the hovered, else the selected item on the map, in a layer of its own:
 //! calls and birds are GeoJSON features and have no element to style.
 //!
-//! It claims no more than the evidence: a ring at a measured position, the sector
-//! and its origin for a direction, and the node for a call that was only heard.
+//! It claims no more than the evidence, in the shapes of the legend: a ring at a
+//! measured position, a wedge (open while the distance is unknown) and no ring for a
+//! direction, and the node for a call that was only heard.
 
-use crate::layers::bird_entities::bearing_fan_ring;
-use crate::layers::detections::UNKNOWN_DISTANCE_WEDGE_LENGTH_M;
+use crate::layers::bird_entities::direction_ring;
+use crate::layers::birds_on_map::own_location_evidence;
+use crate::layers::detections::direction_wedge;
 use crate::map::bindings::set_cop_highlight;
 use crate::state::selection::CopRecordFeeds;
 use crate::state::{AppState, BirdEntity, CopRecord, CopSelection, Detection, GeoPoint, LocationEvidence, NodeStatus};
@@ -15,7 +17,19 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug, PartialEq)]
 enum HighlightShape {
     Place { lat: f64, lon: f64 },
-    Direction { origin_lat: f64, origin_lon: f64, outline: Vec<[f64; 2]> },
+    Direction { outline: Vec<[f64; 2]> },
+}
+
+/// Both sides from the origin; the far end only if it was measured, since a line
+/// there would read as a distance.
+fn direction(ring: Vec<[f64; 2]>, distance_is_unknown: bool) -> HighlightShape {
+    let outline = match ring.as_slice() {
+        [origin, first_corner, .., last_corner, _closing] if distance_is_unknown => {
+            vec![*first_corner, *origin, *last_corner]
+        }
+        _ => ring,
+    };
+    HighlightShape::Direction { outline }
 }
 
 fn place(geo: &GeoPoint) -> HighlightShape {
@@ -43,41 +57,20 @@ pub fn detection_map_anchor(detection: &Detection, nodes: &[NodeStatus]) -> Opti
 }
 
 fn detection_shape(detection: &Detection, nodes: &[NodeStatus]) -> Option<HighlightShape> {
+    if own_location_evidence(detection) == LocationEvidence::DirectionOnly {
+        if let Some(wedge) = direction_wedge(detection, nodes) {
+            return Some(direction(wedge.ring(), wedge.distance_is_unknown()));
+        }
+    }
     let (lat, lon) = detection_map_anchor(detection, nodes)?;
-    let bearing = detection
-        .solve_bearing
-        .as_ref()
-        .filter(|bearing| detection.location_evidence() == LocationEvidence::DirectionOnly && bearing.origin_geo.is_some());
-    Some(match bearing {
-        Some(bearing) => HighlightShape::Direction {
-            origin_lat: lat,
-            origin_lon: lon,
-            outline: bearing_fan_ring(
-                lat,
-                lon,
-                bearing.bearing_deg,
-                bearing.half_width_deg,
-                None,
-                bearing.range_max_m.filter(|_| bearing.range_observable).or(Some(UNKNOWN_DISTANCE_WEDGE_LENGTH_M)),
-            ),
-        },
-        None => HighlightShape::Place { lat, lon },
-    })
+    Some(HighlightShape::Place { lat, lon })
 }
 
 fn bird_shape(bird: &BirdEntity, nodes: &[NodeStatus]) -> Option<HighlightShape> {
     match bird.location_evidence() {
         LocationEvidence::Located => bird.position_geo.as_ref().map(place),
         LocationEvidence::DirectionOnly => {
-            let bearing = bird.bearing.as_ref()?;
-            let origin = bearing.origin_geo.as_ref()?;
-            Some(HighlightShape::Direction {
-                origin_lat: origin.lat,
-                origin_lon: origin.lon,
-                outline: bearing_fan_ring(
-                    origin.lat, origin.lon, bearing.bearing_deg, bearing.half_width_deg, bearing.range_min_m, bearing.range_max_m,
-                ),
-            })
+            direction_ring(bird).map(|(ring, distance_is_unknown)| direction(ring, distance_is_unknown))
         }
         LocationEvidence::HeardOnly => node_position(nodes, bird.reporting_node_id.as_deref()).as_ref().map(place),
         LocationEvidence::Unknown => None,
@@ -113,10 +106,9 @@ fn highlight_feature_collection(item: Option<(&str, HighlightShape)>) -> Value {
     let features = match item {
         None => vec![],
         Some((id, HighlightShape::Place { lat, lon })) => vec![feature(id, point(lat, lon))],
-        Some((id, HighlightShape::Direction { origin_lat, origin_lon, outline })) => vec![
-            feature(id, point(origin_lat, origin_lon)),
-            feature(id, json!({"type": "LineString", "coordinates": outline})),
-        ],
+        Some((id, HighlightShape::Direction { outline })) => {
+            vec![feature(id, json!({"type": "LineString", "coordinates": outline}))]
+        }
     };
     json!({"type": "FeatureCollection", "features": features})
 }
@@ -164,6 +156,7 @@ pub fn mount(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layers::birds_on_map::test_birds::robin;
 
     fn nodes() -> Vec<NodeStatus> {
         serde_json::from_str(include_str!("../../tests/ux/fixtures/nodes.json")).unwrap()
@@ -184,20 +177,35 @@ mod tests {
     #[test]
     fn a_bearing_is_marked_from_its_origin_and_never_at_the_assumed_point() {
         let jay = call("call-3");
-        let Some(HighlightShape::Direction { origin_lat, origin_lon, outline }) = detection_shape(&jay, &nodes()) else {
+        let Some(HighlightShape::Direction { outline }) = detection_shape(&jay, &nodes()) else {
             panic!("expected a direction");
         };
-        assert_eq!((origin_lat, origin_lon), (40.0003597, -87.998239));
-        assert_eq!(outline.first(), outline.last());
-        assert_eq!(detection_map_anchor(&jay, &nodes()), Some((origin_lat, origin_lon)));
+        // Two sides that meet at the origin; its distance is unknown, so nothing joins their ends.
+        assert_eq!((outline.len(), outline[1]), (3, [-87.998239, 40.0003597]));
+        assert_eq!(detection_map_anchor(&jay, &nodes()), Some((40.0003597, -87.998239)));
     }
 
     #[test]
-    fn an_assumed_distance_shown_as_localized_is_marked_at_the_node() {
+    fn a_birds_direction_has_a_far_end_only_when_it_was_measured() {
+        let outline_of = |bird: &BirdEntity| match bird_shape(bird, &nodes()) {
+            Some(HighlightShape::Direction { outline }) => outline,
+            other => panic!("expected a direction, not {other:?}"),
+        };
+        let mut bird = robin("direction_known");
+        assert_eq!(outline_of(&bird).len(), 3);
+        bird.bearing.as_mut().unwrap().range_min_m = Some(30.0);
+        assert_eq!(outline_of(&bird)[1], [-88.0, 40.001], "a nearest distance alone moves nothing");
+        bird.bearing.as_mut().unwrap().range_max_m = Some(80.0);
+        let outline = outline_of(&bird);
+        assert!(outline.len() > 3);
+        assert_eq!(outline.first(), outline.last());
+    }
+
+    #[test]
+    fn an_assumed_distance_shown_as_localized_is_marked_as_a_direction() {
         let mut projected = call("call-0");
         projected.localization_range_projection_mode = Some("range_bearing_projected".into());
-        let creek = node_position(&nodes(), Some("creek")).unwrap();
-        assert_eq!(detection_shape(&projected, &nodes()), Some(place(&creek)));
+        assert!(matches!(detection_shape(&projected, &nodes()), Some(HighlightShape::Direction { .. })));
     }
 
     #[test]

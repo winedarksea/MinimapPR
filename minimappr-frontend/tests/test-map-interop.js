@@ -5,6 +5,7 @@ globalThis.maplibregl = {
   addProtocol() {},
 };
 
+require("../map-bird-labels.js");
 require("../maplibre-interop.js");
 
 test("covariance ellipse produces a closed polygon", () => {

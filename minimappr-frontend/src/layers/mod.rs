@@ -8,6 +8,7 @@ pub mod nodes;
 pub mod omni;
 pub mod overlays;
 pub mod tracks;
+mod tracks_on_map;
 pub mod uncertainty;
 pub mod zones;
 

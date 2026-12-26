@@ -9,6 +9,9 @@
 #mmp-map {
   position: absolute;
   inset: 0;
+  /* A stacking context of its own: markers are numbered in the millions and must
+     still stay below the interface. */
+  z-index: var(--mmp-z-map);
   background: var(--md-sys-color-surface-dim);
 }
 #mmp-map .maplibregl-canvas {

@@ -1,7 +1,7 @@
 //! Which birds the map draws, and which calls and tracks they stand in for.
 //!
 //! One bird is one thing on screen, so a drawn bird replaces the call it is linked
-//! to and its track. Only by id, never by species: another robin is another bird.
+//! to and its track (`tracks_on_map` states what must stay visible). Only by id, never by species: another robin is another bird.
 //! And only when the bird shows at least as much: a bird that is only heard, or of
 //! which only a direction is left, must not take a measured position off the map.
 
@@ -24,7 +24,7 @@ impl DrawnBird {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BirdsOnMap(Vec<DrawnBird>);
 
-fn is_on_earth(geo: &GeoPoint) -> bool {
+pub(super) fn is_on_earth(geo: &GeoPoint) -> bool {
     (-90.0..=90.0).contains(&geo.lat) && (-180.0..=180.0).contains(&geo.lon)
 }
 
@@ -51,7 +51,7 @@ pub fn own_location_evidence(call: &Detection) -> LocationEvidence {
 }
 
 impl BirdsOnMap {
-    fn new(bird_layer_is_shown: bool, birds: &[BirdEntity]) -> Self {
+    pub(super) fn new(bird_layer_is_shown: bool, birds: &[BirdEntity]) -> Self {
         if !bird_layer_is_shown {
             return Self::default();
         }
@@ -73,13 +73,18 @@ impl BirdsOnMap {
             .any(|bird| bird.track_id.as_deref() == Some(track_id) && bird.shows_as_much_as(track_evidence))
     }
 
-    /// The linked call, or a call of the bird's track.
+    /// The linked call only. A track can merge two birds, so another call of the
+    /// bird's track may be another bird's.
     pub fn stand_in_for_call(&self, call: &Detection) -> bool {
         self.0.iter().any(|bird| {
-            let is_linked = bird.linked_call_id.as_deref() == Some(call.event_id.as_str());
-            let is_on_its_track = bird.track_id.is_some() && bird.track_id == call.track_id;
-            (is_linked || is_on_its_track) && bird.shows_as_much_as(own_location_evidence(call))
+            bird.linked_call_id.as_deref() == Some(call.event_id.as_str())
+                && bird.shows_as_much_as(own_location_evidence(call))
         })
+    }
+
+    /// For a bird that is drawn in the place of the call's track.
+    pub(super) fn show_the_track_of_call(&self, call: &Detection) -> bool {
+        call.track_id.as_deref().is_some_and(|id| self.stand_in_for_track(id, own_location_evidence(call)))
     }
 }
 
@@ -130,7 +135,8 @@ mod tests {
         let birds = BirdsOnMap::new(true, &[robin("pinpointed")]);
         assert!(birds.stand_in_for_call(&call("call-0", "localized", None)));
         assert!(!birds.stand_in_for_call(&call("call-7", "localized", None)));
-        assert!(birds.stand_in_for_call(&call("call-7", "localized", Some("track-robin"))));
+        assert!(!birds.stand_in_for_call(&call("call-7", "localized", Some("track-robin"))));
+        assert!(birds.show_the_track_of_call(&call("call-7", "localized", Some("track-robin"))));
         assert!(!birds.stand_in_for_call(&call("call-7", "localized", Some("track-other"))));
     }
 

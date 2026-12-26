@@ -480,10 +480,66 @@
   white-space: nowrap;
 }
 
-.map-bird-label {
+.map-bird-label,
+.map-bird-crowd-chip {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* The size `map-bird-labels.js` keeps free for each. */
+.map-bird-label {
+  max-width: 190px;
+  height: 34px;
+}
+
+.map-bird-label-text { min-width: 0; }
+
+.map-bird-label-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-bird-crowd-chip {
+  height: 34px;
+  padding: 3px 12px;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.map-bird-crowd-chip:focus-visible { outline: 2px solid var(--md-sys-color-primary); }
+
+.map-bird-crowd-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  gap: 4px;
+  width: 226px;
+  max-height: 240px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: var(--md-sys-shape-corner-sm, 8px);
+  background: var(--md-sys-color-surface-container-low);
+  box-shadow: var(--md-sys-elevation-2);
+}
+
+.map-bird-crowd-list[hidden] { display: none; }
+
+.map-bird-crowd.opens-upward .map-bird-crowd-list {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.map-bird-crowd-list .map-bird-label {
+  width: 100%;
+  max-width: none;
 }
 
 .map-bird-label:hover,
