@@ -291,6 +291,7 @@ class CleanupService:
                 "audio_outages": self._settings.retention_audio_outages_seconds,
                 "audio_streams": self._settings.retention_audio_outages_seconds,
                 "audio_loss_daily": self._settings.retention_audio_outages_seconds,
+                "detection_list_changes": self._settings.retention_detection_list_changes_seconds,
             },
         )
         transcript_cutoff_ns = effective_now_ns - int(

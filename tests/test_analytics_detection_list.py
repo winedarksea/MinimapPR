@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import time
 
 import pytest
 
-from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
+from minimappr.storage import detection_paging
+from minimappr.storage.detection_paging import MOST_CALLS_NAMED_IN_A_CURSOR, DetectionPageCursor, UnusablePageCursor
 from tests.analytics_route_test_helpers import (
     MINUTE_NS,
     NOW_NS,
@@ -94,6 +96,55 @@ async def test_a_listed_call_whose_time_changes_is_not_listed_or_counted_again(s
     assert {page["total"] for page in pages} == {10}
 
 
+async def test_an_unsent_call_that_becomes_older_is_still_to_come(served) -> None:
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 9)]
+    pages = [await answer_of(client, "detections", limit=2)]
+    await _move_call(storage, stored[2], minutes_ago=10)  # The next one, now the last.
+    while pages[-1]["next_cursor"]:
+        pages.append(await answer_of(client, "detections", limit=2, cursor=pages[-1]["next_cursor"]))
+    assert ids_of(pages) == [*stored[:2], *stored[3:], stored[2]]
+    assert {page["total"] for page in pages} == {8}
+
+
+@pytest.mark.parametrize("seed", range(12))
+async def test_pages_equal_a_model_while_calls_move_arrive_and_go(served, seed) -> None:
+    client, storage = served
+    chance = random.Random(seed)
+    db = storage._require_db()
+    age = {}
+    for _ in range(14):
+        minutes_ago = chance.randint(1, 12)  # Several at one instant.
+        age[await store_call(storage, minutes_ago=minutes_ago)] = minutes_ago
+    sent: list[str] = []
+    cursor = {}
+    place = lambda call: (-age[call], call)  # noqa: E731
+    last_place = None
+    while True:
+        page = await answer_of(client, "detections", limit=2, **cursor)
+        below = [call for call in age if call not in sent and (last_place is None or place(call) < last_place)]
+        expected = sorted(below, key=place, reverse=True)
+        assert [call["id"] for call in page["detections"]] == expected[:2]
+        assert page["total"] == len(sent) + len(expected)
+        sent += expected[:2]
+        if page["next_cursor"] is None:
+            break
+        last_place = place(expected[1])
+        cursor = {"cursor": page["next_cursor"]}
+        for _ in range(chance.randint(0, 6)):
+            call = chance.choice(sorted(age))
+            action = chance.random()
+            if action < 0.8:
+                age[call] = chance.randint(1, 12)
+                await _move_call(storage, call, minutes_ago=age[call])
+            elif action < 0.9:
+                await store_call(storage, minutes_ago=chance.randint(1, 12))  # In no page.
+            else:
+                await db.execute("DELETE FROM detections WHERE id = ?", (call,))
+                await db.commit()
+                del age[call]
+
+
 async def test_a_call_stored_after_the_first_page_in_a_freed_row_is_left_out(served) -> None:
     client, storage = served
     stored = [await store_call(storage, minutes_ago=index) for index in range(1, 11)]
@@ -120,6 +171,19 @@ async def test_a_cursor_older_than_the_kept_changes_is_refused_not_answered_wron
     answer = await client.get("/api/v1/analytics/detections", params={"limit": 2, "cursor": cursor})
     assert answer.status_code == 400, answer.text
     assert "start again" in answer.json()["detail"]
+
+
+async def test_a_list_that_too_many_calls_crossed_is_begun_again(served, monkeypatch) -> None:
+    monkeypatch.setattr(detection_paging, "MOST_CALLS_NAMED_IN_A_CURSOR", 1)
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 7)]
+    cursor = (await answer_of(client, "detections", limit=2))["next_cursor"]
+    await _move_call(storage, stored[0], minutes_ago=9)
+    second = await answer_of(client, "detections", limit=2, cursor=cursor)
+    assert ids_of([second]) == stored[2:4]
+    await _move_call(storage, stored[1], minutes_ago=9)
+    answer = await client.get("/api/v1/analytics/detections", params={"limit": 2, "cursor": second["next_cursor"]})
+    assert answer.status_code == 400 and "start again" in answer.json()["detail"]
 
 
 async def test_a_period_takes_its_start_and_leaves_its_end_out(served) -> None:
@@ -182,8 +246,13 @@ async def test_the_page_size_is_bounded(served, limit) -> None:
 
 
 def test_a_cursor_survives_its_address_and_a_forged_one_is_refused() -> None:
-    cursor = DetectionPageCursor(1, 2, 3, 4, 5, "id/é?&", "abc")
+    cursor = DetectionPageCursor(1, 2, 3, 4, 5, 6, "id/é?&", "abc", ("x",), ("y", "z"))
     assert DetectionPageCursor.decode(cursor.encode()) == cursor
-    for values in ([1, 2, 3, 4, 5, "a"], [1, 2, 3, 4, 2**63, "a", "b"], [1, 2, 3, -4, 5, "a", "b"], [True, 2, 3, 4, 5, "a", "b"], {}, 7):
+    good = [1, 2, 3, 4, 5, 6, "a", "b", [], []]
+    forged = [
+        good[:-1], [True, *good[1:]], [-1, *good[1:]], [2**63, *good[1:]], [*good[:-1], [7]],
+        [*good[:-1], ["a"] * (MOST_CALLS_NAMED_IN_A_CURSOR + 1)], {}, 7,
+    ]
+    for values in forged:
         with pytest.raises(UnusablePageCursor):
             DetectionPageCursor.decode(base64.urlsafe_b64encode(json.dumps(values).encode()).decode())

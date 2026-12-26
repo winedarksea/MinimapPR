@@ -1,6 +1,6 @@
 //! The calls behind a count: same label, period, classifier, basis and zone.
 
-use crate::pages::analysis::answer::{fetch_analysis_answer, load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::answer::{fetch_analysis_answer, load_analysis_answer, AnalysisAnswer, LoadFailure};
 use crate::pages::analysis::call_table::CallTable;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons, LABEL_WINDOWS};
@@ -13,6 +13,10 @@ use leptos::task::spawn_local;
 use serde::Deserialize;
 
 const CALLS_PER_PAGE: u32 = 50;
+const LIST_ENDED_TEXT: &str = "This list cannot be continued: too much has changed since it was opened. \
+    The calls above stay as they were.";
+/// The filters were good for the first page, so a next page is only refused for its cursor.
+const REFUSED_CURSOR_STATUS: u16 = 400;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct CallPage {
@@ -27,6 +31,31 @@ enum NextPage {
     NotAsked,
     Loading,
     Failed(String),
+    /// Asking again does not help; only a new list does. Holds why that failed, if it did.
+    ListEnded { restart_failure: Option<String> },
+}
+
+impl NextPage {
+    fn is_list_ended(&self) -> bool {
+        matches!(self, Self::ListEnded { .. })
+    }
+
+    fn button_text(&self) -> &'static str {
+        match self {
+            Self::NotAsked | Self::Failed(_) => "Show more calls",
+            Self::Loading => "Loading…",
+            Self::ListEnded { .. } => "Start again with the newest calls",
+        }
+    }
+
+    fn notice(&self) -> String {
+        match self {
+            Self::NotAsked | Self::Loading => String::new(),
+            Self::Failed(reason) => reason.clone(),
+            Self::ListEnded { restart_failure: None } => LIST_ENDED_TEXT.to_string(),
+            Self::ListEnded { restart_failure: Some(reason) } => format!("{LIST_ENDED_TEXT} {reason}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,7 +72,7 @@ impl ListedCalls {
     }
 
     /// The answer to `cursor`. Dropped when the list has moved on to other filters meanwhile.
-    fn continue_with(&mut self, cursor: &str, answer: Result<CallPage, String>) {
+    fn continue_with(&mut self, cursor: &str, answer: Result<CallPage, LoadFailure>) {
         if self.next_cursor.as_deref() != Some(cursor) {
             return;
         }
@@ -54,7 +83,10 @@ impl ListedCalls {
                 self.next_cursor = page.next_cursor;
                 self.next_page = NextPage::NotAsked;
             }
-            Err(reason) => self.next_page = NextPage::Failed(reason),
+            Err(LoadFailure { status: Some(REFUSED_CURSOR_STATUS), .. }) => {
+                self.next_page = NextPage::ListEnded { restart_failure: None };
+            }
+            Err(failure) => self.next_page = NextPage::Failed(failure.reason),
         }
     }
 
@@ -98,13 +130,29 @@ pub fn CallListView() -> impl IntoView {
             listed.as_ref().filter(|listed| listed.next_page != NextPage::Loading)?.next_cursor.clone()
         });
         let Some(cursor) = cursor else { return };
-        let set_next_page = |state| listed.update(|listed| {
+        let is_list_ended =
+            listed.with_untracked(|listed| listed.as_ref().is_some_and(|listed| listed.next_page.is_list_ended()));
+        listed.update(|listed| {
             if let Some(listed) = listed {
-                listed.next_page = state;
+                listed.next_page = NextPage::Loading;
             }
         });
-        set_next_page(NextPage::Loading);
         spawn_local(async move {
+            if is_list_ended {
+                let first_page = fetch_analysis_answer::<CallPage>(&address).await;
+                if request_address.try_get_untracked().flatten().as_deref() != Some(address.as_str()) {
+                    return; // Other filters, or the page was left.
+                }
+                match first_page {
+                    Ok(page) => answer.set(AnalysisAnswer::Loaded(page)),
+                    Err(failure) => listed.update(|listed| {
+                        if let Some(listed) = listed {
+                            listed.next_page = NextPage::ListEnded { restart_failure: Some(failure.reason) };
+                        }
+                    }),
+                }
+                return;
+            }
             let next_address = format!("{address}&cursor={}", encode_uri_component_pure(&cursor));
             let page = fetch_analysis_answer::<CallPage>(&next_address).await;
             // Nothing happens when the page was left meanwhile.
@@ -170,13 +218,10 @@ pub fn CallListView() -> impl IntoView {
                         aria-busy=move || (next_page.get() == NextPage::Loading).to_string()
                         on:click=load_more
                     >
-                        {move || if next_page.get() == NextPage::Loading { "Loading…" } else { "Show more calls" }}
+                        {move || next_page.with(NextPage::button_text)}
                     </button>
                     <span class="daily-error" role="alert">
-                        {move || match next_page.get() {
-                            NextPage::Failed(reason) => reason,
-                            NextPage::NotAsked | NextPage::Loading => String::new(),
-                        }}
+                        {move || next_page.with(NextPage::notice)}
                     </span>
                 </div>
             </Show>
@@ -197,11 +242,21 @@ mod tests {
     fn pages_follow_each_other_and_the_newest_total_counts() {
         let mut listed = ListedCalls::first(page(4, &["a", "b"], Some("1")));
         assert_eq!(listed.total_text(), "4 calls, the newest 2 listed");
-        listed.continue_with("1", Err("busy".to_string()));
+        listed.continue_with("1", Err(LoadFailure { status: Some(503), reason: "busy".to_string() }));
         assert_eq!((listed.calls.len(), &listed.next_page), (2, &NextPage::Failed("busy".to_string())));
         listed.continue_with("1", Ok(page(3, &["c"], None)));
         assert_eq!((listed.total_text().as_str(), listed.calls.len()), ("3 calls, all listed", 3));
         assert_eq!(ListedCalls::first(page(1, &["a"], None)).total_text(), "1 call, all listed");
+    }
+
+    #[test]
+    fn a_refused_cursor_ends_the_list_and_keeps_its_calls() {
+        let mut listed = ListedCalls::first(page(4, &["a", "b"], Some("1")));
+        listed.continue_with("1", Err(LoadFailure { status: Some(400), reason: "start again".to_string() }));
+        assert!(listed.next_page.is_list_ended());
+        assert_eq!(listed.calls.len(), 2);
+        assert_eq!(listed.next_page.notice(), LIST_ENDED_TEXT);
+        assert!(NextPage::ListEnded { restart_failure: Some("busy".into()) }.notice().ends_with("busy"));
     }
 
     #[test]
