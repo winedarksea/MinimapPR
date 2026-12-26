@@ -22,6 +22,10 @@ object StartFlowTestTags {
     /** One Join list row; `stableId` is `DiscoveredSession.stableId`. */
     fun joinRow(stableId: String): String = "field-join-row-$stableId"
 
+    /** Above the code field while joining by code cannot work (or may not). */
+    const val JOIN_CELLULAR_NOTICE = "field-join-cellular-notice"
+    const val JOIN_RELAY_SETUP = "field-join-relay-setup"
+
     const val HOST_SCREEN = "field-host"
     const val HOST_BACK = "field-host-back"
     const val HOST_WIFI = "field-host-wifi"
@@ -31,6 +35,13 @@ object StartFlowTestTags {
 
     /** The "why not ready" line under a Host card's readiness chip. */
     fun hostBlockedExplanation(readinessTag: String): String = "$readinessTag-why"
+
+    const val HOST_RELAY_SETUP = "field-host-relay-setup"
+
+    const val RELAY_SETUP_SCREEN = "field-relay-setup"
+    const val RELAY_SETUP_BACK = "field-relay-setup-back"
+    const val RELAY_SETUP_ADDRESS = "field-relay-setup-address"
+    const val RELAY_SETUP_SAVE = "field-relay-setup-save"
 
     const val PREPARING_SCREEN = "field-entry-preparing"
     const val PREPARING_STEP = "field-entry-preparing-step"

@@ -1,53 +1,50 @@
 package com.minimappr.field.android
 
-import androidx.activity.compose.BackHandler
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
+import android.graphics.Color
 import android.os.Bundle
 import android.os.PowerManager
-import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabRunParameters
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.ffi.fieldFfiSurfaceVersion
-import com.minimappr.field.location.FieldLocationPermission
-import com.minimappr.field.location.fieldLocationPermission
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceStatusBoard
+import com.minimappr.field.permissions.FieldPermissionFlow
+import com.minimappr.field.permissions.FieldRuntimePermission
+import com.minimappr.field.permissions.permissionsRequiredToEnter
 import com.minimappr.field.session.DiscoveredFieldHost
 import com.minimappr.field.session.SessionLaunchRole
 import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPermission
+import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.sessionLaunchParametersFromSettings
 import com.minimappr.field.ui.FieldApp
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.settings.RustClassifierChainEditor
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
-/** Android 17 local-network permission; a string because compileSdk 36 has no constant. */
-private const val ACCESS_LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
-private const val FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION = 37
 private const val SCREEN_WAKE_LOCK_TAG = "minimappr:launch-wake"
 private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
 /** Saved-state keys for launches still waiting on a permission answer or window focus. */
 private const val SAVED_PENDING_LAUNCH_EXTRAS_KEY = "field_pending_launch_extras"
+private const val SAVED_LAUNCH_IS_ATTENDED_KEY = "field_launch_is_attended"
 private const val SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY = "field_launch_awaiting_focus_extras"
 
 /**
- * Hosts the shared Compose UI, asks for runtime permissions, and forwards
+ * Hosts the shared Compose UI, owns the permission flow, and forwards
  * launch-intent extras (`am start --es mode ...`, the laptop script
  * contract) to the foreground service, which must start while we are
  * visible. Also runs the NSD browser behind Join's session list.
@@ -65,55 +62,21 @@ class FieldMainActivity : ComponentActivity() {
     private var pendingLaunch: FieldLaunchRequest? = null
     private var launchAwaitingFocus: FieldLaunchRequest? = null
 
-    /** Location is optional: asked once per activity, and a denial (or approximate-only) never blocks a run. */
-    private var locationPermissionRequested = false
-
-    /**
-     * Fine and coarse together, so the system dialog offers "approximate":
-     * that is a complete answer (regional check works, the mesh gets no
-     * fix). Nothing when either is already held or it was asked already.
-     */
-    private fun locationPermissionsToAsk(): List<String> =
-        if (locationPermissionRequested || fieldLocationPermission(this) != FieldLocationPermission.NONE) {
-            emptyList()
-        } else {
-            listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
-
-    /** Step detector access is optional too: without it a walking phone reads as Handling, not Walking. Asked once. */
-    private var activityRecognitionRequested = false
-
-    private fun activityRecognitionToAsk(): List<String> =
-        if (activityRecognitionRequested || checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED) {
-            emptyList()
-        } else {
-            listOf(Manifest.permission.ACTIVITY_RECOGNITION)
-        }
-
-    private val requiredRuntimePermissions: Array<String> get() = buildList {
-        add(Manifest.permission.RECORD_AUDIO)
-        add(Manifest.permission.POST_NOTIFICATIONS)
-        if (Build.VERSION.SDK_INT >= FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION) add(ACCESS_LOCAL_NETWORK_PERMISSION)
-    }.toTypedArray()
+    /** False for a script launch: nobody is there to answer more than the microphone dialog. */
+    private var launchIsAttended = true
+    private lateinit var permissionFlow: FieldPermissionFlow
+    private var localNetworkWasUsable = false
 
     private val permissionRequest =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
-            // Only the missing permissions were asked, so read the real state.
-            // Audio is required; a denied local-network permission surfaces as
-            // a visible transport/NSD error rather than a silent no-start.
-            val launch = pendingLaunch
-            pendingLaunch = null
-            val recordAudioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            if (recordAudioGranted && launch != null) startService(launch)
-            if (!recordAudioGranted && launch != null && launch !is FieldLaunchRequest.ChirpLab) {
-                FieldSessionEntryBoard.publish(
-                    SessionEntryState.Failed(SessionEntryFailure.PermissionDenied(SessionEntryPermission.MICROPHONE), launch.sessionTransport()),
-                )
-            }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+            permissionFlow.onSystemAnswer(fieldPermissionAnswers(answers))
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        launchIsAttended = savedInstanceState?.getBoolean(SAVED_LAUNCH_IS_ATTENDED_KEY, true) ?: true
+        permissionFlow = createPermissionFlow()
+        localNetworkWasUsable = permissionFlow.state.value.standingOf(FieldRuntimePermission.LOCAL_NETWORK).isUsable
         // Transparent bars whose icon colour follows the system dark mode,
         // as the window theme (Theme.MinimapprField) and the UI theme do.
         enableEdgeToEdge(
@@ -145,13 +108,16 @@ class FieldMainActivity : ComponentActivity() {
             // A rotation while the permission dialog is up must not drop the launch: the result
             // arrives at this new instance, and the Start flow would otherwise sit in Preparing.
             pendingLaunch = savedInstanceState.getBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
+            pendingLaunch?.let { permissionFlow.restoreEntry(permissionsRequiredToEnter(it.sessionTransport(), launchIsAttended)) }
             launchAwaitingFocus = savedInstanceState.getBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        pendingLaunch?.let { outState.putBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY, it.toExtras()) }
+        outState.putBoolean(SAVED_LAUNCH_IS_ATTENDED_KEY, launchIsAttended)
+        // Not a cancelled one: it would come back as a prompt nobody asked for.
+        pendingLaunch?.takeIf { permissionFlow.entryIsWaiting }?.let { outState.putBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY, it.toExtras()) }
         launchAwaitingFocus?.let { outState.putBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY, it.toExtras()) }
     }
 
@@ -169,6 +135,7 @@ class FieldMainActivity : ComponentActivity() {
         setTurnScreenOn(true)
         wakeScreenBriefly()
         launchAwaitingFocus = request
+        launchIsAttended = false
         if (hasWindowFocus() && getSystemService(PowerManager::class.java).isInteractive) startPendingLaunch()
     }
 
@@ -188,8 +155,7 @@ class FieldMainActivity : ComponentActivity() {
     private fun startPendingLaunch() {
         val request = launchAwaitingFocus ?: return
         launchAwaitingFocus = null
-        // Unattended script launch: never park it behind an optional (location) dialog nobody will answer.
-        startWhenPermitted(request, askForLocation = false)
+        enter(request)
     }
 
     private fun buildAppServices(stores: FieldProcessStores, nsdBrowser: AndroidNsdHostBrowser) = FieldAppServices(
@@ -203,6 +169,7 @@ class FieldMainActivity : ComponentActivity() {
         modelStore = stores.modelStore,
         settingsValidator = stores.settingsValidator,
         classifierChainEditor = RustClassifierChainEditor,
+        permissions = permissionFlow,
         appVersionText = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     )
 
@@ -219,7 +186,7 @@ class FieldMainActivity : ComponentActivity() {
         },
         onJoinTypedAddress = { address -> startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, address.trim(), null)) },
         // onEnsurePermissionsForSessionEntry keeps its default (proceed): the coordinator's launch is
-        // startWhenPermitted, which asks for what the request needs and publishes PermissionDenied.
+        // startWhenPermitted, whose permission flow explains and asks before the service starts.
     )
 
     private fun sessionRequest(role: SessionLaunchRole, hostAddress: String? = null, sessionIdHex: String? = null) =
@@ -234,23 +201,55 @@ class FieldMainActivity : ComponentActivity() {
     private fun settingsLaunchParameters(role: SessionLaunchRole, runId: String) =
         sessionLaunchParametersFromSettings(checkNotNull(processStores).settingsStore.settings.value, role, runId)
 
-    private fun startWhenPermitted(request: FieldLaunchRequest) = startWhenPermitted(request, askForLocation = true)
+    /** A start from the screen: required permissions are explained and asked first, optional ones never. */
+    private fun startWhenPermitted(request: FieldLaunchRequest) {
+        launchIsAttended = true
+        enter(request)
+    }
 
-    private fun startWhenPermitted(request: FieldLaunchRequest, askForLocation: Boolean) {
-        val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        val recordAudioGranted = Manifest.permission.RECORD_AUDIO !in missing
-        // Chirp lab has no use for location.
-        val locationToAsk = if (!askForLocation || request is FieldLaunchRequest.ChirpLab) emptyList() else locationPermissionsToAsk()
-        val motionToAsk = if (request is FieldLaunchRequest.ChirpLab) emptyList() else activityRecognitionToAsk()
-        val optionalToAsk = locationToAsk + motionToAsk
-        if (recordAudioGranted && optionalToAsk.isEmpty() && (missing.isEmpty() || request !is FieldLaunchRequest.Session)) {
-            startService(request)
-        } else {
-            pendingLaunch = request
-            if (locationToAsk.isNotEmpty()) locationPermissionRequested = true
-            if (motionToAsk.isNotEmpty()) activityRecognitionRequested = true
-            permissionRequest.launch((missing + optionalToAsk).toTypedArray())
+    private fun enter(request: FieldLaunchRequest) {
+        pendingLaunch = request
+        permissionFlow.beginEntry(permissionsRequiredToEnter(request.sessionTransport(), launchIsAttended), launchIsAttended)
+    }
+
+    private fun createPermissionFlow() = FieldPermissionFlow(
+        AndroidFieldPermissionPlatform(this) { permissionRequest.launch(it) },
+        runIsAttended = launchIsAttended,
+        onEntryPermitted = {
+            pendingLaunch?.let { launch ->
+                pendingLaunch = null
+                // An earlier refusal's failure screen would otherwise flash until the service reports.
+                if (FieldSessionEntryBoard.state.value is SessionEntryState.Failed) {
+                    FieldSessionEntryBoard.publish(SessionEntryState.Preparing(SessionEntryPreparationStep.REQUESTING_PERMISSIONS, launch.sessionTransport()))
+                }
+                startService(launch)
+            }
+        },
+        onUnattendedEntryRefused = {
+            // Only the microphone is ever required of a script launch; SESSION_ENTRY must say why nothing started.
+            pendingLaunch?.takeIf { it !is FieldLaunchRequest.ChirpLab }?.let { launch ->
+                FieldSessionEntryBoard.publish(
+                    SessionEntryState.Failed(SessionEntryFailure.PermissionDenied(SessionEntryPermission.MICROPHONE), launch.sessionTransport()),
+                )
+            }
+        },
+        onStandingsRefreshed = ::useNewlyGrantedPermissions,
+    )
+
+    private fun useNewlyGrantedPermissions() {
+        FieldCaptureForegroundService.activeInstance?.adoptGrantedPermissions()
+        val localNetworkIsUsable = permissionFlow.state.value.standingOf(FieldRuntimePermission.LOCAL_NETWORK).isUsable
+        if (localNetworkIsUsable && !localNetworkWasUsable) {
+            // Discovery that began without the permission found nothing and does not recover by itself.
+            hostBrowser?.stop()
+            hostBrowser?.start()
         }
+        localNetworkWasUsable = localNetworkIsUsable
+    }
+
+    override fun onResume() {
+        super.onResume()
+        permissionFlow.onReturnToApp()
     }
 
     private fun startService(request: FieldLaunchRequest) {

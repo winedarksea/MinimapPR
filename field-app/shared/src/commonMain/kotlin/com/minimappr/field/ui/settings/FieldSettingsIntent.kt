@@ -29,7 +29,7 @@ sealed interface FieldSettingsIntent {
     data class SetChirpAdvancedExpanded(val expanded: Boolean) : FieldSettingsIntent
 
     data class EditRelayAddress(val text: String) : FieldSettingsIntent
-    /** Saves the draft; blank = back to the build's relay. */
+    /** Saves the draft; blank = no relay (Wi-Fi sessions only). */
     data object CommitRelayAddress : FieldSettingsIntent
     data class SetAllowModelDownloadOnMobileData(val allowed: Boolean) : FieldSettingsIntent
     data class SetConnectionAdvancedExpanded(val expanded: Boolean) : FieldSettingsIntent

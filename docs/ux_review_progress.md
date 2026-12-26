@@ -454,6 +454,12 @@ Keep every `StartFlowTestTags` value.
 7. A typed code survives going to relay setup and back, and rotation. (F2)
 8. A script launch (intent extras) never waits behind an optional dialog.
 
+**For 2E and 2F.** `services.permissions` (`FieldPermissionFlow`, `kt/permissions/`) decides everything; the composables in `kt/ui/permissions/FieldPermissionPrompts.kt` stand alone.
+`FieldEntryPermissionScreen` replaces the route while a start waits. `FieldOptionalPermissionOffer` is `LiveScreen`'s `optionalPermissionOffer` slot: keep it off the Stop button. `FieldPermissionSettingsSection` sits in Settings.
+`JoinEntryDraft` is held in `FieldServicesApp`, above the routes; a new Join screen must keep using it.
+Local network is never asked today: the app targets SDK 36, where `INTERNET` implies it. When the target becomes 37, declare `ACCESS_LOCAL_NETWORK` in the manifest again.
+Screens can be tested without a phone: `StartFlowUiHarness` in `shared/src/jvmTest/.../ui/start/`, including activity recreation.
+
 ### 1M · Browser Field results (F3)
 
 Owns: `src/field/`, `minimappr-frontend/tests/field-pwa.spec.js`. Fix and reorder only. Keep the existing `data-testid` values.

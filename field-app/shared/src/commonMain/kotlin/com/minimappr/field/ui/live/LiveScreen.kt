@@ -45,6 +45,8 @@ fun LiveScreen(
     sceneRenderer: LiveSceneRenderer = remember(screenConfiguration) { CanvasLiveSceneRenderer(screenConfiguration) },
     entityPositionUncertainty: LiveEntityPositionUncertaintyReader = LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     modifier: Modifier = Modifier,
+    /** One optional permission next to the live view, or nothing (`FieldOptionalPermissionOffer`). */
+    optionalPermissionOffer: @Composable () -> Unit = {},
 ) {
     val model = liveScreenModel(serviceStatus, configuration, screenConfiguration, entityPositionUncertainty)
     var highlightedSoundKey by remember { mutableStateOf<LiveSoundKey?>(null) }
@@ -53,6 +55,7 @@ fun LiveScreen(
     Column(modifier = modifier.testTag(LiveScreenTestTags.SCREEN), verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
         LiveHeader(model.header, actions.onStopService, onOpenSettings, screenConfiguration.headerStackedLayoutMinimumFontScale)
         LiveStatusAndProblems(model.statusLine, model.statusDetails, model.problemChips)
+        optionalPermissionOffer()
         inviteCard?.let { state ->
             LiveInviteCard(state, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
         }

@@ -19,16 +19,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.ffi.FieldFfiException
+import com.minimappr.field.node.FieldCaptureServiceState
+import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.permissions.FieldPermissionFeatureUse
 import com.minimappr.field.session.DiscoveredFieldHost
 import com.minimappr.field.session.chainJsonForSoundCategories
 import com.minimappr.field.session.entry.SessionEntryRequest
+import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldPlatformBackHandler
 import com.minimappr.field.ui.FieldScreen
 import com.minimappr.field.ui.live.LiveInviteCardState
 import com.minimappr.field.ui.live.LiveScreen
+import com.minimappr.field.ui.permissions.FieldEntryPermissionScreen
+import com.minimappr.field.ui.permissions.FieldNearbySessionsPermission
+import com.minimappr.field.ui.permissions.FieldOptionalPermissionOffer
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
 
@@ -68,10 +75,33 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
         }
     }
 
+    val permissionState by services.permissions.state.collectAsState()
+    var joinDraft by rememberSaveable(stateSaver = JoinEntryDraft.Saver) { mutableStateOf(JoinEntryDraft()) }
+
     val screen = resolveFieldAppScreen(routeStack, entryState, inputs.serviceStatus)
     val currentRouteStack by rememberUpdatedState(routeStack)
     LaunchedEffect(screen == FieldAppScreen.Live) {
-        if (screen == FieldAppScreen.Live) navigateTo(currentRouteStack.afterRunStarted())
+        if (screen == FieldAppScreen.Live) {
+            navigateTo(currentRouteStack.afterRunStarted())
+            joinDraft = JoinEntryDraft()
+        }
+    }
+    val entryPrompt = permissionState.entryPrompt
+    if (entryPrompt != null) {
+        // The waiting start decides what shows, over any route: it was just asked for.
+        val abandonEntry = {
+            services.permissions.cancelEntry()
+            if (entryState is SessionEntryState.Preparing || entryState is SessionEntryState.Failed) sessionEntry.cancel()
+        }
+        inputs.platformBackHandler(true, abandonEntry)
+        FieldEntryPermissionScreen(
+            entryPrompt,
+            permissionState.standingOf(entryPrompt),
+            onAsk = services.permissions::confirmEntryPrompt,
+            onOpenSystemSettings = { services.permissions.openSystemSettings(entryPrompt) },
+            onBack = abandonEntry,
+        )
+        return
     }
     val backAction = fieldAppBackAction(screen, routeStack)
     inputs.platformBackHandler(backAction != FieldAppBackAction.NotHandled) {
@@ -100,12 +130,24 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
             FieldAppRoute.START -> FieldStartDestination(services, inputs.configuration, push, startRequest)
             FieldAppRoute.JOIN -> {
                 val discovered by sessionEntry.discoveredSessions.collectAsState()
-                JoinScreen(joinSessionRows(discovered), onJoin = { startRequest(SessionEntryRequest.Join(it)) }, onBack = pop, configuration = inputs.configuration)
+                val readiness by sessionEntry.hostingReadiness.collectAsState()
+                JoinScreen(
+                    joinSessionRows(discovered),
+                    onJoin = { startRequest(SessionEntryRequest.Join(it)) },
+                    onBack = pop,
+                    configuration = inputs.configuration,
+                    draft = joinDraft,
+                    onDraftChange = { joinDraft = it },
+                    cellularAvailability = cellularJoinAvailability(settings.device.relayUrl, readiness.cellular),
+                    onSetUpRelay = { push(FieldAppRoute.RELAY_SETUP) },
+                    nearbySessionsPermission = { FieldNearbySessionsPermission(services.permissions) },
+                )
             }
             FieldAppRoute.HOST -> {
                 val readiness by sessionEntry.hostingReadiness.collectAsState()
-                HostScreen(hostChoiceCards(readiness), onHost = { startRequest(SessionEntryRequest.Host(it)) }, onBack = pop)
+                HostScreen(hostChoiceCards(readiness), onHost = { startRequest(SessionEntryRequest.Host(it)) }, onBack = pop, onSetUpRelay = { push(FieldAppRoute.RELAY_SETUP) })
             }
+            FieldAppRoute.RELAY_SETUP -> RelaySetupDestination(services.settingsStore, onDone = pop)
             FieldAppRoute.SETTINGS -> FieldSettingsDestination(
                 services,
                 onBack = pop,
@@ -165,6 +207,7 @@ private fun FieldServicesLive(
     onOpenSettings: () -> Unit,
 ) {
     val sessionEntry = services.sessionEntry
+    val settings by services.settingsStore.settings.collectAsState()
     val liveActions = remember(inputs.actions, sessionEntry) {
         inputs.actions.withStopService {
             sessionEntry.cancel()
@@ -183,6 +226,16 @@ private fun FieldServicesLive(
                 inviteCard = inviteCard,
                 onRequestNewJoinCode = sessionEntry::reissueJoinCode,
                 onOpenSettings = onOpenSettings,
+                optionalPermissionOffer = {
+                    FieldOptionalPermissionOffer(
+                        services.permissions,
+                        FieldPermissionFeatureUse(
+                            listening = inputs.serviceStatus.serviceState == FieldCaptureServiceState.RUNNING,
+                            withOtherPhones = inputs.serviceStatus.mode == FieldServiceMode.SESSION,
+                            flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies,
+                        ),
+                    )
+                },
             )
         }
     }

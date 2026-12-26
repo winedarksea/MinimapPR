@@ -17,6 +17,8 @@ data class HostChoiceCard(
     /** Why the card cannot start; null when ready. */
     val blockedExplanation: String?,
     val canStart: Boolean,
+    /** A relay address is missing or doesn't answer: offer to set it here. */
+    val offersRelaySetup: Boolean = false,
 )
 
 fun hostChoiceCards(readiness: HostingReadinessByChoice): List<HostChoiceCard> = HostingChoice.all.map { choice ->
@@ -38,6 +40,7 @@ fun hostChoiceCards(readiness: HostingReadinessByChoice): List<HostChoiceCard> =
                 readinessTone = if (stillChecking) FieldStatusTone.NEUTRAL else FieldStatusTone.WARNING,
                 blockedExplanation = cardReadiness.primaryExplanation,
                 canStart = false,
+                offersRelaySetup = cardReadiness.blockers.any { it == HostingBlocker.RELAY_NOT_CONFIGURED || it == HostingBlocker.RELAY_UNREACHABLE },
             )
         }
     }
