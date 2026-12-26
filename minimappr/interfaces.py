@@ -248,6 +248,9 @@ class StorageBackend(Protocol):
     ) -> bool:
         ...
 
+    async def release_detection_snippet(self, detection_id: str) -> None:
+        ...
+
     async def update_detection_review(
         self,
         *,

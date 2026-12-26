@@ -23,6 +23,7 @@ from minimappr.classifiers.coyote_score import coyote_score_from_features, witho
 from minimappr.classifiers.embedding_codec import QuantizedEmbedding, pop_compact_embedding
 from minimappr.core.amplitude_range import received_level_db_from_rms
 from minimappr.core.assembly_track_resolution import resolve_detection_track
+from minimappr.core.coyote_candidate_config import DEFAULT_COYOTE_CANDIDATE_MIN_SCORE
 from minimappr.core.entity_canonical_row_position import persisted_row_position
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.handoff_spatial_status import (
@@ -30,6 +31,7 @@ from minimappr.core.handoff_spatial_status import (
     LOCALIZATION_SOLVE_BEARING_FEATURE_KEY,
 )
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.non_event_audio import is_non_event
 from minimappr.audio_processing.chain import NodePreprocessorFactory
 from minimappr.core.retention import RetentionPolicy
 from minimappr.core.snippet_orphan_sweep import discard_unreferenced_snippet_file
@@ -212,8 +214,10 @@ class DetectionAssembler:
         classifier_audio_retention_seconds: dict[str, float] | None = None,
         snippet_max_age_resolver: Callable[[dict[str, Any]], int | None] | None = None,
         event_stale_seconds: float,
+        coyote_candidate_min_score: Callable[[], float] = lambda: DEFAULT_COYOTE_CANDIDATE_MIN_SCORE,
     ) -> None:
         self._storage = storage
+        self._coyote_candidate_min_score = coyote_candidate_min_score
         self._coordinate_frame = coordinate_frame
         self._zone_matcher = zone_matcher
         self._registry = registry
@@ -271,6 +275,10 @@ class DetectionAssembler:
         # An explicit zero global retention is a privacy/storage opt-out for all
         # classifier outputs; per-classifier defaults must not override it.
         if self._snippet_retention_seconds <= 0:
+            return True
+        if is_non_event(
+            label, classification_features, coyote_candidate_min_score=self._coyote_candidate_min_score()
+        ):
             return True
         # Classifiers report a negative label ("unknown"/"ambient"/"no_drone")
         # for non-detections. Never materialize an audio file for those; positive
@@ -562,6 +570,19 @@ class DetectionAssembler:
             )
             detection.snippet_path = snippet_path
 
+        # A merged row usually keeps its earlier audio when the new call stores none. Under
+        # a new label that never has audio, that file would belong to nothing.
+        drops_earlier_audio = (
+            persist_mode == "update"
+            and existing_detection is not None
+            and existing_detection.get("label") != classification_label
+            and self.audio_is_never_stored(
+                label=classification_label,
+                classification_features=classification_features,
+                retention_tier=retention_tier,
+            )
+        )
+
         # -- storage persistence -----------------------------------------------
         persists_detection = track_resolution.persists_detection
         # The WAV lands before its row; a failed or no-op write must not leave it
@@ -652,6 +673,8 @@ class DetectionAssembler:
             if snippet_path is not None and not snippet_owned_by_existing_row:
                 discard_unreferenced_snippet_file(snippet_path)
             raise
+        if drops_earlier_audio and detection_row_written:
+            await self._storage.release_detection_snippet(detection.id)
         if snippet_path is not None and not detection_row_written:
             # Update of a row retention already removed: nothing references the file.
             discard_unreferenced_snippet_file(snippet_path)
