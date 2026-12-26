@@ -134,6 +134,7 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   - Tags left out of the fit: 2.2 and 2.6 degrees off (tag 0, with the other three all more than
     30 degrees to one side) and 1.8 and 1.9 (tag 1). This includes the tape error, about 1 degree
     per 2.5 cm at 1.4 m. The two directions of approach differed by less than 0.5 degrees.
+  - Tag 4, never seen by the fit of tags 0 to 3: 0.1 and 0.5 degrees off, in 3.8 and 4.8 s.
   - Tags used in the fit: 0.4 to 0.8 degrees off.
   - True north is known to about 3 degrees only, because it came from a compass.
 - **The motor count can shift by itself.** On the RLC-823S1 it once did so by about 480 counts
@@ -169,6 +170,13 @@ or with `PUT /api/v1/rules`:
 ```
 
 Leave `"enabled": false` in it until the camera is calibrated and people know it can move.
+**Disarming does not stop a rule** unless the camera's `require_arm_for_action` is on; it is off
+by default.
+
+Tested on the RLC-823S1 (2026-12-25) with made-up detections passed to the rule engine: the still showed the
+target within 1 degree of the middle, about 9 to 11 s after it was heard (up to 3 s of that is
+the rate limit). Bursts, old and unlocated detections, a hand taking over, the manual hold and
+arming behaved as described below. Real audio has not been tested.
 
 | Action type | What it does |
 |---|---|
