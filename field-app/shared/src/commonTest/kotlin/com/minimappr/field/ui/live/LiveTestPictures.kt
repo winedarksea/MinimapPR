@@ -137,11 +137,15 @@ internal object LiveTestPictures {
         relativeSigmaM: Double? = null,
         contourRadiusM: Double? = null,
         lastHeardSessionNs: Long? = null,
+        /** The call that placed it; null as from a phone that does not know. */
+        positionCallId: ULong? = null,
+        positionSessionNs: Long? = lastHeardSessionNs.takeIf { positionCallId != null },
     ) = FieldPictureEntity(
         birdEntityId = id, state = if (east != null) FieldEntityState.PINPOINTED else FieldEntityState.DIRECTION_KNOWN, islandId = 1u,
         eastM = east, northM = north, upM = null, bearingFromNodeId = bearingFrom, bearingAzimuthRad = azimuthRad, bearingSigmaRad = bearingSigmaRad,
         species = listOfNotNull(label?.let { FieldSpeciesScore(it, 0.7f) }), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = lastHeardSessionNs, eventLogSequence = 4u,
         horizontalPositionUncertaintyM = contourRadiusM, relativeHorizontalSigmaM = relativeSigmaM,
+        positionCallId = positionCallId, positionSessionTimeNs = positionSessionNs,
     )
 
     /** Self + partner on the layout's east axis 1.5 m apart (the original two-phone fixture). */

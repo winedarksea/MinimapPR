@@ -67,6 +67,7 @@ internal fun liveHeaderPhones(picture: FieldSessionPicture?, scene: LiveSceneMod
  * it is waiting for), 2 directions, 3+ "ready to locate" only while every
  * clock is synced and the layout is fresh and not in a line. The reasons
  * are in [liveStatusDetails], never inferred from the phone count alone.
+ * The layout keeps phones that left, so only connected ones count.
  */
 internal fun liveStatusLine(
     session: FieldSessionStatus?,
@@ -76,18 +77,17 @@ internal fun liveStatusLine(
 ): String {
     if (solo) return LiveUserFacingText.ONE_PHONE_CANNOT_LOCATE
     val picture = session?.picture ?: return LiveUserFacingText.STARTING_SESSION
-    val placed = scene.syncedPhoneCount
+    val connectedPeerCount = session.transport.connectedPeerCount
+    if (connectedPeerCount == 0) return if (session.isHost) LiveUserFacingText.WAITING_FOR_PHONES else LiveUserFacingText.CONNECTING_TO_HOST
+    // A joiner is connected to its host only: which other phones are there, it cannot tell.
+    val placed = if (session.isHost) minOf(scene.syncedPhoneCount, connectedPeerCount + 1) else scene.syncedPhoneCount
     if (placed >= 3) {
         val ready = picture.clockHealth().allSynced && picture.geometryState(statusConfiguration) is LiveGeometryState.Usable
         return if (ready) LiveUserFacingText.phonesReadyToLocate(placed) else LiveUserFacingText.phonesPlacedNotReadyToLocate(placed)
     }
     if (placed == 2) return LiveUserFacingText.TWO_PHONES_PLACED
-    val otherPhoneCount = picture.nodes.count { it.nodeId != picture.ownNodeId }
-    return when {
-        otherPhoneCount > 0 -> LiveUserFacingText.syncingWithOtherPhones(otherPhoneCount)
-        session.isHost -> LiveUserFacingText.WAITING_FOR_PHONES
-        else -> LiveUserFacingText.CONNECTING_TO_HOST
-    }
+    val otherPhoneCount = if (session.isHost) connectedPeerCount else picture.nodes.count { it.nodeId != picture.ownNodeId }.coerceAtLeast(1)
+    return LiveUserFacingText.syncingWithOtherPhones(otherPhoneCount)
 }
 
 /** Problems spelled out as chips; none while healthy. */

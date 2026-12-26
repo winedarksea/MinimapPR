@@ -88,6 +88,8 @@ object StartFlowCommonText {
     const val SETTINGS = "Settings"
     const val DOWNLOAD = "Download"
     const val RETRY = "Retry"
+    const val DETAILS = "Details"
+    const val HIDE_DETAILS = "Hide details"
 }
 
 const val HOST_SCREEN_TITLE = "Host a session"

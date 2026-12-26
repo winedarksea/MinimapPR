@@ -17,6 +17,7 @@ import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.settings.FakeFieldModelStore
 import com.minimappr.field.ui.start.FakeSessionEntryCoordinator
+import com.minimappr.field.ui.start.StartFlowTestTags
 import com.minimappr.field.ui.start.StartFlowUiHarness
 import com.minimappr.field.ui.start.StartModelFixtures
 import com.minimappr.field.ui.start.startFlowTestServices
@@ -56,6 +57,9 @@ class SmallPhoneScreenshotTest {
         draw("start-no-model", birdModel = FieldModelFileState.Missing)
         draw("start-downloading", birdModel = FieldModelFileState.Downloading(20_000_000, 80_000_000))
         draw("start-download-failed", birdModel = FieldModelFileState.Failed("no space left"))
+        draw("start-download-failed-details", birdModel = FieldModelFileState.Failed("connection closed after 1048576 of 80300000 bytes")) {
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAILS_TOGGLE).performClick()
+        }
     }
 
     @Test
@@ -63,6 +67,8 @@ class SmallPhoneScreenshotTest {
         draw("live-solo", LiveScreenUiFixtures.solo(LiveScreenUiFixtures.soloPicture))
         draw("live-pair-bearing", LiveScreenUiFixtures.session(LiveScreenUiFixtures.pairBearing), LiveScreenUiFixtures.hostingWifi)
         draw("live-located", LiveScreenUiFixtures.session(LiveScreenUiFixtures.located, connectedPeerCount = 2), LiveScreenUiFixtures.hostingCellular)
+        draw("live-placed-earlier", LiveScreenUiFixtures.session(LiveScreenUiFixtures.placedEarlier, connectedPeerCount = 2))
+        draw("live-crowded", LiveScreenUiFixtures.session(LiveScreenUiFixtures.crowded, connectedPeerCount = 2))
         draw("live-invite-open", LiveScreenUiFixtures.session(LiveScreenUiFixtures.heardOnly, connectedPeerCount = 0), LiveScreenUiFixtures.hostingCellular) {
             onNodeWithTag(LiveScreenTestTags.INVITE_TOGGLE).performClick()
         }

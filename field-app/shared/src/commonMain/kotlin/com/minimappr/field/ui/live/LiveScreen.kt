@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -21,7 +20,6 @@ import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.theme.FieldSpacing
-import kotlinx.coroutines.launch
 
 /**
  * Running session or solo listening. A fixed bar (state, connected phones,
@@ -56,8 +54,8 @@ fun LiveScreen(
     var inviteOpenedOrClosedByUser by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val inviteIsOpen = inviteCard != null &&
         (inviteOpenedOrClosedByUser ?: inviteCard.opensByItself(connectedPeerCount = serviceStatus.session?.transport?.connectedPeerCount ?: 0))
-    val bodyScroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
+    // Not saveable: a rotation must not scroll back to an invitation opened long ago.
+    var inviteWasTappedOpen by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize().testTag(LiveScreenTestTags.SCREEN)) {
         LiveStatusBar(
@@ -68,8 +66,7 @@ fun LiveScreen(
                 onToggleInvite = inviteCard?.let {
                     {
                         inviteOpenedOrClosedByUser = !inviteIsOpen
-                        // It opens near the top of the list, which may be scrolled away.
-                        if (!inviteIsOpen) scope.launch { bodyScroll.animateScrollTo(0) }
+                        inviteWasTappedOpen = !inviteIsOpen
                     }
                 },
                 inviteIsOpen = inviteIsOpen,
@@ -78,13 +75,16 @@ fun LiveScreen(
         )
         HorizontalDivider()
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(bodyScroll).padding(vertical = FieldSpacing.medium),
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = FieldSpacing.medium),
             verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
         ) {
-            LiveHeadlineCard(model.headlineCall, model.headlineWhere)
+            LiveHeadlineCard(model.headlineCall, model.headlineWhere, model.headlineLastPlaced)
             LiveProblemChips(model.problemChips)
             if (inviteCard != null && inviteIsOpen) {
-                LiveInviteCard(inviteCard, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
+                LiveInviteCard(
+                    inviteCard, onRequestNewJoinCode, scrollIntoView = inviteWasTappedOpen,
+                    countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds,
+                )
             }
             optionalPermissionOffer()
             LiveLocationSection(model, visibleSelection, sceneRenderer, configuration.plotMaximumHeightFractionOfWindow)

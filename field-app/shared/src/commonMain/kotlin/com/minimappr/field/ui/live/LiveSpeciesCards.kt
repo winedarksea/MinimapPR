@@ -30,8 +30,12 @@ data class LiveSoundLocation(
     /** The scene shape this line describes; null for the undrawn fallback line (no shape to highlight). */
     val shapeId: LiveShapeId?,
     val where: LiveSoundWhere,
-    /** This bird's or call's age, not the species'. */
-    val lastHeardAgeSeconds: Double?,
+    /** Age of [callId], not the species'. */
+    val ageSeconds: Double?,
+    /** The call [where] was determined for; null when unknown. */
+    val callId: ULong?,
+    /** The bird was heard again since and could not be placed: [where] is not its last call's. */
+    val isLastPlaced: Boolean = false,
 )
 
 /** One species card. [soundKey] links it to its shapes in the scene (tap to highlight all of them). */
@@ -44,7 +48,7 @@ data class LiveSpeciesCard(
     val bestConfidence: Float?,
     val callCount: Int,
     val lastHeardAgeSeconds: Double?,
-    /** One entry per bird or call the scene drew for this species, newest first; never empty. */
+    /** What is known of the newest call, then one entry per other bird or call the scene drew for this species, newest first; never empty. */
     val locations: List<LiveSoundLocation>,
     val category: FieldSoundCategory,
     /** The range model says this species is unlikely here this week: muted and marked, in its place by time. */
@@ -55,6 +59,8 @@ data class LiveSpeciesCard(
  * Cards in the rows' order (newest first). The species only groups: each
  * card lists every shape the scene drew with its key (positions, fans,
  * pair bearings, heard-nearby calls), each worded and aged on its own.
+ * When none of them is the newest call's own (its bird keeps an earlier
+ * place), a first line says what that call told.
  * When the scene drew none (scene caps, or no placed phone heard it), one
  * line names the placed phones that heard the newest call, claiming no shape.
  * The unlabelled row splits into one "Unidentified" card per drawn shape.
@@ -74,14 +80,31 @@ private fun FieldSessionPicture.speciesCard(row: SpeciesRow, key: LiveSoundKey, 
         bestConfidence = row.bestScore,
         callCount = row.callCount,
         lastHeardAgeSeconds = row.ageSeconds,
-        locations = drawn.ifEmpty {
+        locations = if (drawn.isEmpty()) {
             val placedNodeIds = scene.phones.map { it.nodeId }.toSet()
             val heardBy = row.newestCallHeardByNodeIds.filter { it in placedNodeIds }.map(::phoneName)
-            listOf(LiveSoundLocation(shapeId = null, LiveSoundWhere.HeardNearby(heardBy), row.ageSeconds))
+            listOf(LiveSoundLocation(shapeId = null, LiveSoundWhere.HeardNearby(heardBy), row.ageSeconds, row.newestCallId))
+        } else {
+            withNewestCallFirst(drawn, row.newestCallId, row.newestCallHeardByNodeIds, row.ageSeconds, configuration)
         },
         category = row.category,
         unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,
     )
+}
+
+/** [drawn] with the newest call's own shape first, or, without one, that call's own evidence: a pair bearing, else who heard it. */
+private fun FieldSessionPicture.withNewestCallFirst(
+    drawn: List<LiveSoundLocation>,
+    newestCallId: ULong,
+    heardByNodeIds: List<UInt>,
+    ageSeconds: Double?,
+    configuration: FieldLiveViewConfiguration,
+): List<LiveSoundLocation> {
+    val (ofNewestCall, others) = drawn.partition { it.callId == newestCallId }
+    return ofNewestCall.ifEmpty {
+        val where = pairDirectionWhere(newestCallId, configuration) ?: LiveSoundWhere.HeardNearby(heardByNodeIds.map(::phoneName))
+        listOf(LiveSoundLocation(shapeId = null, where, ageSeconds, newestCallId))
+    } + others
 }
 
 /**
@@ -97,7 +120,7 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
         return listOf(speciesCard(row, LiveSoundKey.Unidentified(null), scene, configuration))
     }
     return shapeKeys.map { key ->
-        val locations = soundLocations(key, scene, configuration)
+        val drawn = soundLocations(key, scene, configuration)
         val shapeCalls = calls.filter { call ->
             when (val shapeId = key.shapeId) {
                 is LiveShapeId.BirdEntity -> shapeId.birdEntityId in call.birdEntityIds
@@ -105,13 +128,20 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
                 null -> false
             }
         }
+        val birdsPlacement = scene.placementOf(key.shapeId)
+        val newestCallElsewhere = birdsPlacement?.takeIf { it.isOfAnotherCall }?.let { placement -> shapeCalls.firstOrNull { it.callId == placement.birdsNewestCallId } }
+        val locations = if (newestCallElsewhere == null) {
+            drawn
+        } else {
+            withNewestCallFirst(drawn, newestCallElsewhere.callId, newestCallElsewhere.heardByNodeIds.distinct().sorted(), scene.lastHeardAgeSecondsOf(key.shapeId), configuration)
+        }
         LiveSpeciesCard(
             soundKey = key,
             commonName = if (key.shapeId is LiveShapeId.BirdEntity) LiveUserFacingText.UNIDENTIFIED_BIRD else LiveUserFacingText.UNIDENTIFIED_SOUND,
             latestConfidence = shapeCalls.lastOrNull()?.bestScore,
             bestConfidence = shapeCalls.mapNotNull { it.bestScore }.maxOrNull(),
             callCount = shapeCalls.size,
-            lastHeardAgeSeconds = locations.firstOrNull()?.lastHeardAgeSeconds,
+            lastHeardAgeSeconds = locations.firstOrNull()?.ageSeconds,
             locations = locations,
             category = row.category,
             unlikelyHere = false,
@@ -119,26 +149,35 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
     }.sortedBy { it.lastHeardAgeSeconds ?: Double.POSITIVE_INFINITY }
 }
 
+private fun LiveSceneModel.placementOf(shapeId: LiveShapeId?): LivePlacement? =
+    positions.firstOrNull { it.shapeId == shapeId }?.placement ?: directions.firstOrNull { it.shapeId == shapeId }?.placement
+
+private fun LiveSceneModel.lastHeardAgeSecondsOf(shapeId: LiveShapeId?): Double? =
+    positions.firstOrNull { it.shapeId == shapeId }?.lastHeardAgeSeconds ?: directions.firstOrNull { it.shapeId == shapeId }?.lastHeardAgeSeconds
+
 private fun FieldSessionPicture.soundLocations(key: LiveSoundKey, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSoundLocation> {
     val positioned = scene.positions.filter { it.soundKey == key }.mapNotNull { located ->
-        scene.wherePositioned(located)?.let { LiveSoundLocation(located.shapeId, it, located.lastHeardAgeSeconds) }
+        scene.wherePositioned(located)?.let { placedLocation(located.shapeId, it, located.placement) }
     }
     val directed = scene.directions.filter { it.soundKey == key }.map { direction ->
-        LiveSoundLocation(direction.shapeId, directionWhere(direction, configuration), direction.lastHeardAgeSeconds)
+        placedLocation(direction.shapeId, directionWhere(direction, configuration), direction.placement)
     }
     val heardNearby = scene.heardNearby.filter { it.soundKey == key }.groupBy { it.shapeId }.map { (shapeId, rings) ->
-        LiveSoundLocation(shapeId, LiveSoundWhere.HeardNearby(rings.map { phoneName(it.nodeId) }), rings.first().lastHeardAgeSeconds)
+        LiveSoundLocation(shapeId, LiveSoundWhere.HeardNearby(rings.map { phoneName(it.nodeId) }), rings.first().lastHeardAgeSeconds, shapeId.callId)
     }
     // Stable sort: newest first, unknown ages last, position / direction / ring order within a tie.
-    return (positioned + directed + heardNearby).sortedBy { it.lastHeardAgeSeconds ?: Double.POSITIVE_INFINITY }
+    return (positioned + directed + heardNearby).sortedBy { it.ageSeconds ?: Double.POSITIVE_INFINITY }
 }
+
+internal fun placedLocation(shapeId: LiveShapeId, where: LiveSoundWhere, placement: LivePlacement) =
+    LiveSoundLocation(shapeId, where, placement.ageSeconds, placement.callId, isLastPlaced = placement.isOfAnotherCall)
+
+private fun FieldSessionPicture.pairDirectionWhere(callId: ULong?, configuration: FieldLiveViewConfiguration): LiveSoundWhere.Direction? =
+    coupleBearings.firstOrNull { it.callId == callId }?.let { LiveSoundWhere.Direction(coupleBearingText(it, configuration), it.fitsEitherSideOfTheLine(configuration)) }
 
 /** A pair bearing in the couple wording ("40° off the line, …"); a one-phone fan as "direction from …". */
 private fun FieldSessionPicture.directionWhere(direction: LiveSceneDirection, configuration: FieldLiveViewConfiguration): LiveSoundWhere.Direction {
-    val pairCallId = (direction.shapeId as? LiveShapeId.Call)?.callId
-    coupleBearings.firstOrNull { it.callId == pairCallId }?.let {
-        return LiveSoundWhere.Direction(coupleBearingText(it, configuration), it.fitsEitherSideOfTheLine(configuration))
-    }
+    pairDirectionWhere((direction.shapeId as? LiveShapeId.Call)?.callId, configuration)?.let { return it }
     val from = phoneName(direction.measuredByNodeIds.first())
     val sigmaText = direction.sigmaRad?.radiansToRoundedDegrees()?.let { " (±$it°)" } ?: ""
     return LiveSoundWhere.Direction(if (direction.isUnclear) "direction unclear from $from$sigmaText" else "direction from $from$sigmaText", fitsEitherSide = false)
@@ -178,8 +217,9 @@ fun LiveSpeciesCard.callCountText(): String = if (callCount == 1) "1 call" else 
 /** "just now", "12 s ago", "3 min ago", "2 h ago"; "time unknown" before clock lock. */
 fun LiveSpeciesCard.lastHeardText(): String = lastHeardAgeText(lastHeardAgeSeconds)
 
-/** "about 6.2 m from this phone (±1.5 m) · 12 s ago". */
-fun LiveSoundLocation.text(): String = "${where.text()} · ${lastHeardAgeText(lastHeardAgeSeconds)}"
+/** "about 6.2 m from this phone (±1.5 m) · 12 s ago", or "last placed 58 s ago, about …" when the bird was heard again since. */
+fun LiveSoundLocation.text(): String =
+    if (isLastPlaced) LiveUserFacingText.lastPlaced(ageSeconds?.let(LiveUserFacingText::age), where.text()) else "${where.text()} · ${lastHeardAgeText(ageSeconds)}"
 
 private fun lastHeardAgeText(lastHeardAgeSeconds: Double?): String {
     val ageSeconds = lastHeardAgeSeconds ?: return "time unknown"

@@ -22,6 +22,8 @@ data class LiveScreenModel(
     val headlineCall: LiveHeadlineCall?,
     /** Where [headlineCall] was, by its own evidence; null exactly when it is. */
     val headlineWhere: LiveSoundWhere?,
+    /** Where the headline's bird was last placed, when an earlier call did that and not [headlineCall]; null when there is nothing to say. */
+    val headlineLastPlaced: LiveSoundLocation?,
     // The card lists below are complete; the screen cuts them to its row caps and offers the rest.
     /** Drone-category labels, newest first; listed above the birds. */
     val droneCards: List<LiveSpeciesCard>,
@@ -62,7 +64,8 @@ fun liveScreenModel(
         scene = scene,
         sceneHints = liveSceneHints(scene),
         headlineCall = headline,
-        headlineWhere = headline?.let { picture?.headlineWhere(it, scene, screenConfiguration.headlinePositionMaximumLagSeconds) },
+        headlineWhere = headline?.let { picture?.headlineWhere(it, scene) },
+        headlineLastPlaced = headline?.let { picture?.headlineLastPlaced(it, scene) },
         droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty(),
         gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty(),
         birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN },
@@ -72,6 +75,7 @@ fun liveScreenModel(
 
 internal fun liveSceneHints(scene: LiveSceneModel): List<String> = buildList {
     if (scene.layoutMayBeMirrored) add(LAYOUT_MAY_BE_MIRRORED_HINT)
+    if ((scene.positions.map { it.placement } + scene.directions.map { it.placement }).any { it.isOfAnotherCall }) add(LiveUserFacingText.HEARD_AGAIN_WITHOUT_POSITION_HINT)
     if (scene.directions.any { it.rayAnglesRad.size > 1 }) add(LiveUserFacingText.MIRRORED_DIRECTION_HINT)
     if (scene.heardNearby.isNotEmpty()) add(LiveUserFacingText.HEARD_NEARBY_HINT)
 }

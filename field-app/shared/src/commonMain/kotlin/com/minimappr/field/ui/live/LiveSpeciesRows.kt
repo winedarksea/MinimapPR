@@ -29,6 +29,7 @@ data class SpeciesRow(
     val heardByNodeIds: List<UInt>,
     /** Display names of [heardByNodeIds], same order. */
     val heardBy: List<String>,
+    val newestCallId: ULong,
     /** Node ids that heard the newest call (what "heard nearby" points at). */
     val newestCallHeardByNodeIds: List<UInt>,
     /** Picture time minus the newest call's onset (or, anchorless, its first window start); null without session times. */
@@ -85,6 +86,7 @@ fun FieldSessionPicture.speciesRows(
                 callCount = callsOfLabel.size,
                 heardByNodeIds = heardByNodeIds,
                 heardBy = heardByNodeIds.map(::phoneName),
+                newestCallId = newest.callId,
                 newestCallHeardByNodeIds = newest.heardByNodeIds.distinct().sorted(),
                 ageSeconds = ageSecondsOf(newestNs),
                 bearingText = bearing?.let { coupleBearingText(it, configuration) },

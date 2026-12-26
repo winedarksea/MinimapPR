@@ -47,10 +47,10 @@ class LiveSceneIdentityTest {
      */
     @Test
     fun threeRobinsAreThreeShapesAndOneCardListsThemAll() {
-        val pinned = entity(1u, east = 2.0, north = 3.0, lastHeardS = 3.0, relativeSigmaM = 0.8, lastHeardSessionNs = 90 * SECOND_NS)
+        val pinned = entity(1u, east = 2.0, north = 3.0, lastHeardS = 3.0, relativeSigmaM = 0.8, lastHeardSessionNs = 90 * SECOND_NS, positionCallId = 2u)
         val bearingOnly = entity(
             2u, east = null, north = null, lastHeardS = 2.0, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1,
-            lastHeardSessionNs = 80 * SECOND_NS,
+            lastHeardSessionNs = 80 * SECOND_NS, positionCallId = 1u,
         )
         val calls = listOf(
             call(1u, 80 * SECOND_NS, 0.7f, listOf(selfId), birdEntityIds = listOf(2u)),
@@ -75,7 +75,7 @@ class LiveSceneIdentityTest {
             robinCard.locations.map { it.shapeId },
             "newest first",
         )
-        assertEquals(listOf(3.0, 10.0, 20.0), robinCard.locations.map { it.lastHeardAgeSeconds })
+        assertEquals(listOf(3.0, 10.0, 20.0), robinCard.locations.map { it.ageSeconds })
         val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.text() }
         assertEquals("heard near Pixel 3a · 3 s ago", unlocated)
         assertTrue(pinnedLine.startsWith("about ") && pinnedLine.contains("(±0.8 m)") && pinnedLine.endsWith("· 10 s ago"), pinnedLine)

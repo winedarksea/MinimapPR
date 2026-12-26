@@ -6,6 +6,7 @@ import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ffi.FieldPictureNode
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.transport.FieldLanTransportCounters
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.call
 import com.minimappr.field.ui.live.LiveTestPictures.entity
@@ -38,7 +39,9 @@ class LiveStatusModelTest {
         entities: List<FieldPictureEntity> = emptyList(),
     ): FieldSessionPicture = picture(emptyList(), emptyList(), calls, nodes = nodes, entities = entities, islands = islands)
 
-    private fun headline(picture: FieldSessionPicture): String = liveStatusLine(FieldSessionStatus(isHost = true, picture = picture), sceneOf(picture), solo = false)
+    private fun headline(picture: FieldSessionPicture, connectedPeerCount: Int = 2, isHost: Boolean = true): String = liveStatusLine(
+        FieldSessionStatus(isHost = isHost, picture = picture, transport = FieldLanTransportCounters(connectedPeerCount = connectedPeerCount)), sceneOf(picture), solo = false,
+    )
 
     private fun details(picture: FieldSessionPicture): Map<LiveStatusDetailKind, LiveStatusDetail> =
         liveStatusDetails(FieldSessionStatus(isHost = true, picture = picture), solo = false).associateBy { it.kind }
@@ -107,6 +110,19 @@ class LiveStatusModelTest {
         )
     }
 
+    /** The layout keeps a phone that has left; the bar above counts only connected ones. */
+    @Test
+    fun phonesThatLeftAreNotCountedAsPlaced() {
+        val pair = statusPicture(nodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 1.5, 0.0)))
+        assertEquals("Listening. Waiting for phones to join.", headline(pair, connectedPeerCount = 0))
+        assertEquals("Listening. Connecting to the host…", headline(pair, connectedPeerCount = 0, isHost = false))
+        assertEquals("2 phones placed — showing directions. Add a third to locate sounds.", headline(statusPicture(), connectedPeerCount = 1), "one of three left")
+        // A joiner is connected to its host only, so it cannot tell who else is there.
+        assertEquals("3 phones placed — ready to locate sounds.", headline(statusPicture(), connectedPeerCount = 1, isHost = false))
+        val unplaced = statusPicture(nodes = listOf(node(selfId, true, null), node(partnerId, false, null), node(thirdId, false, null)))
+        assertEquals("Listening. Syncing with 1 other phone…", headline(unplaced, connectedPeerCount = 1))
+    }
+
     @Test
     fun unsyncedClockIsNamedAndBlocksReady() {
         val nodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 10.0, 0.0, clockSynced = false), node(thirdId, false, 5.0, 8.0, displayName = "Pixel 3a"))
@@ -130,12 +146,14 @@ class LiveStatusModelTest {
         val onsetNs = 88 * SECOND_NS
         val heard = call(2u, onsetNs, 0.7f, listOf(selfId, partnerId))
 
-        val located = lastCallRow(listOf(heard.copy(birdEntityId = 5u, birdEntityIds = listOf(5u))), listOf(entity(5u, 3.0, 4.0)))
+        val located = lastCallRow(listOf(heard.copy(birdEntityId = 5u, birdEntityIds = listOf(5u))), listOf(entity(5u, 3.0, 4.0, positionCallId = 2u)))
         assertEquals(LiveStatusDetail(LiveStatusDetailKind.LAST_CALL, "Last call 12 s ago: located", FieldStatusTone.OK), located)
 
         val bearing = lastCallRow(listOf(heard.copy(coupleBearingCallId = 2u)))
         assertEquals(LiveStatusDetail(LiveStatusDetailKind.LAST_CALL, "Last call 12 s ago: direction only", FieldStatusTone.NEUTRAL), bearing)
-        val fan = lastCallRow(listOf(heard.copy(birdEntityIds = listOf(6u))), listOf(entity(6u, null, null, bearingFrom = selfId, azimuthRad = 0.5)))
+        val fan = lastCallRow(listOf(heard.copy(birdEntityIds = listOf(6u))), listOf(entity(6u, null, null, bearingFrom = selfId, azimuthRad = 0.5, positionCallId = 2u)))
+        val heardAgain = lastCallRow(listOf(heard.copy(birdEntityIds = listOf(5u))), listOf(entity(5u, 3.0, 4.0, positionCallId = 1u)))
+        assertEquals("Last call 12 s ago: heard only", heardAgain.text, "an earlier call located the bird")
         assertEquals("Last call 12 s ago: direction only", fan.text)
 
         assertEquals("Last call 12 s ago: heard only", lastCallRow(listOf(heard)).text)
