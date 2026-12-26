@@ -623,7 +623,10 @@ Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_
 - It has ended: `end(key)`; the line goes 1.5 s later. The strip does not keep why it ended: show that in the menu and the camera panel.
 - Nobody knows whether it ended (no answer, status not loaded): `show` with `MovementPhase::Unknown`. It stays until a Stop is confirmed.
 - Stop is repeated each second until it is confirmed and every movement shown when it was pressed has ended, so call `end` as soon as the server says Follow is off. `is_stopping(camera_id)` is true meanwhile: start nothing new for that camera.
-- For a Stop elsewhere (camera panel) use `<StopCameraButton camera_id camera_name text on_press?>` and `stop_state(camera_id)`: the same path, with "Stop not confirmed: …" after 2 s without an answer.
+- For a Stop elsewhere (camera panel) use `<StopCameraButton camera_id camera_name text on_press?>` and `stop_state(camera_id)`: the same path, with "Stop not confirmed: …" after 1.8 s without an answer.
+- A held move button: `start_held_move` and `release_held_move` (`held_move.rs`). The move is sent between two Stops; the Stop gives way only when the server has accepted the move, and wins when a further Stop was due before that.
+
+**Requests during a Stop.** All requests of the page go through `request-guard.js` (it wraps `fetch`). Each has a limit. While a camera is being stopped, reads (GET) give up their connections and go on one at a time, because a browser has about six connections to the server; Stop goes first. Writes are not cut off.
 
 `PATCH /api/v1/alerts/{id}` refuses `action_failed` (422): only the server knows what became of a rule's action.
 

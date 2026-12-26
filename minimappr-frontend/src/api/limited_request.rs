@@ -5,7 +5,7 @@ use futures::future::{select, Either};
 use gloo_net::http::RequestBuilder;
 use gloo_timers::future::TimeoutFuture;
 
-const MILLISECONDS_PER_SECOND: u32 = 1_000;
+const MILLISECONDS_PER_SECOND: f64 = 1_000.0;
 
 pub struct Answer {
     pub status: u16,
@@ -56,6 +56,6 @@ pub async fn send_within(
     });
     match select(answer, TimeoutFuture::new(limit_ms)).await {
         Either::Left((outcome, _)) => outcome,
-        Either::Right(((), _)) => Err(format!("no answer within {} s", limit_ms / MILLISECONDS_PER_SECOND)),
+        Either::Right(((), _)) => Err(format!("no answer within {} s", f64::from(limit_ms) / MILLISECONDS_PER_SECOND)),
     }
 }

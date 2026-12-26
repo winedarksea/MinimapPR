@@ -59,10 +59,17 @@ impl HeldMove {
         self.release(node_id.clone());
         self.pressed.set_value(Some((direction, hold_id.clone())));
         self.message.set(None);
-        self.cameras.give_way_to_held_move(&node_id);
         spawn_local(async move {
+            let mut is_started = false;
             while self.is_held(&hold_id) {
-                if let Err(reason) = move_ptz_node(&node_id, direction, &speed, &hold_id).await {
+                let request = move_ptz_node(&node_id, direction, &speed, &hold_id);
+                let answer = if is_started {
+                    request.await
+                } else {
+                    self.cameras.start_held_move(&node_id, &hold_id, || self.is_held(&hold_id), request).await
+                };
+                is_started = true;
+                if let Err(reason) = answer {
                     // After a release, "the move ended" is expected.
                     if self.is_held(&hold_id) {
                         self.pressed.set_value(None);
@@ -79,9 +86,7 @@ impl HeldMove {
         let Some((_, hold_id)) = self.pressed.try_update_value(Option::take).flatten() else {
             return;
         };
-        self.cameras.release_held_move(node_id, hold_id, move |problem| {
-            self.message.try_set(Some(problem));
-        });
+        self.cameras.release_held_move(&node_id, &hold_id);
     }
 
     /// Release only this button's press. Pressing a button takes the focus from the one
@@ -119,7 +124,13 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
 
     let move_buttons = MOVE_BUTTONS.map(|(direction, label, icon, area)| {
         let press = move || held.press(node_id.get_value(), direction, speed.get_untracked());
-        let release = move || held.release_button(node_id.get_value(), direction);
+        // A button that is removed while it has the focus or the pointer still gets `blur` or
+        // `lostpointercapture`, after this view's state is gone; `on_cleanup` has let go by then.
+        let release = move || {
+            if let Some(id) = node_id.try_get_value() {
+                held.release_button(id, direction);
+            }
+        };
         view! {
             <button
                 type="button"
