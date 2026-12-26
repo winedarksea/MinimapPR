@@ -3,9 +3,9 @@
 //! A flat microphone array hears a sound and its mirror image through the
 //! board alike, so the operator says where it hangs (`overrides.mount_height`).
 
-use super::patch_node;
+use super::node_detail_store::{BlockError, BlockSave, NodeDetailStore};
+use crate::components::draft::Draft;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 
 /// The only node type whose solves use the setting.
 const PLANAR_NODE_TYPE: &str = "sirith_planar";
@@ -35,35 +35,28 @@ fn mount_height_patch(selected: &str) -> serde_json::Value {
 }
 
 #[component]
-pub fn PlacementField(node_id: String, overrides: serde_json::Value, reload: Callback<()>) -> impl IntoView {
-    let stored = selected_mount_height(&overrides);
-    let is_set = stored != UNSET;
-    let selected = RwSignal::new(stored);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-
-    let save = move |_| {
-        let id = node_id.clone();
-        let body = mount_height_patch(&selected.get_untracked());
-        error.set(None);
-        spawn_local(async move {
-            match patch_node(&id, body).await {
-                Ok(_) => reload.run(()),
-                Err(message) => error.set(Some(message)),
-            }
-        });
+pub fn PlacementField(node_id: String, store: NodeDetailStore) -> impl IntoView {
+    let stored = store.part(|node| selected_mount_height(&node.overrides));
+    let is_set = move || stored.with(|stored| stored != UNSET);
+    let selected: Draft<String> = Draft::of(stored);
+    let save = BlockSave::new();
+    let save_placement = move |_| {
+        let sent = selected.get_untracked();
+        let request = store.save(node_id.clone(), mount_height_patch(&sent));
+        save.run(request, move || selected.saved(&sent));
     };
 
     view! {
         <div class="node-field-block">
             <div class="node-field-head">
                 <span>"Placement"</span>
-                <span class=if is_set { "pin-indicator is-pinned" } else { "pin-indicator" }>
-                    {if is_set { "📌 set" } else { "not set" }}
+                <span class=move || if is_set() { "pin-indicator is-pinned" } else { "pin-indicator" }>
+                    {move || if is_set() { "📌 set" } else { "not set" }}
                 </span>
             </div>
             <label class="node-inline-field">
                 "Mounted"
-                <select prop:value=move || selected.get() on:change=move |ev| selected.set(event_target_value(&ev))>
+                <select prop:value=move || selected.get() on:change=move |ev| selected.change(event_target_value(&ev))>
                     <option value=UNSET>"Not set (site default)"</option>
                     <option value="near_ground">"Near the ground: sound comes from above"</option>
                     <option value="elevated">"Elevated: sound comes from below"</option>
@@ -76,9 +69,9 @@ pub fn PlacementField(node_id: String, overrides: serde_json::Value, reload: Cal
                  A board mounted upside down or tilted still needs its orientation entered below."
             </p>
             <div class="node-field-actions">
-                <button class="btn-sm btn-primary" on:click=save>"Save placement"</button>
+                <button class="btn-sm btn-primary" disabled=move || save.is_saving.get() on:click=save_placement>"Save placement"</button>
             </div>
-            {move || error.get().map(|message| view! { <p class="daily-error">{message}</p> })}
+            <BlockError save=save />
         </div>
     }
 }

@@ -1,0 +1,74 @@
+// Deleting a node: the confirmation outlives polls, a refusal is shown, links work for any id.
+const { expect, test } = require("./support/harness");
+
+const NODES_POLL = "GET /api/v1/nodes";
+const ODD_ID = "barn/north #2 100%";
+
+async function afterTwoPolls(api) {
+  const before = api.requestsTo(NODES_POLL).length;
+  await expect.poll(() => api.requestsTo(NODES_POLL).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 3);
+}
+
+const PLACES = {
+  "node pane": { address: "/cop", container: (page) => page.locator(".node-card", { hasText: "ridge" }), button: /Delete stale node/ },
+  "settings page": { address: "/settings/nodes", container: (page) => page.locator("tr", { hasText: "ridge" }), button: /^Delete/ },
+};
+
+async function askToDelete(page, { container, button }) {
+  const details = container(page).locator("details");
+  if (await details.count()) await details.evaluate((element) => { element.open = true; });
+  await container(page).getByRole("button", { name: button }).click();
+}
+
+for (const [name, place] of Object.entries(PLACES)) {
+  test(`${name}: an open delete confirmation survives two polls`, async ({ page, open, api }) => {
+    await open(place.address);
+    await askToDelete(page, place);
+    const confirm = page.getByRole("button", { name: /^Confirm/ });
+    await expect(confirm).toBeVisible();
+    await afterTwoPolls(api);
+    await expect(confirm).toHaveCount(1);
+    await expect(confirm).toBeVisible();
+    await expect(place.container(page)).toContainText("Delete ridge");
+  });
+
+  for (const [status, detail, shown] of [
+    [409, "Node is still active; only offline nodes can be deleted.", "Node is still active"],
+    [500, "Internal server error", "Internal server error"],
+  ]) {
+    test(`${name}: a delete refused with ${status} says why and keeps the node`, async ({ page, open, api }) => {
+      api.override("DELETE /api/v1/nodes/:id", { status, json: { detail } });
+      await open(place.address);
+      await askToDelete(page, place);
+      await page.getByRole("button", { name: /^Confirm/ }).click();
+      await expect(place.container(page)).toContainText(shown);
+      await afterTwoPolls(api);
+      await expect(place.container(page)).toContainText(shown);
+      expect(api.requestsTo("DELETE /api/v1/nodes/:id").map((request) => request.params.id)).toEqual(["ridge"]);
+    });
+  }
+}
+
+test("a deleted node leaves the list", async ({ page, open, api, scene }) => {
+  api.override("DELETE /api/v1/nodes/:id", ({ params }) => {
+    scene.nodes = scene.nodes.filter((node) => node.id !== params.id);
+    return { json: { ok: true, node_id: params.id } };
+  });
+  await open("/settings/nodes");
+  await askToDelete(page, PLACES["settings page"]);
+  await page.getByRole("button", { name: /^Confirm/ }).click();
+  await expect(PLACES["settings page"].container(page)).toHaveCount(0);
+});
+
+for (const address of ["/cop", "/settings/nodes"]) {
+  test(`${address}: the settings link works for an id that needs encoding`, async ({ page, open, api, scene }) => {
+    scene.nodes[2].id = ODD_ID;
+    api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
+    await open(address);
+    const container = page.locator(address === "/cop" ? ".node-card" : "tr", { hasText: ODD_ID });
+    await container.getByRole("link", { name: "Configure" }).click();
+    await expect(page.locator(".node-detail-header h2")).toHaveText(ODD_ID);
+    await page.reload();
+    await expect(page.locator(".node-detail-header h2")).toHaveText(ODD_ID);
+  });
+}
