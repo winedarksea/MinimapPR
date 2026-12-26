@@ -122,10 +122,12 @@ def create_context_classifier(
             f"(configured run={list(context_spec.run)!r}, unavailable={unavailable_member_ids!r}); "
             "configure at least one available backend for it."
         )
-    # A continuous clip is never scored, but the survey render of the same sound is.
+    # A continuous clip is never scored, but the survey render of the same sound is, if some
+    # context has a classifier that really loaded and scores. Asked late: contexts are built in turn.
     coyote_review = CoyoteLabelReview(
         min_score=lambda: float(getattr(settings, "coyote_label_min_score", DEFAULT_COYOTE_LABEL_MIN_SCORE)),
-        unscored_label_stands=context != CONTEXT_CONTINUOUS_CLIP or not getattr(settings, "birdnet_enabled", True),
+        unscored_label_stands=lambda: context != CONTEXT_CONTINUOUS_CLIP
+        or not any(member is not None and member.gives_coyote_score for member in built_members_by_id.values()),
     )
     if len(members) == 1:
         (member,) = members

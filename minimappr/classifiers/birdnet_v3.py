@@ -114,6 +114,10 @@ class BirdNETV3Classifier(AudioClassifier):
         )
 
     @property
+    def gives_coyote_score(self) -> bool:
+        return self._coyote_index is not None
+
+    @property
     def labels(self) -> list[BirdNETV3Label]:
         return self._labels
 

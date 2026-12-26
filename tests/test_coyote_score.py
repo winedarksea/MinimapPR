@@ -170,15 +170,20 @@ def test_without_a_score_the_label_stands_and_the_log_says_so_once(caplog) -> No
     assert len(messages) == 1
 
 
-def _context_classifier(monkeypatch, context: str, *, birdnet: AudioClassifier | None, **settings) -> AudioClassifier:
-    monkeypatch.setattr(
-        factory, "_build_member", lambda spec, *_: _head() if spec.backend == "yamnet" else birdnet
-    )
+class _Scoring(StubClassifier):
+    gives_coyote_score = True
+
+
+def _context_classifier(monkeypatch, context: str, *, birdnet: AudioClassifier | None, **settings):
+    """The classifier as the server builds it: together with the others, the asked context first."""
+    monkeypatch.setattr(factory, "_build_member", lambda spec, *_: _head() if spec.backend == "yamnet" else birdnet)
     live_settings = Settings(**settings)
-    classifier = factory.create_context_classifier(
-        live_settings, context, apply_settings(default_routing(), live_settings)
+    classifiers = factory.create_context_classifiers(
+        live_settings,
+        (context, CONTEXT_LOCALIZED_RENDER),
+        apply_settings(default_routing(), live_settings),
     )
-    return classifier, live_settings
+    return classifiers[context], live_settings
 
 
 def _label(classifier: AudioClassifier) -> str:
@@ -200,9 +205,27 @@ def test_without_birdnet_coyotes_are_still_labelled_and_the_log_warns(monkeypatc
     assert _label(classifier) == "coyote"
 
 
-def test_a_continuous_clip_leaves_coyotes_to_the_scored_survey_unless_nothing_scores(monkeypatch) -> None:
+def test_a_continuous_clip_leaves_coyotes_to_the_scored_survey(monkeypatch) -> None:
     """It runs no BirdNET by design; the long render of the same sound does."""
-    classifier, _ = _context_classifier(monkeypatch, CONTEXT_CONTINUOUS_CLIP, birdnet=None)
+    scoring = _Scoring("unknown", 0.0, features={"coyote_score": 0.9})
+    classifier, _ = _context_classifier(monkeypatch, CONTEXT_CONTINUOUS_CLIP, birdnet=scoring)
     assert _label(classifier) == "engine"
-    classifier, _ = _context_classifier(monkeypatch, CONTEXT_CONTINUOUS_CLIP, birdnet=None, birdnet_enabled=False)
-    assert _label(classifier) == "coyote"
+
+
+@pytest.mark.parametrize(
+    ("birdnet", "settings"),
+    [(None, {}), (None, {"birdnet_enabled": False}), (StubClassifier("unknown", 0.0), {})],
+    ids=["failed_to_load", "disabled", "gives_no_score"],
+)
+def test_a_continuous_clip_keeps_its_coyote_when_nothing_scores_any_clip(monkeypatch, caplog, birdnet, settings) -> None:
+    classifier, _ = _context_classifier(monkeypatch, CONTEXT_CONTINUOUS_CLIP, birdnet=birdnet, **settings)
+    with caplog.at_level(logging.WARNING, logger="minimappr.classifiers.coyote_score"):
+        assert [_label(classifier) for _ in range(3)] == ["coyote"] * 3
+    assert len([record for record in caplog.records if record.name == "minimappr.classifiers.coyote_score"]) == 1
+
+
+def test_birdnet_says_whether_it_can_score(monkeypatch) -> None:
+    assert _birdnet(monkeypatch, [], allowed_species=[SPECIES[0]]).gives_coyote_score
+    assert not _birdnet(monkeypatch, [], allowed_species=None, species=SPECIES[:1]).gives_coyote_score
+    assert ChainedClassifier(_Scoring("x", 0.0)).gives_coyote_score
+    assert not _head().gives_coyote_score

@@ -69,7 +69,7 @@ class CoyoteLabelReview:
     # Asked per clip, so a changed setting counts at once.
     min_score: Callable[[], float]
     # False where another clip of the same sound is scored and decides instead.
-    unscored_label_stands: bool = True
+    unscored_label_stands: Callable[[], bool] = lambda: True
     _warned_about_missing_score: bool = False
 
     def __call__(
@@ -80,13 +80,13 @@ class CoyoteLabelReview:
         scores = [coyote_score_from_features(result.features) for _member_id, result in results]
         score = max((value for value in scores if value is not None), default=None)
         if score is None:
-            if self.unscored_label_stands and not self._warned_about_missing_score:
+            stands = self.unscored_label_stands()
+            if stands and not self._warned_about_missing_score:
                 self._warned_about_missing_score = True
                 logger.warning(
                     "coyote labels are not checked: no classifier scored the clip (BirdNET off, missing or failed); "
                     "expect many false ones until it works again"
                 )
-            stands = self.unscored_label_stands
         else:
             self._warned_about_missing_score = False
             stands = score >= self.min_score()

@@ -235,6 +235,10 @@ class BirdNETClassifier(AudioClassifier):
             return 0.0
         return self.clips_batched / self.batches_dispatched
 
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self._direct is not None and self._direct.has_coyote
+
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         if self._closed:
             raise RuntimeError("BirdNETClassifier has been closed")
@@ -660,6 +664,10 @@ class _DirectBirdNET:
             self._pool.put(entry)
 
         self._segment_fn = _resolve_segment_fn()
+
+    @property
+    def has_coyote(self) -> bool:
+        return self._coyote_index is not None
 
     def predict_rows(self, audio: np.ndarray) -> list[dict[str, Any]]:
         """Score one clip, returning rows shaped like the session path's table."""

@@ -55,6 +55,10 @@ class ChainedClassifier(AudioClassifier):
         self._category_for_label = category_for_label or (lambda _: "unknown")
         self._reviewed_labels = reviewed_labels
 
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self._base.gives_coyote_score
+
     def close(self) -> None:
         self._base.close()
         for stage in self._stages:
