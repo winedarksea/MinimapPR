@@ -93,6 +93,8 @@ pub struct Detection {
     pub track_id: Option<String>,
     pub contributors: Vec<ContributorSummary>,
     pub review_state: ReviewState,
+    /// When the review was last saved; tells which of two copies is newer.
+    pub review_updated_ns: Option<i64>,
     pub review_label: Option<String>,
     pub review_label_category: Option<String>,
 }

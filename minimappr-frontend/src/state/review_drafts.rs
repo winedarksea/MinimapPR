@@ -286,6 +286,22 @@ impl ReviewDrafts {
         }
     }
 
+    /// The review of a call of which a record is at hand too, say from the live list. The
+    /// newer one counts: a review made here is in the store before the next poll, one made
+    /// by somebody else is in the list and not in the store.
+    pub fn newest_review_state(
+        &self,
+        detection_id: &str,
+        in_record: ReviewState,
+        record_updated_ns: Option<i64>,
+    ) -> ReviewState {
+        match self.saved(detection_id) {
+            // `None`, never reviewed, is older than any review.
+            Some(saved) if saved.review_updated_ns >= record_updated_ns => saved.review_state,
+            _ => in_record,
+        }
+    }
+
     /// Edited here, changed on the server since, and still different.
     pub fn fields_changed_elsewhere(&self, detection_id: &str) -> Vec<ReviewField> {
         self.entries.get(detection_id).map_or_else(Vec::new, |entry| {

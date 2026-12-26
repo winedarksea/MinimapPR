@@ -56,6 +56,7 @@ struct DetectionWire {
     contributors: Vec<ContributorSummary>,
     #[serde(default)]
     review_state: ReviewState,
+    review_updated_ns: Option<i64>,
     review_label: Option<String>,
     review_label_category: Option<String>,
 }
@@ -164,6 +165,7 @@ impl<'de> Deserialize<'de> for Detection {
             track_id: wire.track_id,
             contributors: wire.contributors,
             review_state: wire.review_state,
+            review_updated_ns: wire.review_updated_ns,
             review_label: wire.review_label,
             review_label_category: wire.review_label_category,
         })
