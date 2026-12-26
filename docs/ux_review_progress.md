@@ -16,21 +16,21 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0A | done | checked; harness hole in known-fault tests fixed afterwards |
 | 0B | done | checked |
 | 0C | done | checked |
-| 0D | in check |  |
-| 0E | in check |  |
-| 1A | not started | |
-| 1B | not started | |
-| 1C | not started | |
-| 1D | not started | |
-| 1E | not started | |
+| 0D | done | checked; full suite equals the baseline |
+| 0E | done | checked |
+| 1A | in check |  |
+| 1B | in work |  |
+| 1C | in check |  |
+| 1D | in work |  |
+| 1E | in work |  |
 | 1F | not started | |
-| 1G | not started | |
-| 1H | not started | |
-| 1I | not started | |
-| 1J | not started | |
-| 1K | not started | |
-| 1L | not started | |
-| 1M | not started | |
+| 1G | in check |  |
+| 1H | in work |  |
+| 1I | in check |  |
+| 1J | in check |  |
+| 1K | in check |  |
+| 1L | in work |  |
+| 1M | in work |  |
 | 2A | not started | |
 | 2B | not started | |
 | 2C | not started | |

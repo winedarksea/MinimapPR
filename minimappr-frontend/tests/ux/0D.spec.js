@@ -23,6 +23,8 @@ test("a label page with a dot in the name survives a reload", async ({ page, ope
   const detail = { ...scene.analytics_label_detail, label: "St. Vincent Amazon" };
   api.override("GET /api/v1/analytics/labels/:label", { json: detail });
   await open("/analysis/labels/St.%20Vincent%20Amazon");
+  // Reloading while the bundle still compiles aborts it, which is an error of this test only.
+  await expect(page.getByText("St. Vincent Amazon").first()).toBeVisible();
   await page.reload();
   await expect(page.getByText("St. Vincent Amazon").first()).toBeVisible();
 });
