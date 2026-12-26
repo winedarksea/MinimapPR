@@ -1,9 +1,10 @@
-use futures::StreamExt;
 use gloo_net::http::Request;
-use gloo_timers::future::IntervalStream;
+use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
+
+const NEW_RECORDS_POLL_INTERVAL_MS: u32 = 1_500;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct LogRecord {
@@ -83,11 +84,11 @@ pub fn ServerLogsView() -> impl IntoView {
     };
 
     let tail = move || {
-        if paused.get() {
+        if paused.get_untracked() {
             return;
         }
-        let lvl = level.get();
-        let s = since.get();
+        let lvl = level.get_untracked();
+        let s = since.get_untracked();
         let url = format!("/api/v1/system/logs?limit=500&level={lvl}&since_seq={s}");
         spawn_local(async move {
             if let Ok(resp) = Request::get(&url).send().await {
@@ -117,14 +118,8 @@ pub fn ServerLogsView() -> impl IntoView {
         reload_all();
     });
 
-    Effect::new(move |_| {
-        spawn_local(async move {
-            let mut iv = IntervalStream::new(1_500);
-            while iv.next().await.is_some() {
-                tail();
-            }
-        });
-    });
+    // Dropping the interval stops it; the owner drops the stored value with the page.
+    StoredValue::new_local(Interval::new(NEW_RECORDS_POLL_INTERVAL_MS, tail));
 
     let filtered = move || {
         let f = filter.get().to_lowercase();
