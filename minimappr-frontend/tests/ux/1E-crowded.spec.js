@@ -148,6 +148,84 @@ test("the open list is on the side of the chip where the map has room, also afte
   await expect.poll(listIsBelowTheChip).toBe(true);
 });
 
+const ROW_STEP_LAT = 0.0003;
+const rowCentre = { lat: ROBIN_POSITION.lat + 2.5 * ROW_STEP_LAT, lon: ROBIN_POSITION.lon };
+
+/** Six birds about 33 m apart: a label each when zoomed in, a stack and a list when zoomed out. */
+async function openWithBirdsInARow({ page, open, scene }) {
+  scene.entities.entities = [0, 1, 2, 3, 4, 5].map((index) => bird(`bird-${index}`, "pinpointed", {
+    species_top_label: SPECIES[index], first_heard_ns: secondsAgoNs(200 - index),
+    position_geo: { ...ROBIN_POSITION, lat: ROBIN_POSITION.lat + index * ROW_STEP_LAT },
+  }));
+  await open("/cop");
+  await centerMapOn(page, rowCentre);
+  await expect(crowdChip(page)).toHaveCount(0);
+  await expect(page.locator(".map-bird-label:visible")).toHaveCount(6);
+}
+
+const zoomTo = (page, zoom) => page.evaluate(({ zoom, geo }) => {
+  globalThis.__uxMaps.at(-1).jumpTo({ center: [geo.lon, geo.lat], zoom });
+}, { zoom, geo: rowCentre });
+
+/** From the bird's place on the map to the left middle of its label, in pixels. */
+const labelOffset = (page, index) => birdLabel(page, `bird-${index}`).evaluate((label, geo) => {
+  const map = globalThis.__uxMaps.at(-1);
+  const [canvas, box, point] = [map.getCanvas().getBoundingClientRect(), label.getBoundingClientRect(), map.project(geo)];
+  return [Math.round(box.x - canvas.x - point.x), Math.round(box.y + box.height / 2 - canvas.y - point.y)];
+}, [ROBIN_POSITION.lon, ROBIN_POSITION.lat + index * ROW_STEP_LAT]);
+
+/** Ids of the listed birds that are not inside the width of the open list, one below the other. */
+const misplacedInList = (page) => page.locator(".map-bird-crowd-list").evaluate((list) => {
+  const box = list.getBoundingClientRect();
+  let lastBottom = -Infinity;
+  return [...list.querySelectorAll(".map-bird-label")].filter((label) => {
+    const own = label.getBoundingClientRect();
+    const isInPlace = own.left >= box.left && own.right <= box.right && own.top >= lastBottom && own.height > 0;
+    lastBottom = own.bottom;
+    return !isInPlace;
+  }).map((label) => label.dataset.entityId);
+});
+
+test("a label that moves into the list is seen there, and is back at its place after zooming in", async ({ page, open, scene }) => {
+  await openWithBirdsInARow({ page, open, scene });
+  const offsetsBefore = await Promise.all([3, 4, 5].map((index) => labelOffset(page, index)));
+  await zoomTo(page, 13);
+  await expect(crowdChip(page)).toHaveText("3 more birds");
+  await crowdChip(page).click();
+  expect(await misplacedInList(page)).toEqual([]);
+  expect(await coveredLabelIds(page)).not.toContain("bird-3");
+
+  await page.evaluate(() => globalThis.__uxMaps.at(-1).panBy([60, 40], { duration: 0 }));
+  await expect(crowdChip(page)).toHaveAttribute("aria-expanded", "true");
+  expect(await misplacedInList(page)).toEqual([]);
+
+  await zoomTo(page, 18);
+  await expect(crowdChip(page)).toHaveCount(0);
+  await expect(page.locator(".map-bird-label:visible")).toHaveCount(6);
+  expect(await Promise.all([3, 4, 5].map((index) => labelOffset(page, index)))).toEqual(offsetsBefore);
+});
+
+test("a listed bird is on the map while it is selected, and in the list again afterwards", async ({ page, open, scene }) => {
+  await openWithBirdsInARow({ page, open, scene });
+  await zoomTo(page, 13);
+  for (const index of [4, 5]) {
+    await crowdChip(page).click();
+    expect(await misplacedInList(page)).toEqual([]);
+    await birdLabel(page, `bird-${index}`).click();
+    await expect(selectedBird(page)).toContainText(SPECIES[index]);
+    await expect(crowdChip(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(birdLabel(page, `bird-${index}`)).toBeVisible();
+    expect(await labelOffset(page, index)).toEqual([16, 0]);
+    // The bird that gave up its label for it is in the list.
+    await crowdChip(page).click();
+    await expect(page.locator(".map-bird-crowd-list").locator(birdLabel(page, "bird-2"))).toBeVisible();
+    expect(await misplacedInList(page)).toEqual([]);
+    await page.getByTitle("Close inspector").click();
+    await expect(crowdChip(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(birdLabel(page, "bird-2")).toBeVisible();
+  }
+});
+
 test("map labels stay below the status ribbon and Heard nearby", async ({ page, open, scene }) => {
   scene.entities.entities = [...directionsAtCreek(), ...scene.entities.entities];
   await open("/cop");
@@ -205,6 +283,22 @@ test("a review made in the analysis drawer shows in the bird at once and later",
   await page.keyboard.press("Escape");
   await selectAgain(page);
   await expect(selectedBird(page)).toContainText("Confirmed");
+  await expect(selectedBird(page)).not.toContainText("Unreviewed");
+});
+
+test("a review somebody else made later replaces the one loaded here", async ({ page, open, scene }) => {
+  await open("/cop");
+  await tray(page).getByRole("button", { name: /American Robin/ }).click();
+  // Loads the review into this browser's store.
+  await selectedBird(page).getByRole("button", { name: "Analyze" }).click();
+  const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
+  await expect(drawer.getByRole("button", { name: /confirm/i }).first()).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(selectedBird(page)).toContainText("Unreviewed");
+  Object.assign(scene.detections.find((call) => call.id === "call-1"), {
+    review_state: "confirmed", review_updated_ns: secondsAgoNs(0),
+  });
+  await expect(selectedBird(page)).toContainText("Confirmed", { timeout: 15_000 });
   await expect(selectedBird(page)).not.toContainText("Unreviewed");
 });
 

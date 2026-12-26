@@ -85,11 +85,15 @@
     return placeInOrder([selected].concat(labels.filter(function (label) { return label !== selected; })), project);
   }
 
-  function createLabelElement(id, onSelect) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.className = "map-bird-label";
-    element.dataset.entityId = id;
+  /** `element` is what the map moves about, `button` the label in it. MapLibre leaves its
+   *  classes and its transform on an element it had, so the button itself is never given
+   *  to it: in the list they would push it out of sight. */
+  function createLabel(id, onSelect) {
+    const element = document.createElement("div");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "map-bird-label";
+    button.dataset.entityId = id;
     const cue = document.createElement("span");
     cue.setAttribute("aria-hidden", "true");
     const text = document.createElement("span");
@@ -97,21 +101,21 @@
     const name = document.createElement("strong");
     const evidence = document.createElement("span");
     text.append(name, evidence);
-    element.append(cue, text);
-    element.addEventListener("click", function (event) {
+    button.append(cue, text);
+    button.addEventListener("click", function (event) {
       event.stopPropagation();
       onSelect(id);
     });
-    return { element, cue, name, evidence, marker: null, map: null, shape: null };
+    return { element, button, cue, name, evidence, marker: null, map: null, shape: null };
   }
 
-  function updateLabelElement(shown, label) {
+  function updateLabel(shown, label) {
     shown.cue.className = "location-cue location-cue-" + label.shape;
     shown.name.textContent = label.name;
     shown.evidence.textContent = label.evidence;
-    shown.element.title = label.name;
-    shown.element.setAttribute("aria-label", label.name + ", " + label.evidence);
-    shown.element.setAttribute("aria-pressed", String(label.selected));
+    shown.button.title = label.name;
+    shown.button.setAttribute("aria-label", label.name + ", " + label.evidence);
+    shown.button.setAttribute("aria-pressed", String(label.selected));
   }
 
   function createCrowd(shape) {
@@ -165,6 +169,8 @@
       if (item.marker) item.marker.remove();
       item.marker = new maplibregl.Marker({ element: item.element, anchor: isDirection(label) ? "right" : "left" });
       item.marker.setLngLat([label.lon, label.lat]).addTo(map);
+      // MapLibre names an unnamed marker "Map marker"; the button in it has the real name.
+      if (item.button) item.element.removeAttribute("aria-label");
       item.map = map;
       item.shape = label.shape;
     }
@@ -203,7 +209,8 @@
       shownItems.forEach(function (item, key) {
         if (wantedKeys.has(key)) return;
         unpin(item);
-        item.element.remove();
+        // A listed label is not in its own element.
+        if (item.button) item.button.remove();
         shownItems.delete(key);
       });
     }
@@ -222,8 +229,8 @@
         crowd.labels.forEach(function (label, index) {
           const item = shownById.get(label.id);
           unpin(item);
-          if (shown.list.children[index] !== item.element) {
-            shown.list.insertBefore(item.element, shown.list.children[index] || null);
+          if (shown.list.children[index] !== item.button) {
+            shown.list.insertBefore(item.button, shown.list.children[index] || null);
           }
         });
       });
@@ -241,11 +248,12 @@
       if (labels.length) listenTo(map);
       const { levelById, crowds } = placeLabels(labels, function (label) { return map.project([label.lon, label.lat]); });
       labels.forEach(function (label) {
-        if (!shownById.has(label.id)) shownById.set(label.id, createLabelElement(label.id, onSelect));
+        if (!shownById.has(label.id)) shownById.set(label.id, createLabel(label.id, onSelect));
         const shown = shownById.get(label.id);
-        updateLabelElement(shown, label);
+        updateLabel(shown, label);
         if (!levelById.has(label.id)) return;
         shown.element.style.zIndex = String(label.selected ? SELECTED_LABEL_Z_INDEX : LABEL_Z_INDEX);
+        if (shown.button.parentNode !== shown.element) shown.element.append(shown.button);
         pin(shown, map, label, levelById.get(label.id));
       });
       removeMissing(crowdByPlace, showCrowds(map, crowds));
