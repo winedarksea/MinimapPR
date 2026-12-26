@@ -792,6 +792,9 @@ class DetectionReviewUpdateRequest(BaseModel):
     review_notes: str | None = Field(default=None, max_length=4000)
     promote_to_training: bool | None = None
     training_example_kind: TrainingExampleKind | None = None
+    # ``review_updated_ns`` of the review the client edited (null: never reviewed). Optional: see
+    # ``minimappr/api/detection_review_conflict.py``.
+    expected_review_updated_ns: int | None = None
 
     @model_validator(mode="after")
     def _normalize(self) -> "DetectionReviewUpdateRequest":

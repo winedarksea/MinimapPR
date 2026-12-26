@@ -28,7 +28,7 @@ pub use alert_actions::{
 pub use camera_calibration::{
     camera_calibration_action, get_camera_calibration, CalibrationAction,
 };
-pub use detection_review::patch_detection_review;
+pub use detection_review::{patch_detection_review, ReviewNotSaved};
 pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
