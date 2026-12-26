@@ -19,7 +19,7 @@ use detection_record::{load_detection_record_on_mount, Detection, DetectionLoadS
 use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
 use review_form::DetectionReviewForm;
-use review_save::ReviewSaveOutcome;
+pub use review_save::ReviewSaveOutcome;
 use waveform_player::{
     render_waveform_and_spectrogram_once_metadata_loaded, AudioAnalysisHeader, AudioCanvasPanel,
 };
