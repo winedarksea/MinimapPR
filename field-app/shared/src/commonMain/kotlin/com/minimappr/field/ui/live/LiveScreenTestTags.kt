@@ -5,13 +5,24 @@ object LiveScreenTestTags {
     const val SCREEN = "field-live"
     const val HEADER_TITLE = "field-live-header-title"
     const val STOP = "field-live-stop"
+
+    /** The fixed bar and what it holds besides [HEADER_TITLE], [STOP] and [SETTINGS]. */
+    const val STATUS_BAR = "field-live-bar"
+    const val PHONE_COUNT = "field-live-phone-count"
+    const val INVITE_TOGGLE = "field-live-invite-toggle"
+
+    const val HEADLINE = "field-live-headline"
+    const val HEADLINE_EMPTY = "field-live-headline-empty"
+
+    /** In place of [SCENE] until a sound has a position or direction. */
+    const val LOCATION_PENDING = "field-live-location-pending"
+    const val DETAILS_TOGGLE = "field-live-details-toggle"
     const val PHONES = "field-live-phones"
     const val STATUS_LINE = "field-live-status-line"
     const val PROBLEM_CHIPS = "field-live-problems"
     const val SCENE = "field-live-scene"
     const val SCENE_HINTS = "field-live-scene-hints"
     const val SPECIES_LIST = "field-live-species"
-    const val SPECIES_EMPTY = "field-live-species-empty"
     const val OTHER_SOUNDS_HEADER = "field-live-other-sounds"
     const val OTHER_SOUNDS_TOGGLE = "field-live-other-sounds-toggle"
     const val OTHER_SOUNDS_LIST = "field-live-other-sounds-list"

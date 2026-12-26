@@ -253,7 +253,8 @@ impl DeviceState {
         let entities = builder
             .entities
             .values()
-            .filter_map(|(update, logged_epoch)| {
+            .filter_map(|entry| {
+                let update = &entry.update;
                 let state = match update.state {
                     BirdEntityState::HeardNearby => FieldEntityState::HeardNearby,
                     BirdEntityState::DirectionKnown => FieldEntityState::DirectionKnown,
@@ -275,10 +276,15 @@ impl DeviceState {
                     bearing_sigma_rad: update.bearing.as_ref().map(|bearing| f64::from(bearing.azimuth_standard_deviation_deg).to_radians()),
                     species: species_list(&update.species_belief),
                     last_heard_reference_s,
-                    last_heard_session_time_ns: clocks.session_ns_of_logged_reference_s(last_heard_reference_s, update.island_id, *logged_epoch),
+                    last_heard_session_time_ns: clocks.session_ns_of_logged_reference_s(last_heard_reference_s, update.island_id, entry.logged_epoch),
                     event_log_sequence: update.event_log_sequence,
                     horizontal_position_uncertainty_m: horizontal_position_uncertainty_m(update),
                     relative_horizontal_sigma_m: update.relative_horizontal_sigma_m.map(f64::from),
+                    position_call_id: entry.placement.map(|placement| placement.call_id),
+                    position_session_time_ns: entry.placement.and_then(|placement| {
+                        let heard_reference_s = placement.heard_reference_sample_index? as f64 / DEVICE_SAMPLE_RATE_HZ;
+                        clocks.session_ns_of_logged_reference_s(heard_reference_s, update.island_id, placement.logged_epoch)
+                    }),
                 })
             })
             .collect();

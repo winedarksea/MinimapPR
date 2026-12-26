@@ -204,6 +204,50 @@ fn entity_update_detaching(bird_entity_id: u64, sources: &[(u64, u16)], detached
     })
 }
 
+/// An update of bird 100 at `east_m`, last heard at `last_heard_s`; no call means maintenance.
+fn bird_moved_to(east_m: f32, last_heard_s: u64, call_id: Option<u64>) -> FieldMessage {
+    let sources: Vec<(u64, u16)> = call_id.map(|call_id| (call_id, 0)).into_iter().collect();
+    let FieldMessage::BirdEntityUpdate(update) = entity_update(100, &sources) else { unreachable!() };
+    FieldMessage::BirdEntityUpdate(BirdEntityUpdate {
+        position_east_north_up_m: Some([east_m, 2.0, 1.4]),
+        just_sang: call_id.is_some(),
+        last_heard_reference_sample_index: last_heard_s * 48_000,
+        ..update
+    })
+}
+
+/// (call the position belongs to, when that call was heard).
+fn placement_after(records: &[FieldMessage]) -> Option<(u64, Option<u64>)> {
+    let builder = builder_from(records);
+    builder.entities[&100].placement.map(|placement| (placement.call_id, placement.heard_reference_sample_index.map(|index| index / 48_000)))
+}
+
+/// The host re-logs the old position with the new "last heard" when one phone re-hears a located bird.
+#[test]
+fn a_position_stays_with_the_call_it_was_determined_for() {
+    let located = bird_moved_to(1.0, 40, Some(5));
+    assert_eq!(placement_after(&[located.clone()]), Some((5, Some(40))));
+    assert_eq!(placement_after(&[located.clone(), bird_moved_to(1.0, 98, Some(6))]), Some((5, Some(40))), "re-heard, not placed again");
+    assert_eq!(placement_after(&[located, bird_moved_to(1.5, 98, Some(6))]), Some((6, Some(98))), "placed again");
+}
+
+#[test]
+fn a_move_without_a_call_belongs_to_no_call() {
+    let records = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, None)];
+    assert_eq!(placement_after(&records), None);
+    let step_back = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.0, 40, None)];
+    assert_eq!(placement_after(&step_back), Some((5, Some(40))), "maintenance that moved nothing");
+}
+
+/// A call that reached the host late moves the bird but not "last heard": its time is not in the update.
+#[test]
+fn a_late_call_places_the_bird_at_an_unknown_time() {
+    let records = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, Some(6))];
+    assert_eq!(placement_after(&records), Some((6, None)));
+    let second_source_of_one_call = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, Some(5))];
+    assert_eq!(placement_after(&second_source_of_one_call), Some((5, Some(40))));
+}
+
 /// Calls join entities by the host's attribution, never by label: two
 /// calls with one label can be two birds, and one call can feed two.
 #[test]

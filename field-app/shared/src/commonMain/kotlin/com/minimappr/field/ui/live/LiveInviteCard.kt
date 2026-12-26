@@ -3,6 +3,9 @@ package com.minimappr.field.ui.live
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -12,12 +15,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.minimappr.field.ui.components.FieldCard
+import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
 import com.minimappr.field.ui.theme.FieldTheme
 import kotlinx.coroutines.delay
@@ -46,6 +51,13 @@ sealed interface LiveInviteCardState {
     ) : LiveInviteCardState
 }
 
+/**
+ * Whether the invitation shows before anyone asks for it. A join code never
+ * does: whoever sees the screen could use it. The Wi-Fi one holds no secret
+ * and is what a host needs first, so it stays until a phone is connected.
+ */
+internal fun LiveInviteCardState.opensByItself(connectedPeerCount: Int): Boolean = this is LiveInviteCardState.WifiSession && connectedPeerCount == 0
+
 /** "Expires in 4:07", or "Code expired" once past [expiresAtUnixMs]. */
 fun joinCodeCountdownText(expiresAtUnixMs: Long, nowUnixMs: Long): String {
     val remainingSeconds = (expiresAtUnixMs - nowUnixMs) / MILLISECONDS_PER_SECOND
@@ -64,31 +76,43 @@ private fun systemUnixMs(): Long = Clock.System.now().toEpochMilliseconds()
 /**
  * Invite card. Wi-Fi: the name others see under Join. Cellular: the code
  * large and monospaced, a live countdown, wrong attempts (warning colour)
- * and "New code" ([onRequestNewCode]).
+ * and "New code" ([onRequestNewCode]). [scrollIntoView]: whoever opened it
+ * must see it, and above all what the other phone needs, in the little room
+ * a sideways phone leaves.
  */
 @Composable
 fun LiveInviteCard(
     state: LiveInviteCardState,
     onRequestNewCode: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollIntoView: Boolean = false,
     countdownRefreshMilliseconds: Long = LiveScreenConfiguration().inviteCountdownRefreshMilliseconds,
     currentTimeUnixMs: () -> Long = ::systemUnixMs,
 ) {
-    FieldCard(modifier = modifier, testTag = LiveScreenTestTags.INVITE_CARD) {
+    val card = remember { BringIntoViewRequester() }
+    val whatTheOtherPhoneNeeds = remember { BringIntoViewRequester() }
+    LaunchedEffect(scrollIntoView) {
+        if (!scrollIntoView) return@LaunchedEffect
+        // The card has no place in the list before its first frame.
+        withFrameNanos { }
+        card.bringIntoView()
+        whatTheOtherPhoneNeeds.bringIntoView()
+    }
+    FieldCard(modifier = modifier.bringIntoViewRequester(card), testTag = LiveScreenTestTags.INVITE_CARD) {
         Text(LiveUserFacingText.INVITE_TITLE, style = MaterialTheme.typography.titleMedium)
         when (state) {
-            is LiveInviteCardState.WifiSession -> WifiSessionBody(state)
-            is LiveInviteCardState.CellularJoinCode -> CellularJoinCodeBody(state, onRequestNewCode, countdownRefreshMilliseconds, currentTimeUnixMs)
+            is LiveInviteCardState.WifiSession -> WifiSessionBody(state, Modifier.bringIntoViewRequester(whatTheOtherPhoneNeeds))
+            is LiveInviteCardState.CellularJoinCode -> CellularJoinCodeBody(state, Modifier.bringIntoViewRequester(whatTheOtherPhoneNeeds), onRequestNewCode, countdownRefreshMilliseconds, currentTimeUnixMs)
         }
     }
 }
 
 @Composable
-private fun WifiSessionBody(state: LiveInviteCardState.WifiSession) {
+private fun WifiSessionBody(state: LiveInviteCardState.WifiSession, sessionNameModifier: Modifier) {
     Text(
         LiveUserFacingText.wifiSessionVisibleUnderJoin(state.advertisedSessionName),
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
+        modifier = sessionNameModifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
     )
     if (state.joinAddresses.isEmpty()) return
     // Small and secondary: most joiners see the session by name; this is the fallback for NSD-blocking networks.
@@ -104,6 +128,7 @@ private fun WifiSessionBody(state: LiveInviteCardState.WifiSession) {
 @Composable
 private fun CellularJoinCodeBody(
     state: LiveInviteCardState.CellularJoinCode,
+    codeModifier: Modifier,
     onRequestNewCode: () -> Unit,
     countdownRefreshMilliseconds: Long,
     currentTimeUnixMs: () -> Long,
@@ -122,7 +147,7 @@ private fun CellularJoinCodeBody(
         style = MaterialTheme.typography.headlineMedium,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_CODE),
+        modifier = codeModifier.testTag(LiveScreenTestTags.INVITE_CODE),
     )
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
@@ -130,7 +155,7 @@ private fun CellularJoinCodeBody(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
         )
-        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
+        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
     }
     joinCodeFailedAttemptsText(state.failedAttempts, state.maximumFailedAttempts)?.let { text ->
         Text(

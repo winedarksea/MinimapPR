@@ -1,15 +1,12 @@
 package com.minimappr.field.ui.start
 
-import com.minimappr.field.models.FieldChainMemberModelManifest
-import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelCatalog
-import com.minimappr.field.models.FieldModelFileIntegrity
-import com.minimappr.field.models.FieldModelFileSource
 import com.minimappr.field.models.FieldModelFileState
-import com.minimappr.field.models.FieldModelFileStatus
 import com.minimappr.field.models.FieldModelMemberIds
 import com.minimappr.field.ui.settings.ClassifierChainParseResult
 import com.minimappr.field.ui.settings.FakeClassifierChainEditor
+import com.minimappr.field.ui.start.StartModelFixtures.memberState
+import com.minimappr.field.ui.start.StartModelFixtures.ready
 import com.minimappr.field.ui.theme.FieldStatusTone
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,15 +17,11 @@ class StartBannerSelectionTest {
     private val editor = FakeClassifierChainEditor()
     private val defaultChain = editor.parseMembers(FakeClassifierChainEditor.DEFAULT_CHAIN)
     private val droneOnChain = editor.parseMembers("birdnet||1|0.25;yamnet||1|0.25;drone_head|yamnet|1|0.5")
-    private val ready = FieldModelFileState.Ready(FieldModelFileSource.DOWNLOADED, FieldModelFileIntegrity.SHA256_VERIFIED)
-
-    private fun member(manifest: FieldChainMemberModelManifest, state: FieldModelFileState) =
-        FieldChainMemberModelState(manifest, manifest.files.map { FieldModelFileStatus(it, state, bytesUsedOnDevice = 0, deletableBytes = 0) })
 
     private fun models(birdnet: FieldModelFileState, yamnet: FieldModelFileState = ready, droneHead: FieldModelFileState = ready) = listOf(
-        member(FieldModelCatalog.birdnet, birdnet),
-        member(FieldModelCatalog.yamnet, yamnet),
-        member(FieldModelCatalog.droneHead, droneHead),
+        memberState(FieldModelCatalog.birdnet, birdnet),
+        memberState(FieldModelCatalog.yamnet, yamnet),
+        memberState(FieldModelCatalog.droneHead, droneHead),
     )
 
     @Test
@@ -54,8 +47,9 @@ class StartBannerSelectionTest {
     @Test
     fun aFailedDownloadOffersRetry() {
         val banner = selectStartBanner(defaultChain, models(birdnet = FieldModelFileState.Failed("hash mismatch")))!!
+        assertEquals("The bird model could not be downloaded.", banner.message)
         // The aggregated reason names each failed file.
-        assertTrue(banner.message.startsWith("Bird model download failed. ") && "hash mismatch" in banner.message, banner.message)
+        assertTrue("hash mismatch" in banner.technicalDetail.orEmpty(), banner.technicalDetail)
         assertEquals(FieldStatusTone.PROBLEM, banner.tone)
         assertEquals(StartBannerAction.DownloadModel(FieldModelMemberIds.BIRDNET, "Retry"), banner.action)
     }

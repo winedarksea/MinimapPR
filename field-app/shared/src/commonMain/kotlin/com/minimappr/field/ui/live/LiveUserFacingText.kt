@@ -18,7 +18,19 @@ object LiveUserFacingText {
     // Header
     const val STOP = "Stop"
     const val SETTINGS = "Settings"
-    const val LISTENING_SOLO_TITLE = "Listening solo"
+    const val SOLO = "Solo"
+    const val INVITE = "Invite"
+    const val HIDE_INVITE = "Hide invite"
+
+    /** The run failed: whatever the title said before, no sound is coming in. */
+    const val NOT_LISTENING = "Not listening"
+
+    /** Connected to this phone right now, this phone not included. */
+    fun phonesConnected(connectedPeerCount: Int): String = when (connectedPeerCount) {
+        0 -> "No phones connected"
+        1 -> "1 phone connected"
+        else -> "$connectedPeerCount phones connected"
+    }
     const val STARTING_TITLE = "Starting…"
     const val HOSTING_ROLE = "Hosting"
     const val JOINING_ROLE = "Joining"
@@ -30,7 +42,16 @@ object LiveUserFacingText {
     fun phoneSynced(name: String) = "$name synced"
     fun phoneNotSynced(name: String) = "$name not synced yet"
 
+    // Headline
+    const val NO_BIRD_NAMED_YET = "No bird named yet."
+
     // Species cards
+    const val EITHER_SIDE_SUFFIX = ", either side"
+    fun lastPlaced(age: String?, where: String) = "last placed${if (age == null) ", time unknown" else " $age"}, $where"
+    fun morePlaces(count: Int) = if (count == 1) "and 1 more place" else "and $count more places"
+    const val DETAIL_SHOWN = "Details shown"
+    const val DETAIL_HIDDEN = "Details hidden"
+    fun score(text: String) = "Score $text"
     const val UNUSUAL_HERE = "Unusual here: check before trusting"
     const val UNIDENTIFIED_BIRD = "Unidentified bird"
     const val UNIDENTIFIED_SOUND = "Unidentified sound"
@@ -42,6 +63,7 @@ object LiveUserFacingText {
 
     // Status line
     const val LISTENING = "Listening"
+    const val ONE_PHONE_CANNOT_LOCATE = "One phone names sounds but can't tell where they are. Two show directions, three can locate."
     const val STARTING_SESSION = "Starting session…"
     const val TWO_PHONES_PLACED = "2 phones placed — showing directions. Add a third to locate sounds."
     const val WAITING_FOR_PHONES = "Listening. Waiting for phones to join."
@@ -94,16 +116,21 @@ object LiveUserFacingText {
     fun sessionStopped(reason: String) = "Stopped: $reason"
 
     // Scene hints
-    const val MIRRORED_DIRECTION_HINT = "Each direction is drawn twice: two phones can't tell which side of their line a sound is on."
-    const val LAYOUT_NOT_COMPASS_ALIGNED_HINT = "Phone layout from chirp ranging; not aligned to north."
-    const val HEARD_NEARBY_HINT = "Sounds show as rings around the phone that heard them."
+    const val MIRRORED_DIRECTION_HINT = "A direction from two phones is drawn on both sides: they can't tell which side of their line a sound is on."
+    const val HEARD_NEARBY_HINT = "Rings mark phones that heard a sound with no direction."
+    const val HEARD_AGAIN_WITHOUT_POSITION_HINT = "A bird heard again without a new position stays where it was last placed."
+    const val RELATIVE_TO_PHONES = "Relative to phones"
+    const val RELATIVE_TO_PHONES_SUPPORTING = "Not a compass map: up is not north."
+
+    // Session details
+    const val SESSION_DETAILS_HEADER = "Session details"
+    const val PHONES_SEEN = "Phones seen this session:"
 
     // Species list
     const val DRONES_HEADER = "Drones"
     const val GUNSHOTS_EXPLOSIONS_HEADER = "Gunshots and explosions (experimental)"
-    const val BIRDS_HEADER = "Birds"
-    const val BIRDS_SUPPORTING = "Tap one to find it above"
-    const val NOTHING_HEARD_YET = "Nothing heard yet."
+    const val RECENT_CALLS_HEADER = "Recent calls"
+    const val RECENT_CALLS_SUPPORTING = "By species. Tap one for its details."
     const val SHOW = "Show"
     const val HIDE = "Hide"
     /** [totalCount] is every row the picture still holds, not only the ones the cap hides. */
