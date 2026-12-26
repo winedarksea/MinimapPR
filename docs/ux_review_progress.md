@@ -600,6 +600,9 @@ Keep the test tags `START_*` (all of `StartFlowTestTags`), and `HEADER_TITLE`, `
 9. At 360 × 740 dp and 1.5 × text, Listen, Host, Join and Stop are visible or reachable by scrolling and not cut off.
 10. The existing smoke, start-flow and accessibility device tests pass with the same tags.
 
+**For 2F.** Stop is one button in `kt/ui/live/LiveStatusBar.kt`; `LiveScreen.kt` gives it `actions.onStopService`, so the question goes around that one call.
+UI tests run off the device: `runSmallPhoneUiTest` and `LiveScreenUiFixtures` in `jvmTest/.../ui/live/`. `SmallPhoneScreenshotTest` writes pictures to `field-app/shared/build/ui-screenshots/`.
+
 ### 2F · Field Stop and session list · after 2E
 
 Owns: `FieldCaptureForegroundService.kt` (stop and collection), new session-list module and screen, the Stop handling in `LiveScreen.kt`.
