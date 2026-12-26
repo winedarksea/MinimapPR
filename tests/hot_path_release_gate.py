@@ -167,6 +167,9 @@ class _GateServer:
             "MINIMAPPR_CLASSIFIER_ROUTING_CONFIG_PATH": str(routing_path),
             "MINIMAPPR_DB_PATH": str(self.data_dir / "minimappr.db"),
             "MINIMAPPR_SNIPPET_DIR": str(self.snippet_dir),
+            # Random review clips are stored on purpose, after classification. Off here, so the
+            # gate still counts every other audio file outside the snippets as a leak.
+            "MINIMAPPR_COYOTE_RANDOM_CLIPS_PER_NIGHT": "0",
             "MINIMAPPR_LARGE_ARTIFACT_DIR": str(self.data_dir / "artifacts"),
             "MINIMAPPR_INGEST_SPOOL_DIR": str(self.data_dir / "spool"),
             "MINIMAPPR_INGEST_STORAGE_DIR": str(self.data_dir / "ingest"),
