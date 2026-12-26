@@ -93,27 +93,28 @@ test("the scope is stated in words and follows the toggles", async ({ page, open
   );
   await expect(queueOf(page)).toContainText("voices are not listed");
   await expect(queueOf(page)).toContainText("18 calls");
-  expect(Object.fromEntries(api.requestsTo(QUEUE)[0].query)).toEqual({ include_faint: "false", all_sounds: "false", limit: "50" });
-  await queueOf(page).getByLabel("Include faint").check();
-  await expect(queueOf(page)).toContainText("heard in the last 7 days with any ID score");
+  expect(Object.fromEntries(api.requestsTo(QUEUE)[0].query)).toEqual({ include_uncertain: "false", all_sounds: "false", limit: "50" });
+  await queueOf(page).getByLabel("Include uncertain").check();
+  await expect(queueOf(page)).toContainText("heard in the last 7 days, including those with an ID score below 40%");
   await queueOf(page).getByLabel("All sounds").check();
-  await expect(queueOf(page)).toContainText("All sounds heard in the last 7 days with any ID score");
-  expect(Object.fromEntries(api.requestsTo(QUEUE).at(-1).query)).toEqual({ include_faint: "true", all_sounds: "true", limit: "50" });
+  await expect(queueOf(page)).toContainText("All sounds heard in the last 7 days, including those with an ID score below 40%");
+  expect(Object.fromEntries(api.requestsTo(QUEUE).at(-1).query)).toEqual({ include_uncertain: "true", all_sounds: "true", limit: "50" });
+  await expect(page).toHaveURL(/[?&]uncertain=1&all=1/);
   await page.reload();
-  await expect(queueOf(page).getByLabel("Include faint")).toBeChecked();
+  await expect(queueOf(page).getByLabel("Include uncertain")).toBeChecked();
   await expect(queueOf(page).getByLabel("All sounds")).toBeChecked();
 });
 
 test("the stated total is the number of calls reached by paging, for every toggle", async ({ page, open, api, scene }) => {
   const all = scene.review_queue.calls;
   servePages(api, scene, (query) => {
-    const faint = query.get("include_faint") === "true";
+    const uncertain = query.get("include_uncertain") === "true";
     const every = query.get("all_sounds") === "true";
-    return all.slice(0, 7 + (faint ? 5 : 0) + (every ? 6 : 0));
+    return all.slice(0, 7 + (uncertain ? 5 : 0) + (every ? 6 : 0));
   }, 5);
   await openReview(page, open);
   const toggle = (name) => queueOf(page).getByLabel(name).click();
-  for (const [change, total] of [[null, 7], ["Include faint", 12], ["All sounds", 18], ["Include faint", 13]]) {
+  for (const [change, total] of [[null, 7], ["Include uncertain", 12], ["All sounds", 18], ["Include uncertain", 13]]) {
     if (change) await toggle(change);
     await expect(queueOf(page).locator(".review-queue-total")).toContainText(`${total} calls`);
     const more = queueOf(page).getByRole("button", { name: /Show more/ });
@@ -188,6 +189,27 @@ test("with 503 the draft, the focus and the place in the queue stay", async ({ p
   await page.keyboard.press("Enter");
   await expect(openCall(page)).toHaveText("call-2");
   expect(api.requestsTo(REVIEW).map(({ body }) => body.review_notes)).toEqual(["falling song", "falling song"]);
+});
+
+test("with 409 the draft, the focus and the place stay, and the newer review is told", async ({ page, open, api, scene }) => {
+  await openReview(page, open);
+  await notesField(page).fill("falling song");
+  const elsewhere = { review_state: "rejected", review_notes: "from the other room", review_updated_ns: 1781103700000000000 };
+  Object.assign(scene.detections.find((call) => call.id === "call-0"), elsewhere);
+  await button(panelOf(page), "Confirm").focus();
+  await page.keyboard.press("Enter");
+  await expect(panelOf(page).getByRole("alert").filter({ hasText: "Not saved" })).toContainText("changed elsewhere");
+  await expect(panelOf(page)).toContainText("from the other room");
+  await expect(openCall(page)).toHaveText("call-0");
+  await expect(rows(page).first()).toContainText("Not saved");
+  await expect(rows(page).first().locator('[aria-current="true"]')).toHaveCount(1);
+  await expect(button(panelOf(page), "Confirm")).toBeFocused();
+  await expect(notesField(page)).toHaveValue("falling song");
+  expect(api.requestsTo(REVIEW)).toHaveLength(1);
+  await page.keyboard.press("Enter");
+  await expect(openCall(page)).toHaveText("call-1");
+  await expect(rows(page).first()).toContainText("Confirmed");
+  expect(api.requestsTo(REVIEW)).toHaveLength(2);
 });
 
 test("while an answer is slow nothing moves and a second click sends nothing", async ({ page, open, api }) => {
@@ -309,8 +331,8 @@ test("calls that arrive or leave do not change the open one", async ({ page, ope
   await expect(notesField(page)).toHaveValue("buzz at the end");
   await expect(selectedRow(page)).toHaveCount(0);
   await expect(panelOf(page)).toContainText("not in the part of the list shown");
-  await queueOf(page).getByLabel("Include faint").check();
-  await expect(queueOf(page)).toContainText("any ID score");
+  await queueOf(page).getByLabel("Include uncertain").check();
+  await expect(queueOf(page)).toContainText("ID score below 40%");
   await expect(openCall(page)).toHaveText("call-2");
   await expect(notesField(page)).toHaveValue("buzz at the end");
   await button(panelOf(page), "Confirm").click();
@@ -469,14 +491,14 @@ test("a failed next page is said, keeps the calls shown and continues after a re
 test("a late answer to other toggles is dropped", async ({ page, open, api, scene }) => {
   await openReview(page, open);
   api.override(QUEUE, ({ query }) => {
-    const isSlow = query.get("include_faint") === "true";
+    const isSlow = query.get("include_uncertain") === "true";
     return {
       status: 200, delayMs: isSlow ? SLOW_ANSWER_MS : 0,
       json: { ...scene.review_queue, total: isSlow ? 1 : 2, calls: scene.review_queue.calls.slice(0, isSlow ? 1 : 2) },
     };
   });
-  await queueOf(page).getByLabel("Include faint").check();
-  await queueOf(page).getByLabel("Include faint").uncheck();
+  await queueOf(page).getByLabel("Include uncertain").check();
+  await queueOf(page).getByLabel("Include uncertain").uncheck();
   await expect(rows(page)).toHaveCount(2);
   await page.waitForTimeout(SLOW_ANSWER_MS + 300);
   await expect(rows(page)).toHaveCount(2);

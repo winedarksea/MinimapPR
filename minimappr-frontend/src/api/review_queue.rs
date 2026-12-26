@@ -12,14 +12,14 @@ const HTTP_NOT_FOUND: u16 = 404;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReviewQueueToggles {
-    pub include_faint: bool,
+    pub include_uncertain: bool,
     pub all_sounds: bool,
 }
 
 /// The limits behind the toggles, as the server applies them.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct ReviewQueueScope {
-    pub include_faint: bool,
+    pub include_uncertain: bool,
     pub all_sounds: bool,
     pub recent_days: u32,
     pub normal_confidence: f64,
@@ -52,7 +52,7 @@ pub enum NotListedReason {
     Decided,
     NotRecent,
     Voice,
-    Faint,
+    Uncertain,
     NotABird,
 }
 
@@ -66,7 +66,7 @@ pub struct ReviewQueueCallAnswer {
 }
 
 fn toggle_parameters(toggles: ReviewQueueToggles) -> String {
-    format!("include_faint={}&all_sounds={}", toggles.include_faint, toggles.all_sounds)
+    format!("include_uncertain={}&all_sounds={}", toggles.include_uncertain, toggles.all_sounds)
 }
 
 /// The first page without a `cursor`.

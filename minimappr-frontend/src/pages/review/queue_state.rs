@@ -40,8 +40,6 @@ pub struct ReviewQueue {
     /// Every call shown on this page, also after it left the list.
     known_calls: RwSignal<HashMap<String, ReviewQueueCall>>,
     skipped_ids: RwSignal<HashSet<String>>,
-    /// Calls whose save failed after they were left, until they are opened again.
-    failed_after_leaving_ids: RwSignal<HashSet<String>>,
     /// The open call is done, and the next one is still being loaded.
     is_waiting_to_move_on: RwSignal<bool>,
     /// Counts the lists asked for; an answer to an older one is dropped.
@@ -64,7 +62,6 @@ impl ReviewQueue {
             may_decide: RwSignal::new(true),
             known_calls: RwSignal::new(HashMap::new()),
             skipped_ids: RwSignal::new(HashSet::new()),
-            failed_after_leaving_ids: RwSignal::new(HashSet::new()),
             is_waiting_to_move_on: RwSignal::new(false),
             list_number: RwSignal::new(0),
             opening_number: RwSignal::new(0),
@@ -145,11 +142,6 @@ impl ReviewQueue {
             return;
         }
         self.may_decide.set(false);
-        if let Some(id) = &call_id {
-            self.failed_after_leaving_ids.update(|failed| {
-                failed.remove(id);
-            });
-        }
         self.open_call_id.set(call_id);
         let opening_number = self.opening_number.get_untracked().wrapping_add(1);
         self.opening_number.set(opening_number);
@@ -198,18 +190,8 @@ impl ReviewQueue {
     /// Moves on after a saved decision on the open call, unless something was typed since it was
     /// sent. True when it did.
     pub fn take_save_outcome(self, outcome: &ReviewSaveOutcome) -> bool {
-        let (detection_id, decision) = match outcome {
-            ReviewSaveOutcome::Saved { detection_id, decision } => (detection_id, decision),
-            ReviewSaveOutcome::Failed { detection_id, .. } => {
-                // The form of the open call tells it itself.
-                if self.open_call_id.with_untracked(|open| open.as_ref() != Some(detection_id)) {
-                    self.failed_after_leaving_ids.update(|failed| {
-                        failed.insert(detection_id.clone());
-                    });
-                }
-                return false;
-            }
-        };
+        // A failure stays with its draft; the form and `calls_not_saved` tell it.
+        let ReviewSaveOutcome::Saved { detection_id, decision } = outcome else { return false };
         if *decision == ReviewDecision::LeaveUnreviewed {
             self.skipped_ids.update(|skipped| {
                 skipped.insert(detection_id.clone());
@@ -246,18 +228,12 @@ impl ReviewQueue {
         let open_id = self.open_call_id.get();
         let mut not_saved: Vec<ReviewQueueCall> = self.known_calls.with(|known| {
             self.drafts.with(|drafts| {
-                self.failed_after_leaving_ids.with(|failed| {
-                    known
-                        .values()
-                        .filter(|call| Some(&call.id) != open_id.as_ref())
-                        // The store alone also knows failures from before this page was opened.
-                        .filter(|call| {
-                            failed.contains(&call.id)
-                                || matches!(drafts.status(&call.id), ReviewDraftStatus::SaveFailed { .. })
-                        })
-                        .cloned()
-                        .collect()
-                })
+                known
+                    .values()
+                    .filter(|call| Some(&call.id) != open_id.as_ref())
+                    .filter(|call| matches!(drafts.status(&call.id), ReviewDraftStatus::SaveFailed { .. }))
+                    .cloned()
+                    .collect()
             })
         });
         not_saved.sort_by_key(|call| std::cmp::Reverse(call.timestamp_ns));

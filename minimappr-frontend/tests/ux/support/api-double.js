@@ -80,7 +80,7 @@ const isDecided = (scene, id) => (findDetection(scene, id)[0]?.review_state ?? "
 /** One page with the recorded calls that have no decision yet. The toggles are only echoed. */
 function listReviewQueue(scene, { query }) {
   const calls = scene.review_queue.calls.filter((call) => !isDecided(scene, call.id));
-  const toggles = { include_faint: query.get("include_faint") === "true", all_sounds: query.get("all_sounds") === "true" };
+  const toggles = { include_uncertain: query.get("include_uncertain") === "true", all_sounds: query.get("all_sounds") === "true" };
   return json({ ...scene.review_queue, scope: { ...scene.review_queue.scope, ...toggles }, calls, total: calls.length });
 }
 

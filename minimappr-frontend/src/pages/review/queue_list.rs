@@ -39,13 +39,13 @@ pub fn ReviewQueueList(queue: ReviewQueue) -> impl IntoView {
                 <label>
                     <input
                         type="checkbox"
-                        prop:checked=move || queue.toggles.get().include_faint
+                        prop:checked=move || queue.toggles.get().include_uncertain
                         on:change=move |event| {
                             let is_on = event_target_checked(&event);
-                            queue.change_toggles(|toggles| toggles.include_faint = is_on);
+                            queue.change_toggles(|toggles| toggles.include_uncertain = is_on);
                         }
                     />
-                    "Include faint"
+                    "Include uncertain"
                 </label>
                 <label>
                     <input

@@ -16,13 +16,13 @@ pub fn scope_text(scope: &ReviewQueueScope) -> String {
     } else {
         "Birds and other wildlife, and calls behind an alert, heard"
     };
-    let score = if scope.include_faint {
-        "with any ID score".to_string()
+    let score = if scope.include_uncertain {
+        format!(", including those with an ID score below {}", percent_text(scope.normal_confidence))
     } else {
-        format!("with an ID score of at least {}", percent_text(scope.normal_confidence))
+        format!(" with an ID score of at least {}", percent_text(scope.normal_confidence))
     };
     let days = plural(scope.recent_days as usize, "day", "days");
-    format!("{sounds} in the last {days} {score}, without a decision so far. People's voices are not listed.")
+    format!("{sounds} in the last {days}{score}, without a decision so far. People's voices are not listed.")
 }
 
 /// `total` is the server's; the other two are of this visit.
@@ -54,7 +54,7 @@ pub fn not_listed_text(reasons: &[NotListedReason], scope: &ReviewQueueScope) ->
             format!("it was heard more than {} ago", plural(scope.recent_days as usize, "day", "days"))
         }
         NotListedReason::Voice => "it is labelled as a voice".to_string(),
-        NotListedReason::Faint => format!("its ID score is below {}", percent_text(scope.normal_confidence)),
+        NotListedReason::Uncertain => format!("its ID score is below {}", percent_text(scope.normal_confidence)),
         NotListedReason::NotABird => "it is not an animal, and no alert is linked to it".to_string(),
     };
     match reasons {
@@ -70,8 +70,8 @@ pub fn not_listed_text(reasons: &[NotListedReason], scope: &ReviewQueueScope) ->
 mod tests {
     use super::*;
 
-    fn scope(include_faint: bool, all_sounds: bool) -> ReviewQueueScope {
-        ReviewQueueScope { include_faint, all_sounds, recent_days: 7, normal_confidence: 0.4 }
+    fn scope(include_uncertain: bool, all_sounds: bool) -> ReviewQueueScope {
+        ReviewQueueScope { include_uncertain, all_sounds, recent_days: 7, normal_confidence: 0.4 }
     }
 
     #[test]
@@ -83,8 +83,8 @@ mod tests {
         );
         assert_eq!(
             scope_text(&scope(true, true)),
-            "All sounds heard in the last 7 days with any ID score, without a decision so far. People's voices are \
-             not listed."
+            "All sounds heard in the last 7 days, including those with an ID score below 40%, without a decision so \
+             far. People's voices are not listed."
         );
     }
 
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_call_outside_the_list_says_why() {
-        let reasons = [NotListedReason::Faint, NotListedReason::NotABird];
+        let reasons = [NotListedReason::Uncertain, NotListedReason::NotABird];
         assert_eq!(
             not_listed_text(&reasons, &scope(false, false)),
             "This call is not in the list: its ID score is below 40%; it is not an animal, and no alert is linked to it."

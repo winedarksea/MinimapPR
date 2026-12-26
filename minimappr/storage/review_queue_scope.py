@@ -1,11 +1,11 @@
 """Which calls wait for a review: the only definition, for the list, its total and single calls.
 
-=============  ==============================================================
-default        birds and other wildlife, and calls behind an alert, heard in the
-               last ``RECENT_DAYS`` with at least the normal ID score
-include_faint  also those with a lower ID score
-all_sounds     also every other sound
-=============  ==============================================================
+=================  ===============================================================
+default            birds and other wildlife, and calls behind an alert, heard in the
+                   last ``RECENT_DAYS`` with at least the normal ID score
+include_uncertain  also those with a lower ID score, however loud they were
+all_sounds         also every other sound
+=================  ===============================================================
 
 Never listed: calls with a decision, and people's voices (``core/voice_label_names``),
 which are offered nowhere but on the transcript page. An unconfirmed label a person
@@ -56,7 +56,7 @@ class ReviewQueueScope:
     start_ns: int
     end_ns: int
     normal_confidence: float
-    include_faint: bool = False
+    include_uncertain: bool = False
     all_sounds: bool = False
 
     def conditions(self) -> dict[str, SqlCondition]:
@@ -68,8 +68,8 @@ class ReviewQueueScope:
             "decided": (f"review_state = '{DetectionReviewState.UNREVIEWED.value}'", ()),
             "not_recent": ("timestamp_ns >= ? AND timestamp_ns < ?", (int(self.start_ns), int(self.end_ns))),
         }
-        if not self.include_faint:
-            conditions["faint"] = ("label_confidence >= ?", (float(self.normal_confidence),))
+        if not self.include_uncertain:
+            conditions["uncertain"] = ("label_confidence >= ?", (float(self.normal_confidence),))
         if not self.all_sounds:
             conditions["not_a_bird"] = (
                 f"lower(trim(label_category)) IN ({_marks(BIRD_LABEL_CATEGORIES)}) OR {IS_ALERT_LINKED_SQL}",

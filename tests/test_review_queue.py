@@ -50,28 +50,30 @@ async def store_mixture(storage) -> dict[str, str]:
     calls = {
         "robin": await store_call(storage, category="wildlife"),
         "configured bird": await store_call(storage, category="Bird", minutes_ago=11),
-        "faint robin": await store_call(storage, category="wildlife", score=0.05, minutes_ago=12),
+        "uncertain robin": await store_call(storage, category="wildlife", score=0.05, minutes_ago=12),
         "engine": await store_call(storage, "Engine", category="vehicle", minutes_ago=13),
-        "faint engine": await store_call(storage, "Engine", category="vehicle", score=0.1, minutes_ago=14),
+        "uncertain engine": await store_call(storage, "Engine", category="vehicle", score=0.1, minutes_ago=14),
         "chainsaw": await store_call(storage, "Chainsaw", category="human", minutes_ago=15),
         "alarmed gunshot": await store_call(storage, "Gunshot", category="security", minutes_ago=16),
-        "faint alarmed gunshot": await store_call(storage, "Gunshot", category="security", score=0.2, minutes_ago=17),
+        "uncertain alarmed gunshot": await store_call(
+            storage, "Gunshot", category="security", score=0.2, minutes_ago=17
+        ),
         "old robin": await store_call(storage, category="wildlife", minutes_ago=7 * DAY_MINUTES + 1),
         "confirmed robin": await store_call(storage, category="wildlife", review=("confirmed", None)),
         "rejected robin": await store_call(storage, category="wildlife", review=("rejected", None)),
     }
-    for name in ("alarmed gunshot", "faint alarmed gunshot", "alarmed gunshot"):
+    for name in ("alarmed gunshot", "uncertain alarmed gunshot", "alarmed gunshot"):
         await link_alert(storage, calls[name])  # One has two alerts and is still one call.
     return calls
 
 
 SCOPES = {
     (False, False): ["robin", "configured bird", "alarmed gunshot"],
-    (True, False): ["robin", "configured bird", "faint robin", "alarmed gunshot", "faint alarmed gunshot"],
+    (True, False): ["robin", "configured bird", "uncertain robin", "alarmed gunshot", "uncertain alarmed gunshot"],
     (False, True): ["robin", "configured bird", "engine", "chainsaw", "alarmed gunshot"],
     (True, True): [
-        "robin", "configured bird", "faint robin", "engine", "faint engine", "chainsaw", "alarmed gunshot",
-        "faint alarmed gunshot",
+        "robin", "configured bird", "uncertain robin", "engine", "uncertain engine", "chainsaw", "alarmed gunshot",
+        "uncertain alarmed gunshot",
     ],
 }
 
@@ -81,12 +83,12 @@ SCOPES = {
 async def test_the_total_is_the_number_of_calls_reached_by_paging(served, toggles, limit) -> None:
     client, storage = served
     calls = await store_mixture(storage)
-    include_faint, all_sounds = toggles
-    pages = await queue_pages(client, include_faint=include_faint, all_sounds=all_sounds, limit=limit)
+    include_uncertain, all_sounds = toggles
+    pages = await queue_pages(client, include_uncertain=include_uncertain, all_sounds=all_sounds, limit=limit)
     assert listed(pages) == [calls[name] for name in SCOPES[toggles]]
     assert {page["total"] for page in pages} == {len(SCOPES[toggles])}
     assert pages[0]["scope"] == {
-        "include_faint": include_faint, "all_sounds": all_sounds, "recent_days": 7, "normal_confidence": 0.4,
+        "include_uncertain": include_uncertain, "all_sounds": all_sounds, "recent_days": 7, "normal_confidence": 0.4,
     }
 
 
@@ -114,9 +116,9 @@ async def test_a_voice_is_in_no_scope_not_even_behind_an_alert(served, label, ca
     client, storage = served
     voice = await store_call(storage, label, category=category)
     await link_alert(storage, voice)
-    page = await queue_page(client, include_faint=True, all_sounds=True)
+    page = await queue_page(client, include_uncertain=True, all_sounds=True)
     assert (page["total"], page["calls"]) == (0, [])
-    answer = (await client.get(f"{QUEUE}/calls/{voice}", params={"include_faint": True, "all_sounds": True})).json()
+    answer = (await client.get(f"{QUEUE}/calls/{voice}", params={"include_uncertain": True, "all_sounds": True})).json()
     assert (answer["call"], answer["not_listed_because"]) == (None, ["voice"])
 
 
@@ -129,7 +131,7 @@ async def test_a_label_noted_without_a_decision_keeps_the_call_unless_it_is_a_vo
     db = storage._require_db()
     await db.execute("UPDATE detections SET review_label_category = NULL WHERE id = ?", (without_category,))
     await db.commit()
-    assert listed(await queue_pages(client, include_faint=True, all_sounds=True)) == [noted, without_category]
+    assert listed(await queue_pages(client, include_uncertain=True, all_sounds=True)) == [noted, without_category]
 
 
 async def test_calls_that_arrive_or_get_a_decision_between_pages(served, monkeypatch) -> None:
@@ -185,9 +187,9 @@ async def test_one_call_says_why_the_queue_does_not_list_it(served) -> None:
 
     assert await reasons("robin") == []
     assert await reasons("alarmed gunshot") == []
-    assert await reasons("faint robin") == ["faint"]
-    assert await reasons("faint robin", include_faint=True) == []
-    assert await reasons("faint engine") == ["faint", "not_a_bird"]
+    assert await reasons("uncertain robin") == ["uncertain"]
+    assert await reasons("uncertain robin", include_uncertain=True) == []
+    assert await reasons("uncertain engine") == ["uncertain", "not_a_bird"]
     assert await reasons("old robin") == ["not_recent"]
     assert await reasons("rejected robin") == ["decided"]
     assert (await client.get(f"{QUEUE}/calls/nobody")).status_code == 404

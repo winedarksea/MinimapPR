@@ -26,7 +26,7 @@ review_queue_router = APIRouter()
 class ReviewQueueScopeAnswer(BaseModel):
     """What was asked for, with the limits to state beside it."""
 
-    include_faint: bool
+    include_uncertain: bool
     all_sounds: bool
     recent_days: int
     normal_confidence: float
@@ -45,13 +45,13 @@ class ReviewQueueCallAnswer(BaseModel):
     scope: ReviewQueueScopeAnswer
     # None for a voice.
     call: ReviewQueueCall | None
-    # Empty for a listed call; else of "decided", "not_recent", "voice", "faint", "not_a_bird".
+    # Empty for a listed call; else of "decided", "not_recent", "voice", "uncertain", "not_a_bird".
     not_listed_because: list[str]
 
 
 def _scope_ending_now(
     request: Request,
-    include_faint: bool = Query(default=False, description="also calls below the normal ID score"),
+    include_uncertain: bool = Query(default=False, description="also calls below the normal ID score"),
     all_sounds: bool = Query(default=False, description="also sounds that are not animals; never people's voices"),
 ) -> ReviewQueueScope:
     now_ns = time.time_ns()
@@ -59,7 +59,7 @@ def _scope_ending_now(
         start_ns=now_ns - RECENT_PERIOD_NS,
         end_ns=now_ns,
         normal_confidence=require_state(request).settings.detection_min_confidence,
-        include_faint=include_faint,
+        include_uncertain=include_uncertain,
         all_sounds=all_sounds,
     )
 
@@ -69,7 +69,7 @@ ScopeEndingNow = Annotated[ReviewQueueScope, Depends(_scope_ending_now)]
 
 def _scope_answer(scope: ReviewQueueScope) -> ReviewQueueScopeAnswer:
     return ReviewQueueScopeAnswer(
-        include_faint=scope.include_faint,
+        include_uncertain=scope.include_uncertain,
         all_sounds=scope.all_sounds,
         recent_days=RECENT_DAYS,
         normal_confidence=scope.normal_confidence,
@@ -92,7 +92,7 @@ async def list_review_queue(
                 start_ns=page_cursor.period_start_ns,
                 end_ns=page_cursor.period_end_ns,
                 normal_confidence=scope.normal_confidence,
-                include_faint=scope.include_faint,
+                include_uncertain=scope.include_uncertain,
                 all_sounds=scope.all_sounds,
             )
         page = await require_state(request).storage.review_queue_page(scope, limit=limit, cursor=page_cursor)
