@@ -2,9 +2,12 @@
 // most COP modules are unreferenced there; that is expected, not dead code.
 #![cfg_attr(feature = "field-pwa", allow(dead_code, unused_imports))]
 
+mod analysis_filters;
 mod api;
 mod audio;
+mod browser_time_zone;
 mod components;
+mod event_text;
 #[cfg(feature = "field-pwa")]
 mod field;
 mod inspector;
@@ -19,6 +22,7 @@ mod recording;
 mod shell;
 mod state;
 mod ui;
+mod url_encoding;
 mod workspace;
 mod ws;
 

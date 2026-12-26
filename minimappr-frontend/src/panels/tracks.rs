@@ -110,6 +110,8 @@ pub fn TracksPane() -> impl IntoView {
                             let track_id = t.track_id.clone();
                             let aim_track_id = track_id.clone();
                             let hover_id = track_id.clone();
+                            let hover_state = state.clone();
+                            let leave_state = state.clone();
                             let leave_id = track_id.clone();
                             let click_id = track_id.clone();
                             let row_id = track_id.clone();
@@ -137,31 +139,15 @@ pub fn TracksPane() -> impl IntoView {
                                         id=row_element_id
                                         class=row_class
                                         on:mouseenter=move |_| {
-                                            selected_cop_item.set(Some(CopSelection::hovered(
-                                                CopItemKind::Track,
-                                                hover_id.clone(),
-                                            )));
+                                            hover_state.begin_cop_hover(CopItemKind::Track, hover_id.clone());
                                         }
-                                        on:mouseleave={
-                                            let leave_id = leave_id.clone();
-                                            move |_| {
-                                                let should_clear = selected_cop_item
-                                                    .get_untracked()
-                                                    .as_ref()
-                                                    .is_some_and(|selected| {
-                                                        selected.kind == CopItemKind::Track
-                                                            && selected.id == leave_id
-                                                            && !selected.pinned
-                                                    });
-                                                if should_clear {
-                                                    selected_cop_item.set(None);
-                                                }
-                                            }
+                                        on:mouseleave=move |_| {
+                                            leave_state.end_cop_hover(CopItemKind::Track, leave_id.clone());
                                         }
                                     >
                                         <summary
                                             on:click=move |_| {
-                                                selected_cop_item.set(Some(CopSelection::pinned(
+                                                selected_cop_item.set(Some(CopSelection::new(
                                                     CopItemKind::Track,
                                                     click_id.clone(),
                                                 )));

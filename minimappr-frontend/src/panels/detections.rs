@@ -43,11 +43,13 @@ pub fn DetectionsPane() -> impl IntoView {
                             let has_audio = d.has_audio.unwrap_or(false) || d.snippet_path.is_some();
                             let eid = d.event_id.clone();
                             let hover_id = eid.clone();
+                            let hover_state = state.clone();
+                            let leave_state = state.clone();
                             let leave_id = eid.clone();
                             let click_id = eid.clone();
                             let row_id = eid.clone();
                             let row_element_id = cop_sidebar_element_id(CopItemKind::Detection, &eid);
-                            let (age_text, age_class) = classify_age_from_ns(d.received_ns, 30.0, 300.0);
+                            let (age_text, age_class) = classify_age_from_ns(d.report_time_ns, 30.0, 300.0);
 
                             let track_chip = d.track_id.as_ref().map(|tid| short_id(tid, 8));
                             let dot_class = format!("row-status-dot {age_class}");
@@ -112,31 +114,15 @@ pub fn DetectionsPane() -> impl IntoView {
                                         id=row_element_id
                                         class=row_class
                                         on:mouseenter=move |_| {
-                                            selected_cop_item.set(Some(CopSelection::hovered(
-                                                CopItemKind::Detection,
-                                                hover_id.clone(),
-                                            )));
+                                            hover_state.begin_cop_hover(CopItemKind::Detection, hover_id.clone());
                                         }
-                                        on:mouseleave={
-                                            let leave_id = leave_id.clone();
-                                            move |_| {
-                                                let should_clear = selected_cop_item
-                                                    .get_untracked()
-                                                    .as_ref()
-                                                    .is_some_and(|selected| {
-                                                        selected.kind == CopItemKind::Detection
-                                                            && selected.id == leave_id
-                                                            && !selected.pinned
-                                                    });
-                                                if should_clear {
-                                                    selected_cop_item.set(None);
-                                                }
-                                            }
+                                        on:mouseleave=move |_| {
+                                            leave_state.end_cop_hover(CopItemKind::Detection, leave_id.clone());
                                         }
                                     >
                                         <summary
                                             on:click=move |_| {
-                                                selected_cop_item.set(Some(CopSelection::pinned(
+                                                selected_cop_item.set(Some(CopSelection::new(
                                                     CopItemKind::Detection,
                                                     click_id.clone(),
                                                 )));

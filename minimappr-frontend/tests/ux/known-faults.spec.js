@@ -44,8 +44,7 @@ test("M4: hovering another row keeps the selected item", async ({ page, open }) 
   const inspector = page.getByLabel("Selected entity inspector");
   await expect(inspector).toHaveCount(1);
   await detectionRow(page, "call-2").locator("summary").hover();
-  faultUntil("1C");
-  // Long enough for the page to react; a repaired page must still show it afterwards.
+  // Long enough for the page to react; it must still be there afterwards.
   await page.waitForTimeout(500);
   await expect(inspector).toHaveCount(1, { timeout: 1000 });
 });

@@ -1,3 +1,4 @@
+use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::AnalysisFilters;
 use gloo_net::http::Request;
 use leptos::prelude::*;
@@ -34,7 +35,7 @@ pub fn DailyDetectionsView() -> impl IntoView {
         .classifier;
 
     // Use browser's detected tz (falls back to UTC if Intl is unavailable).
-    let tz = detect_tz();
+    let tz = browser_time_zone();
 
     let fetch_data = {
         let tz = tz.clone();
@@ -236,36 +237,3 @@ fn iso_hour_offset(offset_hours: i64) -> String {
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
     d.to_iso_string().as_string().unwrap_or_default()
 }
-
-/// Detect browser IANA timezone via Intl; fall back to UTC.
-fn detect_tz() -> String {
-    let win = web_sys::window();
-    let intl = win
-        .as_ref()
-        .and_then(|w| js_sys::Reflect::get(w, &"Intl".into()).ok());
-    if let Some(intl) = intl {
-        let dtf = js_sys::Reflect::get(&intl, &"DateTimeFormat".into()).ok();
-        if let Some(dtf_ctor) = dtf {
-            if let Ok(fn_v) = dtf_ctor.dyn_into::<js_sys::Function>() {
-                if let Ok(instance) = js_sys::Reflect::construct(&fn_v, &js_sys::Array::new()) {
-                    if let Ok(opts_fn_v) =
-                        js_sys::Reflect::get(&instance, &"resolvedOptions".into())
-                    {
-                        if let Ok(opts_fn) = opts_fn_v.dyn_into::<js_sys::Function>() {
-                            if let Ok(opts) = opts_fn.call0(&instance) {
-                                if let Ok(v) = js_sys::Reflect::get(&opts, &"timeZone".into()) {
-                                    if let Some(s) = v.as_string() {
-                                        return s;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    "UTC".into()
-}
-
-use wasm_bindgen::JsCast;

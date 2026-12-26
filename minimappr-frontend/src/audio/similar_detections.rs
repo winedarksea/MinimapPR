@@ -67,7 +67,7 @@ fn similar_match_row(similar: SimilarDetectionMatch) -> impl IntoView {
     let detection = similar.detection;
     let label = detection.label.clone().unwrap_or_else(|| "—".to_string());
     let similarity_text = format!("{:.0}%", similar.similarity.clamp(-1.0, 1.0) * 100.0);
-    let (age_text, age_class) = classify_age_from_ns(detection.received_ns, 30.0, 300.0);
+    let (age_text, age_class) = classify_age_from_ns(detection.report_time_ns, 30.0, 300.0);
     let play_url = detection_audio_url(&detection.event_id);
     let analysis_href = audio_analysis_href(&detection.event_id);
     view! {

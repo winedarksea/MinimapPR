@@ -1,8 +1,7 @@
-use crate::api::{list_overlays, upsert_transcript_line};
+use crate::api::{refresh_nodes, refresh_overlays, upsert_transcript_line};
 use crate::map::bindings::{pulse_track_marker, trigger_node_omni_ripple};
 use crate::state::track_live_merge::{apply_live_track_update, apply_track_removed};
-use crate::state::{AppState, LiveEvent, NodeStatus, WsStatus, MAX_FEED_LEN};
-use gloo_net::http::Request;
+use crate::state::{upsert_newest, AppState, LiveEvent, WsStatus};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -94,20 +93,14 @@ fn handle_message(state: &AppState, text: &str) {
                     }
                 }
             }
-            state.detections.update(|d| {
-                d.push_front(det);
-                while d.len() > MAX_FEED_LEN {
-                    d.pop_back();
-                }
-            });
+            state
+                .detections
+                .update(|feed| upsert_newest(feed, det, |detection| &detection.event_id));
         }
         LiveEvent::Alert(alert) => {
-            state.alerts.update(|a| {
-                a.push_front(alert);
-                while a.len() > MAX_FEED_LEN {
-                    a.pop_back();
-                }
-            });
+            state
+                .alerts
+                .update(|feed| upsert_newest(feed, alert, |alert| &alert.alert_id));
         }
         LiveEvent::TrackUpdate(track) => {
             let now_ms = js_sys::Date::now();
@@ -139,27 +132,9 @@ fn handle_message(state: &AppState, text: &str) {
             }
         }
         LiveEvent::NodeUpdated(update) => {
-            let nodes_signal = state.nodes;
-            spawn_local(async move {
-                match Request::get("/api/v1/nodes?limit=64").send().await {
-                    Ok(resp) if resp.ok() => match resp.json::<Vec<NodeStatus>>().await {
-                        Ok(nodes) => nodes_signal.set(nodes),
-                        Err(error) => log::warn!(
-                            "node refresh parse failed after websocket update for {}: {error}",
-                            update.node_id
-                        ),
-                    },
-                    Ok(resp) => log::warn!(
-                        "node refresh failed after websocket update for {}: HTTP {}",
-                        update.node_id,
-                        resp.status()
-                    ),
-                    Err(error) => log::warn!(
-                        "node refresh failed after websocket update for {}: {error}",
-                        update.node_id
-                    ),
-                }
-            });
+            log::debug!("node {} changed", update.node_id);
+            let state = state.clone();
+            spawn_local(async move { refresh_nodes(&state).await });
         }
         LiveEvent::RecordingStatus { session } => {
             if session.status.is_active() {
@@ -172,15 +147,8 @@ fn handle_message(state: &AppState, text: &str) {
             }
         }
         LiveEvent::OverlayUpdated { .. } => {
-            let overlays = state.overlays;
-            spawn_local(async move {
-                match list_overlays().await {
-                    Ok(items) => overlays.set(items),
-                    Err(error) => {
-                        log::warn!("overlay refresh failed after websocket update: {error}")
-                    }
-                }
-            });
+            let state = state.clone();
+            spawn_local(async move { refresh_overlays(&state).await });
         }
         LiveEvent::Transcript { transcript } => {
             upsert_transcript_line(

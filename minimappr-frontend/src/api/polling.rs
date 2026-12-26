@@ -1,102 +1,144 @@
-//! The periodic refresh of the shared `AppState` feeds.
+//! The periodic refresh of the shared `AppState` feeds. Every load goes through
+//! `refresh_feed`, which records its outcome in `AppState::feed_health`.
 
 use super::fetch_json;
 use super::overlays::MapOverlay;
-use super::transcript_feed::fetch_transcript_history;
+use super::transcript_feed::refresh_transcript_history;
+use crate::state::entities::BirdEntityListResponse;
+use crate::state::feeds::replace_feed;
 use crate::state::track_live_merge::merge_polled_tracks;
 use crate::state::{
-    Alert, AppState, CopStatus, Detection, FusionStatus, NodeOmniDetectionSummary, NodeStatus,
-    Track, ZoneOccupancyState, ZoneSpec, MAX_FEED_LEN,
+    Alert, AppState, ConfigSnapshot, CopStatus, Detection, FusionStatus, NodeOmniDetectionSummary, NodeStatus,
+    PolledFeed, Track, ZoneOccupancyState, ZoneSpec,
 };
 use futures::StreamExt;
 use gloo_timers::future::IntervalStream;
 use leptos::prelude::*;
+use serde::de::DeserializeOwned;
 use wasm_bindgen_futures::spawn_local;
 
-async fn poll_once(state: AppState) {
-    if let Some(nodes) = fetch_json::<Vec<NodeStatus>>("/api/v1/nodes?limit=64").await {
+const POLL_INTERVAL_MS: u32 = 3_000;
+
+/// Load one feed. On failure the feed's data stays as it was.
+pub(super) async fn refresh_feed<T: DeserializeOwned>(
+    state: &AppState,
+    feed: PolledFeed,
+    url: &str,
+    show: impl FnOnce(T),
+) {
+    state.feed_health.record_load_started(feed);
+    let outcome = fetch_json::<T>(url).await;
+    if let Err(reason) = &outcome {
+        log::warn!("{feed:?} load failed: {reason}");
+    }
+    if let Some(data) = state.feed_health.record_outcome(feed, outcome, js_sys::Date::now()) {
+        show(data);
+    }
+}
+
+/// Also called when a live event says a node changed.
+pub async fn refresh_nodes(state: &AppState) {
+    refresh_feed(state, PolledFeed::Nodes, "/api/v1/nodes?limit=64", |nodes: Vec<NodeStatus>| {
         state.nodes.set(nodes);
-    }
-    if let Some(polled_tracks) = fetch_json::<Vec<Track>>("/api/v1/tracks?limit=100").await {
-        // Merge, not replace: a live track_update newer than this (already
-        // in-flight) response must survive it.
-        let now_ms = js_sys::Date::now();
-        state.tracks.update(|tracks| {
-            let merged = state.track_live_ledger.try_update_value(|ledger| {
-                merge_polled_tracks(tracks, polled_tracks, ledger, now_ms)
-            });
-            if let Some(merged) = merged {
-                *tracks = merged;
-            }
-        });
-    }
-    if let Some(dets) = fetch_json::<Vec<Detection>>("/api/v1/detections?limit=50").await {
-        state.detections.update(|d| {
-            d.clear();
-            for det in dets {
-                d.push_back(det);
-            }
-            while d.len() > MAX_FEED_LEN {
-                d.pop_front();
-            }
-        });
-    }
-    if let Some(summaries) =
-        fetch_json::<Vec<NodeOmniDetectionSummary>>("/api/v1/nodes/omni-detection-summary").await
-    {
-        state.omni_detection_summaries.set(summaries);
-    }
-    if let Some(cop) = fetch_json::<CopStatus>("/api/v1/cop/status").await {
-        state.cop_status.set(Some(cop));
-    }
-    if let Some(fusion) = fetch_json::<FusionStatus>("/api/v1/fusion/status").await {
-        state.fusion_status.set(Some(fusion));
-    }
-    if let Some(als) = fetch_json::<Vec<Alert>>("/api/v1/alerts?limit=50").await {
-        state.alerts.update(|a| {
-            a.clear();
-            for alert in als {
-                a.push_back(alert);
-            }
-            while a.len() > MAX_FEED_LEN {
-                a.pop_front();
-            }
-        });
-    }
-    if state.config.get_untracked().is_none() {
-        if let Some(cfg) = fetch_json("/api/v1/config").await {
-            state.config.set(Some(cfg));
-        }
-    }
-    if let Some(zones) = fetch_json::<Vec<ZoneSpec>>("/api/v1/zones").await {
-        state.zones.set(zones);
-    }
-    if let Some(overlays) = fetch_json::<Vec<MapOverlay>>("/api/v1/overlays").await {
+    })
+    .await;
+}
+
+/// Also called when a live event says an overlay changed.
+pub async fn refresh_overlays(state: &AppState) {
+    refresh_feed(state, PolledFeed::Overlays, "/api/v1/overlays", |overlays: Vec<MapOverlay>| {
         state.overlays.set(overlays);
+    })
+    .await;
+}
+
+/// Merge, not replace: a live track_update newer than this (already in-flight)
+/// response must survive it.
+fn show_polled_tracks(state: &AppState, polled_tracks: Vec<Track>) {
+    let now_ms = js_sys::Date::now();
+    state.tracks.update(|tracks| {
+        let merged = state
+            .track_live_ledger
+            .try_update_value(|ledger| merge_polled_tracks(tracks, polled_tracks, ledger, now_ms));
+        if let Some(merged) = merged {
+            *tracks = merged;
+        }
+    });
+}
+
+async fn poll_once(state: AppState) {
+    refresh_nodes(&state).await;
+    refresh_feed(&state, PolledFeed::Tracks, "/api/v1/tracks?limit=100", |tracks: Vec<Track>| {
+        show_polled_tracks(&state, tracks);
+    })
+    .await;
+    refresh_feed(&state, PolledFeed::Detections, "/api/v1/detections?limit=50", |detections: Vec<Detection>| {
+        state.detections.update(|feed| replace_feed(feed, detections));
+    })
+    .await;
+    refresh_feed(
+        &state,
+        PolledFeed::OmniDetectionSummaries,
+        "/api/v1/nodes/omni-detection-summary",
+        |summaries: Vec<NodeOmniDetectionSummary>| state.omni_detection_summaries.set(summaries),
+    )
+    .await;
+    refresh_feed(&state, PolledFeed::CopStatus, "/api/v1/cop/status", |status: CopStatus| {
+        state.cop_status.set(Some(status));
+    })
+    .await;
+    refresh_feed(&state, PolledFeed::FusionStatus, "/api/v1/fusion/status", |status: FusionStatus| {
+        state.fusion_status.set(Some(status));
+    })
+    .await;
+    refresh_feed(&state, PolledFeed::Alerts, "/api/v1/alerts?limit=50", |alerts: Vec<Alert>| {
+        state.alerts.update(|feed| replace_feed(feed, alerts));
+    })
+    .await;
+    if state.config.get_untracked().is_none() {
+        refresh_feed(&state, PolledFeed::Config, "/api/v1/config", |config: ConfigSnapshot| {
+            state.config.set(Some(config));
+        })
+        .await;
     }
-    if let Some(occupancy) = fetch_json::<Vec<ZoneOccupancyState>>("/api/v1/zones/occupancy").await
-    {
-        state.zone_occupancy.set(occupancy);
-    }
-    if let Some(listing) =
-        fetch_json::<crate::state::entities::BirdEntityListResponse>("/api/v1/entities").await
-    {
+    refresh_feed(&state, PolledFeed::Zones, "/api/v1/zones", |zones: Vec<ZoneSpec>| {
+        state.zones.set(zones);
+    })
+    .await;
+    refresh_overlays(&state).await;
+    refresh_feed(
+        &state,
+        PolledFeed::ZoneOccupancy,
+        "/api/v1/zones/occupancy",
+        |occupancy: Vec<ZoneOccupancyState>| state.zone_occupancy.set(occupancy),
+    )
+    .await;
+    refresh_feed(&state, PolledFeed::BirdEntities, "/api/v1/entities", |listing: BirdEntityListResponse| {
         state.bird_entities_enabled.set(listing.enabled);
         state.bird_entities.set(listing.entities);
-    }
+    })
+    .await;
     state
         .live_heatmap_refresh_tick
         .update(|tick| *tick = tick.wrapping_add(1));
 }
 
 pub fn start_polling(state: AppState) {
-    let s = state.clone();
     spawn_local(async move {
-        fetch_transcript_history(&s).await;
-        poll_once(s.clone()).await;
-        let mut interval = IntervalStream::new(3_000);
+        refresh_transcript_history(&state).await;
+        poll_once(state.clone()).await;
+        let mut interval = IntervalStream::new(POLL_INTERVAL_MS);
         while interval.next().await.is_some() {
-            poll_once(s.clone()).await;
+            // Live events carry on from the history, so it is loaded once; a failed
+            // load is tried again, or its feed would stay "failed" for good.
+            let history_is_missing = state
+                .feed_health
+                .of(PolledFeed::Transcripts)
+                .with_untracked(|health| health.last_success_ms.is_none());
+            if history_is_missing {
+                refresh_transcript_history(&state).await;
+            }
+            poll_once(state.clone()).await;
         }
     });
 }

@@ -3,6 +3,8 @@
 //! Pure Rust (no `js_sys`) so `cargo test` can pin every URL natively; the
 //! encoder matches `encodeURIComponent` for the characters session ids use.
 
+use crate::url_encoding::encode_uri_component_pure;
+
 /// One download button: the backend `/download/{format}` segment plus an
 /// optional `?layout=` (trajectories only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,24 +68,6 @@ pub const OBJECT_EXPORT_DOWNLOADS: [ObjectExportDownload; 7] = [
         description: "Zip of the raw per-node capture store (re-render input)",
     },
 ];
-
-/// Same unreserved set as `encodeURIComponent`.
-pub fn encode_uri_component_pure(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        let unreserved = byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
-            );
-        if unreserved {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
 
 fn recording_base_url(session_id: &str) -> String {
     format!(

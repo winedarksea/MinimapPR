@@ -1,8 +1,8 @@
 //! Transcript lines of the COP feed: the history load and the upsert it shares
 //! with live events.
 
-use super::fetch_json;
-use crate::state::{AppState, TranscriptLine, MAX_FEED_LEN};
+use super::polling::refresh_feed;
+use crate::state::{AppState, PolledFeed, TranscriptLine, MAX_FEED_LEN};
 use leptos::prelude::*;
 use serde::Deserialize;
 
@@ -30,12 +30,17 @@ pub(crate) fn upsert_transcript_line(state: &AppState, line: TranscriptLine) {
     });
 }
 
-pub(super) async fn fetch_transcript_history(state: &AppState) {
-    let Some(transcripts) =
-        fetch_json::<Vec<TranscriptResponse>>("/api/v1/transcripts?limit=50").await
-    else {
-        return;
-    };
+pub(super) async fn refresh_transcript_history(state: &AppState) {
+    refresh_feed(
+        state,
+        PolledFeed::Transcripts,
+        "/api/v1/transcripts?limit=50",
+        |transcripts: Vec<TranscriptResponse>| show_transcript_history(state, transcripts),
+    )
+    .await;
+}
+
+fn show_transcript_history(state: &AppState, transcripts: Vec<TranscriptResponse>) {
     // The server returns newest first. Insert oldest first so the shared
     // upsert helper preserves the same newest-first ordering as live events.
     for transcript in transcripts.into_iter().rev() {
