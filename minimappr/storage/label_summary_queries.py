@@ -5,6 +5,8 @@ Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
 
 from __future__ import annotations
 
+from minimappr.storage.analytics_detection_filter import CLASSIFIER_SQL
+
 
 class LabelSummaryQueriesMixin:
     async def label_summaries(
@@ -29,7 +31,7 @@ class LabelSummaryQueriesMixin:
             clauses.append("label_confidence >= ?")
             params.append(float(min_label_confidence))
         if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
+            clauses.append(f"{CLASSIFIER_SQL} = ?")
             params.append(classifier)
         where = " AND ".join(clauses)
         rows = await (
@@ -71,7 +73,7 @@ class LabelSummaryQueriesMixin:
             await db.execute(
                 f"""
                 SELECT
-                    COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') AS classifier,
+                    {CLASSIFIER_SQL} AS classifier,
                     COUNT(*) AS count
                 FROM detections
                 {where}

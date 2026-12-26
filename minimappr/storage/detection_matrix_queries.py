@@ -5,88 +5,79 @@ Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from itertools import pairwise
+
+from minimappr.storage.analytics_detection_filter import COUNTED_LABEL_SQL, AnalyticsDetectionFilter
+
 
 class DetectionMatrixQueriesMixin:
     async def detection_matrix(
         self,
         *,
-        start_ns: int,
-        end_ns: int,
-        bucket_ns: int,
+        bucket_edges_ns: Sequence[int],
         min_label_confidence: float | None = None,
         max_labels: int = 64,
         classifier: str | None = None,
     ) -> tuple[list[str], list[list[int]], list[int]]:
-        """Aggregate detections into a (label × hour-bucket) count matrix.
+        """Count detections per label and bucket.
 
         Returns (labels, counts[label_idx][bucket_idx], bucket_totals[bucket_idx]).
-        Buckets are [start_ns, end_ns) divided into fixed-width intervals of
-        `bucket_ns` — typically 3600 * 1e9 ns (one hour). Labels are selected
-        from the top `max_labels` by total count in the window. `classifier`
-        restricts to detections whose winning classifier member matches
-        (see `feature_summary_json.winner_member`, defaults to "yamnet" —
-        mirrors `core/assembly.py`'s fallback for older rows without it).
+        Bucket `i` is `[bucket_edges_ns[i], bucket_edges_ns[i + 1])`; widths may
+        differ. Labels are the top `max_labels` by total count.
         """
         db = self._require_db()
-        if bucket_ns <= 0 or end_ns <= start_ns:
-            return ([], [], [])
-        num_buckets = max(1, int((end_ns - start_ns) // bucket_ns))
-
-        clauses = ["timestamp_ns >= ?", "timestamp_ns < ?"]
-        params: list[object] = [int(start_ns), int(end_ns)]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
-            params.append(classifier)
-        where = " AND ".join(clauses)
+        buckets = list(pairwise(bucket_edges_ns))
+        where, parameters = AnalyticsDetectionFilter(
+            start_ns=bucket_edges_ns[0],
+            end_ns=bucket_edges_ns[-1],
+            min_label_confidence=min_label_confidence,
+            classifier=classifier,
+        ).where()
 
         # Pick top-N labels by count in window — keeps payload small for "noisy" days.
         top_rows = await (
             await db.execute(
                 f"""
-                SELECT COALESCE(label, 'unknown') AS lbl, COUNT(*) AS c
+                SELECT {COUNTED_LABEL_SQL} AS counted_label, COUNT(*) AS c
                 FROM detections
                 WHERE {where}
-                GROUP BY lbl
+                GROUP BY counted_label
                 ORDER BY c DESC
                 LIMIT ?
                 """,
-                (*params, int(max_labels)),
+                (*parameters, int(max_labels)),
             )
         ).fetchall()
-        if not top_rows:
-            return ([], [[0] * num_buckets for _ in ()], [0] * num_buckets)
+        labels = [row["counted_label"] for row in top_rows]
+        counts = [[0] * len(buckets) for _ in labels]
+        bucket_totals = [0] * len(buckets)
+        if not labels:
+            return labels, counts, bucket_totals
 
-        labels = [row["lbl"] for row in top_rows]
-        label_to_idx = {lbl: i for i, lbl in enumerate(labels)}
-        counts = [[0] * num_buckets for _ in labels]
-        bucket_totals = [0] * num_buckets
-
-        placeholders = ",".join("?" for _ in labels)
+        label_to_idx = {label: index for index, label in enumerate(labels)}
+        bucket_rows = ",".join("(?,?,?)" for _ in buckets)
+        bucket_parameters = [
+            int(value) for index, (start_ns, end_ns) in enumerate(buckets) for value in (index, start_ns, end_ns)
+        ]
+        # CROSS JOIN: one range of the time index per bucket.
         rows = await (
             await db.execute(
                 f"""
-                SELECT
-                    CAST((timestamp_ns - ?) / ? AS INTEGER) AS bucket,
-                    COALESCE(label, 'unknown') AS lbl,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where} AND COALESCE(label, 'unknown') IN ({placeholders})
-                GROUP BY bucket, lbl
+                WITH bucket(bucket_index, bucket_start_ns, bucket_end_ns) AS (VALUES {bucket_rows})
+                SELECT bucket_index, {COUNTED_LABEL_SQL} AS counted_label, COUNT(*) AS c
+                FROM bucket CROSS JOIN detections
+                    ON timestamp_ns >= bucket_start_ns AND timestamp_ns < bucket_end_ns
+                WHERE {where}
+                GROUP BY bucket_index, counted_label
                 """,
-                (int(start_ns), int(bucket_ns), *params, *labels),
+                (*bucket_parameters, *parameters),
             )
         ).fetchall()
         for row in rows:
-            b = int(row["bucket"])
-            if b < 0 or b >= num_buckets:
-                continue
-            idx = label_to_idx.get(row["lbl"])
-            if idx is None:
-                continue
-            c = int(row["c"])
-            counts[idx][b] = c
-            bucket_totals[b] += c
+            label_index = label_to_idx.get(row["counted_label"])
+            if label_index is None:
+                continue  # Not among the top labels.
+            counts[label_index][row["bucket_index"]] = int(row["c"])
+            bucket_totals[row["bucket_index"]] += int(row["c"])
         return labels, counts, bucket_totals

@@ -60,7 +60,7 @@ RECORDED_ROUTES = {
     "known_labels": "/api/v1/labels",
     "analytics_classifiers": "/api/v1/analytics/classifiers",
     "analytics_labels": "/api/v1/analytics/labels?window=7d",
-    "analytics_label_detail": "/api/v1/analytics/labels/American%20Robin?window=30d&recent_limit=50",
+    "analytics_label_detail": "/api/v1/analytics/labels/American%20Robin?window=30d&recent_limit=50&tz=America/Chicago",
     "analytics_daily": "/api/v1/analytics/daily?end=2026-06-10T15:00:00Z&hours=24&tz=America/Chicago",
     "analytics_heatmap": "/api/v1/analytics/heatmap?window=7d&bin=0.0001&max_bins=5000",
 }

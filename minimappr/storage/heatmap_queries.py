@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 
+from minimappr.storage.analytics_detection_filter import CLASSIFIER_SQL
+
 
 def _round_digits(bin_deg: float) -> int:
     """Decimal places for SQLite ROUND() given a bin resolution in degrees.
@@ -54,7 +56,7 @@ class HeatmapQueriesMixin:
             clauses.append(f"label IN ({placeholders})")
             params.extend(labels)
         if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
+            clauses.append(f"{CLASSIFIER_SQL} = ?")
             params.append(classifier)
         where = " AND ".join(clauses)
 

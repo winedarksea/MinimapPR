@@ -6,115 +6,70 @@ Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db`` and
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
+from minimappr.core.analytics_time_buckets import NANOSECONDS_PER_SECOND, utc_offset_periods
+from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter
+
 
 class LabelDetailQueriesMixin:
     async def label_detail(
         self,
-        label: str,
+        detection_filter: AnalyticsDetectionFilter,
         *,
-        now_ns: int,
-        window_ns: int,
+        time_zone: ZoneInfo,
         recent_limit: int = 50,
-        min_label_confidence: float | None = None,
     ) -> dict:
-        """Per-label: hour-of-day histogram, day-of-week histogram, recent detections.
-
-        Returned ints cover labels matching SQL `COALESCE(label, 'unknown') = ?`,
-        so callers can pass `"unknown"` to query the bucket for detections without
-        a label.
-        """
+        """Totals, recent rows, and hour, weekday (0 = Sunday) and month histograms on the zone's clock."""
         db = self._require_db()
-        start_ns = int(now_ns - window_ns)
-        clauses = ["timestamp_ns >= ?", "timestamp_ns <= ?", "COALESCE(label, 'unknown') = ?"]
-        params: list[object] = [start_ns, int(now_ns), label]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        where = " AND ".join(clauses)
+        where, parameters = detection_filter.where()
 
-        # strftime on unix-seconds (converted from ns). SQLite handles this natively.
-        hour_rows = await (
+        # SQLite knows no time zones, so each stretch of constant UTC offset is
+        # shifted by its own offset before `strftime` reads the clock.
+        periods = list(utc_offset_periods(detection_filter.start_ns, detection_filter.end_ns, time_zone))
+        period_rows = ",".join("(?,?,?)" for _ in periods)
+        clock_rows = await (
             await db.execute(
                 f"""
+                WITH period(period_start_ns, period_end_ns, offset_seconds) AS (VALUES {period_rows}),
+                heard AS (
+                    SELECT timestamp_ns, timestamp_ns / {NANOSECONDS_PER_SECOND} + offset_seconds AS local_seconds
+                    FROM period CROSS JOIN detections
+                        ON timestamp_ns >= period_start_ns AND timestamp_ns < period_end_ns
+                    WHERE {where}
+                )
                 SELECT
-                    CAST(strftime('%H', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS h,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY h
+                    CAST(strftime('%H', local_seconds, 'unixepoch') AS INTEGER) AS local_hour,
+                    CAST(strftime('%w', local_seconds, 'unixepoch') AS INTEGER) AS local_weekday,
+                    CAST(strftime('%m', local_seconds, 'unixepoch') AS INTEGER) AS local_month,
+                    COUNT(*) AS c, MIN(timestamp_ns) AS first_ns, MAX(timestamp_ns) AS last_ns
+                FROM heard
+                GROUP BY local_hour, local_weekday, local_month
                 """,
-                tuple(params),
+                (*(value for period in periods for value in period), *parameters),
             )
         ).fetchall()
-        hours = [0] * 24
-        for row in hour_rows:
-            h = int(row["h"] or 0)
-            if 0 <= h < 24:
-                hours[h] = int(row["c"])
-
-        dow_rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST(strftime('%w', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS d,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY d
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        dow = [0] * 7
-        for row in dow_rows:
-            d = int(row["d"] or 0)
-            if 0 <= d < 7:
-                dow[d] = int(row["c"])
-
-        month_rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST(strftime('%m', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS m,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY m
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        months = [0] * 12
-        for row in month_rows:
-            m = int(row["m"] or 0)
-            if 1 <= m <= 12:
-                months[m - 1] = int(row["c"])
+        hours, weekdays, months = [0] * 24, [0] * 7, [0] * 12
+        for row in clock_rows:
+            count = int(row["c"])
+            hours[row["local_hour"]] += count
+            weekdays[row["local_weekday"]] += count
+            months[row["local_month"] - 1] += count
 
         recent = await (
             await db.execute(
                 f"SELECT * FROM detections WHERE {where} ORDER BY timestamp_ns DESC LIMIT ?",
-                tuple([*params, int(recent_limit)]),
+                (*parameters, int(recent_limit)),
             )
         ).fetchall()
-        recent_out = [self._row_to_detection(row).model_dump(mode="json") for row in recent]
-
-        total_row = await (
-            await db.execute(
-                f"SELECT COUNT(*) AS c, MIN(timestamp_ns) AS first_ns, MAX(timestamp_ns) AS last_ns FROM detections WHERE {where}",
-                tuple(params),
-            )
-        ).fetchone()
-        total = int(total_row["c"]) if total_row else 0
-        first_ns = total_row["first_ns"] if total_row else None
-        last_ns = total_row["last_ns"] if total_row else None
 
         return {
-            "label": label,
-            "total": total,
-            "first_seen_ns": first_ns,
-            "last_seen_ns": last_ns,
+            "label": detection_filter.label,
+            "total": sum(hours),
+            "first_seen_ns": min((row["first_ns"] for row in clock_rows), default=None),
+            "last_seen_ns": max((row["last_ns"] for row in clock_rows), default=None),
             "hour_histogram": hours,
-            "dow_histogram": dow,
+            "dow_histogram": weekdays,
             "month_histogram": months,
-            "recent": recent_out,
+            "recent": [self._row_to_detection(row).model_dump(mode="json") for row in recent],
         }
