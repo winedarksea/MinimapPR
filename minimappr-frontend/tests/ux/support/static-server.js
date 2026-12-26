@@ -1,4 +1,5 @@
 // Serves a built bundle with the path rules of `spa_fallback_404_handler` in minimappr/main.py.
+// `ASSET_FILE_EXTENSIONS` is the list in minimappr/api/frontend_navigation.py; tests/test_spa_navigation_fallback.py compares them.
 // A test server that answers every path with index.html would hide wrong asset addresses.
 const http = require("node:http");
 const fs = require("node:fs");
@@ -14,6 +15,14 @@ const CONTENT_TYPES = {
   ".json": "application/json",
   ".png": "image/png",
 };
+
+const ASSET_FILE_EXTENSIONS = new Set([
+  ".html", ".js", ".mjs", ".css", ".map", ".wasm", ".json", ".webmanifest",
+  ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".avif",
+  ".woff", ".woff2", ".ttf", ".otf", ".pbf",
+  ".wav", ".mp3", ".ogg", ".flac", ".mp4", ".webm",
+  ".txt", ".md", ".xml", ".pdf", ".zip", ".gz", ".br",
+]);
 
 function sendJson(response, status, value) {
   response.writeHead(status, { "content-type": "application/json" });
@@ -41,7 +50,7 @@ function resolveRequestPath(bundleDirectory, requestPath) {
   const isNavigation =
     !decodedPath.startsWith("/api/") &&
     !decodedPath.startsWith("/ws/") &&
-    !path.posix.basename(decodedPath).includes(".");
+    !ASSET_FILE_EXTENSIONS.has(path.posix.extname(decodedPath).toLowerCase());
   if (decodedPath === "/" || isNavigation) {
     return { kind: "index", filePath: path.join(bundleDirectory, "index.html") };
   }

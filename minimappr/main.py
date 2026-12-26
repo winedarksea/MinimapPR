@@ -52,6 +52,7 @@ from minimappr.api.capture_route_support import (  # recording objects contract 
     capture_pipeline_status as _capture_pipeline_status,
     sensor_ids_from_node_row as _sensor_ids_from_node_row,
 )
+from minimappr.api.frontend_navigation import is_page_address
 from minimappr.api.hass_routes import (
     HASS_ROUTE_PREFIX,
     hass_router,
@@ -1797,13 +1798,12 @@ async def spa_fallback_404_handler(request: Request, exc: StarletteHTTPException
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     index = frontend_dir / "index.html"
-    request_path = request.url.path
+    # Decoded, unlike ``request.url.path``.
+    request_path = request.scope["path"]
     is_frontend_navigation = (
         request.method == "GET"
         and index.is_file()
-        and not request_path.startswith("/api/")
-        and not request_path.startswith("/ws/")
-        and "." not in Path(request_path).name
+        and is_page_address(request_path)
     )
     if is_frontend_navigation:
         return FileResponse(index)
