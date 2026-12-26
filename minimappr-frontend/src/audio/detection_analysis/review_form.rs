@@ -5,6 +5,7 @@
 //! stands, and may listen for the outcome of a save.
 
 use super::label_suggestions::{suggested_category_for_label, LabelSuggestionSignals};
+use super::queue_host::{listen_for_decision_keys, DecisionKey, DecisionKeyHint, ReviewQueueHost};
 use super::review_request::{
     stored_review_text, training_choice_explanation, ReviewDecision, NOTES_MAX_CHARACTERS,
 };
@@ -38,6 +39,7 @@ pub fn DetectionReviewForm(
     #[prop(into)] record_load: Signal<ReviewRecordLoad>,
     on_reload_requested: Callback<()>,
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
+    queue_host: Option<ReviewQueueHost>,
 ) -> impl IntoView {
     let drafts = use_context::<AppState>().expect("AppState").review_drafts;
     let badge_detection_id = detection_id.clone();
@@ -64,7 +66,8 @@ pub fn DetectionReviewForm(
     let is_loaded = move || draft.with(Option::is_some);
     let is_saving = move || status.get() == ReviewDraftStatus::Saving;
     let cannot_send = move |decision: ReviewDecision| {
-        record_load.with(|load| *load != ReviewRecordLoad::Loaded)
+        queue_host.is_some_and(|host| !host.may_decide.get())
+            || record_load.with(|load| *load != ReviewRecordLoad::Loaded)
             || !draft.with(|draft| draft.as_ref().is_some_and(|draft| decision.is_possible_for(draft)))
     };
     let shown_label = move || draft.with(|draft| draft.as_ref().map(|draft| draft.label.clone()).unwrap_or_default());
@@ -109,6 +112,16 @@ pub fn DetectionReviewForm(
             input.select();
         }
     };
+    let is_hosted = queue_host.is_some();
+    if let Some(host) = queue_host {
+        listen_for_decision_keys(move |key| match key {
+            DecisionKey::Skip => host.on_skip.run(()),
+            DecisionKey::Confirm if !untrack(|| cannot_send(ReviewDecision::Confirm)) => submit(ReviewDecision::Confirm),
+            DecisionKey::Correct if !untrack(|| cannot_send(ReviewDecision::Reject)) => correct(),
+            DecisionKey::Reject if !untrack(|| cannot_send(ReviewDecision::Reject)) => submit(ReviewDecision::Reject),
+            DecisionKey::Confirm | DecisionKey::Correct | DecisionKey::Reject => {}
+        });
+    }
 
     view! {
         <aside class="audio-meta detection-review-card">
@@ -254,32 +267,50 @@ pub fn DetectionReviewForm(
                     type="button"
                     class="btn-sm btn-primary"
                     title="The call is what the label above says"
+                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Confirm.letter())
                     disabled=move || cannot_send(ReviewDecision::Confirm)
                     aria-disabled=move || is_saving().to_string()
                     on:click=move |_| submit(ReviewDecision::Confirm)
                 >
                     "Confirm"
+                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Confirm />
                 </button>
                 <button
                     type="button"
                     class="btn-sm"
                     title="Save the changed label as confirmed; goes to the label first when it is still the model's"
+                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Correct.letter())
                     disabled=move || cannot_send(ReviewDecision::Reject)
                     aria-disabled=move || is_saving().to_string()
                     on:click=move |_| correct()
                 >
                     "Correct"
+                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Correct />
                 </button>
                 <button
                     type="button"
                     class="btn-sm btn-danger"
                     title="The model was wrong; stores no label"
+                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Reject.letter())
                     disabled=move || cannot_send(ReviewDecision::Reject)
                     aria-disabled=move || is_saving().to_string()
                     on:click=move |_| submit(ReviewDecision::Reject)
                 >
                     "Reject"
+                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Reject />
                 </button>
+                {queue_host.map(|host| view! {
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        title="Go on without a decision; nothing is sent"
+                        aria-keyshortcuts=DecisionKey::Skip.letter()
+                        on:click=move |_| host.on_skip.run(())
+                    >
+                        "Skip"
+                        <DecisionKeyHint is_shown=true key=DecisionKey::Skip />
+                    </button>
+                })}
                 <button
                     type="button"
                     class="btn-sm"
