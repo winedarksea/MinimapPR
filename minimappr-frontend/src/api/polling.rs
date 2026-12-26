@@ -1,52 +1,60 @@
-//! The periodic refresh of the shared `AppState` feeds. Every load goes through
+//! The periodic refresh of the shared `AppState` feeds. Each feed has its own loop,
+//! so a slow one does not hold back the others. Every load goes through
 //! `refresh_feed`, which records its outcome in `AppState::feed_health`.
 
-use super::fetch_json;
+use super::feed_records::{read_bird_entities, read_record, read_records};
+use super::feed_request::{begin_request, fetch_feed_text, finish_request};
+use super::live_feed_settings::{
+    HANDLED_ALERT_LIST_LIMIT, NODE_LIST_LIMIT, OPEN_ALERT_LIST_LIMIT, POLL_INTERVAL_MS, TRACK_LIST_LIMIT,
+};
 use super::overlays::MapOverlay;
-use super::transcript_feed::refresh_transcript_history;
-use crate::state::entities::BirdEntityListResponse;
+use super::transcript_feed::refresh_transcripts;
+use crate::state::alert_feed::{replace_handled_alerts, replace_open_alerts};
+use crate::state::feed_health::FeedAnswer;
 use crate::state::feeds::replace_feed;
 use crate::state::track_live_merge::merge_polled_tracks;
-use crate::state::{
-    Alert, AppState, ConfigSnapshot, CopStatus, Detection, FusionStatus, NodeOmniDetectionSummary, NodeStatus,
-    PolledFeed, Track, ZoneOccupancyState, ZoneSpec,
-};
-use futures::StreamExt;
-use gloo_timers::future::IntervalStream;
+use crate::state::{AppState, PolledFeed, Track, MAX_FEED_LEN};
+use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
-use serde::de::DeserializeOwned;
+use std::future::Future;
 use wasm_bindgen_futures::spawn_local;
 
-const POLL_INTERVAL_MS: u32 = 3_000;
-
-/// Load one feed. On failure the feed's data stays as it was.
-pub(super) async fn refresh_feed<T: DeserializeOwned>(
+/// Load one feed. On failure the feed's data stays as it was. While a request of
+/// the feed runs, this returns at once and that one is followed by another.
+pub(super) async fn refresh_feed<T>(
     state: &AppState,
     feed: PolledFeed,
     url: &str,
-    show: impl FnOnce(T),
+    read: impl Fn(&str) -> Result<FeedAnswer<T>, String>,
+    show: impl Fn(T),
 ) {
-    state.feed_health.record_load_started(feed);
-    let outcome = fetch_json::<T>(url).await;
-    if let Err(reason) = &outcome {
-        log::warn!("{feed:?} load failed: {reason}");
+    if !begin_request(feed) {
+        return;
     }
-    if let Some(data) = state.feed_health.record_outcome(feed, outcome, js_sys::Date::now()) {
-        show(data);
+    loop {
+        state.feed_health.record_load_started(feed);
+        let outcome = fetch_feed_text(url).await.and_then(|text| read(&text));
+        if let Err(reason) = &outcome {
+            log::warn!("{feed:?} load failed: {reason}");
+        }
+        if let Some(data) = state.feed_health.record_outcome(feed, outcome, js_sys::Date::now()) {
+            show(data);
+        }
+        if !finish_request(feed) {
+            return;
+        }
     }
 }
 
 /// Also called when a live event says a node changed.
 pub async fn refresh_nodes(state: &AppState) {
-    refresh_feed(state, PolledFeed::Nodes, "/api/v1/nodes?limit=64", |nodes: Vec<NodeStatus>| {
-        state.nodes.set(nodes);
-    })
-    .await;
+    let url = format!("/api/v1/nodes?limit={NODE_LIST_LIMIT}");
+    refresh_feed(state, PolledFeed::Nodes, &url, read_records, |nodes| state.nodes.set(nodes)).await;
 }
 
 /// Also called when a live event says an overlay changed.
 pub async fn refresh_overlays(state: &AppState) {
-    refresh_feed(state, PolledFeed::Overlays, "/api/v1/overlays", |overlays: Vec<MapOverlay>| {
+    refresh_feed(state, PolledFeed::Overlays, "/api/v1/overlays", read_records, |overlays: Vec<MapOverlay>| {
         state.overlays.set(overlays);
     })
     .await;
@@ -66,79 +74,117 @@ fn show_polled_tracks(state: &AppState, polled_tracks: Vec<Track>) {
     });
 }
 
-async fn poll_once(state: AppState) {
-    refresh_nodes(&state).await;
-    refresh_feed(&state, PolledFeed::Tracks, "/api/v1/tracks?limit=100", |tracks: Vec<Track>| {
-        show_polled_tracks(&state, tracks);
-    })
-    .await;
-    refresh_feed(&state, PolledFeed::Detections, "/api/v1/detections?limit=50", |detections: Vec<Detection>| {
+async fn refresh_tracks(state: &AppState) {
+    let url = format!("/api/v1/tracks?limit={TRACK_LIST_LIMIT}");
+    refresh_feed(state, PolledFeed::Tracks, &url, read_records, |tracks| show_polled_tracks(state, tracks)).await;
+}
+
+async fn refresh_detections(state: &AppState) {
+    let url = format!("/api/v1/detections?limit={MAX_FEED_LEN}");
+    refresh_feed(state, PolledFeed::Detections, &url, read_records, |detections| {
         state.detections.update(|feed| replace_feed(feed, detections));
     })
     .await;
-    refresh_feed(
-        &state,
-        PolledFeed::OmniDetectionSummaries,
-        "/api/v1/nodes/omni-detection-summary",
-        |summaries: Vec<NodeOmniDetectionSummary>| state.omni_detection_summaries.set(summaries),
-    )
+}
+
+async fn refresh_omni_detection_summaries(state: &AppState) {
+    let url = "/api/v1/nodes/omni-detection-summary";
+    refresh_feed(state, PolledFeed::OmniDetectionSummaries, url, read_records, |summaries| {
+        state.omni_detection_summaries.set(summaries);
+    })
     .await;
-    refresh_feed(&state, PolledFeed::CopStatus, "/api/v1/cop/status", |status: CopStatus| {
+}
+
+async fn refresh_cop_status(state: &AppState) {
+    refresh_feed(state, PolledFeed::CopStatus, "/api/v1/cop/status", read_record, |status| {
         state.cop_status.set(Some(status));
     })
     .await;
-    refresh_feed(&state, PolledFeed::FusionStatus, "/api/v1/fusion/status", |status: FusionStatus| {
+}
+
+async fn refresh_fusion_status(state: &AppState) {
+    refresh_feed(state, PolledFeed::FusionStatus, "/api/v1/fusion/status", read_record, |status| {
         state.fusion_status.set(Some(status));
     })
     .await;
-    refresh_feed(&state, PolledFeed::Alerts, "/api/v1/alerts?limit=50", |alerts: Vec<Alert>| {
-        state.alerts.update(|feed| replace_feed(feed, alerts));
+}
+
+/// Asked for by status: among newer handled alerts an old open one would not be listed.
+async fn refresh_open_alerts(state: &AppState) {
+    let url = format!("/api/v1/alerts?status=sent&status=action_failed&limit={OPEN_ALERT_LIST_LIMIT}");
+    refresh_feed(state, PolledFeed::Alerts, &url, read_records, |alerts| {
+        state.alerts.update(|feed| replace_open_alerts(feed, alerts));
     })
     .await;
-    if state.config.get_untracked().is_none() {
-        refresh_feed(&state, PolledFeed::Config, "/api/v1/config", |config: ConfigSnapshot| {
+}
+
+async fn refresh_handled_alerts(state: &AppState) {
+    let url = format!("/api/v1/alerts?status=acknowledged&status=dismissed&limit={HANDLED_ALERT_LIST_LIMIT}");
+    refresh_feed(state, PolledFeed::HandledAlerts, &url, read_records, |alerts| {
+        state.alerts.update(|feed| replace_handled_alerts(feed, alerts));
+    })
+    .await;
+}
+
+/// Later changes arrive as live events.
+async fn load_config_once(state: &AppState) {
+    if state.config.with_untracked(Option::is_none) {
+        refresh_feed(state, PolledFeed::Config, "/api/v1/config", read_record, |config| {
             state.config.set(Some(config));
         })
         .await;
     }
-    refresh_feed(&state, PolledFeed::Zones, "/api/v1/zones", |zones: Vec<ZoneSpec>| {
-        state.zones.set(zones);
+}
+
+async fn refresh_zones(state: &AppState) {
+    refresh_feed(state, PolledFeed::Zones, "/api/v1/zones", read_records, |zones| state.zones.set(zones)).await;
+}
+
+async fn refresh_zone_occupancy(state: &AppState) {
+    refresh_feed(state, PolledFeed::ZoneOccupancy, "/api/v1/zones/occupancy", read_records, |occupancy| {
+        state.zone_occupancy.set(occupancy);
     })
     .await;
-    refresh_overlays(&state).await;
-    refresh_feed(
-        &state,
-        PolledFeed::ZoneOccupancy,
-        "/api/v1/zones/occupancy",
-        |occupancy: Vec<ZoneOccupancyState>| state.zone_occupancy.set(occupancy),
-    )
-    .await;
-    refresh_feed(&state, PolledFeed::BirdEntities, "/api/v1/entities", |listing: BirdEntityListResponse| {
-        state.bird_entities_enabled.set(listing.enabled);
-        state.bird_entities.set(listing.entities);
+}
+
+async fn refresh_bird_entities(state: &AppState) {
+    refresh_feed(state, PolledFeed::BirdEntities, "/api/v1/entities", read_bird_entities, |(enabled, birds)| {
+        state.bird_entities_enabled.set(enabled);
+        state.bird_entities.set(birds);
     })
     .await;
-    state
-        .live_heatmap_refresh_tick
-        .update(|tick| *tick = tick.wrapping_add(1));
+}
+
+/// `refresh` again and again, each time a pause after the last answer or timeout.
+fn keep_refreshing<Refresh: Future<Output = ()> + 'static>(
+    state: &AppState,
+    refresh: impl Fn(AppState) -> Refresh + 'static,
+) {
+    let state = state.clone();
+    spawn_local(async move {
+        loop {
+            refresh(state.clone()).await;
+            TimeoutFuture::new(POLL_INTERVAL_MS).await;
+        }
+    });
 }
 
 pub fn start_polling(state: AppState) {
-    spawn_local(async move {
-        refresh_transcript_history(&state).await;
-        poll_once(state.clone()).await;
-        let mut interval = IntervalStream::new(POLL_INTERVAL_MS);
-        while interval.next().await.is_some() {
-            // Live events carry on from the history, so it is loaded once; a failed
-            // load is tried again, or its feed would stay "failed" for good.
-            let history_is_missing = state
-                .feed_health
-                .of(PolledFeed::Transcripts)
-                .with_untracked(|health| health.last_success_ms.is_none());
-            if history_is_missing {
-                refresh_transcript_history(&state).await;
-            }
-            poll_once(state.clone()).await;
-        }
+    keep_refreshing(&state, |state| async move { refresh_nodes(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_tracks(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_detections(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_omni_detection_summaries(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_cop_status(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_fusion_status(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_open_alerts(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_handled_alerts(&state).await });
+    keep_refreshing(&state, |state| async move { load_config_once(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_zones(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_overlays(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_zone_occupancy(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_bird_entities(&state).await });
+    keep_refreshing(&state, |state| async move { refresh_transcripts(&state).await });
+    keep_refreshing(&state, |state| async move {
+        state.live_heatmap_refresh_tick.update(|tick| *tick = tick.wrapping_add(1));
     });
 }
