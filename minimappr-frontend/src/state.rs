@@ -1,5 +1,6 @@
 use crate::api::MapOverlay;
 use crate::recording::RecordingSession;
+use crate::workspace::zones::draft::ZoneDraft;
 use leptos::prelude::{Effect, Get, Memo, RwSignal, StoredValue, Track as _};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -51,16 +52,6 @@ pub struct MapContextMenuState {
     pub lon: f64,
     pub screen_x: f64,
     pub screen_y: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ZoneDraft {
-    pub id: String,
-    pub name: String,
-    pub zone_type: String,
-    pub center_lat: f64,
-    pub center_lon: f64,
-    pub radius_m: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -165,6 +156,7 @@ pub struct AppState {
     /// Loading, last error and last success of each polled feed.
     pub feed_health: FeedHealthSignals,
     pub map_context_menu: RwSignal<Option<MapContextMenuState>>,
+    /// The zone being drawn or reshaped on the map.
     pub zone_draft: RwSignal<Option<ZoneDraft>>,
     /// Outbound Home Assistant bridge state. Pushed on transition by the server;
     /// the Settings page also polls while mounted so it stays correct with the
