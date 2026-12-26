@@ -2592,7 +2592,7 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
     node = await state.storage.get_node_by_id(node_id)
     if node is None:
         raise HTTPException(status_code=404, detail="Node not found")
-    changed_transport = payload.transport is not None
+    changed_transport = payload.transport is not None and payload.transport != node["transport"]
     previous_effective_filter = node.get("effective_position_filter")
     await state.storage.update_node_operator_fields(
         node_id,
@@ -2633,12 +2633,13 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
             await fusion_node.reset_node_position_estimator(node_id)
         else:
             await state.storage.delete_node_position_estimator_state(node_id)
-    if changed_transport and _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
+    if _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
         manager: EffectorManager = state.effector_manager
-        await manager.detach(node_id)
-        await manager.register_node(updated)
-    elif _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
-        await state.effector_manager.refresh_node(updated)
+        # Saving the same settings again is also how a person tries an unreachable camera now.
+        if changed_transport or (payload.transport is not None and not manager.is_connected(node_id)):
+            await manager.register_node(updated)
+        else:
+            await manager.refresh_node(updated)
     if overrides_changed:
         # Position, accuracy, orientation, mobility and filter overrides all
         # change the solve geometry (an estimator reset drops the estimate).
