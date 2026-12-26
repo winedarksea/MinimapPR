@@ -1,0 +1,182 @@
+/* ═══ Phones: the frame of every page ═══════════════════════════
+   All rules for windows under 820 px are in the three `phone*.css` files, last in the page,
+   and use this one limit (a test in `workspace/dock_widths.rs` compares it with the script's).
+   819.98: also a fractional width just under 820 is a phone. */
+.panel-switcher { display: none; }
+
+@media (max-width: 819.98px) {
+  /* The strips and the switcher take room of their own below the page: they cover nothing. */
+  .app-shell {
+    position: relative;
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+
+  .page-strips {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    flex: none;
+    align-items: stretch;
+    gap: 0;
+    width: auto;
+    max-width: none;
+    max-height: 45dvh;
+    background: var(--md-sys-color-surface-container);
+  }
+  .page-strips > * { flex: none; }
+  /* Many cameras scroll; the player's Stop below them stays in view. */
+  .page-strips > .camera-strip {
+    flex: 0 1 auto;
+    min-height: 60px;
+    max-height: none;
+  }
+  .camera-strip,
+  .shared-player {
+    padding: 6px 12px;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .shared-player { justify-content: space-between; }
+  .camera-strip .btn-sm,
+  .shared-player .btn-sm {
+    min-width: 72px;
+    min-height: 44px;
+  }
+
+  .panel-switcher {
+    flex: none;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+  }
+  .panel-switcher-item {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 2px;
+    border: 0;
+    border-top: 3px solid transparent;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: inherit;
+    font-size: var(--md-sys-typescale-label-medium-size);
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .panel-switcher-item[aria-current] {
+    border-top-color: var(--md-sys-color-primary);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .panel-switcher-item:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -3px;
+  }
+  .panel-switcher-count {
+    padding: 0 6px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--mmp-sys-color-danger-container);
+    color: var(--mmp-sys-color-on-danger-container);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Five destinations across the whole width, each with its name under its sign. */
+  .topbar {
+    height: auto;
+    gap: 0;
+    padding: 0 2px;
+  }
+  .topbar-brand,
+  .topbar-spacer,
+  .topbar-clock { display: none; }
+  /* The chips below the bar say the same in full. */
+  .topbar-tools > .ws-pill { display: none; }
+  .topbar-nav {
+    flex: 1;
+    min-width: 0;
+    gap: 0;
+    margin: 0;
+  }
+  .topbar-nav a {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 48px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 1px;
+    border-radius: var(--md-sys-shape-corner-sm);
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .topbar-nav .material-symbols-rounded { font-size: 20px; }
+  .topbar-tools { gap: 0; }
+  .topbar-iconbtn {
+    width: 44px;
+    height: 44px;
+  }
+  /* Only its red dot; the text stays for screen readers. */
+  .topbar-rec-chip {
+    justify-content: center;
+    min-width: 32px;
+    min-height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+  }
+  .topbar-rec-chip .rec-dot {
+    width: 12px;
+    height: 12px;
+  }
+
+  .live-status.system-strip { padding-inline: 6px; }
+
+  /* Over the page only: the strips and the switcher stay in reach. */
+  .audio-drawer-root { position: absolute; }
+  .audio-drawer-panel { width: 100%; }
+  .audio-drawer-topbar { min-height: 52px; }
+
+  .audio-drawer-topbar .btn-sm,
+  .detection-review-actions .btn-sm,
+  .alert-card-actions .btn-sm,
+  .alert-filter-row .btn-sm,
+  .selected-item-actions .btn-sm,
+  .live-row-actions .btn-sm,
+  .zone-editor .btn-sm,
+  .zone-row-body .btn-sm,
+  .zones-pane-actions .btn-sm,
+  .play-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A low window has one line for the status: what is wrong comes first, the rest by a swipe. */
+@media (max-width: 819.98px) and (max-height: 560px) {
+  .live-status.system-strip,
+  .live-status.workspace-status-ribbon {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .live-status > .strip-chip {
+    flex: none;
+    order: 3;
+  }
+  .live-status > .strip-chip.danger { order: 1; }
+  .live-status > .strip-chip.warn { order: 2; }
+}
