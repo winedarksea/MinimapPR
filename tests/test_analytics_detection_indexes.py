@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -9,7 +10,10 @@ import aiosqlite
 import pytest
 
 from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter, CountBasis
-from minimappr.storage.analytics_detection_indexes import ANALYTICS_DETECTION_INDEXES
+from minimappr.storage.analytics_detection_indexes import (
+    ANALYTICS_DETECTION_INDEXES,
+    ensure_analytics_detection_indexes,
+)
 from minimappr.storage.db import Storage
 from tests.analytics_route_test_helpers import NOW_NS, store_call
 
@@ -73,7 +77,7 @@ async def test_label_queries_use_an_index_on_label_and_time(tmp_path, monkeypatc
         queries.append(lambda: storage.analytics_detection_page(of_all_labels, limit=2))
     for query in queries:
         plans = await _plans_of(storage, monkeypatch, query)
-        assert plans and all(" USING INDEX " in plan and "timestamp_ns>?" in plan for plan in plans), plans
+        assert plans and all(plan.startswith("SEARCH") and "timestamp_ns>?" in plan for plan in plans), plans
     await storage.close()
 
 
@@ -113,6 +117,43 @@ async def test_an_index_on_an_outdated_expression_is_built_again(tmp_path: Path)
     await storage.initialize()
     rebuilt = await storage._require_db().execute_fetchall(schema_sql)
     assert {row["name"]: row["sql"] for row in rebuilt} == {name: sql for name, _, sql in current}
+    await storage.close()
+
+
+async def test_servers_that_start_together_build_the_indexes_once(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "shared.db")
+    await storage.initialize()
+    async with storage.begin_batch():
+        for index in range(2000):
+            await store_call(storage, minutes_ago=index)
+    servers = [await aiosqlite.connect(storage.db_path) for _ in range(8)]
+    try:
+        for _ in range(3):
+            for name in INDEX_NAMES:
+                await storage._require_db().execute(f"DROP INDEX {name}")
+            await storage._require_db().commit()
+            await asyncio.gather(*(ensure_analytics_detection_indexes(server) for server in servers))
+            assert INDEX_NAMES <= await _index_names(storage)
+    finally:
+        for server in servers:
+            await server.close()
+        await storage.close()
+
+
+async def test_a_start_waits_for_another_server_that_builds_longer_than_a_lock_is_waited_for(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "slow.db")
+    await storage.initialize()
+    await storage._require_db().execute("DROP INDEX idx_detections_classifier_heard")
+    await storage._require_db().commit()
+    async with aiosqlite.connect(storage.db_path) as second:
+        await second.execute("PRAGMA busy_timeout=50")
+        await storage._require_db().execute("BEGIN IMMEDIATE")
+        start = asyncio.create_task(ensure_analytics_detection_indexes(second))
+        await asyncio.sleep(0.6)
+        assert not start.done()
+        await storage._require_db().rollback()
+        await asyncio.wait_for(start, 10)
+    assert INDEX_NAMES <= await _index_names(storage)
     await storage.close()
 
 

@@ -24,8 +24,6 @@ from typing import Any
 from minimappr.storage.detection_list_changes import has_every_change_after, newest_change
 
 _LARGEST_SQLITE_INTEGER = 2**63 - 1
-# Named in the cursor, which travels in an address. Few calls cross the one place where a list stands.
-MOST_CALLS_NAMED_IN_A_CURSOR = 100
 _CURSOR_VALUE_TYPES = (int, int, int, int, int, int, str, str, list, list)
 
 
@@ -71,7 +69,6 @@ class DetectionPageCursor:
         if not (
             all(0 <= value <= _LARGEST_SQLITE_INTEGER for value in values if isinstance(value, int))
             and all(isinstance(call_id, str) for call_id in (*sent_but_now_older, *unsent_but_now_newer))
-            and len(sent_but_now_older) + len(unsent_but_now_newer) <= MOST_CALLS_NAMED_IN_A_CURSOR
         ):
             raise UnusablePageCursor("The page cursor is unreadable; start again without it")
         return cls(*numbers_and_texts, tuple(sent_but_now_older), tuple(unsent_but_now_newer))
@@ -91,6 +88,7 @@ async def read_detection_page(
     parameters: Sequence[object],
     period_ns: tuple[int, int],
     limit: int,
+    most_calls_named: int,
     cursor: DetectionPageCursor | None = None,
 ) -> DetectionPage:
     """One page of the detections that meet `where`.
@@ -114,7 +112,7 @@ async def read_detection_page(
             raise UnusablePageCursor("Too much has changed since this list was begun; start again without the cursor")
         listed_before = cursor.listed_count
         position = cursor.position
-        sent_but_now_older, unsent_but_now_newer = await _calls_across_the_position(db, cursor)
+        sent_but_now_older, unsent_but_now_newer = await _calls_across_the_position(db, cursor, most_calls_named)
 
     to_come, to_come_parameters = _still_to_come(position, first_page_change, sent_but_now_older)
     rows = list(
@@ -128,6 +126,7 @@ async def read_detection_page(
         return DetectionPage(rows=rows, total=listed, next_cursor=None)
 
     position = (int(rows[-1]["timestamp_ns"]), rows[-1]["id"])
+    sent_but_now_older = await _still_after(db, position, sent_but_now_older)
     to_come, to_come_parameters = _still_to_come(position, first_page_change, sent_but_now_older)
     ((remaining,),) = await db.execute_fetchall(
         f"SELECT COUNT(*) FROM detections WHERE ({where}) AND {to_come}", (*parameters, *to_come_parameters)
@@ -147,7 +146,9 @@ async def read_detection_page(
     return DetectionPage(rows=rows, total=listed + remaining, next_cursor=next_cursor if remaining else None)
 
 
-async def _calls_across_the_position(db: Any, cursor: DetectionPageCursor) -> tuple[set[str], set[str]]:
+async def _calls_across_the_position(
+    db: Any, cursor: DetectionPageCursor, most_calls_named: int
+) -> tuple[set[str], set[str]]:
     """The cursor's two lists, brought up to date with the times changed since its page.
 
     The first change after that page tells where a call stood then: at or above
@@ -163,7 +164,7 @@ async def _calls_across_the_position(db: Any, cursor: DetectionPageCursor) -> tu
         WHERE timestamp_ns_before IS NOT NULL AND stood_among_the_sent <> ((timestamp_ns, id) >= (?1, ?2))
         LIMIT ?4
         """,
-        (*cursor.position, cursor.seen_change, MOST_CALLS_NAMED_IN_A_CURSOR + 1),
+        (*cursor.position, cursor.seen_change, most_calls_named + 1),
     )
     sent_but_now_older = set(cursor.sent_but_now_older)
     unsent_but_now_newer = set(cursor.unsent_but_now_newer)
@@ -175,9 +176,20 @@ async def _calls_across_the_position(db: Any, cursor: DetectionPageCursor) -> tu
                 sent_but_now_older.add(detection_id)
         elif detection_id not in sent_but_now_older:
             unsent_but_now_newer.add(detection_id)
-    if len(sent_but_now_older) + len(unsent_but_now_newer) > MOST_CALLS_NAMED_IN_A_CURSOR:
+    if len(sent_but_now_older) + len(unsent_but_now_newer) > most_calls_named:
         raise UnusablePageCursor("Too much has changed since this list was begun; start again without the cursor")
     return sent_but_now_older, unsent_but_now_newer
+
+
+async def _still_after(db: Any, position: tuple[int, str], detection_ids: set[str]) -> set[str]:
+    """A call the list has passed again stands among the sent ones and need not be named."""
+    if not detection_ids:
+        return detection_ids
+    marks = ", ".join("?" * len(detection_ids))
+    rows = await db.execute_fetchall(
+        f"SELECT id FROM detections WHERE id IN ({marks}) AND (timestamp_ns, id) < (?, ?)", (*detection_ids, *position)
+    )
+    return {row["id"] for row in rows}
 
 
 def _still_to_come(

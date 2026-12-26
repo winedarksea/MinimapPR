@@ -1,6 +1,7 @@
 """Detection counts per label and per classifier.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot`` and
+``_analytics_snapshot_for_period``).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ class LabelSummaryQueriesMixin:
         where, parameters = detection_filter.where()
         # Named, because SQLite cannot see how short the period is: with planner
         # statistics it may walk the whole history in label order to spare a sort.
-        async with self._analytics_snapshot(reads_many_calls=True) as db:
+        async with self._analytics_snapshot_for_period(detection_filter.start_ns, detection_filter.end_ns) as db:
             rows = await db.execute_fetchall(
                 f"""
                 SELECT
