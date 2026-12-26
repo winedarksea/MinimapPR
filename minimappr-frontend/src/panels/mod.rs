@@ -1,6 +1,7 @@
 pub mod alert_audio;
 pub mod alerts;
 pub mod config;
+pub mod config_form;
 pub mod contributors;
 pub mod detections;
 pub mod heard_nearby_tray;
@@ -8,6 +9,7 @@ pub mod node_delete;
 pub mod node_status;
 pub mod ptz_controls;
 pub mod ptz_view;
+pub mod restart_notice;
 pub mod rf_panel;
 pub mod seismic_panel;
 pub mod speech_panel;
