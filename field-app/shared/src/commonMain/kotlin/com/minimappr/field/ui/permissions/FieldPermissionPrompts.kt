@@ -2,6 +2,8 @@ package com.minimappr.field.ui.permissions
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -60,22 +62,25 @@ fun FieldEntryPermissionScreen(
 }
 
 /** An optional permission next to the feature that uses it; [onNotNow] null hides "Not now". */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FieldPermissionCard(
     permission: FieldRuntimePermission,
     standing: FieldPermissionStanding,
     onAllow: () -> Unit,
     onNotNow: (() -> Unit)?,
+    onOpenSystemSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     FieldCard(modifier = modifier, testTag = FieldPermissionTestTags.card(permission)) {
         Text(FieldPermissionText.name(permission), style = MaterialTheme.typography.titleMedium)
         Text(FieldPermissionText.purpose(permission), style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FilledTonalButton(
                 onClick = onAllow,
                 modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldPermissionTestTags.cardAllow(permission)),
             ) { Text(allowLabel(standing)) }
+            AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.cardOpenSettings(permission), onOpenSystemSettings)
             onNotNow?.let {
                 TextButton(
                     onClick = it,
@@ -96,6 +101,7 @@ fun FieldOptionalPermissionOffer(permissions: FieldPermissionFlow, use: FieldPer
         state.standingOf(offered),
         onAllow = { permissions.askForOptional(offered) },
         onNotNow = { permissions.declineOffer(offered) },
+        onOpenSystemSettings = { permissions.openSystemSettings(offered) },
         modifier = modifier,
     )
 }
@@ -108,7 +114,8 @@ fun FieldNearbySessionsPermission(permissions: FieldPermissionFlow, modifier: Mo
     if (standing.isUsable) return
     FieldPermissionCard(
         FieldRuntimePermission.LOCAL_NETWORK, standing,
-        onAllow = { permissions.askForOptional(FieldRuntimePermission.LOCAL_NETWORK) }, onNotNow = null, modifier = modifier,
+        onAllow = { permissions.askForOptional(FieldRuntimePermission.LOCAL_NETWORK) }, onNotNow = null,
+        onOpenSystemSettings = { permissions.openSystemSettings(FieldRuntimePermission.LOCAL_NETWORK) }, modifier = modifier,
     )
 }
 
@@ -138,8 +145,18 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
                         ) { Text(allowLabel(standing)) }
                     }
                 }
+                AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.settingsOpenSettings(permission)) { permissions.openSystemSettings(permission) }
             }
         }
+    }
+}
+
+/** Whenever "Allow" may do nothing because Android no longer shows its dialog, the sure way is offered too. */
+@Composable
+private fun AndroidSettingsButtonBesideAllow(standing: FieldPermissionStanding, testTag: String, onOpenSystemSettings: () -> Unit) {
+    if (!standing.askingAgainCanHelp || !standing.systemSettingsCanHelp) return
+    TextButton(onClick = onOpenSystemSettings, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) {
+        Text(FieldPermissionText.OPEN_ANDROID_SETTINGS)
     }
 }
 

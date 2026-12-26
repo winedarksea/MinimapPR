@@ -118,6 +118,8 @@ class AndroidFieldSessionRunner(
     private var recording: FieldRunRecording? = null
     private var advertiser: AndroidNsdHostAdvertiser? = null
     private var browser: AndroidNsdHostBrowser? = null
+    /** Set once audio runs; until then [startSession] still reads every permission itself. */
+    @Volatile private var captureHasStarted = false
     @Volatile private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
     /** Owned here, not by the service scope: cancelled in [stop] before the device closes. */
@@ -261,6 +263,7 @@ class AndroidFieldSessionRunner(
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
         // After capture: fix times map to device samples through the capture anchor.
+        captureHasStarted = true
         runLocationAndRegion.startLocation()
         val transport = openedTransport.transport
         if (transport is KtorHostWebSocketServer && transport.advertisesLocally) advertise(identity, transport)
@@ -336,6 +339,8 @@ class AndroidFieldSessionRunner(
 
     /** A permission was granted during the run: use it without a restart. Idempotent. */
     fun adoptGrantedPermissions() {
+        // A fix delivered earlier would reach a controller that does not exist yet and has no capture anchor.
+        if (!captureHasStarted) return
         locationAndRegion?.startLocation()
         conditionMonitor?.startStepDetector()
     }

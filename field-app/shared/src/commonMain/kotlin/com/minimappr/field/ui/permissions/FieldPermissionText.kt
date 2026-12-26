@@ -73,5 +73,7 @@ object FieldPermissionTestTags {
     fun card(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}"
     fun cardAllow(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}-allow"
     fun cardNotNow(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}-not-now"
+    fun cardOpenSettings(permission: FieldRuntimePermission) = "field-permission-card-${permission.wireName}-open-settings"
+    fun settingsOpenSettings(permission: FieldRuntimePermission) = "field-permission-settings-${permission.wireName}-open-settings"
     fun settingsAction(permission: FieldRuntimePermission) = "field-permission-settings-${permission.wireName}"
 }

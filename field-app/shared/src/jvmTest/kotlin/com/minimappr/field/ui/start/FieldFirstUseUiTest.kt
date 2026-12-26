@@ -2,6 +2,7 @@
 
 package com.minimappr.field.ui.start
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +19,7 @@ import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.permissions.FakeFieldPermissionPlatform
 import com.minimappr.field.permissions.FieldPermissionFlow
+import com.minimappr.field.permissions.FieldPermissionStanding
 import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.permissions.permissionsRequiredToEnter
 import com.minimappr.field.session.entry.HostingBlocker
@@ -26,6 +28,7 @@ import com.minimappr.field.session.entry.HostingReadinessByChoice
 import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.ui.FieldAppServices
+import com.minimappr.field.ui.permissions.FieldPermissionCard
 import com.minimappr.field.ui.permissions.FieldPermissionTestTags
 import com.minimappr.field.ui.settings.FieldSettingsTestTags
 import kotlin.test.Test
@@ -149,6 +152,53 @@ class FieldFirstUseUiTest {
         onNodeWithTag(StartFlowTestTags.JOIN_CELLULAR_NOTICE).assertDoesNotExist()
         onNodeWithTag(StartFlowTestTags.JOIN_CODE_INPUT).assertTextContains("K7QX-731904")
         onNodeWithTag(StartFlowTestTags.JOIN_CODE_SUBMIT).assertIsEnabled()
+    }
+
+    @Test
+    fun savingARelayTwiceInARowReturnsToJoinOnly() = runComposeUiTest {
+        StartFlowUiHarness(this, startFlowTestServices(FakeSessionEntryCoordinator(), relayUrl = null))
+        click(StartFlowTestTags.START_JOIN)
+        click(StartFlowTestTags.JOIN_RELAY_SETUP)
+        onNodeWithTag(StartFlowTestTags.RELAY_SETUP_ADDRESS).performTextInput(TEST_RELAY_ADDRESS)
+        val save = checkNotNull(onNodeWithTag(StartFlowTestTags.RELAY_SETUP_SAVE).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        // Both taps land before the first one has redrawn the screen.
+        runOnIdle { repeat(2) { save() } }
+        waitForIdle()
+        onNodeWithTag(StartFlowTestTags.JOIN_SCREEN).assertIsDisplayed()
+    }
+
+    @Test
+    fun anOptionalPermissionAndroidWillNotAskForAlwaysHasAWayToItsSettings() = runComposeUiTest {
+        // Refused twice, then back from Android's settings with nothing changed.
+        repeat(2) { platform.refuse(flow, FieldRuntimePermission.LOCATION) }
+        flow.openSystemSettings(FieldRuntimePermission.LOCATION)
+        flow.onReturnToApp()
+        // A user of an older build who had refused: the first request comes back refused without a dialog.
+        platform.swipeAway(flow, FieldRuntimePermission.MOTION)
+        platform.settingsOpened.clear()
+
+        StartFlowUiHarness(this, startFlowTestServices(FakeSessionEntryCoordinator(), relayUrl = null).withPermissions())
+        onNodeWithTag(StartFlowTestTags.START_SETTINGS).performClick()
+        for (permission in listOf(FieldRuntimePermission.LOCATION, FieldRuntimePermission.MOTION)) {
+            onNodeWithTag(FieldPermissionTestTags.settingsAction(permission)).assertExists()
+            click(FieldPermissionTestTags.settingsOpenSettings(permission))
+        }
+        assertEquals(listOf(FieldRuntimePermission.LOCATION, FieldRuntimePermission.MOTION), platform.settingsOpened)
+        onNodeWithTag(FieldPermissionTestTags.settingsOpenSettings(FieldRuntimePermission.NOTIFICATIONS)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedPermissionCardOffersAndroidSettingsBesideAllow() = runComposeUiTest {
+        var opened = 0
+        setContent {
+            FieldPermissionCard(
+                FieldRuntimePermission.LOCAL_NETWORK, FieldPermissionStanding.REFUSED_MAYBE_FOR_GOOD,
+                onAllow = {}, onNotNow = null, onOpenSystemSettings = { opened++ },
+            )
+        }
+        onNodeWithTag(FieldPermissionTestTags.cardAllow(FieldRuntimePermission.LOCAL_NETWORK)).assertExists()
+        onNodeWithTag(FieldPermissionTestTags.cardOpenSettings(FieldRuntimePermission.LOCAL_NETWORK)).performClick()
+        assertEquals(1, opened)
     }
 
     @Test

@@ -147,7 +147,11 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
                 val readiness by sessionEntry.hostingReadiness.collectAsState()
                 HostScreen(hostChoiceCards(readiness), onHost = { startRequest(SessionEntryRequest.Host(it)) }, onBack = pop, onSetUpRelay = { push(FieldAppRoute.RELAY_SETUP) })
             }
-            FieldAppRoute.RELAY_SETUP -> RelaySetupDestination(services.settingsStore, onDone = pop)
+            FieldAppRoute.RELAY_SETUP -> RelaySetupDestination(
+                services.settingsStore,
+                // Two taps can both arrive before the screen is gone; the second must not leave Join or Host too.
+                onDone = { if (FieldAppRouteStack.fromSavedState(savedRouteStack).top == FieldAppRoute.RELAY_SETUP) pop() },
+            )
             FieldAppRoute.SETTINGS -> FieldSettingsDestination(
                 services,
                 onBack = pop,
