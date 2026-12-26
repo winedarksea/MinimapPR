@@ -5,6 +5,8 @@ const DEFAULT_LEFT_DOCK_WIDTH_PX: f64 = 300.0;
 const DEFAULT_RIGHT_DOCK_WIDTH_PX: f64 = 380.0;
 pub const MIN_DOCK_WIDTH_PX: f64 = 280.0;
 pub const MAX_DOCK_WIDTH_PX: f64 = 520.0;
+/// Room for the status ribbon and a strip of map between the docks, whatever their width.
+pub const MIN_CENTER_WIDTH_PX: f64 = 280.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockSide {
@@ -17,6 +19,13 @@ impl DockSide {
         match self {
             Self::Left => "left",
             Self::Right => "right",
+        }
+    }
+
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
         }
     }
 

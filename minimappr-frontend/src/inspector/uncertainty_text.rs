@@ -2,9 +2,15 @@
 
 const METRES_PER_KILOMETRE: f64 = 1_000.0;
 
-fn distance_text(metres: f64) -> String {
+/// The shortest distance that one decimal can state.
+const SHORTEST_STATED_METRES: f64 = 0.1;
+
+pub fn distance_text(metres: f64) -> String {
     if metres >= METRES_PER_KILOMETRE {
         format!("{:.1} km", metres / METRES_PER_KILOMETRE)
+    } else if metres < SHORTEST_STATED_METRES {
+        // Never "0 m": no position is exact.
+        format!("< {SHORTEST_STATED_METRES} m")
     } else if metres < 1.0 {
         format!("{metres:.1} m")
     } else {

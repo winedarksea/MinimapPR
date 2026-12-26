@@ -18,6 +18,7 @@ use crate::panels::live_row::row_record_memo;
 use crate::state::{AppState, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
 use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
+use crate::workspace::registry::DrawerId;
 use leptos::prelude::*;
 use selected_alert::SelectedAlert;
 use selected_bird::SelectedBird;
@@ -43,6 +44,46 @@ fn row_control(selection: &CopSelection) -> Option<web_sys::HtmlElement> {
     let row = web_sys::window()?.document()?.get_element_by_id(&cop_sidebar_element_id(selection.kind, &selection.id))?;
     let control = row.query_selector("summary, .alert-card-select").ok().flatten().unwrap_or(row);
     control.dyn_into().ok()
+}
+
+/// Where the focus goes when the selection is closed and its row is gone, filtered out or
+/// in a closed section.
+fn list_heading_selector(kind: CopItemKind) -> String {
+    let section = match kind {
+        CopItemKind::Track => DrawerId::Tracks,
+        CopItemKind::Detection => DrawerId::Detections,
+        CopItemKind::Alert => DrawerId::Alerts,
+        CopItemKind::Node => DrawerId::Nodes,
+        CopItemKind::Zone => DrawerId::Zones,
+        CopItemKind::Bird => return ".heard-nearby-header".to_string(),
+    };
+    format!(".workspace-drawer[aria-label='{}'] .workspace-drawer-header", section.title())
+}
+
+/// A bird drawn on the map has no row, but a label that takes the focus.
+fn map_label_selector(selection: &CopSelection) -> Option<String> {
+    let quoted_id = selection.id.replace('\\', "\\\\").replace('"', "\\\"");
+    (selection.kind == CopItemKind::Bird).then(|| format!(".map-bird-label[data-entity-id=\"{quoted_id}\"]"))
+}
+
+/// Without this the keyboard starts at the top of the page again.
+fn return_focus_from(selection: &CopSelection) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else { return };
+    let find = |selector: String| {
+        document.query_selector(&selector).ok().flatten()?.dyn_into::<web_sys::HtmlElement>().ok()
+    };
+    let candidates = [
+        row_control(selection),
+        map_label_selector(selection).and_then(find),
+        find(list_heading_selector(selection.kind)),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        let _ = candidate.focus();
+        // One that is not displayed does not take it.
+        if document.active_element().as_ref() == Some(candidate.as_ref()) {
+            return;
+        }
+    }
 }
 
 /// The section takes room from the lists, which can push the chosen row out of view.
@@ -80,10 +121,7 @@ pub fn SelectedItemSection() -> impl IntoView {
             let (state, selection) = (state.clone(), selection.clone());
             move |_| {
                 state.clear_cop_selection();
-                // The button is gone; without this the keyboard starts at the top again.
-                if let Some(control) = row_control(&selection) {
-                    let _ = control.focus();
-                }
+                return_focus_from(&selection);
             }
         };
         Some(view! {

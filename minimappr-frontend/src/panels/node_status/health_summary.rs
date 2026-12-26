@@ -4,7 +4,7 @@ use crate::event_text::age_text;
 use crate::map::bindings::pan_to;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::{AppState, CopItemKind, NodeStatus};
-use crate::ui::health_chip_class;
+use crate::ui::{cop_sidebar_element_id, health_chip_class};
 use crate::workspace::dock_section::{HeadingTone, SectionHeading};
 use leptos::prelude::*;
 
@@ -130,6 +130,7 @@ pub fn NodeHealthSummary() -> impl IntoView {
 fn SelectNodeButton(node_id: String, map_anchor: Option<(f64, f64)>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let selected_id = node_id.clone();
+    let element_id = cop_sidebar_element_id(CopItemKind::Node, &node_id);
     let select = move |_| {
         state.select_cop_item(CopItemKind::Node, selected_id.clone());
         if let Some((lat, lon)) = map_anchor {
@@ -137,7 +138,9 @@ fn SelectNodeButton(node_id: String, map_anchor: Option<(f64, f64)>) -> impl Int
         }
     };
     view! {
-        <button type="button" class="node-health-name" title="Show this node" on:click=select>{node_id}</button>
+        <button type="button" id=element_id class="node-health-name" title="Show this node" on:click=select>
+            {node_id}
+        </button>
     }
 }
 

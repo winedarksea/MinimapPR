@@ -1,16 +1,18 @@
 //! A side dock and the separator that changes its width.
 
+use super::dock_widths::DockWidths;
 use super::layout::{DockSide, MAX_DOCK_WIDTH_PX, MIN_DOCK_WIDTH_PX};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 const KEYBOARD_RESIZE_STEP_PX: f64 = 20.0;
 
+/// Not limited yet: what fits depends on the window and the other dock.
 fn width_after_moving_separator(side: DockSide, width_px: f64, moved_right_px: f64) -> f64 {
-    side.clamp_width(match side {
+    match side {
         DockSide::Left => width_px + moved_right_px,
         DockSide::Right => width_px - moved_right_px,
-    })
+    }
 }
 
 /// Arrows move the separator the way they point; `None` for any other key.
@@ -29,11 +31,12 @@ struct SeparatorDrag {
     pointer_id: i32,
     start_x: f64,
     start_width_px: f64,
+    start_choice_px: f64,
 }
 
 /// Focusable, for the arrow keys; pointer events cover mouse, pen and touch.
 #[component]
-fn DockSeparator(side: DockSide, width_px: RwSignal<f64>) -> impl IntoView {
+fn DockSeparator(side: DockSide, widths: DockWidths) -> impl IntoView {
     let drag = StoredValue::new(None::<SeparatorDrag>);
     let start_drag = move |event: web_sys::PointerEvent| {
         if !event.is_primary() || event.button() != 0 {
@@ -48,21 +51,24 @@ fn DockSeparator(side: DockSide, width_px: RwSignal<f64>) -> impl IntoView {
             drag.set_value(Some(SeparatorDrag {
                 pointer_id: event.pointer_id(),
                 start_x: event.client_x() as f64,
-                start_width_px: width_px.get_untracked(),
+                start_width_px: untrack(|| widths.shown(side)),
+                start_choice_px: untrack(|| widths.chosen(side)),
             }));
         }
     };
     let move_separator = move |event: web_sys::PointerEvent| {
         if let Some(drag) = drag.get_value().filter(|drag| drag.pointer_id == event.pointer_id()) {
             let moved_right_px = event.client_x() as f64 - drag.start_x;
-            width_px.set(width_after_moving_separator(side, drag.start_width_px, moved_right_px));
+            let wanted_px = width_after_moving_separator(side, drag.start_width_px, moved_right_px);
+            widths.choose(side, wanted_px, drag.start_choice_px);
         }
     };
     let end_drag = move |_: web_sys::PointerEvent| drag.set_value(None);
     let resize_by_key = move |event: web_sys::KeyboardEvent| {
-        if let Some(next_width_px) = width_after_key(side, width_px.get_untracked(), &event.key()) {
+        let (shown_px, choice_px) = untrack(|| (widths.shown(side), widths.chosen(side)));
+        if let Some(wanted_px) = width_after_key(side, shown_px, &event.key()) {
             event.prevent_default();
-            width_px.set(next_width_px);
+            widths.choose(side, wanted_px, choice_px);
         }
     };
 
@@ -73,10 +79,10 @@ fn DockSeparator(side: DockSide, width_px: RwSignal<f64>) -> impl IntoView {
             tabindex="0"
             aria-orientation="vertical"
             aria-label=format!("Resize {} dock", side.name())
-            aria-valuemin=MIN_DOCK_WIDTH_PX.to_string()
-            aria-valuemax=MAX_DOCK_WIDTH_PX.to_string()
-            aria-valuenow=move || format!("{:.0}", width_px.get())
-            aria-valuetext=move || format!("{:.0} pixels wide", width_px.get())
+            aria-valuemin=move || format!("{:.0}", widths.narrowest_shown(side))
+            aria-valuemax=move || format!("{:.0}", widths.widest_shown(side))
+            aria-valuenow=move || format!("{:.0}", widths.shown(side))
+            aria-valuetext=move || format!("{:.0} pixels wide", widths.shown(side))
             on:pointerdown=start_drag
             on:pointermove=move_separator
             on:pointerup=end_drag
@@ -87,21 +93,15 @@ fn DockSeparator(side: DockSide, width_px: RwSignal<f64>) -> impl IntoView {
     }
 }
 
-/// Its width comes from the custom properties of `dock_width_properties`, so the
-/// stylesheet can limit it on small screens.
+/// Its width comes from the custom properties of `DockWidths::style_properties`.
 #[component]
-pub fn WorkspaceDock(side: DockSide, width_px: RwSignal<f64>, children: Children) -> impl IntoView {
+pub fn WorkspaceDock(side: DockSide, widths: DockWidths, children: Children) -> impl IntoView {
     view! {
         <aside class=format!("workspace-dock workspace-dock-{}", side.name())>
-            <DockSeparator side width_px />
+            <DockSeparator side widths />
             {children()}
         </aside>
     }
-}
-
-/// For the element that holds both docks: what lies between them needs the widths too.
-pub fn dock_width_properties(left_width_px: f64, right_width_px: f64) -> String {
-    format!("--chosen-left-dock-width: {left_width_px:.0}px; --chosen-right-dock-width: {right_width_px:.0}px;")
 }
 
 #[cfg(test)]
@@ -109,12 +109,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_separator_follows_the_arrow_and_stays_within_the_limits() {
+    fn the_separator_follows_the_arrow() {
         assert_eq!(width_after_key(DockSide::Left, 300.0, "ArrowRight"), Some(320.0));
         assert_eq!(width_after_key(DockSide::Right, 300.0, "ArrowRight"), Some(280.0));
         assert_eq!(width_after_key(DockSide::Right, 300.0, "ArrowLeft"), Some(320.0));
-        assert_eq!(width_after_key(DockSide::Left, MAX_DOCK_WIDTH_PX, "ArrowRight"), Some(MAX_DOCK_WIDTH_PX));
         assert_eq!(width_after_key(DockSide::Left, 300.0, "Tab"), None);
-        assert_eq!(width_after_moving_separator(DockSide::Right, 300.0, 5_000.0), MIN_DOCK_WIDTH_PX);
     }
 }
