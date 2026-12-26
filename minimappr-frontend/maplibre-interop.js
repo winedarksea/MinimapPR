@@ -1112,6 +1112,11 @@
       schedulePendingUpsertFlush();
       return;
     }
+    // The style can finish loading before the queue's timer runs. What is still queued
+    // then is older than this call and must not be drawn over it.
+    const queued = _pendingUpsertsByLayerId[layerId];
+    delete _pendingUpsertsByLayerId[layerId];
+    if (data === null && queued) data = queued.data;
     if (data === null && _pendingLayerData[sourceId]) data = _pendingLayerData[sourceId];
     delete _pendingLayerData[sourceId];
     const source = map.getSource(sourceId);

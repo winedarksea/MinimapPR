@@ -184,6 +184,27 @@ test("generic layer upserts while the style loads coalesce and keep the latest d
   interop._test.useMapForTest(null);
 });
 
+test("data queued while the style loads never replaces data given after it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const interop = globalThis.mapInterop;
+  const map = mapWithPaint();
+  map.styleLoaded = false;
+  interop._test.useMapForTest(map);
+  interop.setHeatmapPoints([], 1); // Queued.
+  interop.ensureLayer("entity-a", JSON.stringify({ type: "geojson", layer: { type: "circle", paint: {} } }));
+  interop.setLayerData("entity-a", JSON.stringify({ features: ["queued"] }));
+  map.styleLoaded = true; // Before the queue's timer runs, the answer arrives.
+  interop.setHeatmapPoints([[45, -93, 4]], 4);
+  interop.ensureLayer("entity-a", JSON.stringify({ type: "geojson", layer: { type: "circle", paint: {} } }));
+  assert.deepEqual(map.getSource("entity-a").data.features, ["queued"]);
+  interop.setLayerData("entity-a", JSON.stringify({ features: ["newer"] }));
+  t.mock.timers.tick(500);
+  assert.equal(map.getSource("heatmap").data.features.length, 1);
+  assert.equal(map.heatWeightOf(4), 1);
+  assert.deepEqual(map.getSource("entity-a").data.features, ["newer"]);
+  interop._test.useMapForTest(null);
+});
+
 test("the highlight reaches the map while other sources are loading", () => {
   const interop = globalThis.mapInterop;
   const map = stubMap(); // isStyleLoaded() stays false
