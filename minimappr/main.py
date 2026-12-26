@@ -45,6 +45,7 @@ from minimappr.api.alert_action_routes import alert_action_router
 from minimappr.api.alert_audio_routes import alert_audio_router
 from minimappr.api.alert_routes import alert_router
 from minimappr.api.analytics_daily_routes import analytics_daily_router
+from minimappr.api.analytics_detection_list_routes import analytics_detection_list_router
 from minimappr.api.analytics_heatmap_routes import analytics_heatmap_router
 from minimappr.api.analytics_label_detail_routes import analytics_label_detail_router
 from minimappr.api.analytics_label_routes import analytics_label_router
@@ -1691,6 +1692,7 @@ app.include_router(alert_router)  # /api/v1/alerts, /api/v1/alerts/{id}
 app.include_router(analytics_daily_router)  # GET /api/v1/analytics/daily
 app.include_router(analytics_label_router)  # GET /api/v1/labels, /api/v1/analytics/labels, /api/v1/analytics/classifiers
 app.include_router(analytics_label_detail_router)  # GET /api/v1/analytics/labels/{label}
+app.include_router(analytics_detection_list_router)  # GET /api/v1/analytics/detections
 app.include_router(analytics_heatmap_router)  # GET /api/v1/analytics/heatmap
 app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/*, /api/v1/node-artifacts/*
 app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/calibration/*
