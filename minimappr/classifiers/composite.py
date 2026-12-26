@@ -12,11 +12,12 @@ confidence and its id is recorded as ``features["winner_member"]``.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
-from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.base import AudioClassifier, NewAudioClip
 from minimappr.classifiers.composite_timed_labels import (
     TIMED_LABELS_FEATURE_KEY,
     member_segment_rows,
@@ -118,6 +119,12 @@ class CompositeClassifier(AudioClassifier):
             member.classifier.cancel_pending()
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
+        return self._combined_result(lambda classifier: classifier.classify(samples, sample_rate_hz))
+
+    def classify_new_audio(self, audio: NewAudioClip, sample_rate_hz: int) -> ClassificationResult:
+        return self._combined_result(lambda classifier: classifier.classify_new_audio(audio, sample_rate_hz))
+
+    def _combined_result(self, classify_with: Callable[[AudioClassifier], ClassificationResult]) -> ClassificationResult:
         combined_scores: dict[str, float] = {}
         feature_summary: dict[str, object] = {}
         ensemble: list[dict[str, object]] = []
@@ -137,7 +144,7 @@ class CompositeClassifier(AudioClassifier):
 
         for member in self._members:
             try:
-                result = member.classifier.classify(samples, sample_rate_hz)
+                result = classify_with(member.classifier)
             except Exception:  # noqa: BLE001 - one broken member must not sink the rest
                 logger.exception("Composite member %s failed; skipping", member.member_id)
                 continue

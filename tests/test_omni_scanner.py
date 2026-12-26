@@ -7,7 +7,9 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
+from minimappr.classifiers.base import AudioClassifier
 from minimappr.core.omni_scanner import ContinuousOmniScanner, OmniScanResult
+from minimappr.core.recent_sensor_windows import RecentSensorWindows, SampleStreamPosition
 from minimappr.models import ClassificationResult, NodeSpec, NodeType
 
 
@@ -38,15 +40,21 @@ class _StubBuffer:
         self._sr = sample_rate_hz
         self._end_ns = end_ns
 
-    async def get_recent_window_with_coverage_for_sensors(self, sensor_ids, window_seconds):
+    async def get_recent_windows_with_positions_for_sensors(self, sensor_ids, window_seconds):
         available = {sid: self._windows[sid] for sid in sensor_ids if sid in self._windows}
         if not available:
             return None
         coverage = {sid: self._coverage.get(sid, np.ones(len(window), dtype=bool)) for sid, window in available.items()}
-        return available, coverage, self._sr, self._end_ns
+        return RecentSensorWindows(
+            windows=available,
+            coverage=coverage,
+            positions={sid: SampleStreamPosition(stream_epoch=1, start_sample_index=0) for sid in available},
+            sample_rate_hz=self._sr,
+            latest_end_ns=self._end_ns,
+        )
 
 
-class _StubClassifier:
+class _StubClassifier(AudioClassifier):
     def __init__(self, label="Bird", confidence=0.7):
         self.calls = 0
         self.close_calls = 0
@@ -70,6 +78,8 @@ class _Settings:
     omni_scan_interval_seconds = 30.0
     omni_scan_window_seconds = 15.0
     omni_scan_min_rms = 0.01
+    # The stub windows are 1 s long, some with gaps.
+    omni_scan_shortest_clip_seconds = 0.5
     omni_scan_clearest_channel_gate_enabled = False
 
 

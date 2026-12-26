@@ -150,7 +150,8 @@ from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistr
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.pipeline_drop_summary import ORDINARY_DROP_REASONS, PipelineDropSummary
-from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
+from minimappr.core.omni_scan_new_audio import OmniScanNewAudioTracker
+from minimappr.core.pipeline_realtime import DetectionDelaySource, PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
     LEGACY_PRIOR_PROJECTED,
@@ -819,6 +820,7 @@ class FusionNode:
         self._omni_scanner: Any = None
         self._omni_scanner_rebind_task: asyncio.Task | None = None
         self._omni_scanner_wanted = False
+        self._omni_scan_new_audio_tracker = OmniScanNewAudioTracker()
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -894,6 +896,7 @@ class FusionNode:
                 sink=self.ingest_continuous_scan_result,
                 high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
                 noise_floor_gate_config=self.settings.omni_scan_noise_floor_gate_config(),
+                new_audio_tracker=self._omni_scan_new_audio_tracker,
             )
             await self._omni_scanner.start()
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
@@ -1215,7 +1218,7 @@ class FusionNode:
             # is retained below in classification features instead of
             # inventing a value outside the persisted DetectionEvent contract.
             source_type="raw_sensor",
-            time_quality=TimeQuality.FREE_RUNNING,
+            time_quality=self.registry.latest_clock_quality.get(node.id) or TimeQuality.FREE_RUNNING,
             source_observation_ids=[],
         )
         localization_branch = LocalizationBranch(
@@ -1285,6 +1288,7 @@ class FusionNode:
         )
         if detection_product is None:
             return
+        detection_product.delay_source = DetectionDelaySource.OMNI_SCAN
         await self._process_rules_and_delivery(detection_product)
 
     async def _ingest_request(
@@ -3523,7 +3527,9 @@ class FusionNode:
         await self.live_callback(payload)
         self._metrics.detections_emitted += 1
         self._metrics.last_detection_emission_ns = time.time_ns()
-        self._realtime_tracker.record_completed(event_time_ns=product.event_time_ns)
+        self._realtime_tracker.record_completed(
+            event_time_ns=product.event_time_ns, source=product.delay_source
+        )
 
         # --- Field Mode W3-entity --- each rule fires once per entity (grace-aware).
         if self.entity_reporting is not None and self.entity_reporting.applies_to(detection.label_category):

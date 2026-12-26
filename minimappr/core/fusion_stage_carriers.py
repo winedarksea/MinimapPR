@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from minimappr.core.audio_buffer import AudioCoverageStats
+from minimappr.core.pipeline_realtime import DetectionDelaySource
 from minimappr.models import DetectionEvent, TimeQuality, TrackState
 
 if TYPE_CHECKING:
@@ -100,6 +101,8 @@ class DetectionProduct:
     entity_id: str | None = None  # Field Mode W3-entity
     # This call's own audio and snapshot, for an alert it may raise.
     evidence: "HeardCallEvidence | None" = None
+    # Which delay statistic it counts in (core/pipeline_realtime.py).
+    delay_source: DetectionDelaySource = DetectionDelaySource.TRIGGER
 
 
 @dataclass(slots=True)

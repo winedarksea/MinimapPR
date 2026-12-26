@@ -778,6 +778,12 @@ class IngestProcessor:
                     timing_diagnostics=frame.timing_diagnostics,
                 )
             )
+        self._registry.latest_clock_quality.record(
+            runtime.spec.id,
+            boot_session=boot_session,
+            frame_sequence=frame.sequence,
+            time_quality=frame.time_quality,
+        )
         # After the append: the measured residual and step state include this frame.
         buffer_clock_trust = await self._buffer.sensor_clock_trust(runtime.sensor_ids[0]) if runtime.sensor_ids else None
         residual_over_hard_limit = buffer_clock_trust is not None and buffer_clock_trust.timeline_residual_over_hard_limit

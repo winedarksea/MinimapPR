@@ -22,9 +22,12 @@ consecutive matching cycles *within* one sufficiently long window (see
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import numpy as np
 
-from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.base import AudioClassifier, NewAudioClip
 from minimappr.models import ClassificationResult
 
 # (state, nominal_duration_seconds) runs for one full cadence cycle.
@@ -223,8 +226,13 @@ def _match_from(
 
 
 def _best_match(
-    runs: list[tuple[int, float]], template: tuple[tuple[int, float], ...], tolerance: float
+    runs: list[tuple[int, float]],
+    template: tuple[tuple[int, float], ...],
+    tolerance: float,
+    is_new_alarm: Callable[[int, int], bool] | None = None,
 ) -> tuple[int, float]:
+    """Most cycles matched in a row. ``is_new_alarm(first run, end run)`` can
+    reject a match, so a shorter new alarm is found beside a longer old one."""
     best_count, best_err = 0, 1.0
     template_start_state = template[0][0]
     for start in range(len(runs)):
@@ -232,8 +240,62 @@ def _best_match(
             continue
         count, err = _match_from(runs, start, template, tolerance)
         if count > best_count or (count == best_count and err < best_err):
+            if is_new_alarm is not None and count > 0 and not is_new_alarm(start, start + count * len(template)):
+                continue
             best_count, best_err = count, err
     return best_count, best_err
+
+
+@dataclass(frozen=True, slots=True)
+class _NewAlarmRule:
+    """Whether a matched alarm is news, given which audio was classified before.
+
+    It is when a new pulse belongs to it, or when the old audio alone did not
+    hold an alarm there yet. An alarm whose last pause merely runs on into new
+    audio was already reported.
+    """
+
+    runs: list[tuple[int, float]]
+    template: tuple[tuple[int, float], ...]
+    tolerance: float
+    min_repeats: int
+    min_pulse_samples: int
+    sample_is_new: np.ndarray
+    sample_rate_hz: int
+
+    def __call__(self, first_run: int, end_run: int) -> bool:
+        # Sample offsets of every run boundary.
+        run_edges = np.rint(
+            np.cumsum([0.0, *(duration for _, duration in self.runs)]) * self.sample_rate_hz
+        ).astype(int)
+        for run in range(first_run, end_run):
+            new_samples = np.count_nonzero(self.sample_is_new[run_edges[run] : run_edges[run + 1]])
+            if self.runs[run][0] == 1 and new_samples >= self.min_pulse_samples:
+                return True
+        match_start = run_edges[first_run]
+        new_offsets = np.flatnonzero(self.sample_is_new[match_start : run_edges[end_run]])
+        if new_offsets.size == 0:
+            return False
+        first_new_seconds = (match_start + int(new_offsets[0])) / self.sample_rate_hz
+        old_runs = _runs_before(self.runs, first_new_seconds)
+        for start in range(len(old_runs)):
+            if old_runs[start][0] != self.template[0][0]:
+                continue
+            count, _ = _match_from(old_runs, start, self.template, self.tolerance)
+            if count >= self.min_repeats and start + count * len(self.template) > first_run:
+                return False
+        return True
+
+
+def _runs_before(runs: list[tuple[int, float]], end_seconds: float) -> list[tuple[int, float]]:
+    cut: list[tuple[int, float]] = []
+    remaining = end_seconds
+    for state, duration in runs:
+        if remaining <= 0.0:
+            break
+        cut.append((state, min(duration, remaining)))
+        remaining -= duration
+    return cut
 
 
 class TemporalAlarmClassifier(AudioClassifier):
@@ -274,6 +336,15 @@ class TemporalAlarmClassifier(AudioClassifier):
         self.min_event_seconds = max(0.0, float(min_event_seconds))
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
+        return self._classify(samples, sample_rate_hz)
+
+    def classify_new_audio(self, audio: NewAudioClip, sample_rate_hz: int) -> ClassificationResult:
+        # The cadence takes 12-15 s, so the clip alone could never hold it.
+        return self._classify(audio.window, sample_rate_hz, audio.window_sample_is_new)
+
+    def _classify(
+        self, samples: np.ndarray, sample_rate_hz: int, sample_is_new: np.ndarray | None = None
+    ) -> ClassificationResult:
         samples = np.asarray(samples)
         if samples.ndim > 1:
             samples = np.mean(samples, axis=0)
@@ -301,8 +372,22 @@ class TemporalAlarmClassifier(AudioClassifier):
         )
         runs = _despeckle_runs(_segment_runs(state, hop_seconds), self.min_event_seconds)
 
-        t3_count, t3_err = _best_match(runs, T3_TEMPLATE, self.tolerance)
-        t4_count, t4_err = _best_match(runs, T4_TEMPLATE, self.tolerance)
+        def best_match(template: tuple[tuple[int, float], ...]) -> tuple[int, float]:
+            if sample_is_new is None:
+                return _best_match(runs, template, self.tolerance)
+            new_alarm_rule = _NewAlarmRule(
+                runs=runs,
+                template=template,
+                tolerance=self.tolerance,
+                min_repeats=self.min_repeats,
+                min_pulse_samples=max(1, round(self.min_event_seconds * sample_rate_hz)),
+                sample_is_new=sample_is_new,
+                sample_rate_hz=sample_rate_hz,
+            )
+            return _best_match(runs, template, self.tolerance, new_alarm_rule)
+
+        t3_count, t3_err = best_match(T3_TEMPLATE)
+        t4_count, t4_err = best_match(T4_TEMPLATE)
 
         candidates = [
             ("alarm_t3", t3_count, t3_err),

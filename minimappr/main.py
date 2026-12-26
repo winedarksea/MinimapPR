@@ -3106,6 +3106,7 @@ async def get_config(request: Request) -> dict:
         "omni_scan_interval_seconds": settings.omni_scan_interval_seconds,
         "omni_scan_window_seconds": settings.omni_scan_window_seconds,
         "omni_scan_min_rms": settings.omni_scan_min_rms,
+        "omni_scan_shortest_clip_seconds": settings.omni_scan_shortest_clip_seconds,
         "omni_scan_clearest_channel_gate_enabled": settings.omni_scan_clearest_channel_gate_enabled,
         "yamnet_min_confidence": settings.yamnet_min_confidence,
         "detection_min_confidence": settings.detection_min_confidence,

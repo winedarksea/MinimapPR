@@ -22,7 +22,7 @@ from typing import Any
 
 import numpy as np
 
-from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.base import AudioClassifier, NewAudioClip
 from minimappr.classifiers.composite import CompositeClassifier
 from minimappr.classifiers.factory import create_context_classifier
 from minimappr.classifiers.routing import CONTEXT_OMNI_CONTINUOUS, load_routing
@@ -45,6 +45,9 @@ class OmniScanClassifier(AudioClassifier):
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         return self.context_classifier.classify(samples, sample_rate_hz)
+
+    def classify_new_audio(self, audio: NewAudioClip, sample_rate_hz: int) -> ClassificationResult:
+        return self.context_classifier.classify_new_audio(audio, sample_rate_hz)
 
     def close(self) -> None:
         for member in self.owned_members:

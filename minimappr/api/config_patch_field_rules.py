@@ -87,6 +87,10 @@ def config_patch_field_error(key: str, value: object) -> tuple[str | None, objec
         math.isfinite(value) and value >= 0.0  # type: ignore[arg-type,operator]
     ):
         return "birdnet_batch_max_wait_seconds: must be finite and >= 0", value
+    elif key == "omni_scan_shortest_clip_seconds" and not (
+        math.isfinite(value) and value >= 0.0  # type: ignore[arg-type,operator]
+    ):
+        return "omni_scan_shortest_clip_seconds: must be finite and >= 0", value
     elif key == "localization_cross_node_relative_energy_floor" and not (
         0.0 <= value <= 1.0  # type: ignore[operator]
     ):
