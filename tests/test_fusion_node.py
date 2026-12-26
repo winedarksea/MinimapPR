@@ -2410,10 +2410,13 @@ async def test_fusion_status_exposes_health_and_buffer_state(
     assert "buffer_state" in status
     assert isinstance(status["buffer_state"], list)
 
-    # Simulate trigger-without-emission to flip active_drought via timestamps.
+    # A trigger that waits while nothing is finished (core/detection_progress.py).
     now_ns = time.time_ns()
     fusion._metrics.last_trigger_enqueue_ns = now_ns
     fusion._metrics.last_detection_emission_ns = now_ns - 120 * 1_000_000_000
+    fusion._record_stage_enqueue(
+        stage_name="localization", item_id="evt-waiting", event_time_ns=now_ns - 90 * 1_000_000_000
+    )
 
     status2 = await fusion.status()
     assert status2["health"]["active_drought"] is True

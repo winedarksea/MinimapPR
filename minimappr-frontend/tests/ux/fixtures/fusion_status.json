@@ -21,8 +21,10 @@
  "drop_on_backpressure": true,
  "health": {
   "active_drought": false,
+  "detection_stop_reason": null,
   "seconds_since_last_emission": null,
-  "seconds_since_last_trigger": null
+  "seconds_since_last_trigger": null,
+  "sounds_heard_none_recognised": false
  },
  "ingest_metadata_writer": {
   "dropped_bit_reports": 0,
