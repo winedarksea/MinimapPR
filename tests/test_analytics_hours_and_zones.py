@@ -249,7 +249,7 @@ async def test_a_label_with_any_character_has_a_history(client, storage, label):
     assert (detail["label"], detail["total"]) == (label, 1)
 
 
-@pytest.mark.parametrize("stored", ["null", "[1]", "{broken", "", "3", '{"winner_member": 7}'])
+@pytest.mark.parametrize("stored", ["null", "[1]", "{broken", "", "3", '{"winner_member": 7}', '{"winner_member": " "}', '{"winner_member": ""}'])
 async def test_one_bad_feature_summary_does_not_hide_the_other_calls(client, storage, stored):
     bad_id = await hear(storage, "2026-12-19T15:17:00+00:00")
     await hear(storage, "2026-12-19T16:17:00+00:00")
@@ -265,7 +265,10 @@ async def test_one_bad_feature_summary_does_not_hide_the_other_calls(client, sto
         assert answer.status_code == 200, route
     counted = (await client.get("/api/v1/analytics/classifiers")).json()["classifiers"]
     assert {row["name"]: row["count"] for row in counted}["birdnet"] == 1
-    assert all(isinstance(row["name"], str) for row in counted)
+    # Every one that is offered can also be chosen.
+    for row in counted:
+        chosen = await client.get("/api/v1/analytics/detections", params={"window": "7d", "classifier": row["name"]})
+        assert (chosen.json()["classifier"], chosen.json()["total"]) == (row["name"], row["count"])
 
 
 async def test_old_summaries_with_bare_infinity_keep_their_classifier(client, storage):

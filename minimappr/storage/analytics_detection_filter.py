@@ -54,11 +54,11 @@ FEATURE_SUMMARY_IS_READABLE_SQL = (
     if sqlite3.sqlite_version_info >= (3, 42)
     else "json_valid(feature_summary_json)"
 )
-# "yamnet" for older rows without a winner mirrors `core/assembly.py`. The CASE
+# "yamnet" for older rows without a winner, or with an empty one, mirrors `core/assembly.py`. The CASE
 # keeps one unreadable row from failing the whole query.
 CLASSIFIER_SQL = (
     f"COALESCE(CASE WHEN {FEATURE_SUMMARY_IS_READABLE_SQL}"
-    " THEN CAST(json_extract(feature_summary_json, '$.winner_member') AS TEXT) END, 'yamnet')"
+    " THEN NULLIF(TRIM(json_extract(feature_summary_json, '$.winner_member')), '') END, 'yamnet')"
 )
 
 
