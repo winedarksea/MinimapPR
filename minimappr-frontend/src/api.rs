@@ -2,7 +2,9 @@
 //! `crate::api::...` paths re-exported here.
 
 mod camera_calibration;
+mod detection_review;
 mod hass;
+mod http_failure;
 mod overlays;
 mod polling;
 mod ptz;
@@ -12,6 +14,8 @@ mod transcript_feed;
 pub use camera_calibration::{
     camera_calibration_action, get_camera_calibration, CalibrationAction,
 };
+pub use detection_review::patch_detection_review;
+pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
@@ -145,30 +149,6 @@ pub async fn fetch_heatmap(window: &str) -> Result<HeatmapResponse, String> {
         .map_err(|error| error.to_string())?;
     if resp.ok() {
         resp.json::<HeatmapResponse>()
-            .await
-            .map_err(|error| error.to_string())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
-}
-
-pub async fn patch_detection_review(
-    detection_id: &str,
-    payload: serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let encoded = js_sys::encode_uri_component(detection_id)
-        .as_string()
-        .unwrap_or_default();
-    let url = format!("/api/v1/detections/{encoded}/review");
-    let resp = Request::patch(&url)
-        .header("Content-Type", "application/json")
-        .body(serde_json::to_string(&payload).unwrap_or_default())
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if resp.ok() {
-        resp.json::<serde_json::Value>()
             .await
             .map_err(|error| error.to_string())
     } else {
