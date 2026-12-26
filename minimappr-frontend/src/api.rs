@@ -3,10 +3,13 @@
 
 mod camera_calibration;
 mod detection_review;
+mod feed_records;
+mod feed_request;
 mod hass;
 mod heatmap;
 mod http_failure;
 mod linked_call;
+mod live_feed_settings;
 mod overlays;
 mod polling;
 mod ptz;
@@ -21,6 +24,7 @@ pub use detection_review::patch_detection_review;
 pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
+pub use live_feed_settings::{HANDLED_ALERT_LIST_LIMIT, OPEN_ALERT_LIST_LIMIT, TRACK_LIST_LIMIT};
 pub use linked_call::{get_linked_call, LinkedCallAnswer};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
@@ -36,17 +40,6 @@ pub(crate) use transcript_feed::upsert_transcript_line;
 
 use crate::state::{NodeStatus, ZoneSpec};
 use gloo_net::http::Request;
-use serde::de::DeserializeOwned;
-
-async fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
-    let resp = Request::get(url).send().await.map_err(|error| error.to_string())?;
-    if !resp.ok() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-    resp.json()
-        .await
-        .map_err(|error| format!("unreadable answer: {error}"))
-}
 
 pub async fn register_node(payload: serde_json::Value) -> Result<NodeStatus, String> {
     let resp = Request::post("/api/v1/nodes")

@@ -1,5 +1,5 @@
 // `node tests/ux/support/serve.js [port]`: the built bundle with the scene behind it, for looking at
-// it by hand or for tests that bring their own page. No /ws/live: the page shows "reconnecting".
+// it by hand or for tests that bring their own page. No /ws/live: the page shows "No live events".
 const path = require("node:path");
 const { ApiDouble, answerBody } = require("./api-double");
 const { loadScene } = require("./scene");

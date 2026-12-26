@@ -47,6 +47,13 @@ function reviewDetection(scene, { params, body }) {
   return json(copies[0]);
 }
 
+/** As the server: the asked statuses, newest first, then the limit. */
+function listAlerts(scene, { query }) {
+  const statuses = query.getAll("status");
+  const asked = scene.alerts.filter((alert) => !statuses.length || statuses.includes(alert.status));
+  return json(asked.sort((a, b) => b.timestamp_ns - a.timestamp_ns).slice(0, Number(query.get("limit") ?? 100)));
+}
+
 function updateAlert(scene, { params, query }) {
   const alert = scene.alerts.find((candidate) => candidate.id === params.id);
   if (!alert) return notFound("Alert not found");
@@ -81,7 +88,7 @@ const SCENE_ROUTES = {
   "GET /api/v1/detections/:id/similar": () => notFound("Detection has no stored embedding"),
   "PATCH /api/v1/detections/:id/review": reviewDetection,
   "GET /api/v1/labels": (scene) => json(scene.known_labels),
-  "GET /api/v1/alerts": (scene) => json(scene.alerts),
+  "GET /api/v1/alerts": listAlerts,
   "PATCH /api/v1/alerts/:id": updateAlert,
   "GET /api/v1/cop/status": (scene) => json(scene.cop_status),
   "GET /api/v1/fusion/status": (scene) => json(scene.fusion_status),

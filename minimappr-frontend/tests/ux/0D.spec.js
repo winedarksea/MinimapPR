@@ -8,7 +8,7 @@ test("a failed action is open, is named as failed, and can be dismissed", async 
   await expect(failedAlert(page)).toBeVisible();
   await expect(failedAlert(page).getByText("action failed", { exact: true })).toHaveClass(/danger/);
   await expect(page.locator("article.alert-card")).toHaveCount(3);
-  await expect(page.locator(".alert-triage-counters").getByText("3 open", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Alerts", exact: true }).getByText("3 open", { exact: true })).toBeVisible();
   await expect(page.getByText(/escalate/i)).toHaveCount(0);
 
   await page.getByRole("button", { name: "Action failed", exact: true }).click();

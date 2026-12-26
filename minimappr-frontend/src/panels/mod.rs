@@ -1,4 +1,5 @@
 pub mod alert_audio;
+mod alert_filter;
 pub mod alerts;
 pub mod config;
 pub mod config_form;

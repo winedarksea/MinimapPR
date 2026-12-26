@@ -1,6 +1,7 @@
 use crate::api::{refresh_nodes, refresh_overlays, upsert_transcript_line};
 use crate::map::bindings::{pulse_node_heard_only_chip, pulse_track_marker};
 use crate::state::track_live_merge::{apply_live_track_update, apply_track_removed};
+use crate::state::alert_feed::show_live_alert;
 use crate::state::{upsert_newest, AppState, LiveEvent, WsStatus};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -85,9 +86,7 @@ fn handle_message(state: &AppState, text: &str) {
                 .update(|feed| upsert_newest(feed, det, |detection| &detection.event_id));
         }
         LiveEvent::Alert(alert) => {
-            state
-                .alerts
-                .update(|feed| upsert_newest(feed, alert, |alert| &alert.alert_id));
+            state.alerts.update(|feed| show_live_alert(feed, alert));
         }
         LiveEvent::TrackUpdate(track) => {
             let now_ms = js_sys::Date::now();
@@ -178,7 +177,6 @@ pub fn start_ws(state: AppState) {
     spawn_local(async move {
         let mut backoff_ms = 1_000u32;
         loop {
-            state.ws_status.set(WsStatus::Reconnecting);
             let ws = connect(state.clone());
 
             // Poll until closed
@@ -214,6 +212,7 @@ pub fn start_ws(state: AppState) {
             let _ = ws.close();
 
             TimeoutFuture::new(backoff_ms).await;
+            state.ws_status.set(WsStatus::Reconnecting);
             backoff_ms = (backoff_ms * 2).min(30_000);
         }
     });

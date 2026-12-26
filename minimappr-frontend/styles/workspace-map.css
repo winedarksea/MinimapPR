@@ -511,3 +511,49 @@
   gap: var(--mmp-density-gap-sm);
   padding: var(--mmp-density-gap-sm) 0;
 }
+
+/* ═══ Warnings on the live map, below the ribbon ════════════════ */
+.map-warnings {
+  display: grid;
+  gap: var(--mmp-density-gap-xs);
+  width: min(640px, 100%);
+  pointer-events: none;
+}
+
+.map-warnings:empty { display: none; }
+
+.map-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mmp-density-gap-sm);
+  padding: var(--mmp-density-gap-sm) var(--mmp-density-pad-panel);
+  border: 1px solid var(--mmp-sys-color-warn);
+  border-radius: var(--md-sys-shape-corner-sm);
+  background: var(--mmp-sys-color-warn-container);
+  color: var(--mmp-sys-color-on-warn-container);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: var(--md-sys-typescale-label-large-size);
+  line-height: 1.35;
+  pointer-events: auto;
+}
+
+.map-warning.danger {
+  border-color: var(--mmp-sys-color-danger);
+  background: var(--mmp-sys-color-danger-container);
+  color: var(--mmp-sys-color-on-danger-container);
+}
+
+.map-warning-icon {
+  flex: none;
+  font-size: 20px;
+}
+
+.map-warning-text {
+  display: grid;
+  min-width: 0;
+}
+
+.map-warning-detail {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  overflow-wrap: anywhere;
+}

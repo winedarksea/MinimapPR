@@ -62,6 +62,15 @@ impl SectionStatus {
     }
 }
 
+/// `None` when the answer could be read whole.
+pub fn unreadable_records_text(unreadable_record_count: usize) -> Option<String> {
+    match unreadable_record_count {
+        0 => None,
+        1 => Some("1 record could not be read and is missing here.".to_string()),
+        count => Some(format!("{count} records could not be read and are missing here.")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

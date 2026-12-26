@@ -4,6 +4,7 @@ use leptos::prelude::{Effect, Get, Memo, RwSignal, StoredValue, Track as _};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub mod alert_feed;
 mod detection;
 mod detection_wire;
 pub use detection_wire::SimilarDetectionMatch;
@@ -27,9 +28,11 @@ pub use track_live_merge::{LiveTrackLedger, TrackRemovedEvent};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum WsStatus {
+    /// The first attempt has no outcome yet.
+    #[default]
+    Connecting,
     Connected,
     Reconnecting,
-    #[default]
     Disconnected,
 }
 
@@ -217,7 +220,7 @@ impl AppState {
             config: RwSignal::new(None),
             cop_status: RwSignal::new(None),
             fusion_status: RwSignal::new(None),
-            ws_status: RwSignal::new(WsStatus::Disconnected),
+            ws_status: RwSignal::new(WsStatus::default()),
             filter: RwSignal::new(FilterState::default()),
             theme: RwSignal::new(crate::prefs::current_theme()),
             audio_drawer_open: RwSignal::new(false),

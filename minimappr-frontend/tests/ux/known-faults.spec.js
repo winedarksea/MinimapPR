@@ -64,7 +64,6 @@ test("M1: a failed status summary does not turn Ridge online", async ({ page, op
   await open("/cop");
   await expect(detectionRow(page, "call-0")).toBeVisible();
   await expect(ribbonValue(page, "Online")).not.toHaveText("0");
-  faultUntil("1F");
   await expect(ribbonValue(page, "Online")).toHaveText("2", { timeout: 4000 });
 });
 
