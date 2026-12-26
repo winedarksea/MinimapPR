@@ -1,80 +1,79 @@
-"""Detection density by rounded position, for the heatmap.
+"""Density of located calls by position, for the heatmaps.
 
 Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
 """
 
 from __future__ import annotations
 
-import math
+from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter
+from minimappr.storage.detection_location_evidence import (
+    DIRECTION_ONLY,
+    HEARD_ONLY,
+    LOCATED,
+    LOCATION_EVIDENCE_SQL,
+)
 
-from minimappr.storage.analytics_detection_filter import CLASSIFIER_SQL
-
-
-def _round_digits(bin_deg: float) -> int:
-    """Decimal places for SQLite ROUND() given a bin resolution in degrees.
-
-    e.g. 0.0001° → 4, 0.01° → 2, 1° → 0. Clamped to [0, 6].
-    """
-    if bin_deg <= 0:
-        return 4
-    return max(0, min(6, int(round(-math.log10(bin_deg)))))
+# Located on the site's own axes, but stored without latitude and longitude.
+NO_MAP_POSITION = "no_map_position"
+# Finer than the smallest bin; removes the noise of `index * bin_deg`.
+_BIN_CENTRE_DECIMALS = 9
 
 
 class HeatmapQueriesMixin:
     async def heatmap_bins(
         self,
+        detection_filter: AnalyticsDetectionFilter,
         *,
-        now_ns: int,
-        window_ns: int,
-        bin_deg: float = 0.0001,
-        labels: list[str] | None = None,
-        min_label_confidence: float | None = None,
-        max_bins: int = 5000,
-        classifier: str | None = None,
-    ) -> list[dict]:
-        """Pre-binned lat/lon/weight triplets for the geo heatmap view.
+        bin_deg: float,
+        max_bins: int,
+    ) -> dict:
+        """Located calls per square bin of `bin_deg` degrees, and how many calls have no place on the map.
 
-        `bin_deg` = rounding resolution in degrees (0.0001 ≈ 11 m at the equator).
-        Hard `max_bins` cap on the payload — we fall back to larger bins if needed.
-        `classifier` restricts to detections whose winning classifier member
-        matches (see `detection_matrix`).
+        `bins` holds the `max_bins` heaviest of `bin_count`; `located_calls`
+        counts all of them, and `excluded` the other calls by reason.
         """
         db = self._require_db()
-        start_ns = int(now_ns - window_ns)
-        clauses = [
-            "timestamp_ns >= ?",
-            "timestamp_ns <= ?",
-            "lat IS NOT NULL",
-            "lon IS NOT NULL",
-        ]
-        params: list[object] = [start_ns, int(now_ns)]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        if labels:
-            placeholders = ",".join("?" for _ in labels)
-            clauses.append(f"label IN ({placeholders})")
-            params.extend(labels)
-        if classifier:
-            clauses.append(f"{CLASSIFIER_SQL} = ?")
-            params.append(classifier)
-        where = " AND ".join(clauses)
-
-        # Single grouped query; SQLite handles ROUND efficiently.
+        where, parameters = detection_filter.where()
+        # Grouped by the evidence too, so one scan gives bins and excluded counts.
+        # MATERIALIZED: merged into the outer query, the evidence would be worked
+        # out several times per call, and it reads the call's JSON.
         rows = await (
             await db.execute(
                 f"""
+                WITH heard AS MATERIALIZED (
+                    SELECT lat, lon, {LOCATION_EVIDENCE_SQL} AS evidence FROM detections WHERE {where}
+                ),
+                placed AS (
+                    SELECT lat, lon,
+                        CASE WHEN evidence = '{LOCATED}' AND (lat IS NULL OR lon IS NULL)
+                            THEN '{NO_MAP_POSITION}' ELSE evidence END AS placement
+                    FROM heard
+                )
                 SELECT
-                    ROUND(lat, ?) AS lat,
-                    ROUND(lon, ?) AS lon,
-                    COUNT(*) AS weight
-                FROM detections
-                WHERE {where}
-                GROUP BY lat, lon
-                ORDER BY weight DESC
-                LIMIT ?
+                    placement,
+                    CASE WHEN placement = '{LOCATED}' THEN CAST(ROUND(lat / ?) AS INTEGER) END AS lat_index,
+                    CASE WHEN placement = '{LOCATED}' THEN CAST(ROUND(lon / ?) AS INTEGER) END AS lon_index,
+                    COUNT(*) AS calls
+                FROM placed
+                GROUP BY placement, lat_index, lon_index
+                ORDER BY calls DESC, lat_index, lon_index
                 """,
-                (_round_digits(bin_deg), _round_digits(bin_deg), *params, int(max_bins)),
+                (*parameters, float(bin_deg), float(bin_deg)),
             )
         ).fetchall()
-        return [{"lat": float(row["lat"]), "lon": float(row["lon"]), "weight": int(row["weight"])} for row in rows]
+        located = [row for row in rows if row["placement"] == LOCATED]
+        excluded = {DIRECTION_ONLY: 0, HEARD_ONLY: 0, NO_MAP_POSITION: 0}
+        excluded.update({row["placement"]: int(row["calls"]) for row in rows if row["placement"] != LOCATED})
+        return {
+            "bins": [
+                {
+                    "lat": round(row["lat_index"] * bin_deg, _BIN_CENTRE_DECIMALS),
+                    "lon": round(row["lon_index"] * bin_deg, _BIN_CENTRE_DECIMALS),
+                    "weight": int(row["calls"]),
+                }
+                for row in located[:max_bins]
+            ],
+            "bin_count": len(located),
+            "located_calls": sum(int(row["calls"]) for row in located),
+            "excluded": excluded,
+        }

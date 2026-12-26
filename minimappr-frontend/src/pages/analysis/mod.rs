@@ -1,4 +1,5 @@
 mod answer;
+mod count_basis;
 pub mod daily;
 mod filter_address;
 pub mod heatmap;
@@ -60,6 +61,7 @@ pub fn AnalysisLayout() -> impl IntoView {
                     }
                 }).collect_view()}
             </div>
+            <count_basis::CountBasisChoice filters />
             <div class="page-content">
                 <Outlet />
             </div>

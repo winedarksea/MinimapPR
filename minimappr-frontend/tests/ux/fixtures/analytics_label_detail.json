@@ -1,10 +1,11 @@
 {
+ "basis": "corrected",
  "classifier": null,
  "dow_histogram": [
   0,
   1,
   1,
-  7,
+  6,
   0,
   1,
   0
@@ -19,7 +20,7 @@
   1,
   1,
   1,
-  5,
+  4,
   2,
   0,
   0,
@@ -44,7 +45,7 @@
   0,
   0,
   0,
-  10,
+  9,
   0,
   0,
   0,
@@ -199,72 +200,6 @@
    "timestamp_ns": 1781103575000000000,
    "toa_ns": 1781103575000000000,
    "tor_ns": 1781103576000000000,
-   "track_id": null,
-   "training_example_kind": null,
-   "zone_ids": []
-  },
-  {
-   "alternative_positions_m": null,
-   "candidate_score": null,
-   "classifier_scores": {
-    "American Robin": 0.9
-   },
-   "confidence": 0.8,
-   "contributors": [],
-   "event_id": "past-robin-1",
-   "feature_summary": {
-    "spatial_display_mode": "node_only",
-    "winner_member": "birdnet"
-   },
-   "gdop": null,
-   "height_assumption": null,
-   "horizontal_outcome": null,
-   "id": "past-robin-1",
-   "iff_category": "unknown",
-   "label": "American Robin",
-   "label_category": "wildlife",
-   "label_confidence": 0.9,
-   "label_id": null,
-   "position_covariance_m2": null,
-   "position_geo": {
-    "alt_m": 220.0,
-    "lat": 40.0,
-    "lon": -88.0
-   },
-   "position_m": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "promote_to_training": false,
-   "range_lower_bound_m": null,
-   "received_level_db": -48.5,
-   "reference_sensor": "creek:0",
-   "report_window_end_ns": null,
-   "report_window_start_ns": null,
-   "reporting_modality": "omni",
-   "retention_tier": "short",
-   "review_label": "Song Sparrow",
-   "review_label_category": "wildlife",
-   "review_label_id": null,
-   "review_notes": "buzzy ending",
-   "review_state": "confirmed",
-   "review_updated_ns": 1781103600000000000,
-   "snippet_path": "snippets/past-robin-1.wav",
-   "source_node_id": "creek",
-   "source_observation_ids": [],
-   "source_sensors": [
-    "creek:0",
-    "creek:1"
-   ],
-   "source_type": "raw_sensor",
-   "spatial_display_mode": "node_only",
-   "stale_ns": null,
-   "tdoa_s": {},
-   "time_quality": "gps_locked",
-   "timestamp_ns": 1781098981000000000,
-   "toa_ns": 1781098981000000000,
-   "tor_ns": 1781098982000000000,
    "track_id": null,
    "training_example_kind": null,
    "zone_ids": []
@@ -796,7 +731,7 @@
    "zone_ids": []
   }
  ],
- "total": 10,
+ "total": 9,
  "tz": "America/Chicago",
  "window": "30d"
 }

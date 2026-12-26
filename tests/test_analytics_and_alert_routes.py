@@ -24,6 +24,7 @@ MOVED_ROUTES = (
     ("GET", "/api/v1/analytics/labels/Coyote"),
     ("GET", "/api/v1/analytics/classifiers"),
     ("GET", "/api/v1/analytics/heatmap"),
+    ("GET", "/api/v1/analytics/detections"),
 )
 
 

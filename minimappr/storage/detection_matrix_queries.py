@@ -5,57 +5,38 @@ Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from itertools import pairwise
+from typing import NamedTuple
 
-from minimappr.storage.analytics_detection_filter import COUNTED_LABEL_SQL, AnalyticsDetectionFilter
+from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter
+
+
+class DetectionMatrix(NamedTuple):
+    """`counts[label_index][bucket_index]` for the most heard labels; the rest covers all labels."""
+
+    labels: list[str]
+    counts: list[list[int]]
+    bucket_totals: list[int]
+    label_count: int
 
 
 class DetectionMatrixQueriesMixin:
     async def detection_matrix(
         self,
+        detection_filter: AnalyticsDetectionFilter,
         *,
         bucket_edges_ns: Sequence[int],
-        min_label_confidence: float | None = None,
-        max_labels: int = 64,
-        classifier: str | None = None,
-    ) -> tuple[list[str], list[list[int]], list[int]]:
-        """Count detections per label and bucket.
+        max_labels: int,
+    ) -> DetectionMatrix:
+        """Count the calls of the filter per label and bucket.
 
-        Returns (labels, counts[label_idx][bucket_idx], bucket_totals[bucket_idx]).
-        Bucket `i` is `[bucket_edges_ns[i], bucket_edges_ns[i + 1])`; widths may
-        differ. Labels are the top `max_labels` by total count.
+        Bucket `i` is `[bucket_edges_ns[i], bucket_edges_ns[i + 1])`; widths may differ.
         """
         db = self._require_db()
         buckets = list(pairwise(bucket_edges_ns))
-        where, parameters = AnalyticsDetectionFilter(
-            start_ns=bucket_edges_ns[0],
-            end_ns=bucket_edges_ns[-1],
-            min_label_confidence=min_label_confidence,
-            classifier=classifier,
-        ).where()
-
-        # Pick top-N labels by count in window — keeps payload small for "noisy" days.
-        top_rows = await (
-            await db.execute(
-                f"""
-                SELECT {COUNTED_LABEL_SQL} AS counted_label, COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY counted_label
-                ORDER BY c DESC
-                LIMIT ?
-                """,
-                (*parameters, int(max_labels)),
-            )
-        ).fetchall()
-        labels = [row["counted_label"] for row in top_rows]
-        counts = [[0] * len(buckets) for _ in labels]
-        bucket_totals = [0] * len(buckets)
-        if not labels:
-            return labels, counts, bucket_totals
-
-        label_to_idx = {label: index for index, label in enumerate(labels)}
+        where, parameters = detection_filter.where()
         bucket_rows = ",".join("(?,?,?)" for _ in buckets)
         bucket_parameters = [
             int(value) for index, (start_ns, end_ns) in enumerate(buckets) for value in (index, start_ns, end_ns)
@@ -65,7 +46,7 @@ class DetectionMatrixQueriesMixin:
             await db.execute(
                 f"""
                 WITH bucket(bucket_index, bucket_start_ns, bucket_end_ns) AS (VALUES {bucket_rows})
-                SELECT bucket_index, {COUNTED_LABEL_SQL} AS counted_label, COUNT(*) AS c
+                SELECT bucket_index, {detection_filter.counted_label_sql} AS counted_label, COUNT(*) AS c
                 FROM bucket CROSS JOIN detections
                     ON timestamp_ns >= bucket_start_ns AND timestamp_ns < bucket_end_ns
                 WHERE {where}
@@ -74,10 +55,20 @@ class DetectionMatrixQueriesMixin:
                 (*bucket_parameters, *parameters),
             )
         ).fetchall()
+
+        label_totals: Counter[str] = Counter()
+        bucket_totals = [0] * len(buckets)
+        row_of_label: defaultdict[str, list[int]] = defaultdict(lambda: [0] * len(buckets))
         for row in rows:
-            label_index = label_to_idx.get(row["counted_label"])
-            if label_index is None:
-                continue  # Not among the top labels.
-            counts[label_index][row["bucket_index"]] = int(row["c"])
-            bucket_totals[row["bucket_index"]] += int(row["c"])
-        return labels, counts, bucket_totals
+            count = int(row["c"])
+            label_totals[row["counted_label"]] += count
+            bucket_totals[row["bucket_index"]] += count
+            row_of_label[row["counted_label"]][row["bucket_index"]] = count
+        # A noisy day has hundreds of labels; the page gets the most heard ones.
+        labels = sorted(label_totals, key=lambda label: (-label_totals[label], label))[:max_labels]
+        return DetectionMatrix(
+            labels=labels,
+            counts=[row_of_label[label] for label in labels],
+            bucket_totals=bucket_totals,
+            label_count=len(label_totals),
+        )

@@ -4,6 +4,7 @@
 mod camera_calibration;
 mod detection_review;
 mod hass;
+mod heatmap;
 mod http_failure;
 mod overlays;
 mod polling;
@@ -16,6 +17,7 @@ pub use camera_calibration::{
     camera_calibration_action, get_camera_calibration, CalibrationAction,
 };
 pub use detection_review::patch_detection_review;
+pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
 pub use overlays::{
@@ -33,22 +35,6 @@ pub(crate) use transcript_feed::upsert_transcript_line;
 use crate::state::{NodeStatus, ZoneSpec};
 use gloo_net::http::Request;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct HeatmapBin {
-    pub lat: f64,
-    pub lon: f64,
-    pub weight: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct HeatmapResponse {
-    pub window: String,
-    pub bin_deg: f64,
-    pub now_ns: i64,
-    pub bins: Vec<HeatmapBin>,
-}
 
 async fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
     let resp = Request::get(url).send().await.map_err(|error| error.to_string())?;
@@ -135,24 +121,6 @@ pub async fn upsert_zone(zone: ZoneSpec) -> Result<(), String> {
 
     if resp.ok() {
         Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
-}
-
-pub async fn fetch_heatmap(window: &str) -> Result<HeatmapResponse, String> {
-    let encoded_window = js_sys::encode_uri_component(window)
-        .as_string()
-        .unwrap_or_else(|| "1h".to_string());
-    let url = format!("/api/v1/analytics/heatmap?window={encoded_window}&bin=0.0001&max_bins=5000");
-    let resp = Request::get(&url)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if resp.ok() {
-        resp.json::<HeatmapResponse>()
-            .await
-            .map_err(|error| error.to_string())
     } else {
         Err(resp.text().await.unwrap_or_default())
     }

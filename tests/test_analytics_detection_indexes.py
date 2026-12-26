@@ -1,0 +1,86 @@
+"""The label counts and lists read an index, and existing databases get it once."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter, CountBasis
+from minimappr.storage.analytics_detection_indexes import ANALYTICS_DETECTION_INDEXES
+from minimappr.storage.db import Storage
+from tests.analytics_route_test_helpers import NOW_NS, store_call
+
+INDEX_NAMES = {name for name, _ in ANALYTICS_DETECTION_INDEXES}
+LABEL_INDEX = {
+    CountBasis.MODEL: "idx_detections_model_label_heard (label=? AND timestamp_ns>? AND timestamp_ns<?)",
+    CountBasis.CORRECTED: "idx_detections_corrected_label_heard (<expr>=? AND timestamp_ns>? AND timestamp_ns<?)",
+    CountBasis.CONFIRMED: "idx_detections_corrected_label_heard (<expr>=? AND timestamp_ns>? AND timestamp_ns<?)",
+}
+
+
+async def _index_names(storage: Storage) -> set[str]:
+    rows = await (await storage._require_db().execute("SELECT name FROM sqlite_master WHERE type = 'index'")).fetchall()
+    return {row["name"] for row in rows}
+
+
+async def _plans_of(storage: Storage, monkeypatch, query) -> list[str]:
+    """The table access of every statement on ``detections`` that `query` runs."""
+    db = storage._require_db()
+    statements = []
+    execute = db.execute
+    monkeypatch.setattr(db, "execute", lambda sql, parameters=(): statements.append((sql, parameters)) or execute(sql, parameters))
+    await query()
+    monkeypatch.undo()
+    plans = []
+    for sql, parameters in statements:
+        assert "COALESCE(label" not in sql.replace(" ", "")
+        plan = await (await db.execute(f"EXPLAIN QUERY PLAN {sql}", parameters)).fetchall()
+        plans += [row["detail"] for row in plan if "detections USING" in row["detail"] or row["detail"] == "SCAN detections"]
+    return plans
+
+
+@pytest.mark.parametrize("basis", list(CountBasis))
+@pytest.mark.parametrize("has_statistics", [False, True])
+async def test_label_queries_use_an_index_on_label_and_time(tmp_path, monkeypatch, basis, has_statistics) -> None:
+    storage = Storage(tmp_path / "plans.db")
+    await storage.initialize()
+    # Enough rows that the planner does not prefer to scan a tiny table.
+    async with storage.begin_batch():
+        for index in range(600):
+            review = ("confirmed", None) if index % 7 == 0 else None
+            await store_call(storage, f"Species {index % 20}", minutes_ago=index, review=review)
+    if has_statistics:
+        await storage._require_db().execute("ANALYZE")
+    of_label = AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS, basis=basis, label="Species 1")
+    for query in (
+        lambda: storage.label_detail(of_label, time_zone=ZoneInfo("America/Chicago")),
+        lambda: storage.analytics_detection_page(of_label, limit=2),
+    ):
+        plans = await _plans_of(storage, monkeypatch, query)
+        assert len(plans) == 2
+        assert all(plan.endswith(LABEL_INDEX[basis]) for plan in plans), plans
+    of_all_labels = AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS, basis=basis)
+    queries = [lambda: storage.label_summaries(of_all_labels)]
+    if not has_statistics:  # With them the planner rightly scans a table this small for a list of everything.
+        queries.append(lambda: storage.analytics_detection_page(of_all_labels, limit=2))
+    for query in queries:
+        plans = await _plans_of(storage, monkeypatch, query)
+        assert plans and all(" USING INDEX " in plan and "timestamp_ns>?" in plan for plan in plans), plans
+    await storage.close()
+
+
+async def test_an_existing_database_gets_the_indexes_and_a_second_start_changes_nothing(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "old.db")
+    await storage.initialize()
+    for name in INDEX_NAMES:
+        await storage._require_db().execute(f"DROP INDEX {name}")
+    await store_call(storage, "American Robin", review=("confirmed", "Song Sparrow"))
+    await storage.close()
+    for _ in range(2):
+        await storage.initialize()
+        assert INDEX_NAMES <= await _index_names(storage)
+        summaries = await storage.label_summaries(AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS))
+        assert [row["label"] for row in summaries] == ["Song Sparrow"]
+        await storage.close()

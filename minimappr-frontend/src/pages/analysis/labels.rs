@@ -2,6 +2,7 @@ use crate::analysis_filters::RollingWindow;
 use crate::audio::detection_actions::{audio_analysis_href, DetectionAudioActions};
 use crate::event_text::{age_text, id_score_text};
 use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::count_basis::call_total_text;
 use crate::pages::analysis::filter_address::{
     filter_summary_text, shared_request_parameters, AnalysisFilters, AnalysisPage, WindowButton,
 };
@@ -27,8 +28,9 @@ struct LabelSummary {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct LabelsResponse {
-    window: String,
-    now_ns: i64,
+    /// The calls of all labels.
+    total: u32,
+    label_count: u32,
     labels: Vec<LabelSummary>,
 }
 
@@ -74,8 +76,10 @@ pub fn LabelSummaryView() -> impl IntoView {
                 if d.labels.is_empty() {
                     return view! { <div class="empty-state">"No detections in window"</div> }.into_any();
                 }
+                let totals = call_total_text(d.total, d.label_count, d.labels.len());
                 let max_count = d.labels.iter().map(|l| l.count).max().unwrap_or(1).max(1);
                 view! {
+                    <p class="analysis-count-summary">{totals}</p>
                     <table class="data-table labels-table">
                         <thead>
                             <tr>
