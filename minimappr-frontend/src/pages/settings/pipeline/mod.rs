@@ -7,9 +7,8 @@ mod layout;
 mod types;
 
 use card::{DetailPanel, StageCard};
-use futures::StreamExt;
 use gloo_net::http::Request;
-use gloo_timers::future::IntervalStream;
+use gloo_timers::callback::Interval;
 use layout::compute_layout;
 use leptos::task::spawn_local;
 use leptos::{ev, html, prelude::*};
@@ -43,14 +42,8 @@ pub fn PipelineGraphView() -> impl IntoView {
     };
 
     Effect::new(move |_| fetch());
-    Effect::new(move |_| {
-        spawn_local(async move {
-            let mut iv = IntervalStream::new(POLL_MS);
-            while iv.next().await.is_some() {
-                fetch();
-            }
-        });
-    });
+    // Dropping the interval stops it; the owner drops the stored value with the page.
+    StoredValue::new_local(Interval::new(POLL_MS, fetch));
 
     let selected_node = move || {
         graph.get().and_then(|g| {

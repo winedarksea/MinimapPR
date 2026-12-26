@@ -2410,13 +2410,16 @@ async def test_fusion_status_exposes_health_and_buffer_state(
     assert "buffer_state" in status
     assert isinstance(status["buffer_state"], list)
 
-    # A trigger that waits while nothing is finished (core/detection_progress.py).
+    # Everything fails for longer than the limit (core/detection_progress.py).
     now_ns = time.time_ns()
     fusion._metrics.last_trigger_enqueue_ns = now_ns
     fusion._metrics.last_detection_emission_ns = now_ns - 120 * 1_000_000_000
-    fusion._record_stage_enqueue(
-        stage_name="localization", item_id="evt-waiting", event_time_ns=now_ns - 90 * 1_000_000_000
-    )
+    for seconds_ago in (90, 60, 30, 0):
+        item = {"stage_name": "localization", "item_id": f"evt-{seconds_ago}"}
+        finished_ns = now_ns - seconds_ago * 1_000_000_000
+        fusion._detection_progress.item_started(**item, now_ns=finished_ns)
+        fusion._detection_progress.note_failure(**item)
+        fusion._detection_progress.item_finished(**item, now_ns=finished_ns)
 
     status2 = await fusion.status()
     assert status2["health"]["active_drought"] is True

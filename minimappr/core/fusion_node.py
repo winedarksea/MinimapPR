@@ -63,6 +63,7 @@ from minimappr.core.classification_priority import (
     score_significance,
 )
 from minimappr.core.detection_progress import DetectionProgressTracker
+from minimappr.core.detection_progress_settings import detection_progress_limits_from_settings
 from minimappr.core.degradation import CapabilityDegradationModel
 from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.geo import LocalCoordinateFrame
@@ -803,7 +804,9 @@ class FusionNode:
         self._realtime_tracker = PipelineRealtimeTracker(
             ("localization", "classification", "rules")
         )
-        self._detection_progress = DetectionProgressTracker(("localization", "classification", "rules"))
+        self._detection_progress = DetectionProgressTracker(
+            ("localization", "classification", "rules"), detection_progress_limits_from_settings(settings)
+        )
         self._classification_chunking_policy = self._build_classification_chunking_policy()
         self._backpressure_warning_last_logged_s: dict[str, float] = {}
         self._backpressure_warning_interval_seconds = 5.0
@@ -1339,7 +1342,7 @@ class FusionNode:
         realtime = self._realtime_tracker.snapshot(now_ns=now_ns)
         buffer_state = await self.buffer.snapshot_state()
         self._sync_solve_sensor_exclusion_metrics()
-        health = self._compute_health_snapshot(now_ns=now_ns, realtime=realtime)
+        health = self._compute_health_snapshot(now_ns=now_ns)
         # Phase 3: cross-node track fusion telemetry (counter + live gauge).
         if hasattr(self.tracker, "multi_node_association_count"):
             self._metrics.track_multi_node_association_count = (
@@ -1440,16 +1443,23 @@ class FusionNode:
             }
         return None
 
-    def _compute_health_snapshot(self, *, now_ns: int, realtime: dict[str, Any]) -> dict[str, Any]:
+    def _compute_health_snapshot(self, *, now_ns: int) -> dict[str, Any]:
         """Whether detection runs, is quiet or has stopped (core/detection_progress.py)."""
-        stage_workers = (self._localization_workers, self._classification_workers, self._rules_workers)
+        workers_by_stage = {
+            "localization": self._localization_workers,
+            "classification": self._classification_workers,
+            "rules": self._rules_workers,
+        }
         return self._detection_progress.health(
             now_ns=now_ns,
             last_trigger_ns=self._metrics.last_trigger_enqueue_ns,
             last_detection_ns=self._metrics.last_detection_emission_ns,
-            realtime_stages=realtime["stages"],
-            has_stage_without_workers=self._started
-            and any(all(worker.done() for worker in workers) for workers in stage_workers),
+            running_worker_count_by_stage={
+                stage_name: sum(1 for worker in workers if not worker.done())
+                for stage_name, workers in workers_by_stage.items()
+            }
+            if self._started
+            else {},
         )
 
     def node_frame_metrics(self) -> dict[str, dict[str, int]]:
@@ -1489,7 +1499,7 @@ class FusionNode:
                     queue_wait_ms,
                 )
                 self._metrics.ingest_queue_wait_count += 1
-            self._realtime_tracker.mark_started(stage_name="localization", item_id=candidate.id)
+            self._mark_stage_item_started(stage_name="localization", item_id=candidate.id)
             self._metrics.localization_stage_in += 1
             try:
                 localization_started_ns = time.perf_counter_ns()
@@ -1582,7 +1592,7 @@ class FusionNode:
             if product is None:
                 self._classification_queue.task_done()
                 return
-            self._realtime_tracker.mark_started(
+            self._mark_stage_item_started(
                 stage_name="classification",
                 item_id=product.candidate.id,
             )
@@ -1714,6 +1724,10 @@ class FusionNode:
             if await self._enqueue_stage(self._rules_queue, detection_product):
                 self._metrics.classification_stage_out += 1
 
+    def _mark_stage_item_started(self, *, stage_name: str, item_id: str) -> None:
+        self._realtime_tracker.mark_started(stage_name=stage_name, item_id=item_id)
+        self._detection_progress.item_started(stage_name=stage_name, item_id=item_id, now_ns=time.time_ns())
+
     def _mark_stage_item_finished(self, *, stage_name: str, item_id: str) -> None:
         self._realtime_tracker.mark_finished(stage_name=stage_name, item_id=item_id)
         self._detection_progress.item_finished(stage_name=stage_name, item_id=item_id, now_ns=time.time_ns())
@@ -1725,7 +1739,7 @@ class FusionNode:
             if product is None:
                 self._rules_queue.task_done()
                 return
-            self._realtime_tracker.mark_started(
+            self._mark_stage_item_started(
                 stage_name="rules",
                 item_id=product.pipeline_item_id,
             )

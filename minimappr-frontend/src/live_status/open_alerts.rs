@@ -27,7 +27,9 @@ impl OpenAlertCount {
             let total = (listed > 0).then_some(listed);
             return Self { total, is_lower_bound: total.is_some(), listed, source: PolledFeed::Alerts };
         }
-        let has_all_rows = listed < OPEN_ALERT_LIST_LIMIT && list_health.unreadable_record_count == 0;
+        // Not `listed`: a row dismissed here does not make a list complete that was cut.
+        let has_all_rows =
+            list_health.answered_record_count < OPEN_ALERT_LIST_LIMIT && list_health.unreadable_record_count == 0;
         let list_is_current = list_health.availability() == FeedAvailability::Current;
         let summary_is_current = summary_health.availability() == FeedAvailability::Current;
 
@@ -82,6 +84,11 @@ mod tests {
         FeedHealth { last_success_ms: Some(1.0), ..FeedHealth::default() }
     }
 
+    /// The last answer was cut at the limit.
+    fn cut() -> FeedHealth {
+        FeedHealth { answered_record_count: OPEN_ALERT_LIST_LIMIT, ..current() }
+    }
+
     fn failing(last_success_ms: Option<f64>) -> FeedHealth {
         FeedHealth { last_success_ms, last_error: Some("HTTP 503".to_string()), ..FeedHealth::default() }
     }
@@ -99,14 +106,26 @@ mod tests {
 
     #[test]
     fn a_full_or_partly_unreadable_list_says_that_there_are_more() {
-        let full = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &current(), Some(137), &current());
+        let full = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &cut(), Some(137), &current());
         assert_eq!(text(&full).as_deref(), Some("137"));
         assert!(full.missing_rows_text().unwrap().contains("Shows 100 of 137"));
-        let alone = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &current(), None, &failing(None));
+        let alone = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &cut(), None, &failing(None));
         assert_eq!(text(&alone).as_deref(), Some("100 or more"));
         assert!(alone.missing_rows_text().is_some());
         let unreadable = FeedHealth { unreadable_record_count: 1, ..current() };
         assert_eq!(text(&OpenAlertCount::new(2, &unreadable, Some(3), &current())).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn a_list_that_was_cut_stays_incomplete_when_a_row_is_dismissed() {
+        let dismissed_one = OPEN_ALERT_LIST_LIMIT - 1;
+        let count = OpenAlertCount::new(dismissed_one, &cut(), Some(137), &current());
+        assert_eq!(text(&count).as_deref(), Some("137"));
+        let alone = OpenAlertCount::new(dismissed_one, &cut(), None, &failing(None));
+        assert_eq!(text(&alone).as_deref(), Some("99 or more"));
+        let all = FeedHealth { answered_record_count: dismissed_one, ..current() };
+        let with_a_live_one = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &all, Some(99), &current());
+        assert_eq!((text(&with_a_live_one).as_deref(), with_a_live_one.missing_rows_text()), (Some("100"), None));
     }
 
     #[test]

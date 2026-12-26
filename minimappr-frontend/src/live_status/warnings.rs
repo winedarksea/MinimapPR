@@ -48,6 +48,7 @@ fn feed_name(feed: PolledFeed) -> &'static str {
 pub enum WarningKind {
     NoData,
     DetectionStopped,
+    DetectionMostlyFails,
     DetectionFarBehind,
     DetectionNotKnown,
     NoSensorOnline,
@@ -61,6 +62,7 @@ impl WarningKind {
         match self {
             Self::NoData => "No data from the server",
             Self::DetectionStopped => "Detection has stopped",
+            Self::DetectionMostlyFails => "Most sounds fail in processing",
             Self::DetectionFarBehind => "Detection is far behind",
             Self::NoSensorOnline => "No sensor is online",
             Self::NoSensorRegistered => "There is no sensor yet",
@@ -72,9 +74,11 @@ impl WarningKind {
 
     pub fn tone(self) -> StatusTone {
         match self {
-            Self::NoData | Self::DetectionStopped | Self::DetectionFarBehind | Self::NoSensorOnline => {
-                StatusTone::Danger
-            }
+            Self::NoData
+            | Self::DetectionStopped
+            | Self::DetectionMostlyFails
+            | Self::DetectionFarBehind
+            | Self::NoSensorOnline => StatusTone::Danger,
             Self::DetectionNotKnown | Self::NoSensorRegistered | Self::FeedsNotUpdating | Self::UnreadableRecords => {
                 StatusTone::Warning
             }
@@ -97,17 +101,25 @@ fn no_data_detail(feeds: &[(PolledFeed, FeedHealth)], now_ms: f64) -> String {
     }
 }
 
+fn detection_stop_kind(reason: StopReason) -> WarningKind {
+    match reason {
+        StopReason::ProcessingMostlyFails => WarningKind::DetectionMostlyFails,
+        _ => WarningKind::DetectionStopped,
+    }
+}
+
 fn detection_stopped_detail(
     reason: StopReason,
     seconds_since_last_detection: Option<f64>,
     status_age_seconds: Option<f64>,
 ) -> String {
-    let since = match seconds_since_last_detection {
-        Some(seconds) => format!("for {}", duration_text(seconds)),
-        None => "since the server started".to_string(),
+    let last_detection = match (reason, seconds_since_last_detection) {
+        (StopReason::ProcessingMostlyFails, Some(seconds)) => format!("Last detection {} ago.", duration_text(seconds)),
+        (_, Some(seconds)) => format!("No detection for {} (drought).", duration_text(seconds)),
+        (_, None) => "No detection since the server started (drought).".to_string(),
     };
     let last_known = status_age_seconds.map(|age| format!(" Last known {} ago.", duration_text(age))).unwrap_or_default();
-    format!("{} No detection {since} (drought).{last_known}", reason.text())
+    format!("{} {last_detection}{last_known}", reason.text())
 }
 
 fn sensor_warning(nodes: NodeCounts) -> Option<MapWarning> {
@@ -152,7 +164,7 @@ pub fn map_warnings(
                 _ => None,
             };
             warnings.push(MapWarning {
-                kind: WarningKind::DetectionStopped,
+                kind: detection_stop_kind(*reason),
                 detail: detection_stopped_detail(*reason, *seconds_since_last_detection, status_age_seconds),
             });
         }
@@ -255,6 +267,17 @@ mod tests {
         let warnings = map_warnings(&old, Some(&stopped), one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionStopped, WarningKind::FeedsNotUpdating]);
         assert!(warnings[0].detail.contains("Last known 40 s ago"));
+    }
+
+    #[test]
+    fn a_pipeline_that_mostly_fails_does_not_claim_that_nothing_is_detected() {
+        let failing = DetectionState::Stopped {
+            reason: StopReason::ProcessingMostlyFails,
+            seconds_since_last_detection: Some(5.0),
+        };
+        let warnings = map_warnings(&feeds(&[]), Some(&failing), one_online(), NOW_MS);
+        assert_eq!(kinds(&warnings), [WarningKind::DetectionMostlyFails]);
+        assert!(warnings[0].detail.ends_with("calls are missed. Last detection 5 s ago."), "{}", warnings[0].detail);
     }
 
     #[test]

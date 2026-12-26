@@ -18,6 +18,8 @@ pub enum StopReason {
     WorkersNotRunning,
     TriggersNotProcessed,
     ProcessingFails,
+    /// Some sounds still get through.
+    ProcessingMostlyFails,
     NotGiven,
 }
 
@@ -27,6 +29,7 @@ impl StopReason {
             Some("workers_not_running") => Self::WorkersNotRunning,
             Some("triggers_not_processed") => Self::TriggersNotProcessed,
             Some("processing_fails") => Self::ProcessingFails,
+            Some("processing_mostly_fails") => Self::ProcessingMostlyFails,
             _ => Self::NotGiven,
         }
     }
@@ -36,6 +39,7 @@ impl StopReason {
             Self::WorkersNotRunning => "The part of the server that detects is not running.",
             Self::TriggersNotProcessed => "Sounds are heard, but they are not processed.",
             Self::ProcessingFails => "Sounds are heard, but processing them fails.",
+            Self::ProcessingMostlyFails => "Processing fails for most sounds, so calls are missed.",
             Self::NotGiven => "Sounds are heard, but nothing comes out of them.",
         }
     }
@@ -95,6 +99,7 @@ impl DetectionState {
     pub fn text(&self) -> String {
         match self {
             Self::NotReported | Self::ReportTooOld { .. } => "Not known".to_string(),
+            Self::Stopped { reason: StopReason::ProcessingMostlyFails, .. } => "Mostly failing".to_string(),
             Self::Stopped { .. } => "Stopped (drought)".to_string(),
             Self::Behind { seconds } => format!("{} behind", duration_text(*seconds)),
             Self::NoSensorOnline => "No sensor online".to_string(),
@@ -164,6 +169,15 @@ mod tests {
         let reason = StopReason::ProcessingFails;
         assert_eq!(stopped, DetectionState::Stopped { reason, seconds_since_last_detection: Some(700.0) });
         assert_eq!((stopped.text().as_str(), stopped.tone()), ("Stopped (drought)", StatusTone::Danger));
+    }
+
+    #[test]
+    fn a_pipeline_that_mostly_fails_is_an_alarm_but_not_called_stopped() {
+        let failing = state(
+            serde_json::json!({"active_drought": true, "detection_stop_reason": "processing_mostly_fails"}),
+            None,
+        );
+        assert_eq!((failing.text().as_str(), failing.tone()), ("Mostly failing", StatusTone::Danger));
     }
 
     #[test]

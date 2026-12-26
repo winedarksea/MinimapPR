@@ -503,6 +503,13 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "fusion_report_window_localized_emission_cap",
             "fusion_offline_replay_mode",
             "localized_handoff_duplicate_merge_max_separation_m",  # localization overhaul
+            # what the status calls stopped (core/detection_progress_settings.py)
+            "detection_health_quiet_seconds",
+            "detection_health_stall_seconds",
+            "detection_health_failure_window_seconds",
+            "detection_health_failure_window_max_items",
+            "detection_health_failure_min_items",
+            "detection_health_failure_share",
         ),
     ),
     # --- Field Mode W3-entity ---

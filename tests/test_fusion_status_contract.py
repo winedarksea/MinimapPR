@@ -40,9 +40,10 @@ def test_a_drought_reaches_the_client(client) -> None:
     metrics.last_detection_emission_ns = metrics.last_trigger_enqueue_ns - 120 * 1_000_000_000
     quiet = client.get("/api/v1/fusion/status").json()["health"]
     assert quiet["active_drought"] is False, "a trigger without a detection alone is no stop"
-    app.state.fusion_node._record_stage_enqueue(
-        stage_name="localization", item_id="evt-waiting", event_time_ns=time.time_ns() - 90 * 1_000_000_000
-    )
+    for worker_number in range(len(app.state.fusion_node._localization_workers)):
+        app.state.fusion_node._detection_progress.item_started(
+            stage_name="localization", item_id=f"stuck-{worker_number}", now_ns=time.time_ns() - 90 * 1_000_000_000
+        )
 
     status = client.get("/api/v1/fusion/status").json()
 

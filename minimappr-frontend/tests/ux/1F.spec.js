@@ -125,11 +125,16 @@ test("nothing reads as none or zero when nothing ever loaded", async ({ page, op
 });
 
 test("while loading nothing reads as none", async ({ page, open, api }) => {
-  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 6000 });
+  // Shorter than the time limit of a request, after which a feed counts as failing.
+  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 9000 });
   await open("/cop");
-  for (const label of ["Online", "Open alerts", "Tracks", "Detection"]) await expect(valueOf(chip(page, label))).toHaveText("Loading…");
-  await expect(headingButton(page, "Alerts")).toContainText("Loading…");
-  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+  await expect(valueOf(chip(page, "Online"))).toHaveText("Loading…");
+  // At once: one after the other they outlast the delay on a busy machine.
+  await Promise.all([
+    ...["Open alerts", "Tracks", "Detection"].map((label) => expect(valueOf(chip(page, label))).toHaveText("Loading…")),
+    expect(headingButton(page, "Alerts")).toContainText("Loading…"),
+    expect(warnings(page).locator(".map-warning")).toHaveCount(0),
+  ]);
 });
 
 test("a server that does not report the detection state is not called fine", async ({ page, open, scene }) => {
@@ -252,6 +257,19 @@ test("a quiet site where every sound was rejected is neither stopped nor alarmin
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
 });
 
+test("a pipeline that mostly fails is reported, but not as if nothing came out", async ({ page, open, scene }) => {
+  scene.fusion_status = fusionWith(scene, {
+    active_drought: true, detection_stop_reason: "processing_mostly_fails", seconds_since_last_emission: 5,
+  });
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Mostly failing");
+  await expect(chip(page, "Detection")).toHaveClass(/\bdanger\b/);
+  await expect(warnings(page)).toContainText("Most sounds fail in processing");
+  await expect(warnings(page)).toContainText("Last detection 5 s ago");
+  await expect(warnings(page)).not.toContainText("has stopped");
+  await expect(warnings(page)).not.toContainText("No detection");
+});
+
 test("a stop tells its reason", async ({ page, open, scene }) => {
   scene.fusion_status = fusionWith(scene, { active_drought: true, detection_stop_reason: "processing_fails" });
   await open("/cop");
@@ -288,9 +306,8 @@ test("a detection process that is gone and a large lag do not look healthy", asy
   await expect(warnings(page)).not.toContainText("not known");
 });
 
-test("the open count never tells of alerts that the list does not show", async ({ page, open, api, scene }) => {
-  scene.cop_status.open_alerts = 99;
-  api.override("GET /api/v1/alerts", { ...BUSY, delayMs: 2500 });
+/** Collects each text that the chip of the open alerts shows. */
+async function noteOpenAlertCounts(page) {
   const seen = [];
   await page.exposeFunction("noteCount", (text) => seen.push(text));
   await page.addInitScript(() => new MutationObserver(() => {
@@ -298,6 +315,13 @@ test("the open count never tells of alerts that the list does not show", async (
       if (label.textContent === "Open alerts") window.noteCount(label.nextElementSibling?.textContent);
     }
   }).observe(document, { childList: true, subtree: true, characterData: true }));
+  return seen;
+}
+
+test("the open count never tells of alerts that the list does not show", async ({ page, open, api, scene }) => {
+  scene.cop_status.open_alerts = 99;
+  api.override("GET /api/v1/alerts", { ...BUSY, delayMs: 2500 });
+  const seen = await noteOpenAlertCounts(page);
   await open("/cop");
   await expect(valueOf(chip(page, "Open alerts"))).toHaveText("Not loaded");
   await expect(headingButton(page, "Alerts")).toContainText("Not loaded");
@@ -311,6 +335,20 @@ test("the open count never tells of alerts that the list does not show", async (
   await expect(cards(page)).toHaveCount(3);
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((text) => text?.includes("99"))).toEqual([]);
+});
+
+test("dismissing one of more open alerts than the list holds never shows a smaller count", async ({ page, open, scene }) => {
+  scene.alerts = Array.from({ length: 137 }, (_, index) => alertLike(scene, `open-${index}`, { status: "sent" }));
+  scene.cop_status.open_alerts = 137;
+  const seen = await noteOpenAlertCounts(page);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("137");
+  seen.length = 0;
+  await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+  await page.waitForTimeout(6000);
+  await expect(cards(page)).toHaveCount(OPEN_ALERT_LIST_LIMIT);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
 });
 
 function answerRecordingPage(api) {
@@ -340,19 +378,25 @@ test("both pages say none only when the server has none", async ({ page, open, a
   await expect(page.locator(".recording-page")).toContainText("No nodes available");
 });
 
-test("the server page stops asking for diagnostics when it is left", async ({ page, open, api }) => {
-  api.override("GET /api/v1/system/diagnostics", { json: {} });
-  api.override("GET /api/v1/system/logs", { json: { records: [] } });
-  await open("/settings/server");
-  const asked = () => api.requestsTo("GET /api/v1/system/diagnostics").length;
-  await expect.poll(asked, { timeout: 10_000 }).toBeGreaterThan(1);
-  await page.getByRole("link", { name: "Logs" }).click();
-  await expect(page).toHaveURL(/\/settings\/logs$/);
-  await page.waitForTimeout(500);
-  const whenLeft = asked();
-  await page.waitForTimeout(7000);
-  expect(asked()).toBe(whenLeft);
-});
+for (const { name, path, endpoint, answer } of [
+  { name: "server", path: "server", endpoint: "GET /api/v1/system/diagnostics", answer: {} },
+  { name: "logs", path: "logs", endpoint: "GET /api/v1/system/logs", answer: { records: [] } },
+  { name: "pipeline", path: "pipeline", endpoint: "GET /api/v1/pipeline/graph",
+    answer: { fusion_available: true, nodes: [], edges: [], groups: [] } },
+]) {
+  test(`the ${name} page stops asking the server when it is left`, async ({ page, open, api }) => {
+    api.override(endpoint, { json: answer });
+    await open(`/settings/${path}`);
+    const asked = () => api.requestsTo(endpoint).length;
+    await expect.poll(asked, { timeout: 10_000 }).toBeGreaterThan(2);
+    await page.getByRole("link", { name: "Nodes", exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/nodes$/);
+    await page.waitForTimeout(500);
+    const whenLeft = asked();
+    await page.waitForTimeout(7000);
+    expect(asked()).toBe(whenLeft);
+  });
+}
 
 for (const [name, viewport] of Object.entries({ laptop: VIEWPORTS.laptop, phone: VIEWPORTS.phone })) {
   test.describe(`${name} ${viewport.width}px`, () => {
