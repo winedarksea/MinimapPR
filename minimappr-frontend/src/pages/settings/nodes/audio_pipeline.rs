@@ -1,26 +1,25 @@
-//! Per-node audio-pipeline editor, rendered as a section inside the node detail
-//! view. Ported from the former standalone `pages/settings/pipeline.rs`; the data
-//! source (`GET /api/v1/pipeline/nodes`) and save path
-//! (`PATCH /api/v1/pipeline/nodes/{id}/audio`, which forwards to the Rust sidecar
-//! `/api/v1/dsp/config` when active) are unchanged — the response is just filtered
-//! to a single node.
+//! Live audio pipeline of one node, a section of the node detail view: its row of
+//! `GET /api/v1/pipeline/nodes`, polled. The settings form in it is `audio_override_form`,
+//! which stays mounted while the numbers around it change.
 
+use super::audio_override_form::{AudioOverrideForm, AudioOverrideTexts};
+use crate::components::draft::Draft;
 use crate::components::meter::RmsMeter;
 use crate::components::strip_chart::StripChart;
-use futures::StreamExt;
 use gloo_net::http::Request;
-use gloo_timers::future::IntervalStream;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde::Deserialize;
+use std::time::Duration;
+
+const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(1_500);
 
 // ---------------------------------------------------------------------------
 // API response types
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-struct PipelineStage {
+pub struct PipelineStage {
     #[serde(default)]
     name: String,
     #[serde(default)]
@@ -38,59 +37,55 @@ struct PipelineStage {
 }
 
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-struct MicData {
+pub struct MicData {
     #[serde(default)]
-    index: u32,
+    pub label: String,
     #[serde(default)]
-    label: String,
+    pub gain_db: f64,
     #[serde(default)]
-    gain_db: f64,
+    pub hp_hz: f64,
     #[serde(default)]
-    hp_hz: f64,
+    pub lp_hz: f64,
     #[serde(default)]
-    lp_hz: f64,
+    pub smoothing: String,
     #[serde(default)]
-    smoothing: String,
-    #[serde(default)]
-    rms_recent: Vec<f64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq)]
-struct NodeAudioOverride {
-    #[serde(default)]
-    mic_gains_db: Option<Vec<f64>>,
-    #[serde(default)]
-    hp_hz: Option<f64>,
-    #[serde(default)]
-    lp_hz: Option<f64>,
-    #[serde(default)]
-    smoothing: Option<String>,
-    #[serde(default)]
-    stages: Option<Vec<serde_json::Value>>,
+    pub rms_recent: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-struct PipelineNode {
+pub struct NodeAudioOverride {
     #[serde(default)]
-    node_id: String,
+    pub mic_gains_db: Option<Vec<f64>>,
     #[serde(default)]
-    node_type: String,
+    pub hp_hz: Option<f64>,
     #[serde(default)]
-    mics: Vec<MicData>,
+    pub lp_hz: Option<f64>,
     #[serde(default)]
-    stages: Vec<PipelineStage>,
+    pub smoothing: Option<String>,
     #[serde(default)]
-    audio_override: Option<NodeAudioOverride>,
+    pub stages: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default, PartialEq)]
+pub struct PipelineNode {
     #[serde(default)]
-    frame_gaps: u64,
+    pub node_id: String,
     #[serde(default)]
-    zero_padded_degraded: u64,
+    pub mics: Vec<MicData>,
     #[serde(default)]
-    last_frame_ns: Option<i64>,
+    pub stages: Vec<PipelineStage>,
     #[serde(default)]
-    sample_rate_hz: Option<u32>,
+    pub audio_override: Option<NodeAudioOverride>,
     #[serde(default)]
-    audio_status: String,
+    pub frame_gaps: u64,
+    #[serde(default)]
+    pub zero_padded_degraded: u64,
+    #[serde(default)]
+    pub last_frame_ns: Option<i64>,
+    #[serde(default)]
+    pub sample_rate_hz: Option<u32>,
+    #[serde(default)]
+    pub audio_status: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
@@ -101,66 +96,6 @@ struct PipelineNodesResp {
     nodes: Vec<PipelineNode>,
     #[serde(default)]
     pipeline_seconds_behind_realtime: Option<f64>,
-}
-
-// ---------------------------------------------------------------------------
-// Local edit state
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq)]
-struct NodeEdit {
-    mic_gains_db: Vec<f64>,
-    hp_hz: f64,
-    lp_hz: f64,
-    smoothing: String,
-    stage_mode: bool,
-    stage_json: String,
-    dirty: bool,
-}
-
-impl NodeEdit {
-    fn from_node(node: &PipelineNode) -> Self {
-        let first = node.mics.first();
-        let NodeAudioOverride {
-            mic_gains_db: override_gains,
-            hp_hz: override_hp_hz,
-            lp_hz: override_lp_hz,
-            smoothing: override_smoothing,
-            stages: override_stages,
-        } = node.audio_override.clone().unwrap_or_default();
-        let mut mic_gains_db = if node.mics.is_empty() {
-            vec![0.0]
-        } else {
-            node.mics.iter().map(|mic| mic.gain_db).collect()
-        };
-        if let Some(override_gains) = override_gains {
-            if override_gains.len() > mic_gains_db.len() {
-                mic_gains_db.resize(override_gains.len(), 0.0);
-            }
-            for (index, gain_db) in override_gains.into_iter().enumerate() {
-                mic_gains_db[index] = gain_db;
-            }
-        }
-        let stage_mode = override_stages
-            .as_ref()
-            .map(|stages| !stages.is_empty())
-            .unwrap_or(false);
-        NodeEdit {
-            mic_gains_db,
-            hp_hz: override_hp_hz.unwrap_or_else(|| first.map(|m| m.hp_hz).unwrap_or(0.0)),
-            lp_hz: override_lp_hz.unwrap_or_else(|| first.map(|m| m.lp_hz).unwrap_or(0.0)),
-            smoothing: override_smoothing.unwrap_or_else(|| {
-                first
-                    .map(|m| m.smoothing.clone())
-                    .unwrap_or_else(|| "off".into())
-            }),
-            stage_mode,
-            stage_json: override_stages
-                .map(|stages| format_stage_json(&stages))
-                .unwrap_or_else(|| "[]".into()),
-            dirty: false,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -210,44 +145,6 @@ fn audio_status_chip(status: &str) -> &'static str {
     }
 }
 
-fn format_stage_json(stages: &[serde_json::Value]) -> String {
-    serde_json::to_string_pretty(stages).unwrap_or_else(|_| "[]".into())
-}
-
-fn default_stage_json() -> String {
-    format_stage_json(&[serde_json::json!({"type": "gain", "db": 0.0})])
-}
-
-fn parse_stage_json(stage_json: &str) -> Result<Vec<serde_json::Value>, String> {
-    let trimmed = stage_json.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let parsed: serde_json::Value = serde_json::from_str(trimmed)
-        .map_err(|error| format!("Stage JSON parse error: {error}"))?;
-    match parsed {
-        serde_json::Value::Array(stages) => Ok(stages),
-        _ => Err("Stage JSON must be a JSON array".into()),
-    }
-}
-
-fn build_audio_override_body(edit: &NodeEdit) -> Result<serde_json::Value, String> {
-    if edit.stage_mode {
-        return Ok(serde_json::json!({
-            "stages": parse_stage_json(&edit.stage_json)?,
-        }));
-    }
-
-    Ok(serde_json::json!({
-        "mic_gains_db": edit.mic_gains_db,
-        "hp_hz": edit.hp_hz,
-        "lp_hz": edit.lp_hz,
-        "smoothing": edit.smoothing,
-        "stages": [],
-    }))
-}
-
 fn age_text(last_frame_ns: Option<i64>) -> Option<String> {
     let ns = last_frame_ns?;
     let now_ns = (js_sys::Date::now() * 1_000_000.0) as i64;
@@ -262,277 +159,128 @@ fn age_text(last_frame_ns: Option<i64>) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// AudioPipelineSection — single-node editor embedded in the node detail view.
+// The polled row
 // ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct PipelineNodeFeed {
+    /// `None` before the first answer and while the server does not list the node.
+    pub node: RwSignal<Option<PipelineNode>>,
+    pub is_rust: RwSignal<bool>,
+    is_loaded: RwSignal<bool>,
+    load_error: RwSignal<Option<String>>,
+}
+
+async fn fetch_pipeline_nodes() -> Result<PipelineNodesResp, String> {
+    let answer = Request::get("/api/v1/pipeline/nodes").send().await.map_err(|error| error.to_string())?;
+    if !answer.ok() {
+        return Err(format!("HTTP {}", answer.status()));
+    }
+    answer.json().await.map_err(|error| format!("unreadable answer: {error}"))
+}
+
+impl PipelineNodeFeed {
+    fn new() -> Self {
+        Self {
+            node: RwSignal::new(None),
+            is_rust: RwSignal::new(false),
+            is_loaded: RwSignal::new(false),
+            load_error: RwSignal::new(None),
+        }
+    }
+
+    pub async fn refresh(self, node_id: String) {
+        let outcome = fetch_pipeline_nodes().await;
+        if self.node.is_disposed() {
+            return; // The page was left.
+        }
+        match outcome {
+            Ok(answer) => {
+                self.is_rust.set(answer.active_pipeline == "rust");
+                self.node.set(answer.nodes.into_iter().find(|node| node.node_id == node_id));
+                self.is_loaded.set(true);
+                self.load_error.set(None);
+            }
+            Err(reason) => self.load_error.set(Some(format!("Could not load the audio pipeline: {reason}"))),
+        }
+    }
+
+    /// A part of the row that is shown, so that a view reruns only when that part changed.
+    fn part<T>(self, read: impl Fn(&PipelineNode) -> T + Send + Sync + 'static) -> Memo<T>
+    where
+        T: Default + PartialEq + Send + Sync + 'static,
+    {
+        Memo::new(move |_| self.node.with(|node| node.as_ref().map(&read).unwrap_or_default()))
+    }
+}
 
 #[component]
 pub fn AudioPipelineSection(node_id: String) -> impl IntoView {
-    let node_data: RwSignal<Option<PipelineNode>> = RwSignal::new(None);
-    let is_rust = RwSignal::new(false);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-    let loaded = RwSignal::new(false);
-    let edits: RwSignal<HashMap<String, NodeEdit>> = RwSignal::new(HashMap::new());
-
-    let fetch = {
-        let node_id = node_id.clone();
-        move || {
-            let node_id = node_id.clone();
-            spawn_local(async move {
-                match Request::get("/api/v1/pipeline/nodes").send().await {
-                    Ok(resp) if resp.ok() => match resp.json::<PipelineNodesResp>().await {
-                        Ok(r) => {
-                            is_rust.set(r.active_pipeline == "rust");
-                            let found = r.nodes.into_iter().find(|n| n.node_id == node_id);
-                            if let Some(node) = &found {
-                                edits.update(|map| {
-                                    let e = map
-                                        .entry(node.node_id.clone())
-                                        .or_insert_with(|| NodeEdit::from_node(node));
-                                    if !e.dirty {
-                                        *e = NodeEdit::from_node(node);
-                                    }
-                                });
-                            }
-                            node_data.set(found);
-                            loaded.set(true);
-                            error.set(None);
-                        }
-                        Err(e) => error.set(Some(format!("parse: {e}"))),
-                    },
-                    Ok(resp) => error.set(Some(format!("HTTP {}", resp.status()))),
-                    Err(e) => error.set(Some(e.to_string())),
-                }
-            });
-        }
-    };
-
-    {
-        let fetch = fetch.clone();
-        Effect::new(move |_| fetch());
+    let feed = PipelineNodeFeed::new();
+    let id = StoredValue::new(node_id);
+    let refresh = move || spawn_local(feed.refresh(id.get_value()));
+    refresh();
+    if let Ok(timer) = set_interval_with_handle(refresh, LIVE_REFRESH_INTERVAL) {
+        on_cleanup(move || timer.clear());
     }
-    Effect::new(move |_| {
-        let fetch = fetch.clone();
-        spawn_local(async move {
-            let mut iv = IntervalStream::new(1_500);
-            while iv.next().await.is_some() {
-                fetch();
-            }
-        });
-    });
+    let is_listed = Memo::new(move |_| feed.node.with(Option::is_some));
+    let draft = Draft::of(feed.part(AudioOverrideTexts::from_node));
 
     view! {
         <div>
-            {move || error.get().map(|e| view! { <span class="daily-error">{e}</span> })}
-            {move || match node_data.get() {
-                Some(node) => view! { <NodeCard node=node edits=edits is_rust=is_rust.get() /> }.into_any(),
-                None if loaded.get() => view! {
+            {move || feed.load_error.get().map(|problem| view! { <span class="daily-error" role="alert">{problem}</span> })}
+            {move || if is_listed.get() {
+                view! {
+                    <div class="pipeline-node-card">
+                        <LivePipelineStatus feed=feed />
+                        <AudioOverrideForm node_id=id.get_value() feed=feed draft=draft />
+                        <FrameLossFooter feed=feed />
+                    </div>
+                }.into_any()
+            } else if feed.is_loaded.get() {
+                view! {
                     <p class="muted">"No audio frames received from this node yet. Settings appear once its first ingest frame lands."</p>
-                }.into_any(),
-                None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                }.into_any()
+            } else {
+                feed.load_error.get().is_none().then(|| view! { <p class="muted">"Loading…"</p> }).into_any()
             }}
         </div>
     }
 }
 
-// ---------------------------------------------------------------------------
-// NodeCard
-// ---------------------------------------------------------------------------
-
 #[component]
-fn NodeCard(
-    node: PipelineNode,
-    edits: RwSignal<HashMap<String, NodeEdit>>,
-    is_rust: bool,
-) -> impl IntoView {
-    let node_id = node.node_id.clone();
-    let stages = node.stages.clone();
-    let mics = node.mics.clone();
-    let frame_gaps = node.frame_gaps;
-    let zero_padded = node.zero_padded_degraded;
-    let audio_status = node.audio_status.clone();
-    let sample_rate = node.sample_rate_hz;
-    let last_ns = node.last_frame_ns;
-    let age = age_text(last_ns);
-    let rms_all: Vec<f64> = mics
-        .first()
-        .map(|m| m.rms_recent.clone())
-        .unwrap_or_default();
-    let has_rms_all = !rms_all.is_empty();
-    let has_gaps = frame_gaps > 0;
-    let has_zero_padded = zero_padded > 0;
-
-    let save_error: RwSignal<Option<String>> = RwSignal::new(None);
-    let saving: RwSignal<bool> = RwSignal::new(false);
-    let save_ok: RwSignal<bool> = RwSignal::new(false);
-
-    // Save handler
-    let nid_save = node_id.clone();
-    let on_save = move |_| {
-        let nid = nid_save.clone();
-        let edit = match edits.get_untracked().get(&nid).cloned() {
-            Some(e) => e,
-            None => return,
-        };
-        save_error.set(None);
-        save_ok.set(false);
-
-        let body = match build_audio_override_body(&edit) {
-            Ok(body) => body,
-            Err(error) => {
-                save_error.set(Some(error));
-                return;
-            }
-        };
-
-        saving.set(true);
-        let encoded = js_sys::encode_uri_component(&nid)
-            .as_string()
-            .unwrap_or_else(|| nid.clone());
-        let url = format!("/api/v1/pipeline/nodes/{encoded}/audio");
-
-        spawn_local(async move {
-            let result = async {
-                Request::patch(&url)
-                    .header("Content-Type", "application/json")
-                    .body(serde_json::to_string(&body).unwrap_or_default())
-                    .map_err(|e: gloo_net::Error| e.to_string())?
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())
-            }
-            .await;
-
-            match result {
-                Ok(resp) if resp.ok() => {
-                    edits.update(|map| {
-                        if let Some(e) = map.get_mut(&nid) {
-                            e.dirty = false;
-                        }
-                    });
-                    saving.set(false);
-                    save_ok.set(true);
-                }
-                Ok(resp) => {
-                    save_error.set(Some(resp.text().await.unwrap_or_default()));
-                    saving.set(false);
-                }
-                Err(e) => {
-                    save_error.set(Some(e));
-                    saving.set(false);
-                }
-            }
-        });
-    };
-
-    // Pre-build mic rows to avoid borrow issues inside view!
-    let mic_rows: Vec<_> = mics
-        .iter()
-        .enumerate()
-        .map(|(i, mic)| {
-            let label = mic.label.clone();
-            let has_rms = !mic.rms_recent.is_empty();
-            let samples = mic.rms_recent.clone();
-
-            // Each closure needs its own node_id clone.
-            let nid_val = node_id.clone();
-            let nid_chg = node_id.clone();
-
-            let gain_val = move || {
-                edits
-                    .get()
-                    .get(&nid_val)
-                    .and_then(|e| e.mic_gains_db.get(i).copied())
-                    .unwrap_or(0.0)
-            };
-            let gain_chg = move |ev: web_sys::Event| {
-                let val: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
-                edits.update(|map| {
-                    if let Some(e) = map.get_mut(&nid_chg) {
-                        if i < e.mic_gains_db.len() {
-                            e.mic_gains_db[i] = val;
-                        }
-                        e.dirty = true;
-                    }
-                });
-            };
-
-            (label, samples, has_rms, gain_val, gain_chg)
-        })
-        .collect();
-
-    // HP / LP / smoothing — each closure needs its own clone.
-    let nid_hp_val = node_id.clone();
-    let nid_hp_chg = node_id.clone();
-    let nid_lp_val = node_id.clone();
-    let nid_lp_chg = node_id.clone();
-    let nid_sm_chg = node_id.clone();
-
-    let hp_val = move || edits.get().get(&nid_hp_val).map(|e| e.hp_hz).unwrap_or(0.0);
-    let hp_chg = move |ev: web_sys::Event| {
-        let val: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
-        edits.update(|map| {
-            if let Some(e) = map.get_mut(&nid_hp_chg) {
-                e.hp_hz = val;
-                e.dirty = true;
-            }
-        });
-    };
-    let lp_val = move || edits.get().get(&nid_lp_val).map(|e| e.lp_hz).unwrap_or(0.0);
-    let lp_chg = move |ev: web_sys::Event| {
-        let val: f64 = event_target_value(&ev).parse().unwrap_or(0.0);
-        edits.update(|map| {
-            if let Some(e) = map.get_mut(&nid_lp_chg) {
-                e.lp_hz = val;
-                e.dirty = true;
-            }
-        });
-    };
-    let sm_chg = move |ev: web_sys::Event| {
-        let val = event_target_value(&ev);
-        edits.update(|map| {
-            if let Some(e) = map.get_mut(&nid_sm_chg) {
-                e.smoothing = val;
-                e.dirty = true;
-            }
-        });
-    };
-
-    let nid_mode_chg = node_id.clone();
-    let mode_chg = move |ev: web_sys::Event| {
-        let value = event_target_value(&ev);
-        edits.update(|map| {
-            if let Some(edit) = map.get_mut(&nid_mode_chg) {
-                edit.stage_mode = value == "stages";
-                if edit.stage_mode
-                    && (edit.stage_json.trim().is_empty() || edit.stage_json.trim() == "[]")
-                {
-                    edit.stage_json = default_stage_json();
-                }
-                edit.dirty = true;
-            }
-        });
-    };
-
-    // Smoothing option selected checks — one clone per option.
-    let nid_sm_off = node_id.clone();
-    let nid_sm_50 = node_id.clone();
-    let nid_sm_200 = node_id.clone();
-    let nid_mode_legacy = node_id.clone();
-    let nid_mode_stages = node_id.clone();
-    let nid_mode_panel = node_id.clone();
-    let nid_stage_json_render = node_id.clone();
-    let nid_stage_json_input = node_id.clone();
-
-    let nid_dirty = node_id.clone();
-
+fn FrameLossFooter(feed: PipelineNodeFeed) -> impl IntoView {
+    let losses = feed.part(|node| (node.frame_gaps, node.zero_padded_degraded));
     view! {
-        <div class="pipeline-node-card">
+        <div class="pipeline-node-footer muted">
+            {move || {
+                let (frame_gaps, zero_padded) = losses.get();
+                view! {
+                    {(frame_gaps > 0).then(|| view! { <span>{format!("⚠ {frame_gaps} frame gaps")}</span> })}
+                    {(zero_padded > 0).then(|| view! { <span>{format!("{zero_padded} zero-padded")}</span> })}
+                }
+            }}
+        </div>
+    }
+}
 
+/// Rebuilt with every poll; nothing in it takes input.
+#[component]
+fn LivePipelineStatus(feed: PipelineNodeFeed) -> impl IntoView {
+    move || feed.node.get().map(live_status_view)
+}
+
+fn live_status_view(node: PipelineNode) -> impl IntoView {
+    let PipelineNode { mics, stages, audio_status, sample_rate_hz, last_frame_ns, .. } = node;
+    let age = age_text(last_frame_ns);
+    let rms_all: Vec<f64> = mics.first().map(|mic| mic.rms_recent.clone()).unwrap_or_default();
+    let has_rms_all = !rms_all.is_empty();
+    view! {
             <div class="pipeline-chain-flow" aria-label="Audio pipeline flow">
                 <div class="pipeline-chain-node">
                     <span class="material-symbols-rounded" aria-hidden="true">"mic"</span>
                     <strong>{format!("{} mic(s)", mics.len())}</strong>
-                    <span class="muted">{sample_rate.map(|sr| format!("{sr} Hz")).unwrap_or_else(|| "sample rate unknown".to_string())}</span>
+                    <span class="muted">{sample_rate_hz.map(|sr| format!("{sr} Hz")).unwrap_or_else(|| "sample rate unknown".to_string())}</span>
                 </div>
                 <div class="pipeline-chain-edge"></div>
                 <div class="pipeline-chain-node">
@@ -589,267 +337,5 @@ fn NodeCard(
                     </div>
                 }
             })}
-
-            // Mic settings
-            <div style="margin-top:0.75rem">
-                <div class="pipeline-section-label">
-                    "Mic Settings"
-                    {is_rust.then(|| view! {
-                        <span class="muted" style="font-size:0.75rem;margin-left:0.5rem">
-                            "(live — forwarded to Rust sidecar)"
-                        </span>
-                    })}
-                </div>
-
-                // Per-mic gain + sparkline
-                <div class="mic-table">
-                    <div class="mic-table-row mic-table-header">
-                        <span>"Mic"</span>
-                        <span>"Gain (dB)"</span>
-                        <span>"RMS / recent"</span>
-                    </div>
-                    {mic_rows.into_iter().map(|(label, samples, has_rms, gain_val, gain_chg)| view! {
-                        <div class="mic-table-row">
-                            <span class="mic-label">{label}</span>
-                            <input
-                                type="number" step="0.5" min="-60" max="60"
-                                class="mic-input"
-                                prop:value=gain_val
-                                on:change=gain_chg
-                            />
-                            {if has_rms {
-                                view! {
-                                    <div class="mic-rms-cell">
-                                        <StripChart samples=samples.clone() width=68.0 height=16.0 />
-                                        <RmsMeter samples=samples label="RMS" />
-                                    </div>
-                                }.into_any()
-                            } else {
-                                view! { <span class="muted">"—"</span> }.into_any()
-                            }}
-                        </div>
-                    }).collect_view()}
-                </div>
-
-                // Node-level: HP / LP / Smoothing
-                <div class="mic-table mic-shared-row" style="margin-top:0.5rem">
-                    <div class="mic-table-row" style="grid-template-columns:max-content 1fr 1fr 1fr">
-                        <span class="mic-label muted" style="font-size:0.8rem">"all mics"</span>
-                        <input
-                            type="number" step="10" min="0" max="20000"
-                            class="mic-input"
-                            prop:value=hp_val on:change=hp_chg
-                        />
-                        <input
-                            type="number" step="100" min="0" max="24000"
-                            class="mic-input"
-                            prop:value=lp_val on:change=lp_chg
-                        />
-                        <select class="mic-input" on:change=sm_chg>
-                            <option value="off"
-                                selected=move || edits.get().get(&nid_sm_off).map(|e| e.smoothing == "off").unwrap_or(true)>
-                                "off"
-                            </option>
-                            <option value="ema_50ms"
-                                selected=move || edits.get().get(&nid_sm_50).map(|e| e.smoothing == "ema_50ms").unwrap_or(false)>
-                                "ema_50ms"
-                            </option>
-                            <option value="ema_200ms"
-                                selected=move || edits.get().get(&nid_sm_200).map(|e| e.smoothing == "ema_200ms").unwrap_or(false)>
-                                "ema_200ms"
-                            </option>
-                        </select>
-                    </div>
-                    <div class="mic-table-row mic-table-header" style="grid-template-columns:max-content 1fr 1fr 1fr">
-                        <span></span>
-                        <span>"HP (Hz)"</span>
-                        <span>"LP (Hz)"</span>
-                        <span>"Smoothing"</span>
-                    </div>
-                </div>
-
-                <div style="margin-top:0.75rem">
-                    <div class="pipeline-section-label">"DSP Override Mode"</div>
-                    <div class="pipeline-mode-row">
-                        <select class="mic-input" on:change=mode_chg>
-                            <option value="legacy"
-                                selected=move || edits.get().get(&nid_mode_legacy).map(|e| !e.stage_mode).unwrap_or(true)>
-                                "Legacy filters"
-                            </option>
-                            <option value="stages"
-                                selected=move || edits.get().get(&nid_mode_stages).map(|e| e.stage_mode).unwrap_or(false)>
-                                "Stage chain"
-                            </option>
-                        </select>
-                        <span class="muted" style="font-size:0.8rem">
-                            "Legacy mode sends gain/HP/LP/smoothing and explicitly clears any stored stage chain on save."
-                        </span>
-                    </div>
-
-                    {move || {
-                        if edits.get().get(&nid_mode_panel).map(|e| e.stage_mode).unwrap_or(false) {
-                            let nid_stage_json_render = nid_stage_json_render.clone();
-                            let nid_stage_json_input = nid_stage_json_input.clone();
-                            view! {
-                                <div class="pipeline-stage-editor">
-                                    <textarea
-                                        class="mic-input pipeline-stage-json"
-                                        prop:value=move || {
-                                            edits
-                                                .get()
-                                                .get(&nid_stage_json_render)
-                                                .map(|edit| edit.stage_json.clone())
-                                                .unwrap_or_else(|| "[]".into())
-                                        }
-                                        on:input=move |ev: web_sys::Event| {
-                                            let value = event_target_value(&ev);
-                                            edits.update(|map| {
-                                                if let Some(edit) = map.get_mut(&nid_stage_json_input) {
-                                                    edit.stage_json = value;
-                                                    edit.dirty = true;
-                                                }
-                                            });
-                                        }
-                                        placeholder="[{\"type\":\"gain\",\"db\":0.0}]"
-                                    />
-                                    <p class="muted" style="font-size:0.8rem">
-                                        "Accepted stages: gain, highpass, lowpass, bandpass, dc_block, passthrough. Save sends this JSON array directly to the canonical backend validator."
-                                    </p>
-                                </div>
-                            }.into_any()
-                        } else {
-                            view! {
-                                <p class="muted" style="font-size:0.8rem;margin-top:0.4rem">
-                                    "Stage mode is off. Save writes only the legacy per-node filter fields."
-                                </p>
-                            }.into_any()
-                        }
-                    }}
-                </div>
-
-                // Save row
-                <div class="pipeline-save-row">
-                    <button class="btn-primary" disabled=move || saving.get() on:click=on_save>
-                        {move || if saving.get() { "Saving…" } else { "Save" }}
-                    </button>
-                    <span class="muted" style="font-size:0.8rem">
-                        {if is_rust {
-                            "Applies live via the Rust sidecar and remains persisted in server settings."
-                        } else {
-                            "Applies live to the Python ingest pipeline and remains persisted in server settings."
-                        }}
-                    </span>
-                    {move || edits.get().get(&nid_dirty).filter(|e| e.dirty).map(|_| view! {
-                        <span class="muted" style="font-size:0.8rem">"Unsaved changes"</span>
-                    })}
-                    {move || save_ok.get().then_some(view! {
-                        <span style="color:var(--mmp-sys-color-ok);font-size:0.8rem">"Saved"</span>
-                    })}
-                    {move || save_error.get().map(|e| view! {
-                        <span class="daily-error">{e}</span>
-                    })}
-                </div>
-            </div>
-
-            // Footer
-            <div class="pipeline-node-footer muted">
-                {has_gaps.then(|| view! {
-                    <span>{format!("⚠ {} frame gaps", frame_gaps)}</span>
-                })}
-                {has_zero_padded.then(|| view! {
-                    <span>{format!("{} zero-padded", zero_padded)}</span>
-                })}
-            </div>
-        </div>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn sample_node(audio_override: Option<NodeAudioOverride>) -> PipelineNode {
-        PipelineNode {
-            node_id: "node-1".into(),
-            node_type: "sirith_tetra".into(),
-            mics: vec![MicData {
-                index: 0,
-                label: "CH0".into(),
-                gain_db: 3.0,
-                hp_hz: 120.0,
-                lp_hz: 8_000.0,
-                smoothing: "ema_50ms".into(),
-                rms_recent: Vec::new(),
-            }],
-            audio_override,
-            ..Default::default()
-        }
-    }
-
-    fn sample_edit(stage_mode: bool, stage_json: &str) -> NodeEdit {
-        NodeEdit {
-            mic_gains_db: vec![2.5],
-            hp_hz: 90.0,
-            lp_hz: 7_500.0,
-            smoothing: "ema_200ms".into(),
-            stage_mode,
-            stage_json: stage_json.into(),
-            dirty: true,
-        }
-    }
-
-    #[test]
-    fn node_edit_prefers_stage_override_when_present() {
-        let edit = NodeEdit::from_node(&sample_node(Some(NodeAudioOverride {
-            stages: Some(vec![json!({"type": "gain", "db": 6.0})]),
-            ..Default::default()
-        })));
-
-        assert!(edit.stage_mode);
-        assert!(edit.stage_json.contains("\"type\": \"gain\""));
-        assert_eq!(edit.hp_hz, 120.0);
-        assert_eq!(edit.lp_hz, 8_000.0);
-    }
-
-    #[test]
-    fn build_audio_override_body_clears_stages_in_legacy_mode() {
-        let payload =
-            build_audio_override_body(&sample_edit(false, &default_stage_json())).unwrap();
-
-        assert_eq!(
-            payload,
-            json!({
-                "mic_gains_db": [2.5],
-                "hp_hz": 90.0,
-                "lp_hz": 7_500.0,
-                "smoothing": "ema_200ms",
-                "stages": [],
-            })
-        );
-    }
-
-    #[test]
-    fn build_audio_override_body_uses_stage_json_in_stage_mode() {
-        let payload = build_audio_override_body(&sample_edit(
-            true,
-            r#"[{"type":"highpass","cutoff_hz":120.0}]"#,
-        ))
-        .unwrap();
-
-        assert_eq!(
-            payload,
-            json!({
-                "stages": [{"type": "highpass", "cutoff_hz": 120.0}],
-            })
-        );
-    }
-
-    #[test]
-    fn build_audio_override_body_rejects_non_array_stage_json() {
-        let error =
-            build_audio_override_body(&sample_edit(true, r#"{"type":"gain"}"#)).unwrap_err();
-
-        assert!(error.contains("JSON array"));
     }
 }

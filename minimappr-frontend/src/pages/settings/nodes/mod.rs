@@ -1,11 +1,16 @@
 //! Unified Nodes settings surface: a node table + Add Node wizard (`NodesView`)
 //! and a capability-driven per-node detail page (`NodeDetailView`).
 
+mod audio_override_form;
 mod audio_pipeline;
 pub(crate) mod camera_calibration;
 mod camera_height;
 mod detail;
+mod location_section;
+mod node_detail_store;
 mod placement;
+mod ptz_section;
+mod safety_section;
 mod wizard;
 
 pub use detail::NodeDetailView;
