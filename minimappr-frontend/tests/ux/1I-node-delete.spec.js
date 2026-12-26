@@ -79,6 +79,7 @@ for (const [address, ODD_ID] of ["/cop", "/settings/nodes"].flatMap((page) => OD
 }
 
 test("an address with a broken escape names no node", async ({ page, open, api }) => {
+  api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
   await open("/settings/nodes/creek");
   await expect(page.locator(".node-detail-header h2")).toHaveText("creek");
   const asked = () => api.requests.filter((request) => request.path.startsWith("/api/v1/nodes/%")).length;
