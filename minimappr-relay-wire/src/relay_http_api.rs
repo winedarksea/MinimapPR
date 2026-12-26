@@ -5,6 +5,7 @@
 //! - `DELETE /v1/join-codes/{lookup_code}` (Bearer host token) -> 204
 //! - `POST /v1/join` (`ResolveJoinCodeRequest`) -> `ResolveJoinCodeResponse`
 //! - `GET /v1/relay/{relay_session_name}/connect?peer=&token=[&resume=]` -> WebSocket
+//!   (browsers send the tokens as subprotocols instead, see `connect_credentials`)
 //!
 //! The Worker only ever sees the *lookup* half of a join code. The secret
 //! half (the SPAKE2 password) stays on the phones; see `join_code_lookup`.

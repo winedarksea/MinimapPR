@@ -27,7 +27,7 @@ A spoken code looks like `K7QX-731904`.
 
 ## Relay (Durable Object per session)
 
-- **Connect:** `GET /v1/relay/{name}/connect?peer=&token=[&resume=]`. The token is in the query string because browsers cannot set headers on a WebSocket.
+- **Connect:** `GET /v1/relay/{name}/connect?peer=&token=[&resume=]`. Native clients send the tokens in the query string. Browsers send them as WebSocket subprotocols (`mmp-relay-v1`, `mmp-role-token.<hex>`, `mmp-resume-token.<hex>`; the relay answers `mmp-relay-v1`), because Chromium prints the address when a connection fails. The Worker accepts both, so it must be deployed before or together with a web page that uses the subprotocols.
 - **Hibernation:** sockets are accepted with `accept_websocket_with_tags` (tags `peer:<id>` and `role:<role>`). Peer id and role live in the socket attachment. The only timer is one alarm at session expiry, which closes all sockets and runs `storage.delete_all()`.
 - **Role tokens:** session creation returns session-wide host, node and viewer tokens, for the QR code and view links. Join codes mint per-joiner node or viewer tokens. Only SHA-256 digests are stored, in D1 (host token) and Durable Object storage (all tokens).
 - **Routing policy** (`decide_relay_delivery`, pure and unit-tested):

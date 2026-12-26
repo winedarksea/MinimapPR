@@ -54,6 +54,10 @@
   const BIRD_PULSE_RING_RADIUS_PX = 16;
   const DIRECTION_EDGE_DASHARRAY = [3, 2];
   const HEARD_ONLY_CHIP_OFFSET_PX = 22;
+  // The heat of a place with a single call, where the busiest place has 1.
+  const HEATMAP_LEAST_WEIGHT = 0.25;
+  // Bounds of a single place have no size; without a limit the view ends at the deepest zoom.
+  const FIT_BOUNDS_MAX_ZOOM = 17;
   const ZONE_DRAFT_SOURCE_ID = "zone-draft";
   // A shorter side has no "+": it would cover the two points.
   const ZONE_SIDE_MIN_LENGTH_PX = 72;
@@ -1035,6 +1039,13 @@
     _contextMenuCallback = typeof callback === "function" ? callback : null;
   }
 
+  // Calls per place differ by thousands. The square root and the floor keep a quiet
+  // place visible beside a busy one.
+  function heatmapWeight(maxIntensity) {
+    const busiest = maxIntensity > 0 ? maxIntensity : 1;
+    return ["max", HEATMAP_LEAST_WEIGHT, ["sqrt", ["/", ["get", "value"], busiest]]];
+  }
+
   function setHeatmapPoints(points, maxIntensity) {
     const features = Array.isArray(points) ? points.map(function (p) {
       const lat = Number(p.lat ?? p[0]);
@@ -1046,7 +1057,7 @@
     upsertGeojsonLayer("heatmap", "heatmap", data, {
       type: "heatmap",
       paint: {
-        "heatmap-weight": ["interpolate", ["linear"], ["get", "value"], 0, 0, maxIntensity || 1, 1],
+        "heatmap-weight": heatmapWeight(maxIntensity),
         "heatmap-intensity": 1.2,
         "heatmap-radius": 28,
         "heatmap-opacity": 0.72,
@@ -1066,7 +1077,7 @@
       const lon = Number(p.lon ?? p[1]);
       if (Number.isFinite(lat) && Number.isFinite(lon)) bounds.extend([lon, lat]);
     });
-    if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 48, duration: 500 });
+    if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 48, duration: 500, maxZoom: FIT_BOUNDS_MAX_ZOOM });
   }
 
   function schedulePendingUpsertFlush() {
@@ -1101,6 +1112,11 @@
       schedulePendingUpsertFlush();
       return;
     }
+    // The style can finish loading before the queue's timer runs. What is still queued
+    // then is older than this call and must not be drawn over it.
+    const queued = _pendingUpsertsByLayerId[layerId];
+    delete _pendingUpsertsByLayerId[layerId];
+    if (data === null && queued) data = queued.data;
     if (data === null && _pendingLayerData[sourceId]) data = _pendingLayerData[sourceId];
     delete _pendingLayerData[sourceId];
     const source = map.getSource(sourceId);
@@ -1111,7 +1127,12 @@
     }
     if (!map.getLayer(layerId)) {
       map.addLayer(Object.assign({ id: layerId, source: sourceId }, spec), COP_UNCERTAINTY_LAYER_ID);
+      return;
     }
+    // The paint can depend on the data, as the weight of the heat layer does.
+    Object.entries(spec.paint || {}).forEach(function ([property, value]) {
+      map.setPaintProperty(layerId, property, value);
+    });
   }
 
   function ensureLayer(layerId, specJson) {

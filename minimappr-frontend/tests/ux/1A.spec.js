@@ -1,5 +1,6 @@
 // One review draft per detection: what the form shows is what is sent, whatever page shows it.
 const { expect, test } = require("./support/harness");
+const { findDetection } = require("./support/scene");
 
 const DETAIL = "GET /api/v1/detections/:id";
 const REVIEW = "PATCH /api/v1/detections/:id/review";
@@ -18,6 +19,13 @@ async function openRobinCalls(open) {
 /** The page of call-0 from a pasted link, with nothing loaded before. */
 async function openCallPage(open) {
   await open("/audio/d/call-0");
+}
+
+/** Another client saves a review of call-0. */
+function reviewElsewhere(scene, changes) {
+  for (const call of findDetection(scene, "call-0")) {
+    Object.assign(call, { review_state: "confirmed", review_updated_ns: scene.clock.now_ns, ...changes });
+  }
 }
 
 /** `position` 0 is call-0, 1 is call-1; both are robins. */
@@ -64,7 +72,7 @@ test("a correction begun in the drawer is finished on the page and sent once", a
   expect(requests[0].params.id).toBe("call-0");
   expect(requests[0].body).toEqual({
     review_state: "confirmed", review_label: "Song Sparrow", review_label_category: "sparrow",
-    review_notes: "irregular chirr", promote_to_training: false,
+    review_notes: "irregular chirr", promote_to_training: false, expected_review_updated_ns: null,
   });
 });
 
@@ -250,7 +258,7 @@ test("Reject with a negative example says what is stored and sends it", async ({
   // The server refuses `promote_to_training` here, and clears the mark when that is sent as false.
   expect(api.requestsTo(REVIEW)[0].body).toEqual({
     review_state: "rejected", review_label: null, review_label_category: null,
-    review_notes: null, training_example_kind: "negative",
+    review_notes: null, training_example_kind: "negative", expected_review_updated_ns: null,
   });
   await expect(page.getByLabel("Training dataset")).toHaveValue("negative");
 });
@@ -309,11 +317,8 @@ test("reopening waits for the server before anything can be sent", async ({ page
   let drawer = await analyze(page);
   await expect(labelField(drawer)).toHaveValue("American Robin");
   await button(drawer, "Close").click();
-  const changedElsewhere = {
-    ...structuredClone(scene.detections.find((call) => call.id === "call-0")),
-    review_state: "confirmed", review_label: "Veery", review_notes: "written on the phone", review_updated_ns: scene.clock.now_ns,
-  };
-  api.override(DETAIL, () => ({ status: 200, json: changedElsewhere, delayMs: SLOW_ANSWER_MS }));
+  reviewElsewhere(scene, { review_label: "Veery", review_notes: "written on the phone" });
+  const undo = api.override(DETAIL, () => ({ status: 200, json: findDetection(scene, "call-0")[0], delayMs: SLOW_ANSWER_MS }));
   drawer = await analyze(page);
   for (const name of ["Confirm", "Correct", "Reject", "Save unconfirmed"]) {
     await expect(button(drawer, name)).toBeDisabled();
@@ -325,6 +330,7 @@ test("reopening waits for the server before anything can be sent", async ({ page
   await button(drawer, "Confirm").click();
   await expect.poll(() => api.requestsTo(REVIEW).length).toBe(1);
   expect(api.requestsTo(REVIEW)[0].body).toMatchObject({ review_label: "Veery", review_notes: "written on the phone" });
+  undo();
 });
 
 test("a change made elsewhere joins an unsaved draft, and a clash is said", async ({ page, open, api, scene }) => {
@@ -332,20 +338,22 @@ test("a change made elsewhere joins an unsaved draft, and a clash is said", asyn
   let drawer = await analyze(page);
   await labelField(drawer).fill("Song Sparrow");
   await button(drawer, "Close").click();
-  scene.detections.concat(scene.analytics_label_detail.recent).filter((call) => call.id === "call-0").forEach((call) =>
-    Object.assign(call, {
-      review_state: "confirmed", review_label: "Veery", review_label_category: "wildlife",
-      review_notes: "written on the phone", review_updated_ns: scene.clock.now_ns,
-    }));
+  reviewElsewhere(scene, {
+    review_label: "Lawn mower", review_label_category: "machinery", review_notes: "written on the phone",
+  });
   drawer = await analyze(page);
   await expect(drawer.getByLabel("Notes")).toHaveValue("written on the phone");
   await expect(labelField(drawer)).toHaveValue("Song Sparrow");
-  await expect(reviewForms(page).getByRole("alert")).toContainText("Label was also changed elsewhere, to “Veery”");
+  // Label and category describe one thing: never "Song Sparrow (machinery)".
+  await expect(drawer.getByLabel("Category")).toHaveValue("wildlife");
+  await expect(reviewForms(page).getByRole("alert")).toContainText(
+    "Label was also changed elsewhere, to “Lawn mower (machinery)”",
+  );
   await button(drawer, "Confirm").click();
   await expect(reviewForms(page)).toContainText("Review saved");
   await expect(reviewForms(page).getByRole("alert")).toHaveCount(0);
   expect(api.requestsTo(REVIEW)[0].body).toMatchObject({
-    review_label: "Song Sparrow", review_notes: "written on the phone",
+    review_label: "Song Sparrow", review_label_category: "wildlife", review_notes: "written on the phone",
   });
 });
 
@@ -374,4 +382,61 @@ test("notes are limited, and a refusal does not repeat the input", async ({ page
   await expect(reviewForms(page).getByRole("alert")).toHaveText(
     "Not saved: HTTP 422: review_notes: String is too long. What you entered is kept; try again.",
   );
+});
+
+test("a save from an open form does not overwrite a newer review", async ({ page, open, api, scene }) => {
+  await openCallPage(open);
+  await page.getByLabel("Category").fill("sparrow");
+  reviewElsewhere(scene, { review_label: "Veery", review_label_category: "thrush", review_notes: "written while open" });
+  await button(page, "Confirm").click();
+  const alerts = reviewForms(page).getByRole("alert");
+  await expect(alerts.first()).toContainText("Label was also changed elsewhere, to “Veery (thrush)”");
+  await expect(alerts.last()).toContainText("Not saved: the review was changed elsewhere");
+  await expect(labelField(page)).toHaveValue("American Robin");
+  await expect(page.getByLabel("Category")).toHaveValue("sparrow");
+  await expect(page.getByLabel("Notes")).toHaveValue("written while open");
+  expect(findDetection(scene, "call-0")[0].review_label).toBe("Veery");
+
+  await button(page, "Confirm").click(); // Now knowingly.
+  await expect(reviewForms(page)).toContainText("Stored: confirmed as American Robin (sparrow)");
+  await expect(alerts).toHaveCount(0);
+  expect(api.requestsTo(REVIEW)[1].body.review_notes).toBe("written while open");
+});
+
+/** The server stores the next review of call-0, but its answer is lost on the way. */
+function loseNextAnswer(api, scene) {
+  return api.override(REVIEW, ({ body }) => {
+    const { expected_review_updated_ns: _expected, ...stored } = body;
+    reviewElsewhere(scene, { ...stored, review_notes: body.review_notes.trim() });
+    return { status: 502, body: "<html></html>", contentType: "text/html" };
+  });
+}
+
+test("a save with a lost answer is found saved on reopening", async ({ page, open, api, scene }) => {
+  await openRobinCalls(open);
+  let drawer = await analyze(page);
+  await drawer.getByLabel("Notes").fill("mine ");
+  loseNextAnswer(api, scene);
+  await button(drawer, "Confirm").click();
+  await expect(reviewForms(page)).toContainText("Not saved: HTTP 502");
+  await button(drawer, "Close").click();
+  drawer = await analyze(page);
+  await expect(button(drawer, "Confirm")).toBeEnabled();
+  await expect(reviewForms(page)).toContainText("Stored: confirmed as American Robin (wildlife).");
+  await expect(reviewForms(page)).not.toContainText(/Unsaved|Not saved|elsewhere/);
+});
+
+test("saving again after a lost answer meets only the own save", async ({ page, open, api, scene }) => {
+  await openRobinCalls(open);
+  const drawer = await analyze(page);
+  await drawer.getByLabel("Notes").fill("mine");
+  const undo = loseNextAnswer(api, scene);
+  await button(drawer, "Confirm").click();
+  await expect(reviewForms(page)).toContainText("Not saved: HTTP 502");
+  undo();
+  await drawer.getByLabel("Notes").fill("mine and more");
+  await button(drawer, "Confirm").click();
+  await expect(reviewForms(page)).toContainText("Review saved");
+  await expect(reviewForms(page)).not.toContainText("elsewhere");
+  expect(findDetection(scene, "call-0")[0].review_notes).toBe("mine and more");
 });

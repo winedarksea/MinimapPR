@@ -1,7 +1,8 @@
 //! Sends the stored draft of a detection and records the outcome in the drafts store.
 
 use super::review_request::{review_request_body, ReviewDecision};
-use crate::state::review_drafts::SavedReview;
+use crate::api::ReviewNotSaved;
+use crate::state::review_drafts::{OtherReview, ReviewDraft, SavedReview};
 use crate::state::ReviewDrafts;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -25,28 +26,23 @@ pub(super) fn save_review(
 ) {
     let draft_to_send = drafts.try_update(|drafts| {
         let is_sendable = drafts.draft(&detection_id).is_some_and(|draft| decision.is_possible_for(draft));
-        is_sendable.then(|| drafts.begin_save(&detection_id)).flatten()
+        // Read together with the draft: a record loaded a moment later was never shown with it.
+        let reviewed_ns = drafts.saved(&detection_id).and_then(|saved| saved.review_updated_ns);
+        let draft = is_sendable.then(|| drafts.begin_save(&detection_id, decision.stored_state())).flatten()?;
+        Some((draft, reviewed_ns))
     });
-    let Some(draft) = draft_to_send.flatten() else {
+    let Some((draft, reviewed_ns)) = draft_to_send.flatten() else {
         return;
     };
     was_just_saved.set(false);
-    let body = review_request_body(decision, &draft);
     spawn_local(async move {
-        let answer = crate::api::patch_detection_review(&detection_id, body)
-            .await
-            .and_then(|answer| saved_review_in_answer(answer, decision));
-        let outcome = match answer {
-            Ok(saved) => {
-                drafts.update(|drafts| record_saved_review(drafts, &detection_id, decision, saved));
+        let outcome = match send_until_answered(drafts, &detection_id, decision, &draft, reviewed_ns).await {
+            Ok(()) => {
                 // The form may be gone.
                 was_just_saved.try_set(true);
                 ReviewSaveOutcome::Saved { detection_id, decision }
             }
-            Err(reason) => {
-                drafts.update(|drafts| drafts.save_failed(&detection_id, reason.clone()));
-                ReviewSaveOutcome::Failed { detection_id, reason }
-            }
+            Err(reason) => ReviewSaveOutcome::Failed { detection_id, reason },
         };
         if let Some(on_outcome) = on_outcome {
             // The page that asked may be gone.
@@ -55,26 +51,53 @@ pub(super) fn save_review(
     });
 }
 
+/// Sends the draft and stores what became of it. Sends a second time only when the first met the
+/// person's own earlier save, whose answer had been lost.
+async fn send_until_answered(
+    drafts: RwSignal<ReviewDrafts>,
+    detection_id: &str,
+    decision: ReviewDecision,
+    draft: &ReviewDraft,
+    mut reviewed_ns: Option<i64>,
+) -> Result<(), String> {
+    loop {
+        let body = review_request_body(decision, draft, reviewed_ns);
+        let reason = match crate::api::patch_detection_review(detection_id, body).await {
+            Ok(answer) => match saved_review_in_answer(answer, decision) {
+                Ok(saved) => {
+                    drafts.update(|drafts| drafts.save_succeeded(detection_id, saved));
+                    return Ok(());
+                }
+                Err(reason) => reason,
+            },
+            Err(ReviewNotSaved::Failed(reason)) => reason,
+            Err(ReviewNotSaved::ChangedElsewhere(record)) => match decoded_review(record) {
+                Ok(current) => {
+                    reviewed_ns = current.review_updated_ns;
+                    let found = drafts.try_update(|drafts| drafts.save_met_other_review(detection_id, current));
+                    if found == Some(OtherReview::OwnEarlierSave) {
+                        continue;
+                    }
+                    return Err("the review was changed elsewhere".to_string());
+                }
+                Err(reason) => reason,
+            },
+        };
+        drafts.update(|drafts| drafts.save_failed(detection_id, reason.clone()));
+        return Err(reason);
+    }
+}
+
+fn decoded_review(record: serde_json::Value) -> Result<SavedReview, String> {
+    serde_json::from_value(record).map_err(|error| format!("the server's answer could not be read: {error}"))
+}
+
 fn saved_review_in_answer(answer: serde_json::Value, decision: ReviewDecision) -> Result<SavedReview, String> {
-    let saved = serde_json::from_value::<SavedReview>(answer)
-        .map_err(|error| format!("the server's answer could not be read: {error}"))?;
+    let saved = decoded_review(answer)?;
     if saved.review_state != decision.stored_state() {
         return Err("the server's answer does not contain this decision".to_string());
     }
     Ok(saved)
-}
-
-fn record_saved_review(drafts: &mut ReviewDrafts, detection_id: &str, decision: ReviewDecision, saved: SavedReview) {
-    let typed = drafts.draft(detection_id).cloned();
-    drafts.save_succeeded(detection_id, saved);
-    // The server stores no label with a rejection. Falling back to the model's label here would
-    // make a following Confirm send that one instead of what the person typed.
-    if let (ReviewDecision::Reject, Some(typed)) = (decision, typed) {
-        drafts.edit(detection_id, |draft| {
-            draft.label = typed.label;
-            draft.category = typed.category;
-        });
-    }
 }
 
 #[cfg(test)]
@@ -89,10 +112,10 @@ mod tests {
         let record = json!({"label": "American Robin", "label_category": "wildlife", "review_state": "unreviewed"});
         drafts.load_succeeded("a", serde_json::from_value(record).unwrap());
         drafts.edit("a", |draft| draft.label = "Song Sparrow".to_string());
-        drafts.begin_save("a");
+        drafts.begin_save("a", ReviewDecision::Reject.stored_state());
         let answer = json!({"label": "American Robin", "label_category": "wildlife", "review_state": "rejected"});
         let saved = saved_review_in_answer(answer, ReviewDecision::Reject).unwrap();
-        record_saved_review(&mut drafts, "a", ReviewDecision::Reject, saved);
+        drafts.save_succeeded("a", saved);
         assert_eq!(drafts.draft("a").unwrap().label, "Song Sparrow");
         assert_eq!(drafts.status("a"), ReviewDraftStatus::Dirty);
     }

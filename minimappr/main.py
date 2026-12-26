@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -41,7 +41,7 @@ from minimappr.api.live_event_relay_wiring import (
     attach_ingest_side_live_event_relay,
     start_api_side_live_event_relay,
 )
-from minimappr.api.alert_action_routes import alert_action_router
+from minimappr.api.alert_action_routes import alert_action_router, stop_alert_actions
 from minimappr.api.alert_audio_routes import alert_audio_router
 from minimappr.api.alert_routes import alert_router
 from minimappr.api.analytics_daily_routes import analytics_daily_router
@@ -87,6 +87,11 @@ from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.audio_outage_routes import audio_outage_router
 from minimappr.api.zone_usage_routes import zone_usage_router
+from minimappr.api.detection_review_conflict import (
+    next_review_updated_ns,
+    one_review_update_at_a_time,
+    refuse_outdated_review,
+)
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -177,6 +182,7 @@ from minimappr.core.ambisonics import (
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.audio_processing.wav_serving import listening_wav_bytes, level_report_headers
 from minimappr.api.node_recent_audio import render_recent_node_audio
+from minimappr.api.review_queue_routes import review_queue_router
 from minimappr.core.auth import extract_federation_token
 from minimappr.core.ble_multilateration import estimate_ble_device_position
 from minimappr.core.ble_observations import BleObservationStore
@@ -1464,6 +1470,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
         await effector_manager.stop()
+        await stop_alert_actions(app.state)
         await _stop_api_only_runtime_services(
             app,
             task_handles,
@@ -1655,6 +1662,7 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
             detach_live_event_relay_outbox()
         await hass_bridge.stop()
         await effector_manager.stop()
+        await stop_alert_actions(app.state)
         await _stop_combined_runtime_background_tasks(
             app,
             task_handles,
@@ -1695,6 +1703,7 @@ app.include_router(analytics_label_router)  # GET /api/v1/labels, /api/v1/analyt
 app.include_router(analytics_label_detail_router)  # GET /api/v1/analytics/labels/{label}
 app.include_router(analytics_detection_list_router)  # GET /api/v1/analytics/detections
 app.include_router(analytics_heatmap_router)  # GET /api/v1/analytics/heatmap
+app.include_router(review_queue_router)  # GET /api/v1/review/queue, /api/v1/review/queue/calls/{id}
 app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/*, /api/v1/node-artifacts/*
 app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/calibration/*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
@@ -4978,14 +4987,14 @@ async def get_detection_by_id(detection_id: str, request: Request) -> dict:
     return detection
 
 
-@app.patch("/api/v1/detections/{detection_id}/review")
+@app.patch("/api/v1/detections/{detection_id}/review", dependencies=[Depends(one_review_update_at_a_time)])
 async def update_detection_review(
     detection_id: str,
     payload: DetectionReviewUpdateRequest,
     request: Request,
 ) -> dict:
     state = _require_state(request)
-    if not payload.model_fields_set:
+    if not payload.model_fields_set - {"expected_review_updated_ns"}:
         raise HTTPException(status_code=400, detail="Review update must include at least one field")
 
     detection = await state.storage.get_detection(detection_id)
@@ -4993,7 +5002,7 @@ async def update_detection_review(
         raise HTTPException(status_code=404, detail="Detection not found")
 
     fields_set = payload.model_fields_set
-    now_ns = time.time_ns()
+    now_ns = next_review_updated_ns(detection)
     review_state = detection.get("review_state") or DetectionReviewState.UNREVIEWED.value
     review_label_id = detection.get("review_label_id")
     review_label = detection.get("review_label")
@@ -5061,6 +5070,19 @@ async def update_detection_review(
 
     if review_label is not None:
         review_label_category = review_label_category or detection_label_category
+    refuse_outdated_review(
+        payload,
+        detection,
+        requested={
+            "review_state": review_state,
+            "review_label": review_label,
+            "review_label_category": review_label_category,
+            "review_notes": review_notes,
+            "promote_to_training": promote_to_training,
+            "training_example_kind": training_example_kind,
+        },
+    )
+    if review_label is not None:
         review_label_id = await state.storage.upsert_label(
             name=review_label,
             category=review_label_category,

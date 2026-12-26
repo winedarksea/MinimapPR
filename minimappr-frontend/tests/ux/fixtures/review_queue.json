@@ -1,0 +1,210 @@
+{
+ "calls": [
+  {
+   "has_clip": true,
+   "id": "call-0",
+   "is_alert_linked": true,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.95,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781103580000000000
+  },
+  {
+   "has_clip": true,
+   "id": "call-1",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.81,
+   "review_updated_ns": null,
+   "source_node_id": "orchard",
+   "timestamp_ns": 1781103575000000000
+  },
+  {
+   "has_clip": true,
+   "id": "call-2",
+   "is_alert_linked": false,
+   "label": "Song Sparrow",
+   "label_category": "wildlife",
+   "label_confidence": 0.88,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781103565000000000
+  },
+  {
+   "has_clip": true,
+   "id": "call-3",
+   "is_alert_linked": true,
+   "label": "Blue Jay",
+   "label_category": "wildlife",
+   "label_confidence": 0.86,
+   "review_updated_ns": null,
+   "source_node_id": "orchard",
+   "timestamp_ns": 1781103555000000000
+  },
+  {
+   "has_clip": false,
+   "id": "call-4",
+   "is_alert_linked": false,
+   "label": "Northern Cardinal",
+   "label_category": "wildlife",
+   "label_confidence": 0.79,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781103545000000000
+  },
+  {
+   "has_clip": true,
+   "id": "call-5",
+   "is_alert_linked": false,
+   "label": "Black-capped Chickadee",
+   "label_category": "wildlife",
+   "label_confidence": 0.83,
+   "review_updated_ns": null,
+   "source_node_id": "orchard",
+   "timestamp_ns": 1781103420000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-2",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781095382000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-sparrow-0",
+   "is_alert_linked": false,
+   "label": "Song Sparrow",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781095380000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-3",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781091783000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-sparrow-1",
+   "is_alert_linked": false,
+   "label": "Song Sparrow",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781091781000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-4",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781088184000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-jay-1",
+   "is_alert_linked": false,
+   "label": "Blue Jay",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781080981000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-sparrow-2",
+   "is_alert_linked": false,
+   "label": "Song Sparrow",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781062982000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-heron-0",
+   "is_alert_linked": false,
+   "label": "Black-crowned Night Heron",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781059380000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-5",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1781012585000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-6",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1780926186000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-sparrow-3",
+   "is_alert_linked": false,
+   "label": "Song Sparrow",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1780836183000000000
+  },
+  {
+   "has_clip": true,
+   "id": "past-robin-7",
+   "is_alert_linked": false,
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "review_updated_ns": null,
+   "source_node_id": "creek",
+   "timestamp_ns": 1780666987000000000
+  }
+ ],
+ "next_cursor": null,
+ "scope": {
+  "all_sounds": false,
+  "include_uncertain": false,
+  "normal_confidence": 0.4,
+  "recent_days": 7
+ },
+ "total": 18
+}

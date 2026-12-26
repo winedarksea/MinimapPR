@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from minimappr.api.request_state import require_state
 from minimappr.core.alert_actions.camera_handler import CameraAlertActions
+from minimappr.core.alert_actions.follow_handler import CameraFollowAction
 from minimappr.core.alert_actions.home_assistant_handler import HomeAssistantAlertActions
 from minimappr.core.alert_actions.service import AlertActionService
 
@@ -36,6 +37,7 @@ def _build_service(state: Any) -> AlertActionService:
         storage=lambda: state.storage,
         handlers=[
             CameraAlertActions(storage=lambda: state.storage, manager=lambda: state.effector_manager),
+            CameraFollowAction(storage=lambda: state.storage, manager=lambda: state.effector_manager),
             HomeAssistantAlertActions(
                 bridge=lambda: getattr(state, "hass_bridge", None), is_enabled=lambda: state.settings.hass_enabled
             ),
@@ -51,6 +53,13 @@ def _service(request: Request) -> AlertActionService:
         service = _build_service(state)
         setattr(state, _SERVICE_STATE_ATTRIBUTE, service)
     return service
+
+
+async def stop_alert_actions(state: Any) -> None:
+    """Call it after the cameras were stopped and before the storage is closed."""
+    service = getattr(state, _SERVICE_STATE_ATTRIBUTE, None)
+    if service is not None:
+        await service.finish()
 
 
 @alert_action_router.get("/api/v1/alerts/{alert_id}/actions")
@@ -69,4 +78,7 @@ async def run_alert_action(alert_id: str, payload: _AlertActionBody, request: Re
     outcome = await service.run(alert_id, payload.action, payload.target_id)
     if outcome is None:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if outcome["running"]:
+        # It has started and goes on; the history says how it ends.
+        return JSONResponse(status_code=202, content=outcome)
     return JSONResponse(status_code=200 if outcome["status"] == "COMPLETED" else 409, content=outcome)

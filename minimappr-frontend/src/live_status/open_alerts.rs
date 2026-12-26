@@ -1,5 +1,6 @@
-//! How many alerts are open: the number of rows that the Open list shows, unless
-//! that list is known to be incomplete or old.
+//! How many alerts are open: the number of rows that the Open list shows. The server's
+//! own count replaces it only when the list has loaded and is known to be incomplete;
+//! else the count would tell of alerts that the reader cannot find.
 
 use crate::api::OPEN_ALERT_LIST_LIMIT;
 use crate::state::alert_feed::is_open_alert;
@@ -21,26 +22,24 @@ pub struct OpenAlertCount {
 
 impl OpenAlertCount {
     fn new(listed: usize, list_health: &FeedHealth, summary_total: Option<usize>, summary_health: &FeedHealth) -> Self {
+        if list_health.last_success_ms.is_none() {
+            // Only what arrived live, if anything.
+            let total = (listed > 0).then_some(listed);
+            return Self { total, is_lower_bound: total.is_some(), listed, source: PolledFeed::Alerts };
+        }
         let has_all_rows = listed < OPEN_ALERT_LIST_LIMIT && list_health.unreadable_record_count == 0;
         let list_is_current = list_health.availability() == FeedAvailability::Current;
-        let from_list = |is_lower_bound| Self { total: Some(listed), is_lower_bound, listed, source: PolledFeed::Alerts };
-        let from_summary = |total: usize| Self {
-            // The two are asked for at different moments.
-            total: Some(if list_is_current { total.max(listed) } else { total }),
-            is_lower_bound: false,
-            listed,
-            source: PolledFeed::CopStatus,
-        };
         let summary_is_current = summary_health.availability() == FeedAvailability::Current;
 
         match summary_total {
-            _ if list_is_current && has_all_rows => from_list(false),
-            Some(total) if summary_is_current => from_summary(total),
-            _ if list_health.last_success_ms.is_some() => from_list(!has_all_rows),
-            Some(total) => from_summary(total),
-            // Only what arrived live.
-            None if listed > 0 => from_list(true),
-            None => Self { total: None, is_lower_bound: false, listed, source: PolledFeed::Alerts },
+            Some(total) if !has_all_rows && list_is_current && summary_is_current => Self {
+                // The two are asked for at different moments.
+                total: Some(total.max(listed)),
+                is_lower_bound: false,
+                listed,
+                source: PolledFeed::CopStatus,
+            },
+            _ => Self { total: Some(listed), is_lower_bound: !has_all_rows, listed, source: PolledFeed::Alerts },
         }
     }
 
@@ -111,9 +110,13 @@ mod tests {
     }
 
     #[test]
-    fn without_the_list_the_summary_counts_and_without_both_nothing_is_claimed() {
-        let count = OpenAlertCount::new(0, &failing(None), Some(3), &current());
-        assert_eq!((text(&count).as_deref(), count.source), (Some("3"), PolledFeed::CopStatus));
+    fn without_the_list_no_count_is_claimed_that_the_list_does_not_show() {
+        for not_loaded in [failing(None), FeedHealth::default()] {
+            assert_eq!(text(&OpenAlertCount::new(0, &not_loaded, Some(99), &current())), None);
+        }
+        let kept = OpenAlertCount::new(3, &failing(Some(1.0)), Some(99), &current());
+        assert_eq!((text(&kept).as_deref(), kept.source), (Some("3"), PolledFeed::Alerts));
+        assert_eq!(kept.missing_rows_text(), None);
         let old = OpenAlertCount::new(2, &failing(Some(1.0)), None, &failing(None));
         assert_eq!((text(&old).as_deref(), old.source), (Some("2"), PolledFeed::Alerts));
         assert_eq!(text(&OpenAlertCount::new(0, &failing(None), None, &failing(None))), None);

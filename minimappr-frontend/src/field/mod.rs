@@ -11,6 +11,7 @@ mod field_message_builders;
 mod field_results;
 mod field_signals;
 mod group_coverage;
+mod join_code_state;
 mod peer_detection_check;
 mod relay_message_presenter;
 mod relay_message_receiver;
@@ -25,6 +26,8 @@ mod stage1_capture_pipeline;
 mod capture_controller;
 #[cfg(target_arch = "wasm32")]
 mod field_panels;
+#[cfg(target_arch = "wasm32")]
+mod host_join_code;
 #[cfg(target_arch = "wasm32")]
 mod relay_session_controller;
 #[cfg(target_arch = "wasm32")]

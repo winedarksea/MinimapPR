@@ -1,34 +1,31 @@
 use crate::analysis_filters::{AnalysisPeriod, CalendarDay, RollingWindow};
 use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
-use crate::pages::analysis::count_basis::call_total_text;
+use crate::pages::analysis::count_basis::{basis_name, call_total_text};
+use crate::pages::analysis::daily_matrix::DailyMatrix;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
-use crate::pages::analysis::hour_headings::{date_and_minute, hour_headings, HourHeading};
+use crate::pages::analysis::hour_headings::date_and_minute;
 use leptos::prelude::*;
 use serde::Deserialize;
 
-const NARROWEST_HOUR_COLUMN: &str = "28px";
-/// Room for "−05:00" under a repeated hour.
-const NARROWEST_HOUR_COLUMN_WITH_OFFSET: &str = "40px";
-
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-struct DailyResponse {
+pub struct DailyResponse {
     mode: String,
     tz: String,
     /// The current date in `tz`.
     today: String,
-    start: String,
-    end: String,
+    pub start: String,
+    pub end: String,
     /// Local start of every bucket with its offset; as many as each row of
     /// `counts`: 23 to 25 for a calendar day.
-    bucket_starts: Vec<String>,
+    pub bucket_starts: Vec<String>,
     /// The most heard of `label_count` labels.
-    labels: Vec<String>,
+    pub labels: Vec<String>,
     label_count: u32,
     /// The calls of all labels, shown or not.
     total: u32,
-    counts: Vec<Vec<u32>>,
-    label_totals: Vec<u32>,
-    bucket_totals: Vec<u32>,
+    pub counts: Vec<Vec<u32>>,
+    pub label_totals: Vec<u32>,
+    pub bucket_totals: Vec<u32>,
 }
 
 impl DailyResponse {
@@ -126,6 +123,13 @@ pub fn DailyDetectionsView() -> impl IntoView {
                         AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => String::new(),
                     }}
                 </span>
+                <span class="daily-filter-summary">
+                    {move || {
+                        let values = filters.values();
+                        let classifier = values.classifier.map(|name| format!("classifier {name}"));
+                        format!("{} · {}", classifier.as_deref().unwrap_or("all classifiers"), basis_name(values.basis).to_lowercase())
+                    }}
+                </span>
                 <span
                     class="daily-loading"
                     class:visible=move || answer.with(|answer| *answer == AnalysisAnswer::Loading)
@@ -139,104 +143,8 @@ pub fn DailyDetectionsView() -> impl IntoView {
                 AnalysisAnswer::Loaded(daily) if daily.labels.is_empty() => {
                     view! { <div class="empty-state">"No detections in this period"</div> }.into_any()
                 }
-                AnalysisAnswer::Loaded(daily) => view! { <DailyMatrix data=daily /> }.into_any(),
+                AnalysisAnswer::Loaded(daily) => view! { <DailyMatrix filters values=filters.values() data=daily /> }.into_any(),
             }}
-        </div>
-    }
-}
-
-/// Date, hour and offset, for the texts that have room for them.
-fn hour_name(headings: &[HourHeading], index: usize) -> String {
-    headings.get(index).map(|heading| heading.full.clone()).unwrap_or_default()
-}
-
-#[component]
-fn DailyMatrix(data: DailyResponse) -> impl IntoView {
-    let headings = hour_headings(&data.bucket_starts);
-    let max_bucket_total = data.bucket_totals.iter().copied().max().unwrap_or(1).max(1);
-    let max_cell = data
-        .counts
-        .iter()
-        .flatten()
-        .copied()
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let narrowest_column = if headings.iter().any(|heading| heading.offset.is_some()) {
-        NARROWEST_HOUR_COLUMN_WITH_OFFSET
-    } else {
-        NARROWEST_HOUR_COLUMN
-    };
-    let grid_cols = format!("repeat({}, minmax({narrowest_column}, 1fr))", headings.len());
-    let counts = data.counts.clone();
-    let labels = data.labels.clone();
-    let label_totals = data.label_totals.clone();
-    let bucket_totals = data.bucket_totals.clone();
-
-    view! {
-        <div class="daily-card card">
-            // Histogram row — aligned to the same grid as the matrix.
-            <div class="daily-grid-wrap">
-                <div class="daily-grid-row daily-histogram" style:grid-template-columns=grid_cols.clone()>
-                    {bucket_totals.iter().enumerate().map(|(i, total)| {
-                        let t = *total;
-                        let frac = (t as f64) / (max_bucket_total as f64);
-                        let h = (frac * 56.0).max(if t > 0 { 2.0 } else { 0.0 });
-                        let title = format!("{}: {} detections", hour_name(&headings, i), t);
-                        view! {
-                            <div class="hist-cell" title=title>
-                                <div class="hist-bar" style:height=format!("{:.0}px", h)></div>
-                            </div>
-                        }
-                    }).collect_view()}
-                </div>
-
-                // Hour axis row.
-                <div class="daily-grid-row daily-hour-axis" style:grid-template-columns=grid_cols.clone()>
-                    {headings.iter().map(|heading| view! {
-                        <span class="hour-tick" title=heading.full.clone()>
-                            {heading.clock.clone()}
-                            {heading.offset.clone().map(|offset| view! { <span class="hour-offset">{offset}</span> })}
-                        </span>
-                    }).collect_view()}
-                </div>
-
-                // Matrix rows (one per label).
-                {labels.iter().enumerate().map(|(row, label)| {
-                    let label = label.clone();
-                    let lbl_total = label_totals.get(row).copied().unwrap_or(0);
-                    let row_data = counts.get(row).cloned().unwrap_or_default();
-                    let cols_fmt = format!("120px {}", grid_cols);
-                    view! {
-                        <div class="daily-grid-row daily-matrix-row" style:grid-template-columns=cols_fmt>
-                            <div class="daily-label-cell">
-                                <span class="daily-label">{label.clone()}</span>
-                                <span class="daily-label-total mono">{lbl_total}</span>
-                            </div>
-                            {row_data.iter().enumerate().map(|(col, count)| {
-                                let c = *count;
-                                let intensity = if max_cell > 0 { (c as f64 / max_cell as f64).clamp(0.0, 1.0) } else { 0.0 };
-                                let alpha = if c == 0 { 0.0 } else { (0.18 + intensity * 0.82).min(1.0) };
-                                let hour = hour_name(&headings, col);
-                                let lbl = label.clone();
-                                let aria = format!("label {lbl} hour {hour} count {c}");
-                                let title = format!("{lbl} · {hour} · {c}");
-                                view! {
-                                    <button
-                                        class="daily-cell"
-                                        class:zero=move || c == 0
-                                        aria-label=aria
-                                        title=title
-                                        style:--cell-alpha=format!("{:.3}", alpha)
-                                    >
-                                        {if c > 0 { Some(view! { <span class="cell-count mono">{c}</span> }) } else { None }}
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
-                    }
-                }).collect_view()}
-            </div>
         </div>
     }
 }

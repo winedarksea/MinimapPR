@@ -27,11 +27,16 @@ impl NodeCounts {
         counts
     }
 
+    /// Degraded nodes still send audio.
+    pub fn hears_nothing(self) -> bool {
+        self.online + self.degraded == 0
+    }
+
     /// Without one node online nothing is heard.
     pub fn online_tone(self) -> StatusTone {
         let has_other_nodes = self.degraded + self.offline + self.unknown > 0;
         match (self.online, has_other_nodes) {
-            (0, false) => StatusTone::Neutral,
+            (0, false) => StatusTone::Warning,
             (0, true) if self.degraded == 0 => StatusTone::Danger,
             (0, true) => StatusTone::Warning,
             _ => StatusTone::Ok,
@@ -62,6 +67,6 @@ mod tests {
         assert_eq!(counts(&["online", "offline"]).online_tone(), StatusTone::Ok);
         assert_eq!(counts(&["offline", "offline"]).online_tone(), StatusTone::Danger);
         assert_eq!(counts(&["degraded", "offline"]).online_tone(), StatusTone::Warning);
-        assert_eq!(counts(&[]).online_tone(), StatusTone::Neutral);
+        assert_eq!(counts(&[]).online_tone(), StatusTone::Warning);
     }
 }

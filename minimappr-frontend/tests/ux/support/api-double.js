@@ -32,7 +32,8 @@ function reviewDetection(scene, { params, body }) {
     review_label_id: label && `lbl-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
     review_label_category: label && (body.review_label_category ?? copies[0].label_category),
     review_notes: body.review_notes ?? null,
-    review_updated_ns: SCENE_NOW_NS,
+    // Later than the stored one, in steps a JavaScript number can hold.
+    review_updated_ns: Math.max(SCENE_NOW_NS, (copies[0].review_updated_ns ?? 0) + 1e9),
     promote_to_training: body.promote_to_training ?? false,
     // As the server: without a promotion the kind is kept as a mark.
     training_example_kind: body.training_example_kind ?? (body.promote_to_training ? "positive" : null),
@@ -42,6 +43,14 @@ function reviewDetection(scene, { params, body }) {
   }
   if (reviewed.promote_to_training && reviewed.review_state !== "confirmed") {
     return json({ detail: "Training promotion requires confirmed review state" }, 400);
+  }
+  // As the server: refused when the form was opened with an older review, unless nothing would change.
+  const isOutdated = "expected_review_updated_ns" in body
+    && body.expected_review_updated_ns !== (copies[0].review_updated_ns ?? null);
+  const wouldChange = Object.keys(reviewed)
+    .some((name) => !["review_updated_ns", "review_label_id"].includes(name) && reviewed[name] !== copies[0][name]);
+  if (isOutdated && wouldChange) {
+    return json({ detail: { code: "review_changed_elsewhere", message: "changed", detection: copies[0] } }, 409);
   }
   copies.forEach((detection) => Object.assign(detection, reviewed));
   return json(copies[0]);
@@ -64,6 +73,30 @@ function updateAlert(scene, { params, query }) {
 function labelDetail(scene, { params }) {
   // Only this label was recorded; an invented history for another would test nothing.
   return params.label === scene.analytics_label_detail.label ? json(scene.analytics_label_detail) : null;
+}
+
+const isDecided = (scene, id) => (findDetection(scene, id)[0]?.review_state ?? "unreviewed") !== "unreviewed";
+
+/** One page with the recorded calls that have no decision yet. The toggles are only echoed. */
+function listReviewQueue(scene, { query }) {
+  const calls = scene.review_queue.calls.filter((call) => !isDecided(scene, call.id));
+  const toggles = { include_uncertain: query.get("include_uncertain") === "true", all_sounds: query.get("all_sounds") === "true" };
+  return json({ ...scene.review_queue, scope: { ...scene.review_queue.scope, ...toggles }, calls, total: calls.length });
+}
+
+function reviewQueueCall(scene, { params }) {
+  const [detection] = findDetection(scene, params.id);
+  if (!detection) return notFound("Detection not found");
+  const { id, label, label_category, label_confidence, timestamp_ns, source_node_id, review_updated_ns } = detection;
+  const listed = scene.review_queue.calls.find((call) => call.id === id);
+  return json({
+    scope: scene.review_queue.scope,
+    call: listed ?? {
+      id, label, label_category, label_confidence, timestamp_ns, source_node_id, review_updated_ns,
+      has_clip: Boolean(detection.snippet_path), is_alert_linked: false,
+    },
+    not_listed_because: isDecided(scene, id) ? ["decided"] : [],
+  });
 }
 
 const byId = (list, id, name) => {
@@ -104,6 +137,8 @@ const SCENE_ROUTES = {
   "GET /api/v1/analytics/labels/:label": labelDetail,
   "GET /api/v1/analytics/heatmap": (scene) => json(scene.analytics_heatmap),
   "GET /api/v1/analytics/detections": (scene) => json(scene.analytics_detections),
+  "GET /api/v1/review/queue": listReviewQueue,
+  "GET /api/v1/review/queue/calls/:id": reviewQueueCall,
 };
 
 function parseRoute([key, answer]) {

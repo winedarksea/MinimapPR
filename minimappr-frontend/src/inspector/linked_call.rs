@@ -5,6 +5,7 @@
 use crate::api::{get_linked_call, LinkedCallAnswer};
 use crate::audio::detection_actions::DetectionAudioActions;
 use crate::event_text::age_text;
+use crate::inspector::page_links::ReviewLink;
 use crate::state::{AppState, Detection, ReviewState};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -123,6 +124,7 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
             <p>{summary_text.clone()}</p>
             <div class="compact-detail-actions">
                 <DetectionAudioActions event_id=call_id.clone() has_audio />
+                <ReviewLink call_id=call_id.clone() />
             </div>
         })
     };

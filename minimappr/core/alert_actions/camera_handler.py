@@ -10,6 +10,7 @@ import asyncio
 import time
 from typing import Any, Callable
 
+from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras
 from minimappr.core.alert_actions.camera_target import (
     DIRECTION_HEARD,
     LIVE_TRACK,
@@ -22,7 +23,6 @@ from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
-from minimappr.models import NodeCapability
 
 POINT_CAMERA = "point_camera"
 POINT_CAMERA_AND_SAVE_PHOTO = "point_camera_and_save_photo"
@@ -43,7 +43,7 @@ class CameraAlertActions:
         self._manager = manager
 
     async def offers(self, alert: AlertSubject) -> list[ActionOffer]:
-        cameras = await self._cameras()
+        cameras = await ptz_cameras(self._storage())
         if not cameras:
             return [self._offer(action, failure_class="no_camera") for action in self.actions]
         offers: list[ActionOffer] = []
@@ -66,14 +66,9 @@ class CameraAlertActions:
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]
     ) -> ActionOutcome:
-        camera_ids = [camera["id"] for camera in await self._cameras()]
-        if not camera_ids:
-            return ActionOutcome(refused("no_camera"), target_id=target_id)
-        if target_id is None and len(camera_ids) > 1:
-            return ActionOutcome(refused("camera_not_chosen"))
-        camera_id = target_id if target_id is not None else camera_ids[0]
-        if camera_id not in camera_ids:
-            return ActionOutcome(refused("unknown_camera"), target_id=camera_id)
+        camera_id = await chosen_camera(self._storage(), target_id)
+        if isinstance(camera_id, ActionOutcome):
+            return camera_id
         target = await self._target(alert, camera_id)
         if isinstance(target, str):
             return ActionOutcome(refused(target), target_id=camera_id)
@@ -126,13 +121,6 @@ class CameraAlertActions:
             config=manager.automatic_aim_config,
             now_ns=time.time_ns(),
         )
-
-    async def _cameras(self) -> list[dict[str, Any]]:
-        return [
-            node
-            for node in await self._storage().list_nodes()
-            if NodeCapability.PTZ_CAMERA.value in {str(capability) for capability in node.get("capabilities", [])}
-        ]
 
     def _offer(
         self,

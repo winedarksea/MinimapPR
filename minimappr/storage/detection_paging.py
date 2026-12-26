@@ -1,11 +1,12 @@
 """Pages of stored detections, newest heard first, that stay whole while calls arrive.
 
 ``read_detection_page`` takes any condition on ``detections``. The first page
-notes the newest row; the pages after it leave out every row stored later, also
-a late report of an older sound. Each page continues after the last call sent,
+notes the newest entry of ``detection_list_changes``; no page lists a call stored
+after it, also not a late report of an older sound, nor lists a call again whose
+time was changed after it was sent. Each page continues after the last call sent,
 not at an offset. ``total`` is the calls sent so far plus those still to come, so
 it equals the number of distinct calls over all pages even when some are deleted,
-merged or reviewed in between.
+merged, moved or reviewed in between.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import json
 from collections.abc import Sequence
 from dataclasses import astuple, dataclass
 from typing import Any
+
+from minimappr.storage.detection_list_changes import has_every_change_after, newest_change
 
 _LARGEST_SQLITE_INTEGER = 2**63 - 1
 
@@ -32,7 +35,7 @@ class DetectionPageCursor:
     # The period of the first page; one counted back from "now" would move between pages.
     period_start_ns: int
     period_end_ns: int
-    newest_rowid: int
+    newest_change: int
     listed_count: int
     last_timestamp_ns: int
     last_id: str
@@ -80,53 +83,62 @@ async def read_detection_page(
     fingerprint = _fingerprint(where, parameters)
     if cursor is not None and cursor.condition_fingerprint != fingerprint:
         raise UnusablePageCursor("The page cursor belongs to other filters; start again without it")
-    newest_rowid = cursor.newest_rowid if cursor is not None else await _newest_rowid(db)
-    listed_before = cursor.listed_count if cursor is not None else 0
-    # The unary plus keeps SQLite from walking the table by rowid.
-    condition = f"({where}) AND +rowid <= ?"
-    condition_parameters = (*parameters, newest_rowid)
+    if cursor is None:
+        first_page_change = await newest_change(db)
+        listed_before = 0
+        position = None
+    else:
+        first_page_change = cursor.newest_change
+        if not await has_every_change_after(db, first_page_change):
+            raise UnusablePageCursor("The list was begun too many calls ago; start again without the cursor")
+        listed_before = cursor.listed_count
+        position = (cursor.last_timestamp_ns, cursor.last_id)
 
-    after, after_parameters = _after(cursor.last_timestamp_ns, cursor.last_id) if cursor is not None else ("", ())
-    rows = await (
-        await db.execute(
-            f"SELECT * FROM detections WHERE {condition}{after} ORDER BY timestamp_ns DESC, id DESC LIMIT ?",
-            (*condition_parameters, *after_parameters, int(limit)),
-        )
-    ).fetchall()
-    rows = list(rows)
+    to_come, to_come_parameters = _still_to_come(first_page_change, position)
+    rows = list(
+        await (
+            await db.execute(
+                f"SELECT * FROM detections WHERE ({where}) AND {to_come} ORDER BY timestamp_ns DESC, id DESC LIMIT ?",
+                (*parameters, *to_come_parameters, int(limit)),
+            )
+        ).fetchall()
+    )
     listed = listed_before + len(rows)
     if len(rows) < limit:
         return DetectionPage(rows=rows, total=listed, next_cursor=None)
 
-    last = rows[-1]
-    after, after_parameters = _after(last["timestamp_ns"], last["id"])
-    remaining = (
-        await (
-            await db.execute(
-                f"SELECT COUNT(*) FROM detections WHERE {condition}{after}", (*condition_parameters, *after_parameters)
-            )
-        ).fetchone()
-    )[0]
+    position = (int(rows[-1]["timestamp_ns"]), rows[-1]["id"])
+    to_come, to_come_parameters = _still_to_come(first_page_change, position)
+    ((remaining,),) = await (
+        await db.execute(
+            f"SELECT COUNT(*) FROM detections WHERE ({where}) AND {to_come}", (*parameters, *to_come_parameters)
+        )
+    ).fetchall()
     next_cursor = DetectionPageCursor(
         period_start_ns=int(period_ns[0]),
         period_end_ns=int(period_ns[1]),
-        newest_rowid=newest_rowid,
+        newest_change=first_page_change,
         listed_count=listed,
-        last_timestamp_ns=int(last["timestamp_ns"]),
-        last_id=last["id"],
+        last_timestamp_ns=position[0],
+        last_id=position[1],
         condition_fingerprint=fingerprint,
     )
     return DetectionPage(rows=rows, total=listed + remaining, next_cursor=next_cursor if remaining else None)
 
 
-def _after(timestamp_ns: int, detection_id: str) -> tuple[str, tuple[object, ...]]:
-    # `timestamp_ns <=` is what the index serves; calls heard at the same instant follow by id.
-    return " AND timestamp_ns <= ? AND (timestamp_ns < ? OR id < ?)", (timestamp_ns, timestamp_ns, detection_id)
-
-
-async def _newest_rowid(db: Any) -> int:
-    row = await (await db.execute("SELECT MAX(rowid) FROM detections")).fetchone()
-    return int(row[0] or 0)
+def _still_to_come(first_page_change: int, position: tuple[int, str] | None) -> tuple[str, tuple[object, ...]]:
+    """The condition for the calls after `position`, the last call sent; None before the first page."""
+    changed = "id NOT IN (SELECT detection_id FROM detection_list_changes WHERE sequence > ? AND {})"
+    if position is None:
+        return changed.format("timestamp_ns_before IS NULL"), (first_page_change,)
+    timestamp_ns, detection_id = position
+    # A changed call is left out only if it stood where pages have been sent already.
+    stored_or_sent = "(timestamp_ns_before IS NULL OR timestamp_ns_before > ? OR (timestamp_ns_before = ? AND detection_id >= ?))"
+    return (
+        # `timestamp_ns <=` is what the index serves; calls heard at the same instant follow by id.
+        f"timestamp_ns <= ? AND (timestamp_ns < ? OR id < ?) AND {changed.format(stored_or_sent)}",
+        (timestamp_ns, timestamp_ns, detection_id, first_page_change, timestamp_ns, timestamp_ns, detection_id),
+    )
 
 
 def _fingerprint(where: str, parameters: Sequence[object]) -> str:

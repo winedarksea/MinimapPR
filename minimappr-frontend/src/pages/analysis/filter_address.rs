@@ -1,7 +1,7 @@
 //! The filters of the Analysis pages live in the address and nowhere else, so
 //! a request, the text beside its answer and every link agree.
 
-use crate::analysis_filters::{AnalysisFilterValues, AnalysisPeriod, RollingWindow};
+use crate::analysis_filters::{AnalysisFilterValues, RollingWindow};
 use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::count_basis::basis_name;
 use crate::url_encoding::{decode_path_part, encode_uri_component_pure};
@@ -10,7 +10,12 @@ use leptos_router::hooks::{use_location, use_navigate};
 use leptos_router::NavigateOptions;
 use std::rc::Rc;
 
-const LABEL_HISTORY_PATH: &str = "/analysis/labels/";
+pub const LABEL_HISTORY_PATH: &str = "/analysis/labels/";
+pub const HEATMAP_PATH: &str = "/analysis/heatmap";
+pub const CALLS_PATH: &str = "/analysis/calls";
+const TIME_ZONE_PARAMETER: &str = "tz";
+/// They belong to the count that was opened, not to the next page.
+const TIME_SPAN_PARAMETERS: [&str; 2] = ["start", "end"];
 
 type Navigate = Rc<dyn Fn(&str, NavigateOptions)>;
 
@@ -20,6 +25,8 @@ pub enum AnalysisPage {
     Labels,
     LabelHistory,
     Heatmap,
+    /// The calls behind a count.
+    Calls,
 }
 
 impl AnalysisPage {
@@ -27,7 +34,8 @@ impl AnalysisPage {
         match path.trim_end_matches('/') {
             "/analysis" | "/analysis/daily" => Some(Self::Daily),
             "/analysis/labels" => Some(Self::Labels),
-            "/analysis/heatmap" => Some(Self::Heatmap),
+            HEATMAP_PATH => Some(Self::Heatmap),
+            CALLS_PATH => Some(Self::Calls),
             other => other.starts_with(LABEL_HISTORY_PATH).then_some(Self::LabelHistory),
         }
     }
@@ -35,7 +43,7 @@ impl AnalysisPage {
     fn default_window(self) -> RollingWindow {
         match self {
             Self::Daily => RollingWindow::OneDay,
-            Self::Labels | Self::LabelHistory => RollingWindow::ThirtyDays,
+            Self::Labels | Self::LabelHistory | Self::Calls => RollingWindow::ThirtyDays,
             Self::Heatmap => RollingWindow::OneHour,
         }
     }
@@ -59,11 +67,11 @@ impl AnalysisFilters {
         let browser_zone = browser_time_zone();
         let values = Memo::new(move |_| {
             let mut values = AnalysisFilterValues::from_query_string(&raw_query.get(), default_window_of_path(&path.get()));
-            // Written out from here on, so a link sent to another zone shows the same hours.
             values.time_zone.get_or_insert_with(|| browser_zone.clone());
             values
         });
         let navigate: Navigate = Rc::new(use_navigate());
+        write_time_zone_into_address(path, raw_query, navigate.clone());
         Self {
             classifier: Memo::new(move |_| values.with(|values| values.classifier.clone())),
             values,
@@ -84,15 +92,6 @@ impl AnalysisFilters {
         self.values.get()
     }
 
-    /// The period of the pages that count back from now; a calendar day chosen
-    /// on the Daily page gives them their default.
-    pub fn rolling_window(self) -> RollingWindow {
-        match self.values.with(|values| values.period) {
-            AnalysisPeriod::Rolling(window) => window,
-            AnalysisPeriod::Day(_) => default_window_of_path(&self.path.get()),
-        }
-    }
-
     pub fn change(self, change: impl FnOnce(&mut AnalysisFilterValues)) {
         let mut values = self.values.get_untracked();
         change(&mut values);
@@ -108,14 +107,8 @@ impl AnalysisFilters {
     /// Another Analysis page with the filters chosen so far; one without any keeps its own default period.
     pub fn address_with_filters(self, path: &str) -> String {
         let query = self.raw_query.get();
+        let query = without_parameters(&query, &TIME_SPAN_PARAMETERS);
         if query.is_empty() { path.to_string() } else { format!("{path}?{query}") }
-    }
-
-    /// The history of a label over the period, classifier and zone shown here.
-    pub fn label_history_address(self, label: &str) -> String {
-        let mut values = self.values();
-        values.period = AnalysisPeriod::Rolling(self.rolling_window());
-        format!("{LABEL_HISTORY_PATH}{}?{}", encode_uri_component_pure(label), values.to_query_string())
     }
 
     /// The label whose history the address names. From the raw path, because a
@@ -123,6 +116,35 @@ impl AnalysisFilters {
     pub fn label_of_history(self) -> Option<String> {
         label_in_history_path(&self.path.get())
     }
+}
+
+/// So that the address, sent to another zone, shows the same hours there.
+fn write_time_zone_into_address(path: Memo<String>, raw_query: Memo<String>, navigate: Navigate) {
+    Effect::new(move |_| {
+        let (path, query) = (path.get(), raw_query.get());
+        let Some(page) = AnalysisPage::of_path(&path) else { return };
+        if AnalysisFilterValues::from_query_string(&query, page.default_window()).time_zone.is_some() {
+            return;
+        }
+        let query = query_with_time_zone(&query, &browser_time_zone());
+        navigate(&format!("{path}?{query}"), NavigateOptions { replace: true, scroll: false, ..Default::default() });
+    });
+}
+
+/// The period and basis stay unwritten: each page has its own default, the same everywhere.
+fn query_with_time_zone(raw_query: &str, time_zone: &str) -> String {
+    let others = without_parameters(raw_query, &[TIME_ZONE_PARAMETER]);
+    let separator = if others.is_empty() { "" } else { "&" };
+    format!("{others}{separator}{TIME_ZONE_PARAMETER}={}", encode_uri_component_pure(time_zone))
+}
+
+fn without_parameters(raw_query: &str, names: &[&str]) -> String {
+    raw_query
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !names.contains(&pair.split('=').next().unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 fn default_window_of_path(path: &str) -> RollingWindow {
@@ -152,21 +174,6 @@ pub fn filter_summary_text(period_text: &str, values: &AnalysisFilterValues) -> 
     format!("{period_text} · {classifier} · {} · time zone {zone}", basis_name(values.basis).to_lowercase())
 }
 
-/// Changes the period in the address.
-#[component]
-pub fn WindowButton(filters: AnalysisFilters, window: RollingWindow) -> impl IntoView {
-    let is_active = move || filters.rolling_window() == window;
-    view! {
-        <button
-            type="button"
-            class="btn-sm"
-            class:active=is_active
-            aria-pressed=move || is_active().to_string()
-            on:click=move |_| filters.change(|values| values.period = AnalysisPeriod::Rolling(window))
-        >{window.as_parameter()}</button>
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,11 +199,20 @@ mod tests {
             ("/analysis/labels/", AnalysisPage::Labels, RollingWindow::ThirtyDays),
             ("/analysis/labels/American%20Robin", AnalysisPage::LabelHistory, RollingWindow::ThirtyDays),
             ("/analysis/heatmap", AnalysisPage::Heatmap, RollingWindow::OneHour),
+            ("/analysis/calls", AnalysisPage::Calls, RollingWindow::ThirtyDays),
         ] {
             assert_eq!(AnalysisPage::of_path(path), Some(page), "{path}");
             assert_eq!(default_window_of_path(path), window, "{path}");
         }
         assert_eq!(AnalysisPage::of_path("/audio/d/call-0"), None);
+    }
+
+    #[test]
+    fn only_the_named_parameters_leave_the_query() {
+        let query = "window=7d&start=a%2B1&end=b&label=start%3D1&tz=&basis=model";
+        assert_eq!(without_parameters(query, &TIME_SPAN_PARAMETERS), "window=7d&label=start%3D1&tz=&basis=model");
+        assert_eq!(query_with_time_zone("tz=&window=7d", "Asia/Kolkata"), "window=7d&tz=Asia%2FKolkata");
+        assert_eq!(query_with_time_zone("", "UTC"), "tz=UTC");
     }
 
     #[test]

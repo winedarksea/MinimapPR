@@ -243,6 +243,117 @@ test("odd records leave the good ones on the page and are counted", async ({ pag
   await expect(warnings(page)).toContainText("tracks (1), detections (2)");
 });
 
+test("a quiet site where every sound was rejected is neither stopped nor alarming", async ({ page, open, scene }) => {
+  const quiet = { active_drought: false, sounds_heard_none_recognised: true, seconds_since_last_emission: 25_000 };
+  scene.fusion_status = fusionWith(scene, quiet);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Sounds heard, none recognised");
+  await expect(chip(page, "Detection")).toHaveClass(/\bneutral\b/);
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a stop tells its reason", async ({ page, open, scene }) => {
+  scene.fusion_status = fusionWith(scene, { active_drought: true, detection_stop_reason: "processing_fails" });
+  await open("/cop");
+  await expect(warnings(page)).toContainText("Detection has stopped");
+  await expect(warnings(page)).toContainText("processing them fails");
+});
+
+for (const [name, healths, headline] of [
+  ["all offline", ["offline", "offline"], "No sensor is online"],
+  ["all of unknown health", ["asleep", "asleep"], "No sensor is online"],
+  ["no node at all", [], "There is no sensor yet"],
+]) {
+  test(`${name}: nothing about hearing looks healthy`, async ({ page, open, scene }) => {
+    const [creek] = scene.nodes;
+    scene.nodes = healths.map((health, index) => ({ ...structuredClone(creek), id: `node-${index}`, health_status: health }));
+    await open("/cop");
+    await expect(warnings(page)).toContainText(headline);
+    await expect(valueOf(chip(page, "Detection"))).toHaveText("No sensor online");
+    for (const label of ["Online", "Detection"]) await expect(chip(page, label)).toHaveClass(/\b(warn|danger)\b/);
+  });
+}
+
+test("a detection process that is gone and a large lag do not look healthy", async ({ page, open, api, clock, scene }) => {
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Running");
+  api.override("GET /api/v1/fusion/status", BUSY);
+  await clock.advance(40_000);
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Not known");
+  await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
+  await expect(warnings(page)).toContainText("not known whether detection is running");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(1);
+  api.override("GET /api/v1/fusion/status", { json: fusionWith(scene, {}, 75) });
+  await expect(warnings(page)).toContainText("Detection is far behind");
+  await expect(warnings(page)).not.toContainText("not known");
+});
+
+test("the open count never tells of alerts that the list does not show", async ({ page, open, api, scene }) => {
+  scene.cop_status.open_alerts = 99;
+  api.override("GET /api/v1/alerts", { ...BUSY, delayMs: 2500 });
+  const seen = [];
+  await page.exposeFunction("noteCount", (text) => seen.push(text));
+  await page.addInitScript(() => new MutationObserver(() => {
+    for (const label of document.querySelectorAll(".strip-chip .label")) {
+      if (label.textContent === "Open alerts") window.noteCount(label.nextElementSibling?.textContent);
+    }
+  }).observe(document, { childList: true, subtree: true, characterData: true }));
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("Not loaded");
+  await expect(headingButton(page, "Alerts")).toContainText("Not loaded");
+  await expect(cards(page)).toHaveCount(0);
+  api.override("GET /api/v1/alerts", ({ query }) =>
+    ({ json: scene.alerts.filter(({ status }) => query.getAll("status").includes(status)) }));
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("3");
+  api.override("GET /api/v1/alerts", BUSY);
+  await expect(chip(page, "Open alerts")).toHaveClass(/\bstatus-chip-old\b/);
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("3");
+  await expect(cards(page)).toHaveCount(3);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((text) => text?.includes("99"))).toEqual([]);
+});
+
+function answerRecordingPage(api) {
+  for (const path of ["cameras", "recordings"]) api.override(`GET /api/v1/${path}`, { json: [] });
+}
+
+test("the settings and the recording page say that the nodes could not be loaded", async ({ page, open, api }) => {
+  answerRecordingPage(api);
+  api.override("GET /api/v1/nodes", BUSY);
+  await open("/settings/nodes");
+  const content = page.locator(".nodes-page");
+  await expect(content).toContainText("Could not be loaded (HTTP 503)");
+  await expect(content).toContainText("Not loaded");
+  await expect(content.getByText(/No nodes yet|0 registered/)).toHaveCount(0);
+  await open("/audio/record");
+  await expect(page.locator(".recording-page")).toContainText("The list of nodes could not be loaded");
+  await expect(page.getByText(/No nodes available/)).toHaveCount(0);
+});
+
+test("both pages say none only when the server has none", async ({ page, open, api, scene }) => {
+  answerRecordingPage(api);
+  scene.nodes = [];
+  await open("/settings/nodes");
+  await expect(page.locator(".nodes-page")).toContainText("0 registered");
+  await expect(page.locator(".nodes-page")).toContainText("No nodes yet.");
+  await open("/audio/record");
+  await expect(page.locator(".recording-page")).toContainText("No nodes available");
+});
+
+test("the server page stops asking for diagnostics when it is left", async ({ page, open, api }) => {
+  api.override("GET /api/v1/system/diagnostics", { json: {} });
+  api.override("GET /api/v1/system/logs", { json: { records: [] } });
+  await open("/settings/server");
+  const asked = () => api.requestsTo("GET /api/v1/system/diagnostics").length;
+  await expect.poll(asked, { timeout: 10_000 }).toBeGreaterThan(1);
+  await page.getByRole("link", { name: "Logs" }).click();
+  await expect(page).toHaveURL(/\/settings\/logs$/);
+  await page.waitForTimeout(500);
+  const whenLeft = asked();
+  await page.waitForTimeout(7000);
+  expect(asked()).toBe(whenLeft);
+});
+
 for (const [name, viewport] of Object.entries({ laptop: VIEWPORTS.laptop, phone: VIEWPORTS.phone })) {
   test.describe(`${name} ${viewport.width}px`, () => {
     test.use({ viewport });

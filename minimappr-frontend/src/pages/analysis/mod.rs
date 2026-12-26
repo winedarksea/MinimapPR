@@ -1,25 +1,32 @@
 mod answer;
+mod call_table;
+pub mod calls;
 mod count_basis;
 pub mod daily;
+mod daily_matrix;
 mod filter_address;
+mod filter_controls;
 pub mod heatmap;
 mod hour_headings;
+mod label_history;
 pub mod labels;
+mod links;
+mod period;
+mod zoned_time;
 
-use gloo_net::http::Request;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use leptos_router::components::{Outlet, A};
 use leptos_router::hooks::use_location;
 use serde::Deserialize;
 
+use answer::{load_analysis_answer, AnalysisAnswer};
 pub use filter_address::AnalysisFilters;
+
+const CLASSIFIERS_ADDRESS: &str = "/api/v1/analytics/classifiers";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct ClassifierCount {
     name: String,
-    #[allow(dead_code)]
-    count: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -32,17 +39,17 @@ pub fn AnalysisLayout() -> impl IntoView {
     let filters = AnalysisFilters::from_address();
     provide_context(filters);
 
-    let classifiers: RwSignal<Vec<ClassifierCount>> = RwSignal::new(Vec::new());
-    Effect::new(move |_| {
-        spawn_local(async move {
-            if let Ok(resp) = Request::get("/api/v1/analytics/classifiers").send().await {
-                if resp.ok() {
-                    if let Ok(d) = resp.json::<ClassifiersResponse>().await {
-                        classifiers.set(d.classifiers);
-                    }
-                }
-            }
-        });
+    let classifiers = load_analysis_answer::<ClassifiersResponse>(Memo::new(|_| Some(CLASSIFIERS_ADDRESS.to_string())));
+    // With the chosen one, also when it is not in the list: the pages do filter by it.
+    let classifier_names = Memo::new(move |_| {
+        let mut names: Vec<String> = match classifiers.get() {
+            AnalysisAnswer::Loaded(answer) => answer.classifiers.into_iter().map(|classifier| classifier.name).collect(),
+            AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => Vec::new(),
+        };
+        if let Some(chosen) = filters.classifier.get().filter(|chosen| !names.contains(chosen)) {
+            names.push(chosen);
+        }
+        names
     });
 
     view! {
@@ -55,11 +62,15 @@ pub fn AnalysisLayout() -> impl IntoView {
             <div class="classifier-filter-row" role="group" aria-label="Filter by classifier">
                 <span class="classifier-filter-label">"Classifier"</span>
                 <ClassifierChip filters=filters value=None label="All".to_string() />
-                {move || classifiers.get().into_iter().map(|c| {
-                    view! {
-                        <ClassifierChip filters=filters value=Some(c.name.clone()) label=c.name.clone() />
-                    }
+                {move || classifier_names.get().into_iter().map(|name| {
+                    view! { <ClassifierChip filters=filters value=Some(name.clone()) label=name /> }
                 }).collect_view()}
+                <span class="classifier-filter-error" role="alert">
+                    {move || match classifiers.get() {
+                        AnalysisAnswer::Failed(reason) => format!("The classifiers could not be listed: {reason}"),
+                        AnalysisAnswer::Loading | AnalysisAnswer::Loaded(_) => String::new(),
+                    }}
+                </span>
             </div>
             <count_basis::CountBasisChoice filters />
             <div class="page-content">

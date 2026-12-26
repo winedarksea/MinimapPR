@@ -64,6 +64,7 @@ RECORDED_ROUTES = {
     "analytics_daily": "/api/v1/analytics/daily?end=2026-06-10T15:00:00Z&hours=24&tz=America/Chicago",
     "analytics_heatmap": "/api/v1/analytics/heatmap?window=7d&bin=0.0001&max_bins=5000",
     "analytics_detections": "/api/v1/analytics/detections?window=7d&limit=50&tz=America/Chicago",
+    "review_queue": "/api/v1/review/queue?limit=50",
 }
 
 

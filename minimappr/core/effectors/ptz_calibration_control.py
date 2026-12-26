@@ -20,6 +20,7 @@ from minimappr.core.effectors.ptz_mount_calibration import (
     heading_from_pointing,
 )
 from minimappr.core.effectors.calibration_check import check_against_tags
+from minimappr.core.effectors.follow_endings import CALIBRATION
 from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
@@ -231,6 +232,7 @@ class PtzCalibrationControlMixin:
         runtime = self._runtimes.get(node_id)
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        runtime.movement.end_follow(CALIBRATION)
         runtime.tag_sightings.clear()
         return await self._save_calibration(node_id, None)
 
@@ -238,6 +240,8 @@ class PtzCalibrationControlMixin:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        # The fit reads where the camera points, so nothing may turn it meanwhile.
+        runtime.movement.end_follow(CALIBRATION)
         if not hasattr(runtime.driver, "survey_angles"):
             return ExecutionResult(status="REJECTED", failure_class="calibration_unsupported")
         if runtime.spec.position_m is None:

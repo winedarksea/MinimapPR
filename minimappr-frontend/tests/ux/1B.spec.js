@@ -192,12 +192,14 @@ test("a call without audio opens, can be reviewed and asks for no clip", async (
   expect(api.requestsTo(AUDIO)).toEqual([]);
 });
 
-for (const [status, detail] of [[404, "Snippet file no longer exists"], [500, "disk error"]]) {
+for (const [status, detail, shown] of [
+  [404, "Snippet file no longer exists", "Clip unavailable: Snippet file no longer exists."],
+  [500, "disk error", "The clip could not be loaded: HTTP 500: disk error."],
+]) {
   test(`a clip answered with ${status} is a load error and can be tried again`, async ({ page, open, api }) => {
     const undo = api.override(AUDIO, { status, json: { detail } });
     await open("/audio/d/call-0");
-    await expect(clip(page).getByRole("alert")).toContainText("could not be loaded");
-    await expect(clip(page).getByRole("alert")).toContainText(String(status));
+    await expect(clip(page).getByRole("alert")).toContainText(shown);
     await expect(page.getByText("No clip available")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Download WAV" })).toHaveCount(0);
     await expect(page.getByTitle("Play / Pause audio")).toHaveCount(0);

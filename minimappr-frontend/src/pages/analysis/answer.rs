@@ -39,7 +39,7 @@ where
         let Some(address) = request_address.get() else { return };
         answer.set(AnalysisAnswer::Loading);
         spawn_local(async move {
-            let loaded = match fetch::<T>(&address).await {
+            let loaded = match fetch_analysis_answer::<T>(&address).await {
                 Ok(value) => AnalysisAnswer::Loaded(value),
                 Err(reason) => AnalysisAnswer::Failed(reason),
             };
@@ -52,7 +52,7 @@ where
     answer
 }
 
-async fn fetch<T: DeserializeOwned>(address: &str) -> Result<T, String> {
+pub async fn fetch_analysis_answer<T: DeserializeOwned>(address: &str) -> Result<T, String> {
     let response = Request::get(address).send().await.map_err(|error| format!("Could not load: {error}"))?;
     if !response.ok() {
         return Err(refusal_text(&response).await);

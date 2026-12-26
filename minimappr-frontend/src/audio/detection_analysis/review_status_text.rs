@@ -17,7 +17,7 @@ pub(super) fn draft_status_text(
         // The server keeps no label with a rejection, so a typed one is always left over.
         ReviewDraftStatus::Dirty
             if stored_decision == ReviewState::Rejected
-                && unsaved_fields.iter().all(|field| matches!(field, ReviewField::Label | ReviewField::Category)) =>
+                && unsaved_fields.iter().all(|field| *field == ReviewField::Label) =>
         {
             Some(format!(
                 "The label “{}” is not part of the rejection. It stays here in case you confirm instead.",
@@ -31,12 +31,12 @@ pub(super) fn draft_status_text(
 
 /// One sentence per field that was edited here and also changed on the server.
 pub(super) fn changed_elsewhere_text(fields: &[ReviewField], on_server: &ReviewDraft) -> Option<String> {
+    let label_with_category = format!("{} ({})", on_server.label, on_server.category);
     let sentences: Vec<String> = fields
         .iter()
         .map(|field| {
             let (name, value) = match field {
-                ReviewField::Label => ("Label", on_server.label.as_str()),
-                ReviewField::Category => ("Category", on_server.category.as_str()),
+                ReviewField::Label => ("Label", label_with_category.as_str()),
                 ReviewField::Notes => ("Notes", on_server.notes.as_str()),
                 ReviewField::TrainingUse => (
                     "Training dataset",
@@ -88,7 +88,7 @@ mod tests {
         };
         assert_eq!(changed_elsewhere_text(&[], &on_server), None);
         let text = changed_elsewhere_text(&[ReviewField::Label, ReviewField::Notes], &on_server).unwrap();
-        assert!(text.starts_with("Label was also changed elsewhere, to “Veery”. Notes was also changed"));
+        assert!(text.starts_with("Label was also changed elsewhere, to “Veery (bird)”. Notes was also changed"));
         assert!(text.chars().count() < 300);
     }
 }

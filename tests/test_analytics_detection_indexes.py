@@ -27,7 +27,7 @@ async def _index_names(storage: Storage) -> set[str]:
 
 async def _plans_of(storage: Storage, monkeypatch, query) -> list[str]:
     """The table access of every statement on ``detections`` that `query` runs."""
-    db = storage._require_db()
+    db = storage._require_analytics_read_db()
     statements = []
     execute = db.execute
     monkeypatch.setattr(db, "execute", lambda sql, parameters=(): statements.append((sql, parameters)) or execute(sql, parameters))

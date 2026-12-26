@@ -6,9 +6,13 @@ use crate::event_text::{
     age_text, bearing_text, located_coordinates_text, location_evidence_text, percent_text, UNKNOWN_DISTANCE_TEXT,
 };
 use crate::inspector::linked_call::LinkedCallActions;
+use crate::inspector::page_links::TrendsLink;
+use crate::inspector::parts::ActionRow;
 use crate::inspector::uncertainty_text::distance_text;
+use crate::layers::cop_highlight::bird_map_anchor;
 use crate::panels::live_clock::ticking_now_ms;
-use crate::state::{BirdEntity, LocationEvidence};
+use crate::panels::live_row::CenterOnMapButton;
+use crate::state::{AppState, BirdEntity, LocationEvidence};
 use leptos::prelude::*;
 
 const POSITION_NOT_RECORDED_TEXT: &str = "Position not recorded";
@@ -59,6 +63,8 @@ fn place_age_label(evidence: LocationEvidence) -> Option<&'static str> {
 pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
     let now_ms = ticking_now_ms();
     let evidence = Memo::new(move |_| bird.with(BirdEntity::location_evidence));
+    let nodes = use_context::<AppState>().expect("AppState").nodes;
+    let map_anchor = Memo::new(move |_| bird.with(|bird| nodes.with(|nodes| bird_map_anchor(bird, nodes))));
     let linked_call_id = Memo::new(move |_| bird.with(|bird| bird.canonical_detection_id.clone()));
 
     view! {
@@ -87,6 +93,10 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
                 <dt>"Linked call"</dt>
                 <dd>{move || view! { <LinkedCallActions call_id=linked_call_id.get() now_ms /> }}</dd>
             </dl>
+            <ActionRow>
+                <TrendsLink label=Signal::derive(move || Some(bird.with(|bird| bird.species_top_label.clone()))) />
+                <CenterOnMapButton map_anchor title="Center the map on where this bird was, or on what heard it" />
+            </ActionRow>
         </section>
     }
 }

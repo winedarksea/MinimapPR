@@ -9,6 +9,8 @@ pub struct HourHeading {
     pub offset: Option<String>,
     /// "2026-11-01 01:00 −05:00"
     pub full: String,
+    /// Its date is not that of the hour before.
+    pub starts_new_day: bool,
 }
 
 pub fn hour_headings(bucket_starts: &[String]) -> Vec<HourHeading> {
@@ -16,16 +18,39 @@ pub fn hour_headings(bucket_starts: &[String]) -> Vec<HourHeading> {
     bucket_starts
         .iter()
         .zip(&clocks)
-        .map(|(start, clock)| {
+        .enumerate()
+        .map(|(index, (start, clock))| {
             let offset = offset_text(start);
             let is_repeated = clocks.iter().filter(|other| *other == clock).count() > 1;
             HourHeading {
                 clock: clock.clone(),
-                full: format!("{} {offset}", date_and_minute(start)),
+                full: instant_text(start),
+                starts_new_day: index > 0 && date_text(start) != date_text(&bucket_starts[index - 1]),
                 offset: is_repeated.then_some(offset),
             }
         })
         .collect()
+}
+
+/// Each date in order with its number of hours.
+pub fn date_spans(bucket_starts: &[String]) -> Vec<(String, usize)> {
+    let mut spans: Vec<(String, usize)> = Vec::new();
+    for start in bucket_starts {
+        match spans.last_mut() {
+            Some((date, hours)) if date == date_text(start) => *hours += 1,
+            _ => spans.push((date_text(start).to_string(), 1)),
+        }
+    }
+    spans
+}
+
+/// "2026-11-01 01:00 −05:00"; anything that is no local time is shown as it is.
+pub fn instant_text(start: &str) -> String {
+    format!("{} {}", date_and_minute(start), offset_text(start)).trim_end().to_string()
+}
+
+fn date_text(start: &str) -> &str {
+    start.get(..10).unwrap_or(start)
 }
 
 /// "2026-11-01 01:00"
@@ -70,6 +95,14 @@ mod tests {
     fn a_half_hour_change_shows_minutes() {
         let starts = ["2026-04-05T01:00:00+11:00", "2026-04-05T01:30:00+10:30", "2026-04-05T02:00:00+10:30"];
         assert_eq!(short_texts(&starts), ["01", "01:30", "02"]);
+    }
+
+    #[test]
+    fn a_rolling_day_names_both_dates() {
+        let starts = ["2026-12-01T23:00:00+05:30", "2026-12-02T00:00:00+05:30", "2026-12-02T01:00:00+05:30"].map(String::from);
+        assert_eq!(date_spans(&starts), [("2026-12-01".to_string(), 1), ("2026-12-02".to_string(), 2)]);
+        let starts_new_day: Vec<bool> = hour_headings(&starts).iter().map(|heading| heading.starts_new_day).collect();
+        assert_eq!(starts_new_day, [false, true, false]);
     }
 
     #[test]

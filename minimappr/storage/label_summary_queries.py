@@ -1,6 +1,6 @@
 """Detection counts per label and per classifier.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ class LabelSummaryQueriesMixin:
 
         A label stored with several categories gets the one most of its calls have.
         """
-        db = self._require_db()
+        db = self._require_analytics_read_db()
         where, parameters = detection_filter.where()
         # Named, because SQLite cannot see how short the period is: with planner
         # statistics it may walk the whole history in label order to spare a sort.
@@ -43,7 +43,7 @@ class LabelSummaryQueriesMixin:
 
     async def list_classifiers(self) -> list[dict]:
         """Every classifier that ever produced a stored detection, with counts, for the page's filter."""
-        db = self._require_db()
+        db = self._require_analytics_read_db()
         rows = await (
             await db.execute(
                 f"""

@@ -1,6 +1,7 @@
 //! `SrpPhatConfig::cone_radial_std_floor_m` sets the bearing-cone radial std
 //! floor of a far-field (range-unobservable) single-array SRP solve.
 
+use minimappr_core::range_projection::CONE_RADIAL_STD_RANGE_MULTIPLIER;
 use minimappr_core::srp_phat::{estimate_tetrahedral_steering, SrpPhatConfig};
 
 const SAMPLE_RATE_HZ: u32 = 48_000;
@@ -64,29 +65,54 @@ fn largest_std_m(covariance: [[f32; 3]; 3]) -> f32 {
     (covariance[0][0] + covariance[1][1] + covariance[2][2]).sqrt()
 }
 
-fn solve(cone_radial_std_floor_m: f32) -> (Option<String>, f32) {
+struct ConeSolve {
+    range_projection_mode: Option<String>,
+    fitted_range_m: f32,
+    radial_std_m: f32,
+}
+
+fn solve(cone_radial_std_floor_m: f32) -> ConeSolve {
     // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
     let mut config = SrpPhatConfig::default();
     config.grid_resolution_m = 0.05;
     config.search_padding_m = 0.3;
-    // A short amplitude-style projection with a 10 m std: the default 200 m
-    // floor is then the loosest term.
+    // A tight prior, so only the fitted range and the floor can set the std.
     config.range_prior_m = Some(5.0);
     config.range_prior_std_m = Some(10.0);
     config.cone_radial_std_floor_m = cone_radial_std_floor_m;
     let evaluation = estimate_tetrahedral_steering(&far_source_channels(), &[0, 1, 2, 3], &MICS_M, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, config);
     let localization = evaluation.localization;
-    let covariance = localization.position_covariance_m2.expect("far-field cone covariance");
-    (localization.range_projection_mode, largest_std_m(covariance))
+    let position_m = localization.position_m.expect("far-field position");
+    let from_centroid_m: Vec<f32> = (0..3)
+        .map(|axis| position_m[axis] - MICS_M.iter().map(|mic| mic[axis]).sum::<f32>() / MICS_M.len() as f32)
+        .collect();
+    ConeSolve {
+        range_projection_mode: localization.range_projection_mode,
+        fitted_range_m: from_centroid_m.iter().map(|offset| offset * offset).sum::<f32>().sqrt(),
+        radial_std_m: largest_std_m(localization.position_covariance_m2.expect("far-field cone covariance")),
+    }
 }
 
+/// The fitted range of a 400 m source seen by a 5 cm array is noise anywhere up to
+/// `far_field_max_range_m`, so no fixed std holds for the default floor: each floor is
+/// checked against the documented "loosest term" of the range that was fitted.
 #[test]
 fn the_configured_floor_sets_the_far_field_cone_radial_std() {
-    let (default_mode, default_std_m) = solve(SrpPhatConfig::default().cone_radial_std_floor_m);
-    let (lowered_mode, lowered_std_m) = solve(30.0);
-    assert_eq!(default_mode.as_deref(), Some("range_asymptotic"));
-    assert_eq!(lowered_mode, default_mode);
-    assert!((default_std_m - 200.0).abs() < 1.0, "default floor std {default_std_m}");
-    // Below 200 m the 4x fitted-range term takes over, never under the floor.
-    assert!(lowered_std_m >= 30.0 - 1.0 && lowered_std_m < default_std_m - 10.0, "lowered floor std {lowered_std_m}");
+    let default_config = SrpPhatConfig::default();
+    let largest_range_term_m = CONE_RADIAL_STD_RANGE_MULTIPLIER as f32 * default_config.far_field_max_range_m;
+    let floor_above_range_term_m = largest_range_term_m + 500.0;
+    for floor_m in [30.0, default_config.cone_radial_std_floor_m, floor_above_range_term_m] {
+        let solved = solve(floor_m);
+        assert_eq!(solved.range_projection_mode.as_deref(), Some("range_asymptotic"));
+        let expected_std_m = floor_m.max(CONE_RADIAL_STD_RANGE_MULTIPLIER as f32 * solved.fitted_range_m);
+        assert!(
+            (solved.radial_std_m - expected_std_m).abs() < 0.01 * expected_std_m,
+            "floor {floor_m} m, fitted range {} m: std {} m, expected {expected_std_m} m",
+            solved.fitted_range_m,
+            solved.radial_std_m
+        );
+    }
+    // Above every possible range term, the floor alone sets the std.
+    let floored_std_m = solve(floor_above_range_term_m).radial_std_m;
+    assert!((floored_std_m - floor_above_range_term_m).abs() < 0.01 * floor_above_range_term_m, "floored std {floored_std_m}");
 }

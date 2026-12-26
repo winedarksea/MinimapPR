@@ -5,11 +5,12 @@
 //! of a double click does nothing.
 
 use super::action_text::{
-    answer_text, offer_effect, offer_name, record_name, record_target_name, record_text, saved_photo_ids,
-    OutcomeText, OutcomeTone, CAMERA_DESTINATION,
+    answer_text, offer_effect, offer_name, record_name, record_text, saved_photo_ids, OutcomeText, OutcomeTone,
+    CAMERA_DESTINATION,
 };
-use super::work::{use_alert_work, StoppableCamera};
+use super::work::use_alert_work;
 use crate::api::{ActionAnswer, ActionOffer, ActionRecord};
+use crate::camera_movements::use_camera_movements;
 use crate::event_text::age_text;
 use crate::state::CopItemKind;
 use crate::ui::cop_sidebar_element_id;
@@ -76,7 +77,7 @@ pub fn AlertActionMenu(alert_id: String, now_ms: ReadSignal<f64>) -> impl IntoVi
             >
                 {move || if is_open.get() { "Actions ▴" } else { "Actions ▾" }}
             </button>
-            // Above the list, or the list would push Stop out of sight.
+            // Above the list, or the list would push it out of sight.
             <ActionProgress alert_id now_ms />
             {move || is_open.get().then(|| view! {
                 <ActionPanel panel_id=panel_id.clone() alert_id=panel_alert_id.clone() now_ms />
@@ -100,7 +101,6 @@ fn ActionPanel(panel_id: String, alert_id: String, now_ms: ReadSignal<f64>) -> i
         let alert_id = alert_id.clone();
         move |_| work.load(&alert_id)
     };
-    let history_alert_id = alert_id.clone();
 
     view! {
         <div id=panel_id class="alert-action-panel" role="group" aria-label="Actions for this alert">
@@ -122,7 +122,7 @@ fn ActionPanel(panel_id: String, alert_id: String, now_ms: ReadSignal<f64>) -> i
                     <h4>"Asked before"</h4>
                     <ul>
                         {history.get().into_iter().take(SHOWN_HISTORY_ROWS).map(|record| view! {
-                            <HistoryRow alert_id=history_alert_id.clone() record offers now_ms />
+                            <HistoryRow record offers now_ms />
                         }).collect_view()}
                     </ul>
                 </div>
@@ -150,9 +150,18 @@ fn ActionOfferRow(
             .or_else(|| previous.cloned())
             .unwrap_or_else(|| offer.clone())
     });
+    let cameras = use_camera_movements();
+    // An action now would undo the Stop, or be ended by it.
+    let is_being_stopped = Memo::new(move |_| {
+        offer.with(|offer| {
+            offer.destination == CAMERA_DESTINATION && offer.target_id.as_ref().is_some_and(|id| cameras.is_stopping(id))
+        })
+    });
     let explanation = move || {
         offer.with(|offer| {
-            if offer.available {
+            if offer.available && is_being_stopped.get() {
+                "Not now: this camera is being stopped.".to_string()
+            } else if offer.available {
                 offer_effect(offer, now_ms.get()).unwrap_or_default()
             } else {
                 format!("Not possible: {}", offer.reason.as_deref().unwrap_or("the server gave no reason."))
@@ -172,7 +181,7 @@ fn ActionOfferRow(
                 class="btn-sm"
                 disabled=move || offer.with(|offer| !offer.available)
                 // Not `disabled` while one runs: that would drop the keyboard focus.
-                aria-disabled=move || is_blocked.get().then_some("true")
+                aria-disabled=move || (is_blocked.get() || is_being_stopped.get()).then_some("true")
                 on:click=run
             >
                 {move || offer.with(offer_name)}
@@ -183,21 +192,17 @@ fn ActionOfferRow(
 }
 
 #[component]
-fn HistoryRow(alert_id: String, record: ActionRecord, offers: Memo<Vec<ActionOffer>>, now_ms: ReadSignal<f64>) -> impl IntoView {
-    let work = use_alert_work();
-    let runs_here = work.part(&alert_id, |work| work.running.is_some());
+fn HistoryRow(record: ActionRecord, offers: Memo<Vec<ActionOffer>>, now_ms: ReadSignal<f64>) -> impl IntoView {
     let requested_ns = record.requested_ns;
     let name = offers.with_untracked(|offers| record_name(&record, offers));
-    let camera = (record.running && record.destination == CAMERA_DESTINATION)
-        .then(|| offers.with_untracked(|offers| record_target_name(&record, offers)).zip(record.target_id.clone()))
-        .flatten()
-        .map(|(name, id)| StoppableCamera { id, name });
-    let text = record_text(&record);
     view! {
         <li>
-            <OutcomeLine text name photo_ids=saved_photo_ids(&record).to_vec() age=Signal::derive(move || age_text(requested_ns, now_ms.get())) />
-            // One that this page started has its Stop above the list.
-            {move || camera.clone().filter(|_| !runs_here.get()).map(|camera| view! { <StopCameraButton alert_id=alert_id.clone() camera /> })}
+            <OutcomeLine
+                text=record_text(&record)
+                name
+                photo_ids=saved_photo_ids(&record).to_vec()
+                age=Signal::derive(move || age_text(requested_ns, now_ms.get()))
+            />
         </li>
     }
 }
@@ -219,73 +224,35 @@ fn OutcomeLine(text: OutcomeText, name: String, photo_ids: Vec<String>, age: Sig
     }
 }
 
-/// Shown with the list closed as well: a camera that turns can always be stopped here.
+/// Shown with the list closed as well. A camera's Stop is in the strip (`camera_movements`).
 #[component]
 fn ActionProgress(alert_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
     let work = use_alert_work();
     let running = work.part(&alert_id, |work| work.running.clone());
-    let outcome = work.part(&alert_id, |work| work.outcome.clone());
-    let stop_problem = work.part(&alert_id, |work| work.stop_problem.clone());
-    // Without an answer the camera may still be turning.
-    let stoppable = work.part(&alert_id, |work| match (&work.running, &work.outcome) {
-        (Some(request), _) | (None, Some((request, ActionAnswer::Unknown(_)))) => request.stoppable.clone(),
-        _ => None,
-    });
+    let outcomes = work.part(&alert_id, |work| work.outcomes.clone());
     view! {
-        <div class="alert-action-progress">
-            <div role="status">
-                {move || running.get().map(|request| view! {
-                    <p class="alert-action-outcome is-running">
-                        <strong>"Running"</strong>
-                        {format!(": {}{}", request.name, if request.is_camera { ". This can take some seconds." } else { "" })}
-                    </p>
-                })}
-                {move || outcome.get().map(|(request, answer)| {
-                    let photo_ids = match &answer {
-                        ActionAnswer::Recorded(record) => saved_photo_ids(record).to_vec(),
-                        _ => Vec::new(),
-                    };
-                    let requested_ns = (request.requested_ms * NANOSECONDS_PER_MILLISECOND) as i64;
-                    view! {
-                        <OutcomeLine
-                            text=answer_text(&answer, request.is_camera)
-                            name=request.name
-                            photo_ids
-                            age=Signal::derive(move || age_text(Some(requested_ns), now_ms.get()))
-                        />
-                    }
-                })}
-            </div>
-            {move || stoppable.get().map(|camera| view! {
-                <StopCameraButton alert_id=alert_id.clone() camera />
+        <div class="alert-action-progress" role="status">
+            {move || running.get().map(|request| view! {
+                <p class="alert-action-outcome is-running">
+                    <strong>"Running"</strong>
+                    {format!(": {}{}", request.name, if request.is_camera { ". This can take some seconds." } else { "" })}
+                </p>
             })}
-            {move || stop_problem.get().map(|problem| view! { <p class="alert-action-outcome is-bad" role="alert">{problem}</p> })}
-        </div>
-    }
-}
-
-#[component]
-fn StopCameraButton(alert_id: String, camera: StoppableCamera) -> impl IntoView {
-    let work = use_alert_work();
-    let name = format!("Stop {}", camera.name);
-    let stop = StoredValue::new(move || work.stop_camera(&alert_id, &camera.id));
-    let stop_now = move || stop.with_value(|stop| stop());
-    view! {
-        <button
-            type="button"
-            class="btn-sm ptz-stop-button"
-            title="Stop the camera now"
-            // On press, not on release, as in the camera panel. A second Stop does no harm.
-            on:pointerdown=move |_| stop_now()
-            on:keydown=move |event| {
-                if is_press_key(&event) && !event.repeat() {
-                    stop_now();
+            {move || outcomes.get().into_iter().rev().map(|(request, answer)| {
+                let photo_ids = match &answer {
+                    ActionAnswer::Recorded(record) => saved_photo_ids(record).to_vec(),
+                    _ => Vec::new(),
+                };
+                let requested_ns = (request.requested_ms * NANOSECONDS_PER_MILLISECOND) as i64;
+                view! {
+                    <OutcomeLine
+                        text=answer_text(&answer, request.is_camera)
+                        name=request.name
+                        photo_ids
+                        age=Signal::derive(move || age_text(Some(requested_ns), now_ms.get()))
+                    />
                 }
-            }
-            // Screen readers and voice control send only a click.
-            on:click=move |_| stop_now()
-        >
-            {name}
-        </button>
+            }).collect_view()}
+        </div>
     }
 }

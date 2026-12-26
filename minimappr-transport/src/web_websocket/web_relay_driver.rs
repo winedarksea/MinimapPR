@@ -13,9 +13,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use minimappr_relay_wire::relay_http_api::{
-    connect_path, CONNECT_QUERY_PEER_ID, CONNECT_QUERY_RESUME_TOKEN, CONNECT_QUERY_ROLE_TOKEN,
-};
+use minimappr_relay_wire::connect_credentials::ConnectCredentials;
+use minimappr_relay_wire::relay_http_api::{connect_path, CONNECT_QUERY_PEER_ID};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -147,11 +146,11 @@ impl WebRelayDriver {
 
     /// Opens the socket; the outcome arrives as `Connected` or `Disconnected`.
     pub fn connect(&self) -> Result<(), WebRelayError> {
-        let url = {
+        let (url, offered_subprotocols) = {
             let state = self.state.borrow();
-            connect_url(&state)
+            (connect_url(&state), offered_subprotocols(&state))
         };
-        let socket = web_sys::WebSocket::new(&url)
+        let socket = web_sys::WebSocket::new_with_str_sequence(&url, &offered_subprotocols)
             .map_err(|error| WebRelayError::WebSocket(describe_javascript_value(&error)))?;
         socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
         let generation = {
@@ -354,22 +353,22 @@ impl WebRelayDriver {
     }
 }
 
+/// No token here: the browser prints this address when a connection fails.
 fn connect_url(state: &DriverState) -> String {
-    let parameters = state.session.connection_parameters();
-    let mut url = format!(
-        "{}?{CONNECT_QUERY_PEER_ID}={}&{CONNECT_QUERY_ROLE_TOKEN}={}",
+    format!(
+        "{}?{CONNECT_QUERY_PEER_ID}={}",
         state.websocket_connect_url_base,
-        parameters.peer_id,
-        encode_query_component(&state.role_token)
-    );
-    if let Some(resume_token) = &parameters.resume_token {
-        url.push_str(&format!("&{CONNECT_QUERY_RESUME_TOKEN}={}", encode_query_component(resume_token)));
-    }
-    url
+        state.session.connection_parameters().peer_id
+    )
 }
 
-fn encode_query_component(value: &str) -> String {
-    String::from(js_sys::encode_uri_component(value))
+fn offered_subprotocols(state: &DriverState) -> wasm_bindgen::JsValue {
+    let credentials = ConnectCredentials {
+        role_token: state.role_token.clone(),
+        resume_token: state.session.connection_parameters().resume_token,
+    };
+    let names: js_sys::Array = credentials.offered_subprotocols().iter().map(|name| wasm_bindgen::JsValue::from_str(name)).collect();
+    names.into()
 }
 
 fn page_origin() -> Result<String, WebRelayError> {

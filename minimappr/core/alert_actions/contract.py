@@ -6,7 +6,7 @@ A new destination is one more ``AlertActionHandler``; routes, table and answers 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
 from minimappr.core.alert_evidence import EVIDENCE_PAYLOAD_KEY
 from minimappr.core.effectors.base import ExecutionResult
@@ -16,6 +16,8 @@ from minimappr.storage.json_columns import json_loads
 @dataclass(frozen=True, slots=True)
 class AlertActionConfig:
     history_rows: int = 20
+    # At shutdown, for actions to store how they ended after their camera was let go.
+    shutdown_wait_seconds: float = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +71,14 @@ class ActionOutcome:
     aimed_at: dict[str, Any] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OngoingAction:
+    """Has started well and goes on. The row stays unfinished until ``ending`` returns."""
+
+    started: ActionOutcome
+    ending: Callable[[], Awaitable[ActionOutcome]]
+
+
 class AlertActionHandler(Protocol):
     destination: str
     actions: tuple[str, ...]
@@ -86,7 +96,7 @@ class AlertActionHandler(Protocol):
 
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
-    ) -> ActionOutcome:
+    ) -> ActionOutcome | OngoingAction:
         """Do it now. Checks everything itself: the menu may be minutes old."""
         ...
 

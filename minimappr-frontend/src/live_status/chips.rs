@@ -2,7 +2,7 @@
 //! on the strip of the other pages.
 
 use super::connection::{connection_explanation, connection_text, connection_tone};
-use super::detection_state::DetectionState;
+use super::detection_state::detection_state_memo;
 use super::node_counts::NodeCounts;
 use super::open_alerts::open_alert_count_memo;
 use super::{missing_value_text, old_data_text, StatusTone};
@@ -111,8 +111,7 @@ fn NodeChips(now_ms: ReadSignal<f64>, href: Option<&'static str>) -> impl IntoVi
 #[component]
 fn DetectionChip(now_ms: ReadSignal<f64>, href: Option<&'static str>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
-    let fusion_status = state.fusion_status;
-    let detection = Memo::new(move |_| fusion_status.with(|status| status.as_ref().map(DetectionState::of)));
+    let detection = detection_state_memo(&state, now_ms);
     let availability = state.feed_health.availability(PolledFeed::FusionStatus);
     let age = feed_age_signal(&state, PolledFeed::FusionStatus, now_ms);
     let value = Signal::derive(move || match (detection.get(), availability.get()) {

@@ -7,6 +7,7 @@ mod clip_load;
 mod detection_record;
 mod label_suggestions;
 mod metadata_panel;
+mod queue_host;
 pub mod review_form;
 mod review_request;
 mod review_save;
@@ -22,7 +23,9 @@ use clip_load::{ClipAvailability, ClipLoad};
 use detection_record::{load_detection_record_on_mount, DetectionRecordLoad};
 use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
+pub use queue_host::{takes_typed_letters, ReviewQueueHost};
 use review_form::{DetectionReviewForm, ReviewRecordLoad};
+pub use review_request::ReviewDecision;
 pub use review_save::ReviewSaveOutcome;
 use waveform_player::{AudioAnalysisHeader, ClipPanel};
 
@@ -38,6 +41,8 @@ pub fn DetectionAudioAnalysisView(
     #[prop(default = "Detection".to_string())] analysis_title: String,
     /// Told when a review made here was saved or failed to save.
     #[prop(optional)] on_review_outcome: Option<Callback<ReviewSaveOutcome>>,
+    /// Set by the page that shows one call after another.
+    #[prop(optional)] queue_host: Option<ReviewQueueHost>,
 ) -> impl IntoView {
     let waveform_id = format!("{instance_prefix}-waveform");
     let spectrogram_id = format!("{instance_prefix}-spectrogram");
@@ -96,6 +101,7 @@ pub fn DetectionAudioAnalysisView(
                         record_load=review_record_load
                         on_reload_requested=request_reload
                         on_outcome=on_review_outcome
+                        queue_host=queue_host
                     />
                 })}
             </div>

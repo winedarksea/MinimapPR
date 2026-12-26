@@ -23,7 +23,7 @@ test("the basis is corrected by default, sent by every page, shown, and carried 
   await open("/analysis");
   const note = page.locator(".count-basis-note");
   await expect(note).toContainText("rejected calls are left out");
-  await expect(note).toContainText("Counts are calls, faint ones included, not individual birds.");
+  await expect(note).toContainText("Counts are calls, those with a low ID score included, not individual birds.");
   await expect(page.locator(".daily-cell").first()).toBeVisible();
   expect(last(api.requestsTo(DAILY)).query.get("basis")).toBe("corrected");
 
@@ -106,4 +106,46 @@ test("a late heatmap answer does not replace the one for the period chosen after
   await page.waitForTimeout(2000);
   await expect(summary).toContainText("7 located calls in 1 place.");
   expect(await map.sourceFeatures("heatmap")).toHaveLength(1);
+});
+
+/** The heat MapLibre gives a place with `calls` calls, by the weight now on the map. */
+const heatOf = (weight, calls) => {
+  if (!Array.isArray(weight)) return weight;
+  const [operator, ...operands] = weight;
+  if (operator === "get") return calls;
+  const values = operands.map((operand) => heatOf(operand, calls));
+  return { max: Math.max, sqrt: Math.sqrt, "/": (a, b) => a / b }[operator](...values);
+};
+const heatWeight = (map) => map.paintProperty("heatmap", "heatmap-weight");
+
+test("the heat follows the busiest place of the period shown, and one place keeps its surroundings", async ({
+  page, open, api, scene, map,
+}) => {
+  const place = (weight, lat) => ({ lat, lon: -88, weight });
+  api.override(HEATMAP, ({ query }) => ({
+    json: heatmapAnswer(scene, query.get("window") === "24h" ? [place(4, 40)] : [place(10_000, 40), place(1, 40.01)]),
+  }));
+  await openHeatmap(page, open, "window=7d");
+  await expect.poll(async () => heatOf(await heatWeight(map), 10_000)).toBe(1);
+  const weight = await heatWeight(map);
+  expect(heatOf(weight, 100)).toBeLessThan(0.5);
+  expect(heatOf(weight, 1)).toBeGreaterThan(0.2);
+
+  await page.getByRole("button", { name: "24h", exact: true }).click();
+  await expect(page.locator(".analysis-count-summary")).toContainText("4 located calls in 1 place.");
+  await expect.poll(async () => heatOf(await heatWeight(map), 4)).toBe(1);
+  await expect.poll(() => map.zoomAtRest()).toBe(17);
+});
+
+test("the live heat layer of the map follows its period too", async ({ page, open, api, scene, map }) => {
+  const place = (weight) => ({ lat: 40, lon: -88, weight });
+  api.override(HEATMAP, ({ query }) => ({ json: heatmapAnswer(scene, [place(query.get("window") === "7d" ? 900 : 4)]) }));
+  await open("/cop");
+  await page.getByRole("button", { name: "Map layers" }).click();
+  await page.getByLabel("Heatmap").check();
+  await page.getByRole("button", { name: "24h", exact: true }).click();
+  await expect.poll(async () => heatOf(await heatWeight(map), 4)).toBe(1);
+  await page.getByRole("button", { name: "7d", exact: true }).click();
+  await expect.poll(async () => heatOf(await heatWeight(map), 900)).toBe(1);
+  expect(heatOf(await heatWeight(map), 4)).toBeLessThan(0.5);
 });

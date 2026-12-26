@@ -9,6 +9,9 @@ Contents: [Status](#status) · [How to use the pass conditions](#how-to-use-the-
 
 ## Status
 
+Finished packages are stacked on `ux/w0base` (worktree `~/ux_review/wt/w0base`); checked work goes from there to `ux-review`.
+A fix round is work on the branch `ux/<package>` after its check.
+
 Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole-build checks.
 
 | Package | State | Notes |
@@ -18,26 +21,26 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | in check |  |
-| 1B | in work |  |
-| 1C | in check |  |
-| 1D | in work |  |
-| 1E | in work |  |
-| 1F | not started | |
-| 1G | in check |  |
-| 1H | in work |  |
-| 1I | in check |  |
-| 1J | in check |  |
-| 1K | in check |  |
-| 1L | in work |  |
-| 1M | in work |  |
-| 2A | not started | |
-| 2B | not started | |
-| 2C | not started | |
-| 2D | not started | |
-| 2E | not started | |
-| 2F | not started | |
-| 2G | not started | |
+| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
+| 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
+| 1C | fix round 3 | `1C.spec.js:220` (dock scroll position after rows move) fails on the stack, not on the branch |
+| 1D | done | checked; small defects fixed |
+| 1E | done | checked; small defects fixed |
+| 1F | in recheck | round 2 stacked; new `core/detection_progress.py` |
+| 1G | done | checked |
+| 1H | in recheck | round 2 stacked; read-only analytics connection; both flaky map specs were app faults, fixed |
+| 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
+| 1J | done | checked and rechecked; safety defects fixed |
+| 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
+| 1L | done | checked; nothing run on the phone |
+| 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Open for the user: relay tokens in a header are probably readable in `wrangler tail` |
+| 2A | in work | toggle is named "Include uncertain": it selects by ID score, not loudness |
+| 2B | in work |  |
+| 2C | fix round 2 | open: Stop must stay reachable whatever the list shows; Stop without an answer; missing-clip text in the review player |
+| 2D | fix round 2 | open: condition 6, outline can be lost during a slow save |
+| 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
+| 2F | in work | built; now: unusual species from the 0.25 floor, marked uncertain below 0.7 |
+| 2G | in work | server part first; page part uses 2C's Stop strip |
 | 3 | not started | |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
@@ -69,6 +72,22 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 | Browser Field | fix and reorder; no redesign |
 | Field Stop | confirm only when hosting others; then a text-only "Heard this session" list |
 | Extra scope | settings data loss, phone-size UI, zone editing, alerts and playback |
+
+**Decided by the user during the build**
+
+- "Uncertain" means classifier probability plus how unlikely the species is at that place. Loudness, level or SNR alone never makes a call uncertain.
+- The old debug app on the Pixel was replaced; its data is not restored.
+- Relay tokens may be readable in `wrangler tail` for now.
+
+**Release notes**
+
+- Deploy the relay Worker before, or together with, the web page: a new page cannot connect to an old Worker. No deploy is part of this work.
+- Improve log security later: since 1M the relay tokens travel in the `Sec-WebSocket-Protocol` header, which Cloudflare's log redaction does not cover.
+- Do not mix an old server with the new bundle or the reverse: the alert count field changed.
+- Analysis totals rise: counts now include calls below `detection_min_confidence`.
+- Fusion Workers is limited to 1-64.
+
+**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower. The server has no location-unlikeliness marking; only the Field app has.
 
 **Choices in the approved plan. A checker must not report these as faults.**
 
@@ -187,7 +206,7 @@ Owns (after 0C): `src/state.rs`, `src/state/*`, `src/prefs.rs`, `src/workspace/l
 | `state/entities.rs` | `BirdEntity.canonical_detection_id`: the one call to open for a bird, equal to a `Detection.event_id`. `None`: say so. |
 | `state/selection.rs` | `state.select_cop_item(CopItemKind::Bird, entity_id)`, `clear_cop_selection()`. Rows: `begin_cop_hover(kind, id)` on enter and focus, `end_cop_hover(kind, id)` on leave, blur **and in `on_cleanup`** (a removed row sends no leave event). |
 | | `state.selected_item.get()`: `{selection, record, is_in_feed}`. `record` is a `CopRecord` and stays after the record left the feeds; then `is_in_feed` is false. `highlighted_cop_item()` is what the map marks: hovered, else selected. |
-| `state/review_drafts.rs` | `state.review_drafts`: `load_succeeded(id, saved)`, `edit(id, \|draft\| …)`, `status(id)`, `can_submit(id)`; `begin_save(id)` gives the draft to send or `None` (send nothing), then `save_succeeded(id, answer)` / `save_failed(id, reason)`. `SavedReview` decodes from the detail and PATCH answers. A failed load is the loading view's own state. `unsaved_fields(id)`, `fields_changed_elsewhere(id)`: a newer record updates only fields not edited here. |
+| `state/review_drafts.rs` | `state.review_drafts`: `load_succeeded(id, saved)`, `edit(id, \|draft\| …)`, `status(id)`, `can_submit(id)`; `begin_save(id, decision)` gives the draft to send or `None` (send nothing), then `save_succeeded(id, answer)` / `save_failed(id, reason)`. `SavedReview` decodes from the detail and PATCH answers. A failed load is the loading view's own state. `unsaved_fields(id)`, `fields_changed_elsewhere(id)`: a newer record updates only fields not edited here. |
 | `state/feed_health.rs` | `state.feed_health.availability(PolledFeed::Alerts)`: `Loading`, `Failed`, `Current` (only here may an empty list read "none"), `Stale`. `.of(feed)` has `last_success_ms` and `data_age_seconds(now_ms)`. New polled feed: a variant plus `refresh_feed` in `api/polling.rs`. |
 | `state/feeds.rs` | `upsert_newest`, `replace_feed`: an id occurs once in `detections` and `alerts`, so rows can be keyed by it. |
 | `event_text.rs` | `age_text`, `age_class`, `report_delay_notice`, `id_score_text`, `location_confidence_text`, `detection_location_text`, `located_coordinates_text`, `bearing_text`, `location_evidence_text`, `signed_coordinates_text` (nodes). Pass `js_sys::Date::now()`. They replace `ui::classify_age_from_ns`, `format_age_seconds` and local `format_age_ns` as each view is converted. |
@@ -329,7 +348,8 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 
 | Module | Use |
 |---|---|
-| `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list, else what the summary says, else "or more". |
+| `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list. The summary's number is used only while a loaded list is known to be incomplete; before the list has loaded there is no number. |
+| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
 | `live_status/chips.rs` | `LiveStatusChips`, the same on the ribbon and the strip. |
 | `workspace/map_warning_banner.rs` | Warnings below the ribbon; none while all is well. A new feed goes in `WATCHED_FEEDS`. |
 | `api/polling.rs`, `feed_request.rs`, `feed_records.rs` | One loop per feed, 10 s timeout, never two requests of a feed at once. `read_records` keeps the good records and counts the odd ones (`FeedHealth.unreadable_record_count`). Limits in `live_feed_settings.rs`. |
@@ -380,7 +400,7 @@ Checked: `label` is `NOT NULL`, so `COALESCE(label,'unknown')` only defeats an i
 
 **What it provides.** The bases are defined in `minimappr/storage/analytics_detection_filter.py`. Every counting route
 (`/api/v1/analytics/daily`, `labels`, `labels/{label}`, `heatmap`, `detections`) takes `basis`, `classifier` and `min_label_confidence`
-and answers with the `basis` used. No ID score is left out by default: a count and its list both include faint calls, so they agree.
+and answers with the `basis` used. No ID score is left out by default: a count and its list both include calls with a low ID score, so they agree.
 
 `GET /api/v1/analytics/detections`, newest heard first:
 
@@ -400,7 +420,13 @@ Answer: `{label, basis, classifier, tz, start_ns, end_ns, total, detections, nex
 in none of them; show the newest page's `total`, which also follows calls deleted or merged meanwhile. A `window` is counted back from
 each request, so a list opened later than its count can differ by the calls of that time.
 
-- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way.
+A call whose time changes while the list is read is listed once, where it was first sent. A cursor is good for the next 50,000 stored or
+moved calls (`detection_list_changes`); after that the answer is 400 and the list has to be begun again.
+
+Analytics queries run on a read-only connection of their own (`Storage._require_analytics_read_db`), so they never delay the ingest. They
+see everything committed. Use it for any new query that can read many calls, and read each statement to its end (`fetchall`).
+
+- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it that connection.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.
 - Daily: `total` and `bucket_totals` cover all `label_count` labels, `labels` the `max_labels` most heard.
 
@@ -473,6 +499,7 @@ $G :androidApp:assembleDebugAndroidTest     # 2 min
 ```
 
 - **Rust 1.92.0 is required, not the default 1.100.1.** Newer cargo lays out `target/*/build` differently and Gobley 0.3.7 (the newest) fails with `FileNotFoundException: …/target/release/build/quote/<hash>/output`. 1.92.0 is in its own `RUSTUP_HOME`; the default toolchain is unchanged.
+  Confirmed for CI with a clean checkout and no caches, all four Gradle tasks of `field-app.yml`: 1.101.0 fails with this error, 1.92.0 passes. `field-app.yml` therefore pins 1.92.0; the other workflows stay on stable.
   If a worktree was already built with 1.100.1 and this error appears, delete that worktree's `target` first.
 - `:androidApp` has no JVM unit tests (`testDebugUnitTest` is NO-SOURCE); its tests are the device tests.
 - Results: `field-app/shared/build/test-results/jvmTest/*.xml`. APKs: `field-app/androidApp/build/outputs/apk/debug/androidApp-debug.apk` and `…/apk/androidTest/debug/androidApp-debug-androidTest.apk`, arm64 only.
@@ -546,6 +573,10 @@ Owns: `src/pages/analysis/`, `styles/page-analysis.css`.
 10. Choose A, then B, with A's answer slower: the page shows B. (new)
 11. Back returns to the page and filters. Exact map extent and arrow keys are deferred.
 
+**What it provides.** `/analysis/calls?label=…` lists the calls behind a count; `start` and `end` in the address are the part of the period
+that was counted (one Daily cell). `labels`, `labels/{label}` and `heatmap` take `start`, `end` and `tz` like `detections`; a bare date is
+midnight in `tz`, so a local day is `start=<day>&end=<next day>`. Links between the pages are built in `src/pages/analysis/links.rs`.
+
 ### 2C · Alerts and playback
 
 Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_actions.rs`, new shared player and alert-action modules, `src/api/alert_actions.rs`, `styles/page-alerts.css`.
@@ -556,9 +587,18 @@ Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_
 |---|---|
 | `audio/shared_player.rs` | `<PlayClipButton url name title>`: plays, or stops while it plays. `use_shared_player()` in a component body, then `.play(url, name)`. Any `<audio>` that starts pauses the one before it, so a view with a player of its own needs nothing. |
 | `audio/clip_name.rs` | `call_clip_name`, `clip_name_of_call`: "American Robin, 9:59:50 AM". |
-| `panels/alert_actions/` | `<AlertActionMenu alert_id now_ms>`. Actions, targets and reasons come from the server; a new action (Follow) needs its words in `action_text.rs` only. A history row that is `running` has Stop. `work.rs` keeps requests and results for the whole page. |
+| `panels/alert_actions/` | `<AlertActionMenu alert_id now_ms>`. Actions, targets and reasons come from the server; a new action (Follow) needs its words in `action_text.rs` only. `work.rs` keeps requests and results for the whole page. |
+| `camera_movements/` | One strip over every page and width, with one line and one Stop per camera. Interface for 2G below. |
 | `panels/alert_text.rs` | `alert_message`, `rule_outcome_text`: what the alert itself says, for the card and the selected item. |
 | `api/alert_actions.rs` | GET and POST `/actions`, the status change; each with a time limit, and "no answer" apart from "refused". |
+
+**The camera strip, for 2G.** Take `use_camera_movements()` in a component body (not in an event handler). Whoever calls it must live as long as the page, not as long as a card (`work.rs` does).
+
+- Follow is on: `show(CameraMovement { key, camera_id, camera_name, text, phase: MovementPhase::Running })`. The strip shows "Running: {text}" and "Stop {camera_name}". Call `show` again with the same `key` to change the text.
+- Follow has ended: `end(key)`; the line goes 1.5 s later. The strip does not keep why it ended: show that in the menu and the camera panel.
+- Nobody knows whether it ended (no answer, status not loaded): `show` with `MovementPhase::Unknown`. It stays until a Stop is confirmed.
+- Stop is repeated each second until it is confirmed and every movement shown when it was pressed has ended, so call `end` as soon as the server says Follow is off. `is_stopping(camera_id)` is true meanwhile: start nothing new for that camera.
+- For a Stop elsewhere (camera panel) use `<StopCameraButton camera_id camera_name text on_press?>` and `stop_state(camera_id)`: the same path, with "Stop not confirmed: …" after 2 s without an answer.
 
 `PATCH /api/v1/alerts/{id}` refuses `action_failed` (422): only the server knows what became of a rule's action.
 

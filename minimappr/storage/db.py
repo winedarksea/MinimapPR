@@ -21,9 +21,11 @@ from minimappr.storage.alert_status_schema import ensure_alert_status_index, ret
 from minimappr.storage.alert_store import AlertStoreMixin
 from minimappr.storage.analytics_detection_indexes import ensure_analytics_detection_indexes
 from minimappr.storage.analytics_detection_list_queries import AnalyticsDetectionListQueriesMixin
+from minimappr.storage.analytics_read_connection import AnalyticsReadConnection
 from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
+from minimappr.storage.detection_list_changes import ensure_detection_list_changes
 from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin
 from minimappr.storage.detection_matrix_queries import DetectionMatrixQueriesMixin
 from minimappr.storage.heatmap_queries import HeatmapQueriesMixin
@@ -35,6 +37,7 @@ from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.like_pattern import json_string_member_like_patterns
 from minimappr.storage.retention_batching import SQLITE_ANALYSIS_ROW_LIMIT
 from minimappr.storage.retention_cleanup_store import RetentionCleanupStoreMixin
+from minimappr.storage.review_queue_queries import ReviewQueueQueriesMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
 from minimappr.storage.recording_session_store import (
@@ -104,10 +107,12 @@ class Storage(
     LabelDetailQueriesMixin,
     AnalyticsDetectionListQueriesMixin,
     HeatmapQueriesMixin,
+    ReviewQueueQueriesMixin,
 ):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._db: aiosqlite.Connection | None = None
+        self._analytics_reads = AnalyticsReadConnection(db_path)
         self._write_lock = asyncio.Lock()
         self._write_owner: asyncio.Task[Any] | None = None
         self._batch_depth = 0
@@ -141,6 +146,7 @@ class Storage(
         if self._startup_orphaned_file_paths:
             await asyncio.to_thread(unlink_file_paths, self._startup_orphaned_file_paths)
             self._startup_orphaned_file_paths = []
+        await self._analytics_reads.open()
 
     async def _initialize_schema_and_migrations(self) -> None:
         db = self._require_db()
@@ -659,6 +665,7 @@ class Storage(
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
         await ensure_analytics_detection_indexes(db)
+        await ensure_detection_list_changes(db)
         await ensure_alert_status_index(db)
         await ensure_alert_action_table(db)
         await ensure_audio_outage_tables(db)
@@ -1162,6 +1169,7 @@ class Storage(
                     await self._commit_or_rollback(db)
 
     async def close(self) -> None:
+        await self._analytics_reads.close()
         if self._db is not None:
             await self._db.close()
             self._db = None
@@ -3742,3 +3750,6 @@ class Storage(
         if self._db is None:
             raise RuntimeError("Storage is not initialized")
         return self._db
+
+    def _require_analytics_read_db(self) -> aiosqlite.Connection:
+        return self._analytics_reads.require()

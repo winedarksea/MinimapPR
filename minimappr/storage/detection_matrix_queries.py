@@ -1,6 +1,6 @@
 """Detection counts per label and time bucket, for the daily view.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ class DetectionMatrixQueriesMixin:
 
         Bucket `i` is `[bucket_edges_ns[i], bucket_edges_ns[i + 1])`; widths may differ.
         """
-        db = self._require_db()
+        db = self._require_analytics_read_db()
         buckets = list(pairwise(bucket_edges_ns))
         where, parameters = detection_filter.where()
         bucket_rows = ",".join("(?,?,?)" for _ in buckets)

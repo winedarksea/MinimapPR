@@ -9,6 +9,7 @@ mod feed_request;
 mod hass;
 mod heatmap;
 mod http_failure;
+mod limited_request;
 mod linked_call;
 mod live_feed_settings;
 mod overlays;
@@ -16,6 +17,7 @@ mod polling;
 mod ptz;
 mod config_save;
 mod refusal_text;
+mod review_queue;
 mod rules;
 mod transcript_feed;
 mod zone_change;
@@ -28,7 +30,7 @@ pub use alert_actions::{
 pub use camera_calibration::{
     camera_calibration_action, get_camera_calibration, CalibrationAction,
 };
-pub use detection_review::patch_detection_review;
+pub use detection_review::{patch_detection_review, ReviewNotSaved};
 pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
@@ -44,6 +46,10 @@ pub use ptz::{
 };
 pub use config_save::{patch_config, ConfigSaveProblem};
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
+pub use review_queue::{
+    get_review_queue_call, get_review_queue_page, NotListedReason, ReviewQueueCall, ReviewQueueCallAnswer,
+    ReviewQueuePage, ReviewQueueScope, ReviewQueueToggles,
+};
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
 pub use zone_change::{ChangeProblem, ZoneChange};

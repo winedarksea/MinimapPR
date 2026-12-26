@@ -78,6 +78,22 @@ class MapProbe {
     return this.page.evaluate(() => Object.keys(globalThis.__uxMaps.at(-1).getStyle().sources));
   }
 
+  /** What the map holds for a paint property of a layer; null without a map or the layer. */
+  paintProperty(layerId, property) {
+    return this.page.evaluate(([layer, name]) => {
+      const map = globalThis.__uxMaps.at(-1);
+      return map?.getLayer(layer) ? map.getPaintProperty(layer, name) : null;
+    }, [layerId, property]);
+  }
+
+  /** The zoom once the map has come to rest; null while it moves. */
+  zoomAtRest() {
+    return this.page.evaluate(() => {
+      const map = globalThis.__uxMaps.at(-1);
+      return map && !map.isMoving() ? map.getZoom() : null;
+    });
+  }
+
   mapCount() {
     return this.page.evaluate(() => globalThis.__uxMaps.length);
   }

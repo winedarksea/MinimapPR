@@ -2,6 +2,7 @@
 //! polls renew the record, and after the record has left the live lists.
 
 mod linked_call;
+mod page_links;
 mod parts;
 mod place;
 mod selected_alert;
@@ -20,6 +21,8 @@ use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
 use crate::workspace::registry::DrawerId;
 use leptos::prelude::*;
+use leptos::task::{spawn_local, tick};
+use page_links::ReviewLink;
 use selected_alert::SelectedAlert;
 use selected_bird::SelectedBird;
 use selected_call::SelectedCall;
@@ -87,8 +90,11 @@ fn return_focus_from(selection: &CopSelection) {
 }
 
 /// The section takes room from the lists, which can push the chosen row out of view.
+/// Done as soon as the section is in the page, not in the next frame: on a slow screen
+/// the list may have been scrolled elsewhere by then, and would jump back.
 fn keep_selected_row_in_view(selection: CopSelection) {
-    request_animation_frame(move || {
+    spawn_local(async move {
+        tick().await;
         if let Some(control) = row_control(&selection) {
             let nearest = web_sys::ScrollIntoViewOptions::new();
             nearest.set_block(web_sys::ScrollLogicalPosition::Nearest);
@@ -200,12 +206,15 @@ fn selected_record_view(
 #[component]
 fn NotInTheLists(selection: CopSelection) -> impl IntoView {
     let kind = selection.kind.as_label().to_lowercase();
-    let call_page = (selection.kind == CopItemKind::Detection).then(|| audio_analysis_href(&selection.id));
+    let call_id = (selection.kind == CopItemKind::Detection).then(|| selection.id.clone());
     view! {
         <p class="selected-item-message">{format!("This {kind} is not in the live lists, which hold the newest only.")}</p>
         <p class="selected-item-message"><code>{selection.id}</code></p>
-        {call_page.map(|href| view! {
-            <div class="selected-item-actions"><EncodedLink class="btn-sm" href>"Open this call"</EncodedLink></div>
+        {call_id.map(|call_id| view! {
+            <div class="selected-item-actions">
+                <EncodedLink class="btn-sm" href=audio_analysis_href(&call_id)>"Open this call"</EncodedLink>
+                <ReviewLink call_id />
+            </div>
         })}
     }
 }

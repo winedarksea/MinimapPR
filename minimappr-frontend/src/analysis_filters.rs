@@ -1,6 +1,7 @@
 //! The filters of the Analysis pages as they stand in the address:
 //! `?window=7d&classifier=BirdNET&tz=America%2FChicago&basis=corrected&label=…`,
-//! with `day=2026-11-01` in place of `window` for one calendar day.
+//! with `day=2026-11-01` in place of `window` for one calendar day, and
+//! `start=…&end=…` beside either for the part of it a count covered.
 //!
 //! Give the parser the raw `use_location().search`. `use_query_map()` decodes
 //! twice, which breaks a label with a `%`.
@@ -16,6 +17,8 @@ const CLASSIFIER_PARAMETER: &str = "classifier";
 const TIME_ZONE_PARAMETER: &str = "tz";
 const BASIS_PARAMETER: &str = "basis";
 const LABEL_PARAMETER: &str = "label";
+const START_PARAMETER: &str = "start";
+const END_PARAMETER: &str = "end";
 
 /// A period that ends now; the `window` values the server accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +118,13 @@ pub enum AnalysisPeriod {
     Day(CalendarDay),
 }
 
+/// `[start, end)` as the server wrote them, with their UTC offsets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeSpan {
+    pub start: String,
+    pub end: String,
+}
+
 /// Which label a call counts under.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CountBasis {
@@ -151,6 +161,8 @@ pub struct AnalysisFilterValues {
     pub time_zone: Option<String>,
     pub basis: CountBasis,
     pub label: Option<String>,
+    /// The part of the period to list, such as one hour of the Daily page.
+    pub time_span: Option<TimeSpan>,
 }
 
 impl AnalysisFilterValues {
@@ -162,6 +174,7 @@ impl AnalysisFilterValues {
             time_zone: None,
             basis: CountBasis::default(),
             label: None,
+            time_span: None,
         }
     }
 
@@ -189,6 +202,9 @@ impl AnalysisFilterValues {
             .and_then(|value| CountBasis::from_parameter(&value))
             .unwrap_or_default();
         filters.label = value_of(LABEL_PARAMETER);
+        filters.time_span = value_of(START_PARAMETER)
+            .zip(value_of(END_PARAMETER))
+            .map(|(start, end)| TimeSpan { start, end });
         filters
     }
 
@@ -205,6 +221,8 @@ impl AnalysisFilterValues {
             (TIME_ZONE_PARAMETER, self.time_zone.clone()),
             (BASIS_PARAMETER, Some(self.basis.as_parameter().to_string())),
             (LABEL_PARAMETER, self.label.clone()),
+            (START_PARAMETER, self.time_span.as_ref().map(|span| span.start.clone())),
+            (END_PARAMETER, self.time_span.as_ref().map(|span| span.end.clone())),
         ];
         parameters
             .into_iter()
@@ -239,6 +257,10 @@ mod tests {
                     time_zone: Some("America/Chicago".to_string()),
                     basis: CountBasis::Confirmed,
                     label: Some(label.to_string()),
+                    time_span: Some(TimeSpan {
+                        start: "2026-12-02T23:00:00+05:30".to_string(),
+                        end: "2026-12-03T00:00:00+05:30".to_string(),
+                    }),
                 };
                 assert_eq!(parse(&filters.to_query_string()), filters);
                 assert_eq!(parse(&format!("?{}", filters.to_query_string())), filters);
@@ -265,6 +287,7 @@ mod tests {
         for query in [
             "", "?", "&&=&", "window", "window=9y&basis=guess&extra=1", "day=2026-02-30", "day=2026-2-3",
             "day=%F0%9F%90%A6aaaaaa", "label=%zz&classifier=%", "label=%FF&tz=", "classifier=%20",
+            "start=2026-11-01T00:00:00-05:00", "start=&end=2026-11-02",
         ] {
             assert_eq!(parse(query), default, "{query}");
         }

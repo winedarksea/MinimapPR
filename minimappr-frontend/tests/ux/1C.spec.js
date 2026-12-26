@@ -50,6 +50,32 @@ test("hovering a call highlights it on the map and never touches the selection",
   await expect(inspectorOf(page)).toContainText("American Robin");
 });
 
+test("a list scrolled right after a choice does not jump back to the chosen row", async ({ page, open }) => {
+  await openWithAllLists(page, open);
+  const scrolledTo = await page.evaluate(async () => {
+    // A slow screen: the next frame comes only after the list was scrolled.
+    const frame = globalThis.requestAnimationFrame;
+    const held = [];
+    globalThis.requestAnimationFrame = (callback) => held.push(callback);
+    const chosen = document.querySelector("#cop-detection-call-0");
+    const list = chosen.closest(".workspace-drawer-body");
+    chosen.querySelector("summary").click();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const box = list.getBoundingClientRect();
+    const row = chosen.querySelector("summary").getBoundingClientRect();
+    const isChosenRowInView = row.bottom > box.top && row.top < box.bottom;
+    list.scrollTop = list.scrollHeight;
+    const byHand = list.scrollTop;
+    globalThis.requestAnimationFrame = frame;
+    held.forEach((callback) => frame(callback));
+    await new Promise((resolve) => frame(() => frame(resolve)));
+    return { isChosenRowInView, byHand, later: list.scrollTop };
+  });
+  expect(scrolledTo.isChosenRowInView).toBe(true);
+  expect(scrolledTo.byHand).toBeGreaterThan(100);
+  expect(scrolledTo.later).toBe(scrolledTo.byHand);
+});
+
 test("leaving a row without a selection clears the highlight; so does losing the row", async ({
   page, open, map, scene,
 }) => {

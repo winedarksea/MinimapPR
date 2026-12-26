@@ -36,7 +36,10 @@ impl ReviewDecision {
     }
 }
 
-pub(super) fn review_request_body(decision: ReviewDecision, draft: &ReviewDraft) -> Value {
+/// `reviewed_ns` names the stored review the draft is based on. The whole form is sent, not only
+/// what was edited: the server refuses it when another review is stored by then, so the fields
+/// left alone cannot replace somebody else's.
+pub(super) fn review_request_body(decision: ReviewDecision, draft: &ReviewDraft, reviewed_ns: Option<i64>) -> Value {
     let text_or_null = |text: &str| match text.trim() {
         "" => Value::Null,
         trimmed => json!(trimmed),
@@ -53,6 +56,7 @@ pub(super) fn review_request_body(decision: ReviewDecision, draft: &ReviewDraft)
         "review_label": label,
         "review_label_category": category,
         "review_notes": text_or_null(&draft.notes),
+        "expected_review_updated_ns": reviewed_ns,
     });
     let example_kind = match draft.training_use {
         TrainingUse::NotIncluded => None,
@@ -171,8 +175,9 @@ mod tests {
     #[test]
     fn confirm_sends_the_trimmed_draft_and_the_training_choice() {
         assert_eq!(
-            review_request_body(ReviewDecision::Confirm, &draft(" Song Sparrow ", TrainingUse::NegativeExample)),
+            review_request_body(ReviewDecision::Confirm, &draft(" Song Sparrow ", TrainingUse::NegativeExample), Some(7)),
             json!({
+                "expected_review_updated_ns": 7,
                 "review_state": "confirmed", "review_label": "Song Sparrow", "review_label_category": "bird",
                 "review_notes": null, "promote_to_training": true, "training_example_kind": "negative",
             })
@@ -183,7 +188,7 @@ mod tests {
     fn only_confirm_asks_for_a_training_clip() {
         for training_use in [TrainingUse::NotIncluded, TrainingUse::PositiveExample, TrainingUse::NegativeExample] {
             for decision in [ReviewDecision::Reject, ReviewDecision::LeaveUnreviewed] {
-                let body = review_request_body(decision, &draft("Veery", training_use));
+                let body = review_request_body(decision, &draft("Veery", training_use), None);
                 assert_ne!(body.get("promote_to_training"), Some(&json!(true)));
                 // The server refuses a kind next to an explicit false.
                 assert_ne!(
@@ -192,16 +197,16 @@ mod tests {
                 );
             }
         }
-        let rejected_positive = review_request_body(ReviewDecision::Reject, &draft("Veery", TrainingUse::PositiveExample));
+        let rejected_positive = review_request_body(ReviewDecision::Reject, &draft("Veery", TrainingUse::PositiveExample), None);
         assert_eq!(rejected_positive["promote_to_training"], json!(false));
     }
 
     #[test]
     fn a_label_is_never_sent_with_a_rejection_nor_a_category_without_a_label() {
-        let rejected = review_request_body(ReviewDecision::Reject, &draft("Veery", TrainingUse::NotIncluded));
+        let rejected = review_request_body(ReviewDecision::Reject, &draft("Veery", TrainingUse::NotIncluded), None);
         assert_eq!((&rejected["review_label"], &rejected["review_label_category"]), (&Value::Null, &Value::Null));
         let unlabelled = draft(" ", TrainingUse::NotIncluded);
-        let kept = review_request_body(ReviewDecision::LeaveUnreviewed, &unlabelled);
+        let kept = review_request_body(ReviewDecision::LeaveUnreviewed, &unlabelled, None);
         assert_eq!(kept["review_label_category"], Value::Null);
         assert!(!ReviewDecision::Confirm.is_possible_for(&unlabelled));
         assert!(ReviewDecision::Reject.is_possible_for(&unlabelled));
