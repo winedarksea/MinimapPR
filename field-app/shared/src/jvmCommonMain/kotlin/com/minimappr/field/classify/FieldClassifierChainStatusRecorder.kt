@@ -85,6 +85,7 @@ internal class FieldClassifierChainStatusRecorder(
                     put("top_common_name", top?.commonName)
                     put("top_score", top?.score)
                     put("reported_count", report.reportedSpecies.size)
+                    put("uncertain_count", report.uncertainSpecies.size)
                 }
                 is FieldChainMemberWindowOutcome.Skipped -> put("outcome", "skipped_${outcome.reasonWireName}")
                 is FieldChainMemberWindowOutcome.PcmUnavailable -> {
@@ -169,7 +170,7 @@ internal class FieldClassifierChainStatusRecorder(
         val classifiedCount = previous.classifiedWindowCount + 1
         return previous.copy(
             classifiedWindowCount = classifiedCount,
-            windowsWithDetectionsCount = previous.windowsWithDetectionsCount + if (report.reportedSpecies.isEmpty()) 0 else 1,
+            windowsWithDetectionsCount = previous.windowsWithDetectionsCount + if (report.reportedSpecies.isEmpty() && report.uncertainSpecies.isEmpty()) 0 else 1,
             lastInferenceMilliseconds = report.inferenceMilliseconds,
             maximumInferenceMilliseconds = maxOf(previous.maximumInferenceMilliseconds ?: 0.0, report.inferenceMilliseconds),
             meanInferenceMilliseconds = total / classifiedCount,

@@ -2,12 +2,13 @@ package com.minimappr.field.classify
 
 import com.minimappr.field.FieldRegionalLikelihoodConfiguration
 import com.minimappr.field.ffi.FieldSessionRegion
+import com.minimappr.field.ffi.sessionLabelId
 import com.minimappr.field.location.FieldStoredLocationFix
 import kotlin.math.min
 
 /**
  * Whether a species is plausible in the session's region and week. Each phone
- * also uses it to hold back unlikely BirdNET labels before reporting
+ * also uses it to rank unlikely, low-score BirdNET labels apart from the rest
  * ([FieldRegionalPicture.birdnetRowAdmission]).
  */
 enum class FieldRegionalLikelihood(val wireName: String) {
@@ -16,6 +17,20 @@ enum class FieldRegionalLikelihood(val wireName: String) {
 
     /** Never flagged: exempt class, no geo entry, non-BirdNET label, or the check is not active. */
     UNKNOWN("unknown"),
+}
+
+/**
+ * What a call is marked with, from its classifier probability and its
+ * species' likelihood here: never from how loud or clear the sound was.
+ */
+enum class FieldRegionalMark {
+    NONE,
+
+    /** Unlikely here, but the classifier is sure. */
+    UNUSUAL,
+
+    /** Unlikely here, and the classifier's score is low. */
+    UNCERTAIN,
 }
 
 /** Why the check is (not) flagging anything; drives the Settings status line and dumpsys. */
@@ -54,6 +69,8 @@ class FieldRegionalPicture internal constructor(
     val state: FieldRegionalCheckState,
     val week: Int?,
     val occurrenceThreshold: Float,
+    /** From this score an unlikely species is [FieldRegionalMark.UNUSUAL], below it [FieldRegionalMark.UNCERTAIN]. */
+    val unusualSpeciesReportScore: Float,
     /** The host's coarse region the geomodel ran for (null unless published). */
     val region: FieldSessionRegion?,
     /** Per audio row; NaN for no geo entry or an exempt class. Null unless [state] is ACTIVE. */
@@ -73,13 +90,27 @@ class FieldRegionalPicture internal constructor(
     }
 
     /**
-     * BirdNET rows this phone may report, applied before the report
-     * threshold and the top-N cut: a species below the occurrence floor
-     * reports only at [unusualSpeciesReportScore] or above (and the list then
-     * shows it as unusual). Exempt classes, rows without a geo entry and an
-     * inactive check admit everything.
+     * The one rule for every mark (headline, notification, lists). A call
+     * without a score cannot be called low, so it is at most unusual.
      */
-    fun birdnetRowAdmission(unusualSpeciesReportScore: Float): FieldSpeciesRowAdmission {
+    fun markFor(sessionLabelId: UInt?, score: Float?): FieldRegionalMark = when {
+        likelihoodFor(sessionLabelId) != FieldRegionalLikelihood.UNLIKELY -> FieldRegionalMark.NONE
+        score != null && score < unusualSpeciesReportScore -> FieldRegionalMark.UNCERTAIN
+        else -> FieldRegionalMark.UNUSUAL
+    }
+
+    /** Session label ids of every species unlikely here; empty while the check is not active. */
+    fun unlikelySpeciesLabelIds(): List<UInt> {
+        val occurrences = occurrenceByAudioRow ?: return emptyList()
+        return occurrences.indices.filter { occurrences[it] < occurrenceThreshold }.map { sessionLabelId(FieldClassifierModelIds.BIRDNET, it.toUInt()) }
+    }
+
+    /**
+     * BirdNET rows ranked as ordinary detections: all but the ones
+     * [markFor] would call uncertain, which are ranked apart. Exempt
+     * classes, rows without a geo entry and an inactive check admit everything.
+     */
+    fun birdnetRowAdmission(): FieldSpeciesRowAdmission {
         if (occurrenceByAudioRow == null) return FieldSpeciesRowAdmission.ALL
         return FieldSpeciesRowAdmission { row, score ->
             val occurrence = occurrenceForBirdnetRow(row)
@@ -89,7 +120,7 @@ class FieldRegionalPicture internal constructor(
 
     companion object {
         /** Before a run computes anything: flags nothing. */
-        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, null, null) { null }
+        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, 0f, null, null) { null }
     }
 }
 
@@ -119,7 +150,7 @@ class FieldRegionalLikelihoodEstimator(
      */
     fun update(sessionRegion: FieldSessionRegion?, enabled: Boolean): FieldRegionalPicture {
         val threshold = configuration.unlikelyOccurrenceThreshold
-        fun inactive(state: FieldRegionalCheckState) = FieldRegionalPicture(state, sessionRegion?.birdnetWeek?.toInt(), threshold, sessionRegion, null, birdnetRowOf)
+        fun inactive(state: FieldRegionalCheckState) = FieldRegionalPicture(state, sessionRegion?.birdnetWeek?.toInt(), threshold, configuration.unusualSpeciesReportScore, sessionRegion, null, birdnetRowOf)
         if (!enabled) return inactive(FieldRegionalCheckState.DISABLED)
         if (occurrenceSource == null || birdnetLabels == null) return inactive(FieldRegionalCheckState.NO_MODEL)
         if (sessionRegion == null) return inactive(FieldRegionalCheckState.NO_LOCATION)
@@ -133,7 +164,7 @@ class FieldRegionalLikelihoodEstimator(
                 occurrences[row] = Float.NaN
             }
         }
-        return FieldRegionalPicture(FieldRegionalCheckState.ACTIVE, week, threshold, sessionRegion, occurrences, birdnetRowOf).also { cached = it }
+        return FieldRegionalPicture(FieldRegionalCheckState.ACTIVE, week, threshold, configuration.unusualSpeciesReportScore, sessionRegion, occurrences, birdnetRowOf).also { cached = it }
     }
 }
 

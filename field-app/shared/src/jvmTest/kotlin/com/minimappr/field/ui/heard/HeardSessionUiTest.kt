@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.heard.HeardCall
 import com.minimappr.field.heard.HeardSession
 import com.minimappr.field.heard.HeardSessionKeeper
@@ -38,7 +39,7 @@ class HeardSessionUiTest {
     private fun heard(callCount: Int, leftOut: Int = 0) = HeardSession(
         startedAtUnixMs = 0L,
         endedAtUnixMs = 7_200_000L,
-        calls = (callCount downTo 1).map { HeardCall(if (it % 2 == 0) "House Wren" else "American Robin", it * 60_000L, "heard near this phone", unusualHere = it == 1) },
+        calls = (callCount downTo 1).map { HeardCall(if (it % 2 == 0) "House Wren" else "American Robin", it * 60_000L, "heard near this phone", when (it) { 1 -> FieldRegionalMark.UNUSUAL; 2 -> FieldRegionalMark.UNCERTAIN; else -> FieldRegionalMark.NONE }) },
         leftOutCallCount = leftOut,
     )
 
@@ -64,6 +65,7 @@ class HeardSessionUiTest {
         onNodeWithTag(HeardSessionTestTags.SUMMARY).assertTextEquals("75 calls")
         assertEquals("American Robin, 01:15 UTC, heard near this phone", spoken(0))
         assertEquals("American Robin, 00:01 UTC, heard near this phone, Unusual here: check before trusting", spoken(74))
+        assertEquals("House Wren, 00:02 UTC, heard near this phone, Uncertain: low score, and rare here at this time of year", spoken(73))
         harness.rotate()
         onNodeWithTag(HeardSessionTestTags.DONE).assertIsDisplayed().performClick()
         waitForIdle()

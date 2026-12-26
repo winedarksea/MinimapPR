@@ -212,7 +212,7 @@ class AndroidFieldSessionRunner(
                 stageFactory = AndroidFieldClassifierChainStageFactory(modelStore, configuration.classifier),
                 configuration = configuration.classifier,
                 eventLog = eventLog,
-                birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission(configuration.regional.unusualSpeciesReportScore) },
+                birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission() },
                 // A lambda, not a bound reference: a bound reference reads the lateinit controller now, before it exists.
                 reportClassifierModelLoadFailed = { classifierModelId -> sessionController.reportClassifierModelLoadFailed(classifierModelId) },
             ) { window, species -> sessionController.reportClassification(window, species) }
@@ -283,6 +283,7 @@ class AndroidFieldSessionRunner(
         return FieldSessionRegionLink(
             publishesRegion = parameters.role != SessionLaunchRole.JOIN,
             publishSessionRegion = { hostFix -> controllers.first().publishSessionRegion(hostFix) },
+            applyUnlikelySpeciesOnHost = { regional -> controllers.first().applyRegionallyUnlikelySpecies(regional) },
             sessionRegions = controllers.flatMapLatest { controller -> controller.status.map { it.sessionSettings?.sessionRegion } },
         )
     }

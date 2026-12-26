@@ -1,5 +1,6 @@
 package com.minimappr.field.heard
 
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
@@ -67,6 +68,14 @@ class HeardSessionCollectorTest {
         assertEquals((120L downTo 1L).map(::wallClock), heard.calls.map { it.capturedAtUnixMs })
         assertEquals(0, heard.leftOutCallCount)
         assertEquals(STARTED_AT_MS to wallClock(120), heard.startedAtUnixMs to heard.endedAtUnixMs)
+    }
+
+    @Test
+    fun aCallKeepsTheHeadlinesMark() {
+        fun wren(id: Int, score: Float) = call(id.toULong(), id * SECOND_NS, score, listOf(selfId), label = wrenId)
+        val status = poll(9, listOf(robin(1), wren(2, 0.69f), wren(3, 0.7f))).copy(regional = LiveTestPictures.regionWhereWrensAreRare)
+        val heard = collector().finishAt(9, status)
+        assertEquals(listOf(FieldRegionalMark.UNUSUAL, FieldRegionalMark.UNCERTAIN, FieldRegionalMark.NONE), heard.calls.map { it.regionalMark })
     }
 
     @Test

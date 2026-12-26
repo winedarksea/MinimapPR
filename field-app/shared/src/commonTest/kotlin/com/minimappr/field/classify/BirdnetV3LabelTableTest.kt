@@ -39,7 +39,7 @@ class BirdnetV3LabelTableTest {
     @Test
     fun scoredSpeciesRanksBestFirstAndCarriesTheRowIndex() {
         val table = BirdnetV3LabelTable.parse((listOf(header) + rows).asSequence())
-        val ranked = table.scoredSpecies(floatArrayOf(0.1f, 0.7f, 0.3f), count = 2)
+        val ranked = table.scoredSpecies(floatArrayOf(0.1f, 0.7f, 0.3f), count = 2).admitted
         assertEquals(listOf(1, 2), ranked.map { it.labelId })
         assertEquals("Blue Jay", ranked.first().commonName)
         assertEquals(0.7f, ranked.first().score)

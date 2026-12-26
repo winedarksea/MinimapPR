@@ -1,7 +1,7 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
@@ -17,8 +17,8 @@ data class SpeciesRow(
     val labelId: UInt?,
     val commonName: String,
     /**
-     * Best window score of the newest call only: a faint newest call can read
-     * well below an earlier clear one (0.52 vs 0.92), so cards show both.
+     * Best window score of the newest call only: it can read well below an
+     * earlier call's (0.52 vs 0.92), so cards show both.
      */
     val latestScore: Float?,
     /** Best window score over every call of this species. */
@@ -41,8 +41,8 @@ data class SpeciesRow(
     val newestCallSessionTimeNs: Long?,
     val category: FieldSoundCategory,
     val isHumanVoice: Boolean,
-    /** This phone's range-model verdict (UI-only); UNKNOWN when the check is not active. */
-    val regionalLikelihood: FieldRegionalLikelihood = FieldRegionalLikelihood.UNKNOWN,
+    /** The mark of this species' best-scored call: one sure call is enough for the species not to be uncertain. */
+    val regionalMark: FieldRegionalMark = FieldRegionalMark.NONE,
 )
 
 /** Picture time minus [eventSessionTimeNs], seconds; null when either is unknown. */
@@ -78,11 +78,12 @@ fun FieldSessionPicture.speciesRows(
                 call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf { withinWindow(captureNs, newestNs, matchWindowNs) }
             }
             val heardByNodeIds = callsOfLabel.flatMap { it.call.heardByNodeIds }.distinct().sorted()
+            val bestScore = callsOfLabel.mapNotNull { it.call.bestScore }.maxOrNull()
             SpeciesRow(
                 labelId = labelId,
                 commonName = names.commonNameOrId(labelId),
                 latestScore = newest.bestScore,
-                bestScore = callsOfLabel.mapNotNull { it.call.bestScore }.maxOrNull(),
+                bestScore = bestScore,
                 callCount = callsOfLabel.size,
                 heardByNodeIds = heardByNodeIds,
                 heardBy = heardByNodeIds.map(::phoneName),
@@ -94,7 +95,7 @@ fun FieldSessionPicture.speciesRows(
                 newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),
-                regionalLikelihood = regional.likelihoodFor(labelId),
+                regionalMark = regional.markFor(labelId, bestScore),
             )
         }
 }

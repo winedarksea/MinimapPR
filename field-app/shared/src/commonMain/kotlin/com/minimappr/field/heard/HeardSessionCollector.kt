@@ -121,6 +121,6 @@ class HeardSessionCollector(
         commonName = named.commonName,
         capturedAtUnixMs = capturedAtUnixMs,
         whereText = (named.bearingText?.let { LiveSoundWhere.Direction(it, named.bearingFitsEitherSide) } ?: LiveSoundWhere.HeardNearby(named.heardBy)).text(),
-        unusualHere = named.unusualHere,
+        regionalMark = named.regionalMark,
     )
 }

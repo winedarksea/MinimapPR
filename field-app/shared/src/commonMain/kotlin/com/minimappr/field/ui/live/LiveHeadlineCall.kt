@@ -1,7 +1,7 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
@@ -36,12 +36,12 @@ data class LiveHeadlineCall(
     val bearingFitsEitherSide: Boolean,
     /** The same bearing in a few words, for the notification. */
     val shortBearingText: String?,
-    /** The range model says this species is unlikely here this week: a mark, never a reason to skip the call. */
-    val unusualHere: Boolean,
+    val regionalMark: FieldRegionalMark,
 )
 
 /**
  * The newest eligible bird call by capture time, or null when there is none.
+ * An uncertain call is taken only when there is no other.
  * Eligible: named, and a bird. Voices and unnamed sounds (which could be a
  * voice) are left out because this reaches the lock screen; drones and
  * gunshots have their own alerts.
@@ -51,8 +51,11 @@ fun FieldSessionPicture.headlineCall(
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
     captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
-): LiveHeadlineCall? = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs)
-    .firstNotNullOfOrNull { namedBirdCall(it.call, it.captureSessionTimeNs, names, configuration, regional) }
+): LiveHeadlineCall? {
+    val namedNewestFirst = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs)
+        .mapNotNull { namedBirdCall(it.call, it.captureSessionTimeNs, names, configuration, regional) }
+    return namedNewestFirst.firstOrNull { it.regionalMark != FieldRegionalMark.UNCERTAIN } ?: namedNewestFirst.firstOrNull()
+}
 
 /** [call] as the headline would show it, or null when it is not eligible for that. */
 internal fun FieldSessionPicture.namedBirdCall(
@@ -78,7 +81,7 @@ internal fun FieldSessionPicture.namedBirdCall(
         bearingText = bearing?.let { coupleBearingText(it, configuration) },
         bearingFitsEitherSide = bearing?.fitsEitherSideOfTheLine(configuration) == true,
         shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
-        unusualHere = regional.likelihoodFor(labelId) == FieldRegionalLikelihood.UNLIKELY,
+        regionalMark = regional.markFor(labelId, call.bestScore),
     )
 }
 

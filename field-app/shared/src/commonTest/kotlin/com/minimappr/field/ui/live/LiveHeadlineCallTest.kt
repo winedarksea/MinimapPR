@@ -3,6 +3,7 @@ package com.minimappr.field.ui.live
 import com.minimappr.field.classify.BirdnetV3Label
 import com.minimappr.field.classify.FieldClassifierModelIds
 import com.minimappr.field.classify.FieldRegionalCheckState
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSessionLabelNameLookup
 import com.minimappr.field.classify.FieldSpeciesNameLookup
@@ -119,7 +120,7 @@ class LiveHeadlineCallTest {
         val lookup = FieldSessionLabelNameLookup(thirteenBirds, yamnetClassMap = null, droneHeadLabels = null)
         val unusualRow = rows.last
         val regional = FieldRegionalPicture(
-            FieldRegionalCheckState.ACTIVE, 48, 0.03f, FieldSessionRegion(45.0, -93.3, 48u),
+            FieldRegionalCheckState.ACTIVE, 48, 0.03f, 0.7f, FieldSessionRegion(45.0, -93.3, 48u),
             FloatArray(unusualRow + 1) { if (it == unusualRow) 0.001f else 0.9f }, ::birdnetRowOfSessionLabelId,
         )
         val p = picture(
@@ -130,8 +131,41 @@ class LiveHeadlineCallTest {
         )
         val headline = assertNotNull(headlineOf(p, lookup, regional))
         assertEquals("Bird $unusualRow", headline.commonName)
-        assertTrue(headline.unusualHere)
+        assertEquals(FieldRegionalMark.UNUSUAL, headline.regionalMark)
         assertEquals("Bird $unusualRow 0.8 (unusual here)", p.notificationSpecies(lookup, configuration, regional)?.title)
+    }
+
+    /** Headline and notification share the choice ([headlineOf] checks it) and the mark. */
+    @Test
+    fun anUncertainCallLeadsOnlyWhenThereIsNoOther() {
+        val rare = LiveTestPictures.regionWhereWrensAreRare
+        val robin = call(1u, 60 * SECOND_NS, 0.3f, listOf(selfId))
+        val uncertainWren = call(2u, 95 * SECOND_NS, 0.69f, listOf(partnerId), label = wrenId)
+        assertEquals(1uL, headlineOf(calls(robin, uncertainWren), regional = rare)?.callId, "an older likely call at a lower score stays")
+        assertEquals(2uL, headlineOf(calls(robin, uncertainWren))?.callId, "without a region nothing is uncertain")
+        val sureWren = uncertainWren.copy(callId = 3uL, bestScore = 0.7f)
+        assertEquals(3uL, headlineOf(calls(robin, sureWren, uncertainWren), regional = rare)?.callId, "an unusual call is not an uncertain one")
+
+        val alone = calls(uncertainWren.copy(callId = 4uL, onsetSessionTimeNs = 80 * SECOND_NS), uncertainWren)
+        assertEquals(FieldRegionalMark.UNCERTAIN, assertNotNull(headlineOf(alone, regional = rare)).regionalMark)
+        assertEquals(2uL, headlineOf(alone, regional = rare)?.callId, "the newest of them")
+        val notification = assertNotNull(alone.notificationSpecies(names, configuration, rare))
+        assertEquals("House Wren 0.69 (uncertain)", notification.title)
+        assertEquals("low score, and rare here now · heard by SM-A037F", notification.text)
+    }
+
+    /** The mark reads probability and place; how far a call stood above the noise is no part of it. */
+    @Test
+    fun levelNeverDecidesTheMark() {
+        fun markOf(score: Float, contrastDb: Float): FieldRegionalMark? {
+            val heard = detection(selfId, 95 * SECOND_NS, score, callId = 2u, label = wrenId).copy(stage1ContrastDb = contrastDb)
+            val p = picture(emptyList(), listOf(heard), listOf(call(2u, 95 * SECOND_NS, score, listOf(selfId), label = wrenId)))
+            return headlineOf(p, regional = LiveTestPictures.regionWhereWrensAreRare)?.regionalMark
+        }
+        for (contrastDb in listOf(0.5f, 40f)) {
+            assertEquals(FieldRegionalMark.UNUSUAL, markOf(score = 0.9f, contrastDb), "$contrastDb dB")
+            assertEquals(FieldRegionalMark.UNCERTAIN, markOf(score = 0.4f, contrastDb), "$contrastDb dB")
+        }
     }
 
     @Test

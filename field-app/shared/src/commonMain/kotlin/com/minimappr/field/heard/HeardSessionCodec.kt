@@ -1,10 +1,12 @@
 package com.minimappr.field.heard
 
+import com.minimappr.field.classify.FieldRegionalMark
+
 private const val FORMAT_LINE = "heard-session 1"
 private const val FIELD_SEPARATOR = "\t"
 private const val HEADER_FIELD_COUNT = 3
 private const val CALL_FIELD_COUNT = 4
-private const val UNUSUAL = "unusual"
+private val MARK_WORDS = mapOf(FieldRegionalMark.NONE to "", FieldRegionalMark.UNUSUAL to "unusual", FieldRegionalMark.UNCERTAIN to "uncertain")
 
 /** A [HeardSession] as lines of tab-separated text. */
 object HeardSessionCodec {
@@ -12,8 +14,8 @@ object HeardSessionCodec {
         appendLine(FORMAT_LINE)
         appendLine(listOf(session.startedAtUnixMs, session.endedAtUnixMs, session.leftOutCallCount).joinToString(FIELD_SEPARATOR))
         for (call in session.calls) {
-            val unusual = if (call.unusualHere) UNUSUAL else ""
-            appendLine(listOf(call.capturedAtUnixMs?.toString().orEmpty(), unusual, call.commonName.oneField(), call.whereText.oneField()).joinToString(FIELD_SEPARATOR))
+            val mark = MARK_WORDS.getValue(call.regionalMark)
+            appendLine(listOf(call.capturedAtUnixMs?.toString().orEmpty(), mark, call.commonName.oneField(), call.whereText.oneField()).joinToString(FIELD_SEPARATOR))
         }
     }
 
@@ -34,8 +36,9 @@ object HeardSessionCodec {
     private fun decodeCall(line: String): HeardCall {
         val fields = line.split(FIELD_SEPARATOR)
         require(fields.size == CALL_FIELD_COUNT) { "bad heard-session call" }
-        val (capturedAt, unusual, name, where) = fields
-        return HeardCall(name, capturedAt.takeIf { it.isNotEmpty() }?.toLong(), where, unusual == UNUSUAL)
+        val (capturedAt, markWord, name, where) = fields
+        val mark = requireNotNull(MARK_WORDS.entries.firstOrNull { it.value == markWord }) { "bad heard-session mark" }.key
+        return HeardCall(name, capturedAt.takeIf { it.isNotEmpty() }?.toLong(), where, mark)
     }
 
     /** Phone names are typed by people and may hold anything. */

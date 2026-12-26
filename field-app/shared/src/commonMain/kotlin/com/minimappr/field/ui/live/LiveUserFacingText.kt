@@ -1,5 +1,7 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.classify.FieldRegionalMark
+
 import kotlin.math.roundToLong
 
 private const val SECONDS_PER_MINUTE = 60.0
@@ -60,9 +62,13 @@ object LiveUserFacingText {
     const val DETAIL_HIDDEN = "Details hidden"
     fun score(text: String) = "Score $text"
     const val UNUSUAL_HERE = "Unusual here: check before trusting"
+    const val UNCERTAIN_HERE = "Uncertain: low score, and rare here at this time of year"
     const val UNIDENTIFIED_BIRD = "Unidentified bird"
     const val UNIDENTIFIED_SOUND = "Unidentified sound"
     const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
+    const val UNCERTAIN_NOTIFICATION_SUFFIX = " (uncertain)"
+    /** The reasons go in the notification's text: its title is cut off first. */
+    const val UNCERTAIN_NOTIFICATION_REASONS = "low score, and rare here now"
     fun bestAndLastConfidence(best: String, last: String) = "$best best · $last last"
 
     /** In place of an age when the call cannot be placed on the session clock. */
@@ -155,4 +161,11 @@ object LiveUserFacingText {
     fun codeExpiresIn(minutes: Long, paddedSeconds: String) = "Expires in $minutes:$paddedSeconds"
     fun wrongAttempts(failedAttempts: Int, maximumFailedAttempts: Int) =
         "$failedAttempts of $maximumFailedAttempts wrong ${if (maximumFailedAttempts == 1) "attempt" else "attempts"}"
+}
+
+/** A mark in words, the same on every screen; null when there is nothing to say. */
+fun FieldRegionalMark.text(): String? = when (this) {
+    FieldRegionalMark.NONE -> null
+    FieldRegionalMark.UNUSUAL -> LiveUserFacingText.UNUSUAL_HERE
+    FieldRegionalMark.UNCERTAIN -> LiveUserFacingText.UNCERTAIN_HERE
 }

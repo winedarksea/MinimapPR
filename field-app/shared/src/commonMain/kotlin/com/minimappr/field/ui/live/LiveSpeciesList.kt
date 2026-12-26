@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldCardEmphasis
 import com.minimappr.field.ui.components.FieldSectionHeader
@@ -125,7 +126,7 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClic
         },
         emphasis = when {
             selected -> FieldCardEmphasis.HIGHLIGHTED
-            card.unlikelyHere -> FieldCardEmphasis.MUTED
+            card.regionalMark != FieldRegionalMark.NONE -> FieldCardEmphasis.MUTED
             else -> FieldCardEmphasis.STANDARD
         },
         onClick = onClick,
@@ -138,8 +139,8 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClic
         } else {
             Text(card.newestPlaceText(), style = MaterialTheme.typography.bodyMedium)
         }
-        if (card.unlikelyHere) {
-            Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.unusualHere(card.soundKey)))
+        card.regionalMark.text()?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.regionalMark(card.soundKey)))
         }
     }
 }
@@ -155,4 +156,4 @@ private fun LiveSpeciesCard.newestPlaceText(): String {
 private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.text() } + callCountText() + LiveUserFacingText.score(confidenceText())
 
 private fun LiveSpeciesCard.spokenText(withDetail: Boolean): String =
-    spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), unlikelyHere)
+    spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), regionalMark)

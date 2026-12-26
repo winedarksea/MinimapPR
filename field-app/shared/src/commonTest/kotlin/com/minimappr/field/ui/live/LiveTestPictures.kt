@@ -3,6 +3,9 @@ package com.minimappr.field.ui.live
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.BirdnetV3Label
 import com.minimappr.field.classify.FieldRegionalPicture
+import com.minimappr.field.ffi.FieldSessionRegion
+import com.minimappr.field.classify.birdnetRowOfSessionLabelId
+import com.minimappr.field.classify.FieldRegionalCheckState
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldCouplePoint
 import com.minimappr.field.ffi.FieldDeviceRole
@@ -31,6 +34,17 @@ internal fun FieldSessionPicture.notificationSpecies(
 
 /** Shared picture fixtures for the Live screen model tests (ids, names, builders). */
 internal object LiveTestPictures {
+    /** Robin likely, wren unlikely; everything else has no entry. */
+    val regionWhereWrensAreRare by lazy {
+        FieldRegionalPicture(
+            FieldRegionalCheckState.ACTIVE, 48, 0.03f, 0.7f, FieldSessionRegion(45.0, -93.3, 48u),
+            FloatArray(wrenId.toInt() + 1) { Float.NaN }.also {
+                it[robinId.toInt()] = 0.99f
+                it[wrenId.toInt()] = 0.001f
+            },
+            ::birdnetRowOfSessionLabelId,
+        )
+    }
     const val SECOND_NS = 1_000_000_000L
     val selfId = 10u
     val partnerId = 20u

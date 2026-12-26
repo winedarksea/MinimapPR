@@ -106,10 +106,11 @@ fun BirdnetV3LabelTable.scoredSpecies(
     scores: FloatArray,
     count: Int,
     admission: FieldSpeciesRowAdmission = FieldSpeciesRowAdmission.ALL,
-): List<ScoredSpecies> {
+): FieldWindowSpeciesRanking {
     require(scores.size == size) { "model returned ${scores.size} scores for $size labels" }
-    return rankHighestScores(scores, count, admission).map { labelId ->
+    fun ranked(rows: FieldSpeciesRowAdmission) = rankHighestScores(scores, count, rows).map { labelId ->
         val label = this[labelId]
         ScoredSpecies(labelId, label.commonName, label.scientificName, scores[labelId])
     }
+    return FieldWindowSpeciesRanking(admitted = ranked(admission), uncertain = ranked { row, score -> !admission.admits(row, score) })
 }

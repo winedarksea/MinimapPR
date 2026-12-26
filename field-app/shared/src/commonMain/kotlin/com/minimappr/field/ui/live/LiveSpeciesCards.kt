@@ -1,7 +1,7 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ui.SCORE_DISPLAY_DECIMALS
 import com.minimappr.field.ui.formatDecimals
@@ -51,8 +51,8 @@ data class LiveSpeciesCard(
     /** What is known of the newest call, then one entry per other bird or call the scene drew for this species, newest first; never empty. */
     val locations: List<LiveSoundLocation>,
     val category: FieldSoundCategory,
-    /** The range model says this species is unlikely here this week: muted and marked, in its place by time. */
-    val unlikelyHere: Boolean = false,
+    /** Anything but NONE is muted and marked in words, in its place by time. */
+    val regionalMark: FieldRegionalMark = FieldRegionalMark.NONE,
 )
 
 /**
@@ -88,7 +88,7 @@ private fun FieldSessionPicture.speciesCard(row: SpeciesRow, key: LiveSoundKey, 
             withNewestCallFirst(drawn, row.newestCallId, row.newestCallHeardByNodeIds, row.ageSeconds, configuration)
         },
         category = row.category,
-        unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,
+        regionalMark = row.regionalMark,
     )
 }
 
@@ -144,7 +144,6 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
             lastHeardAgeSeconds = locations.firstOrNull()?.ageSeconds,
             locations = locations,
             category = row.category,
-            unlikelyHere = false,
         )
     }.sortedBy { it.lastHeardAgeSeconds ?: Double.POSITIVE_INFINITY }
 }

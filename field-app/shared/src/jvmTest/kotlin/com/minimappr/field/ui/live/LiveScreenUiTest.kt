@@ -91,6 +91,24 @@ class LiveScreenUiTest {
     }
 
     @Test
+    fun anUncertainBirdIsMarkedInWordsAndIsNotTheHeadlineBesideASurerOne() = runSmallPhoneUiTest {
+        val uncertain = "Uncertain: low score, and rare here at this time of year"
+        val harness = showLive(LiveScreenUiFixtures.uncertainWrenAfterARobin)
+        assertTrue(spoken(LiveScreenTestTags.HEADLINE).startsWith("American Robin"), spoken(LiveScreenTestTags.HEADLINE))
+        assertEquals("House Wren, 5 s ago, heard near SM-A037F, $uncertain", spoken(wrenRow))
+        val mark = LiveScreenTestTags.regionalMark(LiveSoundKey.Species(wrenId))
+        onNodeWithTag(mark, useUnmergedTree = true).assertTextEquals(uncertain)
+        onNodeWithTag(wrenRow).performScrollTo().performClick()
+        onNodeWithTag(mark, useUnmergedTree = true).assertTextEquals(uncertain)
+        assertTrue(spoken(wrenRow).endsWith("Score 0.61, $uncertain"), spoken(wrenRow))
+        assertNothingCutOffAndEveryTargetLargeEnough()
+
+        harness.serviceStatus = LiveScreenUiFixtures.uncertainWrenOnly
+        waitForIdle()
+        assertEquals("House Wren, 5 s ago, heard near SM-A037F, $uncertain", spoken(LiveScreenTestTags.HEADLINE))
+    }
+
+    @Test
     fun theJoinCodeIsBehindInvite() = runSmallPhoneUiTest {
         val harness = showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.heardOnly, connectedPeerCount = 0), LiveScreenUiFixtures.hostingCellular)
         onNodeWithTag(LiveScreenTestTags.INVITE_CODE).assertDoesNotExist()

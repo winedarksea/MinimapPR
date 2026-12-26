@@ -1,5 +1,7 @@
 package com.minimappr.field.heard
 
+import com.minimappr.field.classify.FieldRegionalMark
+
 /** One named bird call of a finished run: words only, no audio and no way back to any. */
 data class HeardCall(
     val commonName: String,
@@ -7,7 +9,7 @@ data class HeardCall(
     val capturedAtUnixMs: Long?,
     /** The call's own direction, else the phones that heard it. */
     val whereText: String,
-    val unusualHere: Boolean,
+    val regionalMark: FieldRegionalMark,
 )
 
 /** What a finished run named, newest first. */

@@ -1,5 +1,6 @@
 package com.minimappr.field.heard
 
+import com.minimappr.field.classify.FieldRegionalMark
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -9,8 +10,9 @@ internal val heardTwoCalls = HeardSession(
     startedAtUnixMs = 1_800_000_000_000L,
     endedAtUnixMs = 1_800_003_600_000L,
     calls = listOf(
-        HeardCall("American Robin", 1_800_003_000_000L, "heard near this phone", unusualHere = false),
-        HeardCall("House Wren", null, "along the line, either side", unusualHere = true),
+        HeardCall("American Robin", 1_800_003_000_000L, "heard near this phone", FieldRegionalMark.NONE),
+        HeardCall("House Wren", null, "along the line, either side", FieldRegionalMark.UNUSUAL),
+        HeardCall("House Wren", 1_800_001_000_000L, "heard near this phone", FieldRegionalMark.UNCERTAIN),
     ),
     leftOutCallCount = 7,
 )
@@ -69,7 +71,7 @@ class HeardSessionKeeperTest {
         assertEquals(heardTwoCalls, HeardSessionCodec.decode(HeardSessionCodec.encode(heardTwoCalls)))
         val empty = heardTwoCalls.copy(calls = emptyList(), leftOutCallCount = 0)
         assertEquals(empty, HeardSessionCodec.decode(HeardSessionCodec.encode(empty)))
-        val oddName = empty.copy(calls = listOf(HeardCall("American Robin", 5L, "heard near my\tphone\n2", false)))
+        val oddName = empty.copy(calls = listOf(HeardCall("American Robin", 5L, "heard near my\tphone\n2", FieldRegionalMark.NONE)))
         assertEquals("heard near my phone 2", HeardSessionCodec.decode(HeardSessionCodec.encode(oddName)).calls.single().whereText)
         assertFailsWith<IllegalArgumentException> { HeardSessionCodec.decode(HeardSessionCodec.encode(heardTwoCalls) + "cut") }
     }

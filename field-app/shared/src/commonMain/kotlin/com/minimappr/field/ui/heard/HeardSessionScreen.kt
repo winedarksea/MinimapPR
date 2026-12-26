@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import com.minimappr.field.heard.HeardCall
 import com.minimappr.field.heard.HeardSession
 import com.minimappr.field.ui.components.FieldEmptyState
-import com.minimappr.field.ui.live.LiveUserFacingText
+import com.minimappr.field.ui.live.text
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
 
@@ -64,7 +64,7 @@ private fun HeardCallRow(call: HeardCall, clockText: FieldClockText, modifier: M
     val lines = listOfNotNull(
         call.capturedAtUnixMs?.let(clockText::timeOfDay) ?: HeardSessionUserFacingText.TIME_UNKNOWN,
         call.whereText,
-        if (call.unusualHere) LiveUserFacingText.UNUSUAL_HERE else null,
+        call.regionalMark.text(),
     )
     val spoken = (listOf(call.commonName) + lines).joinToString()
     Column(modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken }.padding(vertical = FieldSpacing.small)) {
