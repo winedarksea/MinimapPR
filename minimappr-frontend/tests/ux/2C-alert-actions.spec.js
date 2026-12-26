@@ -252,11 +252,12 @@ test("one press, by pointer or key, leaves one repeating Stop; nothing new start
   await expect(panelOf(other)).toContainText("Not now: this camera is being stopped.");
   await panelOf(other).getByRole("button", { name: /^Point to where/ }).evaluate((button) => button.click());
   await page.waitForTimeout(1_000);
+  // One loop sends one each second; the presses above must not have left more. Not counted per
+  // time: drawing the map can hold up the page for seconds here.
   const before = sentAtMs.length;
-  await page.waitForTimeout(5_000);
-  // One loop sends one each second; the presses above must not have left more.
-  expect(sentAtMs.length - before).toBeGreaterThanOrEqual(3);
-  expect(sentAtMs.length - before).toBeLessThanOrEqual(6);
+  await expect.poll(() => sentAtMs.length, { timeout: 25_000 }).toBeGreaterThanOrEqual(before + 4);
+  const pauses = sentAtMs.slice(before + 1).map((at, index) => at - sentAtMs[before + index]);
+  expect(Math.min(...pauses)).toBeGreaterThan(500);
   expect(api.requestsTo(POST_ACTION)).toHaveLength(1);
   running.finish();
   await expect(strip(page)).toHaveCount(0);
