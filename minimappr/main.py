@@ -41,6 +41,7 @@ from minimappr.api.live_event_relay_wiring import (
     attach_ingest_side_live_event_relay,
     start_api_side_live_event_relay,
 )
+from minimappr.api.alert_action_routes import alert_action_router
 from minimappr.api.alert_audio_routes import alert_audio_router
 from minimappr.api.alert_routes import alert_router
 from minimappr.api.analytics_daily_routes import analytics_daily_router
@@ -1685,6 +1686,7 @@ app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(alert_audio_router)  # GET /api/v1/alerts/{id}/audio
+app.include_router(alert_action_router)  # GET, POST /api/v1/alerts/{id}/actions
 app.include_router(alert_router)  # /api/v1/alerts, /api/v1/alerts/{id}
 app.include_router(analytics_daily_router)  # GET /api/v1/analytics/daily
 app.include_router(analytics_label_router)  # GET /api/v1/labels, /api/v1/analytics/labels, /api/v1/analytics/classifiers
@@ -2938,6 +2940,7 @@ async def get_config(request: Request) -> dict:
         "retention_alert_audio_seconds": settings.retention_alert_audio_seconds,
         "retention_detection_metadata_seconds": settings.retention_detection_metadata_seconds,
         "retention_effector_snapshot_seconds": settings.retention_effector_snapshot_seconds,
+        "retention_alert_actions_seconds": settings.retention_alert_actions_seconds,
         "retention_policy_path": str(settings.retention_policy_path),
         "retention": {
             "ephemeral_seconds": settings.retention_ephemeral_seconds,

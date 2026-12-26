@@ -489,6 +489,7 @@
   "short_seconds": 86400,
   "track_updates_seconds": 604800
  },
+ "retention_alert_actions_seconds": 2592000,
  "retention_alert_audio_seconds": 2592000,
  "retention_birdnet_audio_seconds": 2592000,
  "retention_detection_metadata_seconds": 63072000,
