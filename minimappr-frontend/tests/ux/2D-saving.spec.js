@@ -78,6 +78,30 @@ test("a new zone whose answer was lost is saved by trying again, not twice", asy
   await expect(zoneRow(page, "Barn 2")).toHaveCount(1);
 });
 
+test("a new zone stored without an answer and renamed by someone else is not created again", async ({
+  page, open, api, scene,
+}) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await drawSquare(page, "Barn");
+  const answer = api.override(PUT_ZONE, ({ body }) => {
+    scene.zones.push({ ...structuredClone(body), name: "Theirs", created_ns: 5 });
+    return { status: 504, json: { detail: "gateway timeout" } };
+  });
+  await button(editor(page), "Save zone").click();
+  await expect(editor(page).getByRole("alert")).toContainText("gateway timeout");
+  answer();
+  const save = button(editor(page), "Save zone");
+  await save.click();
+  await expect(editor(page).getByRole("alert")).toContainText("stored already, now named “Theirs”");
+  await editor(page).locator("summary").click();
+  await editor(page).getByLabel("ID, by which").fill("another-id");
+  await save.click();
+  await expect(editor(page).getByRole("alert")).toContainText("stored already, now named “Theirs”");
+  expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
+  expect(scene.zones.map((zone) => zone.name)).toEqual(["Pond", "Road", "Theirs"]);
+});
+
 test("typing replaces the old name at once, by mouse and by keyboard", async ({ page, open, api, scene }) => {
   serveZones(api, scene);
   await open("/cop");
