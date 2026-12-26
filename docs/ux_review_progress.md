@@ -437,6 +437,8 @@ Owns: `kt/ui/live/LiveSpeciesRows.kt`, `LiveScreenModel.kt`, `LiveSpeciesList.kt
 
 **For 2E and 2F.** `LiveScreenModel.headlineCall` (`kt/ui/live/LiveHeadlineCall.kt`) is the call to put on top; it is not drawn yet. `timeText()` words its age.
 `isHeadlineEligible` is the privacy filter for any list that must match it. The card lists in the model are complete; `LiveSpeciesList` cuts them.
+A call's capture time comes from `FieldSessionStatus.callCaptureTimesNs` (by call id), never from the picture alone: the picture drops windows before calls, and
+`FieldCallCaptureTimeMemory`, owned by the session controller, keeps each listed call's time. Collect from the status, so a collected call has the headline's time.
 
 #### Field build
 

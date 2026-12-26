@@ -17,6 +17,8 @@ data class LiveSceneInputs(
     val liveViewConfiguration: FieldLiveViewConfiguration,
     val screenConfiguration: LiveScreenConfiguration,
     val entityPositionUncertainty: LiveEntityPositionUncertaintyReader,
+    /** `FieldSessionStatus.callCaptureTimesNs`: what ages a "heard nearby" ring. */
+    val callCaptureTimesNs: Map<ULong, Long>,
 )
 
 /**
@@ -176,7 +178,6 @@ private fun FieldSessionPicture.heardNearbyRings(
     drawnShapeIds: Set<LiveShapeId>,
     inputs: LiveSceneInputs,
 ): List<LiveSceneHeardNearby> {
-    val callTimesNs = callSessionTimesNs()
     val ringedEntityIds = mutableSetOf<ULong>()
     return calls.asReversed()
         .filter { call -> call.birdEntityIds.none { it in drawnEntityIds } && call.coupleBearingCallId?.let { LiveShapeId.Call(it) in drawnShapeIds } != true }
@@ -186,7 +187,7 @@ private fun FieldSessionPicture.heardNearbyRings(
         .take(inputs.screenConfiguration.sceneMaximumHeardNearbyCount)
         .flatMapIndexed { rank, (call, placedNodeIds) ->
             placedNodeIds.map { nodeId ->
-                LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey.of(call.labelId, LiveShapeId.Call(call.callId)), nodeId, ageSecondsOf(callTimesNs[call.callId]), rank)
+                LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey.of(call.labelId, LiveShapeId.Call(call.callId)), nodeId, ageSecondsOf(inputs.callCaptureTimesNs[call.callId]), rank)
             }
         }
 }

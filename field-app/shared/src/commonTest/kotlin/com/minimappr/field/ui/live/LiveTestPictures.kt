@@ -2,6 +2,7 @@ package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.BirdnetV3Label
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldCouplePoint
 import com.minimappr.field.ffi.FieldDeviceRole
@@ -17,6 +18,16 @@ import com.minimappr.field.ffi.FieldPictureNode
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldSyncStatus
+import com.minimappr.field.session.callCaptureTimesNs
+import com.minimappr.field.ui.NotificationSpeciesSummary
+import com.minimappr.field.ui.notificationSpeciesOf
+
+/** The lock-screen words for a picture on its own, as in a session that has just polled it for the first time. */
+internal fun FieldSessionPicture.notificationSpecies(
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+): NotificationSpeciesSummary? = headlineCall(names, configuration, regional)?.let(::notificationSpeciesOf)
 
 /** Shared picture fixtures for the Live screen model tests (ids, names, builders). */
 internal object LiveTestPictures {
@@ -174,7 +185,7 @@ internal object LiveTestPictures {
         sync: FieldSyncStatus? = null,
         uncertainty: LiveEntityPositionUncertaintyReader = LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     ): LiveSceneModel = picture.liveSceneModel(
-        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty),
+        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty, picture.callCaptureTimesNs()),
     )
 
     fun cardsOf(picture: FieldSessionPicture, scene: LiveSceneModel): List<LiveSpeciesCard> =
