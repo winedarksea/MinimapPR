@@ -27,6 +27,9 @@
   overflow-wrap: anywhere;
 }
 
+/* Only there to switch its fields off together. */
+.zone-editor-new { display: contents; }
+
 .zone-editor-fields {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
@@ -186,6 +189,20 @@
 }
 
 .zones-pane-actions { padding-bottom: var(--mmp-density-gap-sm); }
+
+/* The name first: in a narrow dock type and state go below it. */
+.live-row-summary:has(> .zone-row-name) { flex-wrap: wrap; }
+
+.live-row-summary > .zone-row-name {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.zone-row-name + .row-summary-meta {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
 
 .zone-occupied {
   border-color: var(--mmp-severity-medium);

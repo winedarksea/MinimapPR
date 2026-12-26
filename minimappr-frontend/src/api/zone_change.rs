@@ -6,7 +6,8 @@ use crate::state::ZoneSpec;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ZoneChange {
-    Create(ZoneSpec),
+    /// `sent_before`: what earlier attempts sent. One may be stored although its answer was lost.
+    Create { zone: ZoneSpec, sent_before: Vec<ZoneSpec> },
     /// `known_name` and `known_polygon` are what the person saw when they began.
     Rename { zone_id: String, known_name: String, new_name: String },
     Reshape { zone_id: String, known_polygon: Vec<Vec<f64>>, new_polygon: Vec<Vec<f64>> },
@@ -34,11 +35,28 @@ fn stored_zone(stored: &[ZoneSpec], zone_id: &str) -> Result<ZoneSpec, ChangePro
     })
 }
 
+/// The server adds only the time.
+fn is_what_was_sent(sent: &ZoneSpec, stored: &ZoneSpec) -> bool {
+    *sent == ZoneSpec { created_ns: sent.created_ns, ..stored.clone() }
+}
+
 impl ZoneChange {
     /// The zone to send.
     pub fn applied_to(&self, stored: &[ZoneSpec]) -> Result<ZoneSpec, ChangeProblem> {
         match self {
-            Self::Create(zone) => {
+            Self::Create { zone, sent_before } => {
+                let is_own = |other: &&ZoneSpec| sent_before.iter().any(|sent| is_what_was_sent(sent, other));
+                match stored.iter().find(is_own) {
+                    Some(own) if own.id == zone.id => return Ok(ZoneSpec { created_ns: own.created_ns, ..zone.clone() }),
+                    Some(own) => {
+                        return Err(ChangeProblem::NotSaved(format!(
+                            "Not saved. An earlier attempt was stored after all, with the ID {}. Enter that ID to \
+                             change that zone, or cancel to keep it as it is.",
+                            own.id
+                        )))
+                    }
+                    None => {}
+                }
                 // Rules and camera settings compare ids without regard to case.
                 match stored.iter().find(|other| other.id.trim().eq_ignore_ascii_case(&zone.id)) {
                     Some(other) => Err(ChangeProblem::NotSaved(format!(
@@ -130,9 +148,28 @@ mod tests {
         assert!(rename("Lake").applied_to(&[]).unwrap_err().reason().contains("deleted"));
         let mut twin = stored().remove(0);
         twin.id = "ZONE-Pond".to_string();
-        assert!(ZoneChange::Create(twin.clone()).applied_to(&stored()).unwrap_err().reason().contains("already"));
+        assert!(create(&twin, &[]).applied_to(&stored()).unwrap_err().reason().contains("already"));
         twin.id = "zone-lake".to_string();
-        assert_eq!(ZoneChange::Create(twin.clone()).applied_to(&stored()), Ok(twin));
+        assert_eq!(create(&twin, &[]).applied_to(&stored()), Ok(twin));
+    }
+
+    fn create(zone: &ZoneSpec, sent_before: &[ZoneSpec]) -> ZoneChange {
+        ZoneChange::Create { zone: zone.clone(), sent_before: sent_before.to_vec() }
+    }
+
+    #[test]
+    fn a_zone_stored_although_its_answer_was_lost_is_the_own_one() {
+        let stored = stored();
+        let sent = ZoneSpec { created_ns: None, ..stored[0].clone() };
+        assert_eq!(create(&sent, &[sent.clone()]).applied_to(&stored), Ok(stored[0].clone()));
+        let renamed = ZoneSpec { name: "Lake".to_string(), ..sent.clone() };
+        let again = create(&renamed, &[sent.clone(), renamed.clone()]).applied_to(&stored).unwrap();
+        assert_eq!((again.name.as_str(), again.created_ns), ("Lake", stored[0].created_ns));
+        let other_id = ZoneSpec { id: "zone-lake".to_string(), ..sent.clone() };
+        let problem = create(&other_id, &[sent.clone()]).applied_to(&stored).unwrap_err();
+        assert!(problem.reason().contains("zone-pond"), "a second copy: {problem:?}");
+        // Someone else's zone, or changed by someone else since.
+        assert!(create(&sent, &[renamed]).applied_to(&stored).is_err());
     }
 
     #[test]

@@ -16,6 +16,7 @@ use wasm_bindgen::JsCast;
 /// The part of the page where Escape means "cancel the outline". The audio drawer,
 /// which can be open above it, has its own.
 const WORKSPACE_SELECTOR: &str = ".cop-workspace";
+const NEW_ZONE_FORM_ID: &str = "new-zone-form";
 
 #[component]
 pub fn ZoneEditor() -> impl IntoView {
@@ -49,8 +50,8 @@ fn connect_map(draft: RwSignal<Option<ZoneDraft>>) {
     // A memo of what the map needs: typing a name must not touch the points.
     let on_map = draft_memo(draft, |draft| {
         json!({
-            "points": draft.points,
-            "selected": draft.selected_point,
+            "points": draft.points(),
+            "selected": draft.selected_point(),
             "clicks_add_points": draft.map_clicks_add_points(),
             "is_locked": draft.is_saving(),
         })
@@ -69,11 +70,25 @@ fn connect_map(draft: RwSignal<Option<ZoneDraft>>) {
     });
 }
 
-fn is_in_workspace(event: &ev::KeyboardEvent) -> bool {
+/// Not in a field: there Escape closes a list or drops a suggestion, and must not drop the drawing.
+fn is_escape_from_drawing(event: &ev::KeyboardEvent) -> bool {
+    if event.key() != "Escape" || event.default_prevented() {
+        return false;
+    }
     let target = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
-    target.is_some_and(|element| {
-        element.tag_name() == "BODY" || element.closest(WORKSPACE_SELECTOR).is_ok_and(|workspace| workspace.is_some())
+    target.is_some_and(|element| match element.tag_name().as_str() {
+        "BODY" => true,
+        "INPUT" | "SELECT" | "TEXTAREA" => false,
+        _ => element.closest(WORKSPACE_SELECTOR).is_ok_and(|workspace| workspace.is_some()),
     })
+}
+
+/// A save disables the control that had the focus, which leaves the keyboard nowhere.
+fn focus_if_lost(panel: &web_sys::HtmlElement) {
+    let active = web_sys::window().and_then(|window| window.document()).and_then(|document| document.active_element());
+    if active.is_none_or(|element| element.tag_name() == "BODY") {
+        let _ = panel.focus();
+    }
 }
 
 #[component]
@@ -86,7 +101,7 @@ fn OpenZoneEditor() -> impl IntoView {
     let cancel = move || {
         // A save that is under way cannot be taken back.
         if !is_saving.get_untracked() {
-            let zone_id = draft.with_untracked(|draft| match draft.as_ref().map(|draft| &draft.purpose) {
+            let zone_id = draft.with_untracked(|draft| match draft.as_ref().map(ZoneDraft::purpose) {
                 Some(ZoneDraftPurpose::Reshape { zone_id, .. }) => Some(zone_id.clone()),
                 _ => None,
             });
@@ -95,11 +110,11 @@ fn OpenZoneEditor() -> impl IntoView {
         }
     };
     let escape = window_event_listener(ev::keydown, move |event| {
-        if event.key() != "Escape" || event.default_prevented() || !is_in_workspace(&event) {
+        if !is_escape_from_drawing(&event) {
             return;
         }
         let was_asking = draft.with_untracked(|draft| {
-            draft.as_ref().is_some_and(|draft| matches!(draft.step, SaveStep::NeedsConfirmation(_)))
+            draft.as_ref().is_some_and(|draft| matches!(draft.step(), SaveStep::NeedsConfirmation(_)))
         });
         if was_asking {
             back_to_drawing(draft);
@@ -116,27 +131,34 @@ fn OpenZoneEditor() -> impl IntoView {
             let _ = panel.focus();
         }
     });
+    Effect::new(move |was_saving: Option<bool>| {
+        let is_saving = is_saving.get();
+        if let Some(panel) = panel.get_untracked().filter(|_| was_saving == Some(true) && !is_saving) {
+            request_animation_frame(move || focus_if_lost(&panel));
+        }
+        is_saving
+    });
 
     let is_new = draft.with_untracked(|draft| draft.as_ref().is_some_and(|draft| draft.new_zone_details().is_some()));
-    let title = draft.with_untracked(|draft| match draft.as_ref().map(|draft| &draft.purpose) {
+    let title = draft.with_untracked(|draft| match draft.as_ref().map(ZoneDraft::purpose) {
         Some(ZoneDraftPurpose::Reshape { name, .. }) => format!("Outline of {name}"),
         _ => "New zone".to_string(),
     });
     let outline_text = draft_memo(draft, |draft| {
-        let count = draft.points.len();
-        let verdict = outline_problem(&draft.points).unwrap_or_else(|| "The outline can be saved.".to_string());
+        let count = draft.points().len();
+        let verdict = outline_problem(draft.points()).unwrap_or_else(|| "The outline can be saved.".to_string());
         format!("{count} {}. {verdict}", if count == 1 { "point" } else { "points" })
     });
-    let selected_point = draft_memo(draft, |draft| draft.selected_point);
-    let problem = draft_memo(draft, |draft| draft.problem.clone());
-    let question = draft_memo(draft, |draft| match &draft.step {
+    let selected_point = draft_memo(draft, ZoneDraft::selected_point);
+    let problem = draft_memo(draft, |draft| draft.problem().map(str::to_string));
+    let question = draft_memo(draft, |draft| match draft.step() {
         SaveStep::NeedsConfirmation(sentences) => Some(sentences.clone()),
         _ => None,
     });
     let clicks_add_points = draft_memo(draft, ZoneDraft::map_clicks_add_points);
     let remove_selected = move |_| {
         draft.update(|draft| {
-            if let Some((draft, index)) = draft.as_mut().and_then(|draft| draft.selected_point.map(|index| (draft, index))) {
+            if let Some((draft, index)) = draft.as_mut().and_then(|draft| draft.selected_point().map(|index| (draft, index))) {
                 draft.apply(OutlineEvent::Remove(index));
             }
         });
@@ -149,7 +171,12 @@ fn OpenZoneEditor() -> impl IntoView {
     view! {
         <section class="zone-editor" node_ref=panel tabindex="-1" aria-label=label>
             <h2 class="zone-editor-title">{title}</h2>
-            {is_new.then(|| view! { <NewZoneFields draft on_submit=save /> <StarterSquareRow draft /> })}
+            {is_new.then(|| view! {
+                <fieldset class="zone-editor-new" disabled=move || is_saving.get()>
+                    <NewZoneFields draft on_submit=save />
+                    <StarterSquareRow draft />
+                </fieldset>
+            })}
             <p class="zone-editor-hint">
                 {move || if clicks_add_points.get() == Some(true) {
                     "Click or tap the map to place points. Drag a point to move it, or choose + on a side to add one there."
@@ -180,7 +207,14 @@ fn OpenZoneEditor() -> impl IntoView {
                         </button>
                         <span class="zone-editor-spacer"></span>
                         <button type="button" class="btn-sm" disabled=move || is_saving.get() on:click=move |_| cancel()>"Cancel"</button>
-                        <button type="button" class="btn-sm active" disabled=move || is_saving.get() on:click=move |_| save.run(())>
+                        // With `form` it is what Enter in a field of the form presses.
+                        <button
+                            type=if is_new { "submit" } else { "button" }
+                            form=is_new.then_some(NEW_ZONE_FORM_ID)
+                            class="btn-sm active"
+                            disabled=move || is_saving.get()
+                            on:click=move |_| if !is_new { save.run(()) }
+                        >
                             {move || match (is_saving.get(), is_new) {
                                 (true, _) => "Saving…",
                                 (false, true) => "Save zone",
@@ -197,7 +231,7 @@ fn OpenZoneEditor() -> impl IntoView {
 fn back_to_drawing(draft: RwSignal<Option<ZoneDraft>>) {
     draft.update(|draft| {
         if let Some(draft) = draft {
-            draft.step = SaveStep::Editing;
+            draft.back_to_drawing();
         }
     });
 }
@@ -242,6 +276,7 @@ fn NewZoneFields(draft: RwSignal<Option<ZoneDraft>>, on_submit: Callback<()>) ->
     };
     view! {
         <form
+            id=NEW_ZONE_FORM_ID
             class="zone-editor-fields"
             on:submit=move |event| {
                 event.prevent_default();

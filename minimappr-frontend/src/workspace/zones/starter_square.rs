@@ -23,7 +23,7 @@ fn place(draft: RwSignal<Option<ZoneDraft>>, square: StarterSquare) {
 fn set_size_problem(draft: RwSignal<Option<ZoneDraft>>, problem: Option<String>) {
     draft.update(|draft| {
         if let Some(draft) = draft {
-            draft.square_size_problem = problem;
+            draft.set_square_size_problem(problem);
         }
     });
 }
@@ -31,9 +31,9 @@ fn set_size_problem(draft: RwSignal<Option<ZoneDraft>>, problem: Option<String>)
 /// Shown while there are no points, or the square is as it was placed.
 #[component]
 pub fn StarterSquareRow(draft: RwSignal<Option<ZoneDraft>>) -> impl IntoView {
-    let square = Memo::new(move |_| draft.with(|draft| draft.as_ref().and_then(|draft| draft.square)));
+    let square = Memo::new(move |_| draft.with(|draft| draft.as_ref().and_then(|draft| draft.square())));
     let is_offered = Memo::new(move |_| {
-        draft.with(|draft| draft.as_ref().is_some_and(|draft| draft.points.is_empty() || draft.square.is_some()))
+        draft.with(|draft| draft.as_ref().is_some_and(|draft| draft.points().is_empty() || draft.square().is_some()))
     });
     let first_half_width = square.get_untracked().map_or(DEFAULT_HALF_WIDTH_M, |square| square.half_width_m);
     let half_width = NumberDraft::starting_with("Half-width", HALF_WIDTH_RULES, &first_half_width.to_string());
@@ -44,6 +44,10 @@ pub fn StarterSquareRow(draft: RwSignal<Option<ZoneDraft>>) -> impl IntoView {
         half_width.error().or_else(|| square.get().and_then(|_| HALF_WIDTH_RULES.parse(&half_width.text().get()).err()))
     };
     let resize = move |text: String| {
+        // The field would no longer say what is on the map.
+        if draft.with_untracked(|draft| draft.as_ref().is_some_and(ZoneDraft::is_saving)) {
+            return;
+        }
         half_width.text().change(text);
         let Some(square) = square.get_untracked() else { return };
         match half_width.value_to_send() {
@@ -58,7 +62,7 @@ pub fn StarterSquareRow(draft: RwSignal<Option<ZoneDraft>>) -> impl IntoView {
             Some(&[lat, lon]) => place(draft, StarterSquare { center: [lat, lon], half_width_m }),
             _ => draft.update(|draft| {
                 if let Some(draft) = draft {
-                    draft.problem = Some("The map is not ready yet.".to_string());
+                    draft.save_failed("The map is not ready yet.".to_string());
                 }
             }),
         }

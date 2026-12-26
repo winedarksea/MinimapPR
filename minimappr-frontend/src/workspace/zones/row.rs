@@ -10,7 +10,11 @@ use crate::state::{AppState, CopItemKind, ZoneSpec};
 use leptos::prelude::*;
 
 /// Opens the editor. The zones become visible, or a saved one would seem lost.
+/// An open draft stays: it may hold unsaved points, or be waiting for the server.
 pub fn begin_zone_draft_on_map(state: &AppState, draft: ZoneDraft) {
+    if state.zone_draft.with_untracked(Option::is_some) {
+        return;
+    }
     if !state.map_layers.with_untracked(|layers| layers.zones) {
         state.map_layers.update(|layers| layers.zones = true);
     }
@@ -36,7 +40,7 @@ pub fn ZoneRow(first_copy: ZoneSpec) -> impl IntoView {
     let (rename, removal) = (ZoneRename::new(), ZoneRemoval::new());
 
     let summary = move || view! {
-        <span class="row-label">{move || zone.with(|zone| zone.name.clone())}</span>
+        <span class="row-label zone-row-name">{move || zone.with(|zone| zone.name.clone())}</span>
         <span class="row-summary-meta">
             <span class="conf-pill">{move || zone.with(|zone| zone.zone_type.replace('_', " "))}</span>
             <span class="conf-pill" class:zone-occupied=move || occupied.get() == Some(true)>
