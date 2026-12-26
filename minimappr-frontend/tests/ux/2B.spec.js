@@ -131,6 +131,34 @@ test("a long list is read to its end, also after a page that failed", async ({ p
   await expect(more).toHaveCount(0);
 });
 
+test("a list that cannot be continued says so, keeps its calls and starts again", async ({ page, open, api, scene }) => {
+  const instants = Array.from({ length: 5 }, (_, index) => `2026-12-01T10:0${index}:00-06:00`);
+  const calls = callsAt(scene, "Blue Jay", instants);
+  const list = (rows, total) => ({ json: { ...scene.analytics_detections, detections: rows, total, next_cursor: "old" } });
+  let first = list(calls.slice(0, 2), 5);
+  const refusal = { status: 400, json: { detail: "Too much has changed since this list was begun; start again without the cursor" } };
+  api.override(CALLS, ({ query }) => (query.has("cursor") ? refusal : first));
+  await open("/analysis/calls?window=7d&label=Blue%20Jay");
+  await expect(listRows(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Show more calls" }).click();
+  const notice = page.getByText("This list cannot be continued: too much has changed since it was opened.");
+  await expect(notice).toBeVisible();
+  await expect(listRows(page)).toHaveCount(2);
+  await expect(page.locator(".labels-view")).not.toContainText(/No calls|cursor/);
+
+  const again = page.getByRole("button", { name: "Start again with the newest calls" });
+  first = { status: 503, json: { detail: "The database is busy" } };
+  await again.click();
+  await expect(notice).toContainText("The database is busy (HTTP 503)");
+  await expect(listRows(page)).toHaveCount(2);
+  first = list(calls.slice(0, 3), 9);
+  await again.click();
+  await expect(listRows(page)).toHaveCount(3);
+  await expect(page.locator(".call-list-total")).toHaveText("9 calls, the newest 3 listed");
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show more calls" })).toBeFocused();
+});
+
 test("a failed list is not an empty one", async ({ page, open, api }) => {
   api.override(CALLS, { status: 503, json: { detail: "The database is busy" } });
   await open("/analysis/calls?window=7d&label=Blue%20Jay");
