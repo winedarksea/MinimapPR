@@ -1,4 +1,4 @@
-"""``GET /api/v1/analytics/daily``: detections per label and hour."""
+"""``GET /api/v1/analytics/daily``: calls per label and hour."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from minimappr.api.analytics_filter_parameters import AnalyticsFilters
 from minimappr.api.analytics_window import require_time_zone
 from minimappr.api.request_state import require_state
-from minimappr.config import Settings
 from minimappr.core.analytics_time_buckets import (
     NANOSECONDS_PER_SECOND,
     day_hour_edges,
@@ -25,12 +25,12 @@ analytics_daily_router = APIRouter()
 @analytics_daily_router.get("/api/v1/analytics/daily")
 async def get_analytics_daily(
     request: Request,
+    filters: AnalyticsFilters,
     end: str | None = Query(default=None, description="ISO 8601 end timestamp (rolling mode)"),
     date: str | None = Query(default=None, description="YYYY-MM-DD local calendar date"),
     hours: int = Query(default=24, ge=1, le=168),
     tz: str = Query(default="UTC", description="IANA tz for bucket edges and 'calendar' mode"),
     max_labels: int = Query(default=64, ge=1, le=256),
-    classifier: str | None = Query(default=None, description="restrict to this classifier's winning detections"),
 ) -> dict:
     """Daily detection activity matrix.
 
@@ -42,10 +42,12 @@ async def get_analytics_daily(
     `hours` in the answer is the number of buckets; `bucket_starts` are their
     start instants in local time with the offset of that instant. `today` is the
     current date in the zone.
+
+    `labels` holds the `max_labels` most heard of `label_count`; `total` and
+    `bucket_totals` count the calls of all labels.
     """
     time_zone = require_time_zone(tz)
     state = require_state(request)
-    settings: Settings = state.settings
     now = datetime.fromtimestamp(time.time_ns() // NANOSECONDS_PER_SECOND, time_zone)
 
     mode: Literal["rolling", "calendar"]
@@ -56,25 +58,26 @@ async def get_analytics_daily(
         mode = "rolling"
         edges = _rolling_edges(end, hours, now, time_zone)
 
-    labels, counts, bucket_totals = await state.storage.detection_matrix(
-        bucket_edges_ns=[edge * NANOSECONDS_PER_SECOND for edge in edges],
-        min_label_confidence=settings.detection_min_confidence,
-        max_labels=max_labels,
-        classifier=classifier,
+    edges_ns = [edge * NANOSECONDS_PER_SECOND for edge in edges]
+    matrix = await state.storage.detection_matrix(
+        filters.over_period(edges_ns[0], edges_ns[-1]), bucket_edges_ns=edges_ns, max_labels=max_labels
     )
     headings = [local_iso_text(edge, time_zone) for edge in edges]
     return {
         "mode": mode,
         "tz": tz,
+        "basis": filters.basis.value,
         "today": now.date().isoformat(),
         "hours": len(edges) - 1,
         "start": headings[0],
         "end": headings[-1],
         "bucket_starts": headings[:-1],
-        "labels": labels,
-        "counts": counts,
-        "label_totals": [sum(row) for row in counts],
-        "bucket_totals": bucket_totals,
+        "labels": matrix.labels,
+        "label_count": matrix.label_count,
+        "counts": matrix.counts,
+        "label_totals": [sum(row) for row in matrix.counts],
+        "bucket_totals": matrix.bucket_totals,
+        "total": sum(matrix.bucket_totals),
     }
 
 

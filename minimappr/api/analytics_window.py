@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
-from minimappr.core.analytics_time_buckets import NANOSECONDS_PER_SECOND, load_time_zone
+from minimappr.core.analytics_time_buckets import LAST_STORABLE_SECOND, NANOSECONDS_PER_SECOND, load_time_zone
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
 
 
@@ -29,6 +31,22 @@ def parse_window_ns(window: str) -> int:
     if not 0 < window_ns <= time.time_ns():
         raise HTTPException(status_code=400, detail=f"Window '{window}' is empty or starts before 1970")
     return window_ns
+
+
+def parse_instant_ns(name: str, text: str, time_zone: ZoneInfo) -> int:
+    """An ISO 8601 time as nanoseconds since 1970; without an offset it is on the zone's clock."""
+    try:
+        instant = datetime.fromisoformat(text)
+    except ValueError as exc:
+        hint = " (write the + of an offset as %2B)" if " " in text else ""
+        raise HTTPException(status_code=400, detail=f"Invalid {name} '{text}'{hint}") from exc
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=time_zone)
+    since_epoch = instant - _EPOCH
+    if not timedelta(0) <= since_epoch <= timedelta(seconds=LAST_STORABLE_SECOND):
+        raise HTTPException(status_code=400, detail=f"The {name} '{text}' is outside the years that can be stored")
+    # Integers throughout: a float would lose the last digits.
+    return since_epoch // timedelta(microseconds=1) * 1_000
 
 
 def require_time_zone(name: str) -> ZoneInfo:

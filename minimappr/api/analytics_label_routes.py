@@ -6,9 +6,9 @@ import time
 
 from fastapi import APIRouter, Query, Request
 
+from minimappr.api.analytics_filter_parameters import AnalyticsFilters
 from minimappr.api.analytics_window import parse_window_ns
 from minimappr.api.request_state import require_state
-from minimappr.config import Settings
 
 analytics_label_router = APIRouter()
 
@@ -33,21 +33,22 @@ async def list_known_labels(request: Request) -> dict:
 @analytics_label_router.get("/api/v1/analytics/labels")
 async def get_analytics_labels(
     request: Request,
+    filters: AnalyticsFilters,
     window: str = Query(default="30d", description="Window: e.g. 1h, 24h, 7d, 30d, 365d"),
-    classifier: str | None = Query(default=None, description="restrict to this classifier's winning detections"),
 ) -> dict:
-    """List of labels seen within `window`, with counts + first/last-seen."""
+    """Every label heard within `window`, with counts and first/last heard; `total` is the calls of all labels."""
     state = require_state(request)
-    settings: Settings = state.settings
     window_ns = parse_window_ns(window)
     now_ns = time.time_ns()
-    rows = await state.storage.label_summaries(
-        now_ns=now_ns,
-        window_ns=window_ns,
-        min_label_confidence=settings.detection_min_confidence,
-        classifier=classifier,
-    )
-    return {"window": window, "now_ns": now_ns, "labels": rows}
+    rows = await state.storage.label_summaries(filters.over_period(now_ns - window_ns, now_ns))
+    return {
+        "window": window,
+        "basis": filters.basis.value,
+        "now_ns": now_ns,
+        "labels": rows,
+        "label_count": len(rows),
+        "total": sum(row["count"] for row in rows),
+    }
 
 
 @analytics_label_router.get("/api/v1/analytics/classifiers")

@@ -282,7 +282,7 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_BIRDNET_ENABLED` / `MINIMAPPR_DRONE_HEAD_ENABLED` / `MINIMAPPR_STT_ENABLED` / `MINIMAPPR_OMNI_SCAN_ENABLED` (all `true` by default)
 - `MINIMAPPR_BIRDNET_TRIGGER_MIN_CONFIDENCE` (default `0.40`; minimum confidence before BirdNET detections are emitted or BirdNET chain stages fire)
 - `MINIMAPPR_BIRDNET_GEO_MIN_CONFIDENCE` (default `0.01`; BirdNET geo-model occurrence threshold used to build the site-specific species allow-list from `MINIMAPPR_SITE_ORIGIN_LAT/LON`)
-- `MINIMAPPR_DETECTION_MIN_CONFIDENCE` (default `0.4`; hides lower-confidence detections from detection APIs/UI and soundscape rendering)
+- `MINIMAPPR_DETECTION_MIN_CONFIDENCE` (default `0.4`; hides lower-confidence detections from the live lists and soundscape rendering; the Analysis pages count them)
 - `MINIMAPPR_OMNI_SCAN_INTERVAL_SECONDS` (default `30.0`)
 - `MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`): around an outage, a scan reads only the audio not scanned before, in a clip of at least this length
 - `MINIMAPPR_STT_MODEL_ID` (default `onnx-community/moonshine-base-ONNX`)
