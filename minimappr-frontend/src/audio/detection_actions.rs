@@ -45,8 +45,9 @@ pub fn download_detection(event_id: &str) {
     open_audio_download(&detection_audio_download_url(event_id));
 }
 
+/// Without audio there is nothing to play, but the call can still be reviewed.
 #[component]
-pub fn DetectionAudioActions(event_id: String) -> impl IntoView {
+pub fn DetectionAudioActions(event_id: String, #[prop(default = true)] has_audio: bool) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let drawer_open = state.audio_drawer_open;
     let drawer_detection_id = state.audio_drawer_detection_id;
@@ -57,7 +58,7 @@ pub fn DetectionAudioActions(event_id: String) -> impl IntoView {
     let analysis_href = audio_analysis_href(&event_id);
     let inspect_eid = event_id.clone();
 
-    view! {
+    let sound_buttons = has_audio.then(|| view! {
         <button
             class="play-btn"
             title="Play detection audio"
@@ -70,6 +71,10 @@ pub fn DetectionAudioActions(event_id: String) -> impl IntoView {
         <button class="btn-sm" on:click=move |_| download_detection(&download_eid)>
             "Download"
         </button>
+    });
+
+    view! {
+        {sound_buttons}
         <button class="btn-sm" on:click=move |_| {
             drawer_detection_id.set(Some(inspect_eid.clone()));
             drawer_track_id.set(None);
@@ -80,5 +85,6 @@ pub fn DetectionAudioActions(event_id: String) -> impl IntoView {
         <A href=analysis_href>
             <span class="btn-sm">"⤢"</span>
         </A>
+        {(!has_audio).then(|| view! { <span class="age-unknown">"No audio available"</span> })}
     }
 }
