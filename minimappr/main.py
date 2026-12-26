@@ -194,6 +194,7 @@ from minimappr.core.effector_rules import effector_action_errors
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.server_stopping import SERVER_STOPPING_STATE_KEY, ServerStopping
 from minimappr.sidecar_json_http import SidecarRequestError, request_sidecar_json
 from minimappr.sidecar_site_geometry_publisher import (
     PUSH_REASON_NODE_DELETED,
@@ -1456,8 +1457,11 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             app.state.site_geometry_publisher.start()
         if settings.effectors_enabled:
             await effector_manager.start()
+            # A moving camera must not wait for the open requests and the steps below.
+            app.state.server_stopping.do_first(effector_manager.stop)
         yield
     finally:
+        app.state.server_stopping.begin()  # Without an open connection nothing has said so yet.
         shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         await stop_transcript_live_relay(app)
         await stop_hass_reconcile_forwarding(app.state)
@@ -1470,7 +1474,8 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             force_kill_on_timeout=False,
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
-        await effector_manager.stop()
+        await app.state.server_stopping.first_steps_done()
+        await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
         await stop_alert_actions(app.state)
         await _stop_api_only_runtime_services(
             app,
@@ -1486,9 +1491,10 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
 async def lifespan(app: FastAPI):
     settings = Settings.from_env()
     role_lifespan = _api_only_lifespan if settings.process_role == "api" else _combined_or_ingest_lifespan
+    app.state.server_stopping = ServerStopping()
     with application_logging(settings):
         async with role_lifespan(app, settings):
-            yield
+            yield {SERVER_STOPPING_STATE_KEY: app.state.server_stopping}
 
 
 @asynccontextmanager
@@ -1632,6 +1638,8 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
         # would not know of a Stop, a manual hold, arming or new safety settings.
         if settings.effectors_enabled and settings.process_role == "combined":
             await effector_manager.start()
+            # A moving camera must not wait for the open requests and the steps below.
+            app.state.server_stopping.do_first(effector_manager.stop)
         if settings.hass_enabled:
             # Only outside the api-only role: two processes publishing the same
             # retained topics would fight over every entity's state.
@@ -1639,6 +1647,7 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
 
         yield
     finally:
+        app.state.server_stopping.begin()  # Without an open connection nothing has said so yet.
         shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         # The sidecar's Axum shutdown waits for open SSE requests.  Release our
         # stream before SIGTERM so the sidecar can drain normally instead of
@@ -1662,7 +1671,8 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
         if detach_live_event_relay_outbox is not None:
             detach_live_event_relay_outbox()
         await hass_bridge.stop()
-        await effector_manager.stop()
+        await app.state.server_stopping.first_steps_done()
+        await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
         await stop_alert_actions(app.state)
         await _stop_combined_runtime_background_tasks(
             app,
