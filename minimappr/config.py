@@ -2016,6 +2016,8 @@ class Settings:
     detection_list_changes_kept: int = storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
     # What the database's write-ahead log is cut back to after it had to grow; -1 never cuts it.
     sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
+    # Analysis requests that read at the same time; long ones never use the last connection.
+    analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -3147,6 +3149,8 @@ class Settings:
             raise ValueError("detection_list_changes_kept must be >= 1")
         if self.sqlite_journal_size_limit_bytes < -1:
             raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
+        if self.analytics_read_connections < 2:
+            raise ValueError("analytics_read_connections must be >= 2")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -4172,6 +4176,9 @@ class Settings:
                 "MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES",
                 storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
             ),
+            analytics_read_connections=_env_int(
+                "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+            ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
             retention_alerts_seconds=_env_int("MINIMAPPR_RETENTION_ALERTS_SECONDS", 2_592_000),
@@ -5017,6 +5024,7 @@ class Settings:
         return StorageLimits(
             detection_list_changes_kept=self.detection_list_changes_kept,
             sqlite_journal_size_limit_bytes=self.sqlite_journal_size_limit_bytes,
+            analytics_read_connections=self.analytics_read_connections,
         )
 
     # --- Field Mode W3-entity ---
