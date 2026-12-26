@@ -88,8 +88,9 @@ class HeardSessionCollector(
         leaveOutOldest()
     }
 
-    /** A better window can turn a bird into a voice at any time. */
+    /** A better window can turn a bird into a voice at any time; a thinner record of the call can not. */
     private fun takeOff(call: FieldPictureCall) {
+        if (collectedByCallId[call.callId]?.hasLostDetail(call) == true) return
         collectedByCallId.remove(call.callId)?.let(collected::remove)
         unlistedWindowCounts[call.callId] = maxOf(call.detectionCount, unlistedWindowCounts[call.callId] ?: 0u)
     }
@@ -97,7 +98,7 @@ class HeardSessionCollector(
     private fun list(call: FieldPictureCall, named: LiveHeadlineCall, laterInPicture: List<FieldPictureCall>, nowUnixMs: Long) {
         val known = collectedByCallId[call.callId]
         when {
-            known != null && !known.hasLostDetail(call, named) -> known.update(call, named, nowUnixMs)
+            known != null && !known.hasLostDetail(call) -> known.update(call, named, nowUnixMs)
             known != null && known.isSameSound(named) -> known.addFromPoorerRecord(named)
             // Known as a voice or unnamed from more windows than these.
             known == null && call.detectionCount < (unlistedWindowCounts[call.callId] ?: 0u) -> Unit
@@ -123,7 +124,7 @@ class HeardSessionCollector(
         while (collected.size > configuration.maximumCallCount) {
             val oldest = collected.removeFirst()
             leftOutCallCount += 1
-            // An id reused by a rewritten log belongs to the newer call.
+            // An id two hosts gave out belongs to the later call.
             if (collectedByCallId[oldest.named.callId] === oldest) {
                 collectedByCallId.remove(oldest.named.callId)
                 leftOutCallIds += oldest.named.callId
@@ -134,12 +135,13 @@ class HeardSessionCollector(
     /**
      * Within one log a call only ever gains windows, phones and score. Less
      * means the picture had dropped the call and a late report made it anew
-     * from that report alone, or a rewritten log reused its id ([isSameSound]).
+     * from that report alone, or two hosts gave the id to two calls
+     * ([isSameSound]).
      */
-    private fun CollectedCall.hasLostDetail(call: FieldPictureCall, now: LiveHeadlineCall): Boolean =
+    private fun CollectedCall.hasLostDetail(call: FieldPictureCall): Boolean =
         call.detectionCount < windowCount ||
-            !now.heardByNodeIds.containsAll(named.heardByNodeIds) ||
-            (now.labelId == named.labelId && (now.score ?: 0f) < (named.score ?: 0f))
+            !call.heardByNodeIds.containsAll(named.heardByNodeIds) ||
+            (call.labelId == named.labelId && (call.bestScore ?: 0f) < (named.score ?: 0f))
 
     private fun CollectedCall.isSameSound(now: LiveHeadlineCall): Boolean {
         val before = named.captureSessionTimeNs ?: return true
