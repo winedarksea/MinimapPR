@@ -520,7 +520,7 @@
   right: 0;
   display: grid;
   gap: 4px;
-  width: 206px;
+  width: 226px;
   max-height: 240px;
   padding: 4px;
   overflow-y: auto;
@@ -537,7 +537,10 @@
   bottom: calc(100% + 4px);
 }
 
-.map-bird-crowd-list .map-bird-label { width: 100%; }
+.map-bird-crowd-list .map-bird-label {
+  width: 100%;
+  max-width: none;
+}
 
 .map-bird-label:hover,
 .map-bird-label:focus-visible,

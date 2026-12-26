@@ -130,6 +130,24 @@ test("many birds at one node are a short stack and a chip with the others", asyn
   await expect(crowdChip(page)).toHaveText("9 more birds");
 });
 
+test("the open list is on the side of the chip where the map has room, also after a move", async ({ page, open, scene }) => {
+  scene.entities.entities = directionsAtCreek();
+  await open("/cop");
+  await expect(crowdChip(page)).toHaveText("9 more birds");
+  await centerMapOn(page, CREEK);
+  await crowdChip(page).click();
+  const listIsBelowTheChip = async () => {
+    const [chip, list] = await Promise.all([crowdChip(page), page.locator(".map-bird-crowd-list")].map((part) => part.boundingBox()));
+    return list.y > chip.y;
+  };
+  await expect.poll(listIsBelowTheChip).toBe(true);
+  const panBy = (y) => page.evaluate((offset) => globalThis.__uxMaps.at(-1).panBy([0, offset], { duration: 0 }), y);
+  await panBy(-400);
+  await expect.poll(listIsBelowTheChip).toBe(false);
+  await panBy(400);
+  await expect.poll(listIsBelowTheChip).toBe(true);
+});
+
 test("map labels stay below the status ribbon and Heard nearby", async ({ page, open, scene }) => {
   scene.entities.entities = [...directionsAtCreek(), ...scene.entities.entities];
   await open("/cop");

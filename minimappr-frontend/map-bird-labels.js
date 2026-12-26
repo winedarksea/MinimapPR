@@ -149,7 +149,10 @@
     crowd.list.hidden = !isOpen;
     crowd.chip.setAttribute("aria-expanded", String(isOpen));
     crowd.element.style.zIndex = String(isOpen ? OPEN_LIST_Z_INDEX : LABEL_Z_INDEX);
-    if (!isOpen) return;
+    if (isOpen) putListWhereThereIsRoom(crowd);
+  }
+
+  function putListWhereThereIsRoom(crowd) {
     crowd.element.classList.remove("opens-upward");
     const mapBottom = crowd.map.getContainer().getBoundingClientRect().bottom;
     crowd.element.classList.toggle("opens-upward", crowd.list.getBoundingClientRect().bottom > mapBottom);
@@ -255,6 +258,7 @@
       const newSelectedId = selected ? selected.id : null;
       if (newSelectedId !== selectedId) closeLists();
       selectedId = newSelectedId;
+      crowdByPlace.forEach(function (crowd) { if (!crowd.list.hidden) putListWhereThereIsRoom(crowd); });
     }
 
     return {
