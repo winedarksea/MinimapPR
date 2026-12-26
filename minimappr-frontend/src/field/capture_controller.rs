@@ -69,7 +69,7 @@ fn next_detection_sequence() -> u64 {
 }
 
 pub async fn load_classifier(signals: FieldSignals) {
-    signals.identification_problem.set(None);
+    signals.model_loading.set(true);
     signals.birdnet_status.set("Loading BirdNET V3 FP16 (pruned)".to_string());
     let options = BirdnetLoadOptions {
         model_url: BIRDNET_MODEL_URL.to_string(),
@@ -78,6 +78,7 @@ pub async fn load_classifier(signals: FieldSignals) {
     };
     let loaded = load_birdnet(&options).await;
     signals.birdnet_label_count.set(loaded_birdnet_label_count());
+    signals.model_loading.set(false);
     match loaded {
         Ok(report) => {
             let offline_note = if report.model_stored_for_offline { "" } else { " (not stored offline: storage full)" };
@@ -90,6 +91,7 @@ pub async fn load_classifier(signals: FieldSignals) {
             ));
             publish_diagnostic("birdnetLoad", &report);
             signals.birdnet_load_report.set(Some(report));
+            signals.identification_problem.set(None);
             pump_classifier(signals);
         }
         // Mic-only mode: capture and Stage-1 still run (plan: slow phones join as Mic-only).
@@ -152,6 +154,7 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
 /// Results of earlier runs become "previous"; Diagnostics starts empty.
 fn begin_listening_run(signals: FieldSignals) -> u32 {
     signals.listening_run.update(|run| *run += 1);
+    signals.clear_inference_problem();
     signals.latest_classification.set(None);
     signals.last_clip_bytes.set(None);
     signals.stage1_trigger_count.set(0);
@@ -168,6 +171,7 @@ pub async fn stop_microphone(signals: FieldSignals) {
     CHUNK_CALLBACK.with(|slot| slot.borrow_mut().take());
     CAPTURE_RUNTIME.with(|slot| slot.borrow_mut().take());
     signals.capture_running.set(false);
+    signals.clear_inference_problem();
     signals.capture_status.set("Microphone off".to_string());
     signals.capture_changing.set(false);
 }
@@ -240,18 +244,22 @@ async fn classify_window(
     window: ClassificationWindow,
     signals: FieldSignals,
 ) {
+    let window_run = runtime.borrow().listening_run;
     let resample_started = js_sys::Date::now();
     let samples_32_khz = runtime.borrow().resampler.resample(&window.samples);
     let resample_milliseconds = js_sys::Date::now() - resample_started;
     let classification = match classify_with_birdnet(&samples_32_khz, BIRDNET_TOP_CLASS_COUNT).await {
         Ok(classification) => classification,
         Err(error) => {
-            signals.identification_problem.set(Some(IdentificationProblem::InferenceFailed(error)));
+            // A stopped run's failure says nothing about what is heard now.
+            if window_run == signals.listening_run.get_untracked() && signals.capture_running.get_untracked() {
+                signals.identification_problem.set(Some(IdentificationProblem::InferenceFailed(error)));
+            }
             return;
         }
     };
-    if signals.identification_problem.get_untracked().is_some() {
-        signals.identification_problem.set(None);
+    if window_run == signals.listening_run.get_untracked() {
+        signals.clear_inference_problem();
     }
     let Some(best) = classification.top.first().cloned() else { return };
     let clip_bytes = runtime
@@ -270,9 +278,8 @@ async fn classify_window(
         clip_bytes,
         window_first_device_sample_index: window.first_device_sample_index,
     });
-    let listening_run = runtime.borrow().listening_run;
     // The answer can come after Stop and Start; it is not this run's guess then.
-    if listening_run == signals.listening_run.get_untracked() {
+    if window_run == signals.listening_run.get_untracked() {
         signals.last_clip_bytes.set(clip_bytes);
         signals.latest_classification.set(Some(LatestClassification {
             common_name: best.common_name.clone(),
@@ -287,7 +294,7 @@ async fn classify_window(
     }
     let sequence = next_detection_sequence();
     let result = FieldResult {
-        listening_run,
+        listening_run: window_run,
         source: ResultSource::ThisPhone,
         sequence,
         window_first_device_sample_index: window.first_device_sample_index,

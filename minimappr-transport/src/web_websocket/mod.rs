@@ -3,8 +3,9 @@
 //! and a WebCrypto-backed CSPRNG for sealing and SPAKE2.
 //!
 //! Browser constraints that shape it:
-//! - A `WebSocket` cannot set headers, so the role token rides the query
-//!   string (the Worker's contract already).
+//! - A `WebSocket` cannot set headers, and Chromium prints the address when a
+//!   connection fails, so the tokens go as subprotocols
+//!   (`minimappr_relay_wire::connect_credentials`), not in the query string.
 //! - A refused upgrade surfaces only as `error` + close code 1006; the HTTP
 //!   status (401/409/410) is not observable, unlike the native adapter.
 //! - The socket is callback driven, so the driver owns its state behind

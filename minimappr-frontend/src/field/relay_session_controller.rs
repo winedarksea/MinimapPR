@@ -16,11 +16,11 @@ use gloo_timers::callback::Interval;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::{GetUntracked, Set, Update};
 use minimappr_core::protocol::{FieldMessage, NodeId, SessionId};
-use minimappr_core::session_crypto::{SessionKey, DEFAULT_MAXIMUM_FAILED_CONFIRMATIONS};
+use minimappr_core::session_crypto::SessionKey;
 use minimappr_relay_wire::relay_http_api::{decode_hex, encode_hex, CreateRelaySessionRequest};
 use minimappr_relay_wire::{RelayRole, BROADCAST_PEER_ID};
 use minimappr_transport::join_code_exchange_over_relay::{
-    random_provisional_joiner_peer_id, HostRelayJoinCodeResponder, JoinerExchangeStep, JoinerRelayKeyExchange, RelayJoinExchangeError,
+    random_provisional_joiner_peer_id, JoinerExchangeStep, JoinerRelayKeyExchange, RelayJoinExchangeError,
 };
 use minimappr_transport::web_websocket::{
     BrowserCryptoRandomSource, RelayFetchClient, WebRelayDriver, WebRelayDriverOptions, WebRelayError,
@@ -33,6 +33,8 @@ use super::field_configuration::{
 };
 use super::field_signals::FieldSignals;
 use super::group_coverage::GroupMembers;
+use super::host_join_code::HostJoinCode;
+use super::join_code_state::JoinCodeState;
 use super::relay_message_receiver::{receive_peer_message, UnreadableMessageLog};
 use super::session_phase::{SessionEntryFailure, SessionEntryStep, SessionPhase, SessionRole};
 use crate::mock::field_shim;
@@ -44,6 +46,8 @@ struct ActiveRelay {
     driver: WebRelayDriver,
     _tick_timer: Interval,
     is_host: bool,
+    /// Host only.
+    join_code: Option<Rc<HostJoinCode>>,
 }
 
 thread_local! {
@@ -69,7 +73,7 @@ impl SessionAttempt {
         close_active_relay();
         let attempt = Self { number: next_attempt_number(), role, signals, app_state };
         signals.group_members.set(GroupMembers::default());
-        signals.join_code_display.set(None);
+        signals.join_code.set(JoinCodeState::None);
         attempt.set_step(SessionEntryStep::AskingRelay);
         let timed_attempt = attempt.clone();
         spawn_local(async move {
@@ -104,7 +108,7 @@ impl SessionAttempt {
         close_active_relay();
         let what = if self.role == SessionRole::Host { "session start failed" } else { "join failed" };
         self.signals.log_relay(format!("{what}: {}", failure.text()));
-        self.signals.join_code_display.set(None);
+        self.signals.join_code.set(JoinCodeState::None);
         set_session_phase(SessionPhase::Failed { role: self.role, failure }, self.signals, &self.app_state);
     }
 }
@@ -125,7 +129,7 @@ fn set_session_phase(phase: SessionPhase, signals: FieldSignals, app_state: &App
 pub fn leave_session(signals: FieldSignals, app_state: &AppState) {
     next_attempt_number();
     close_active_relay();
-    signals.join_code_display.set(None);
+    signals.join_code.set(JoinCodeState::None);
     signals.group_members.set(GroupMembers::default());
     set_session_phase(SessionPhase::Solo, signals, app_state);
 }
@@ -157,7 +161,7 @@ fn entry_failure(role: SessionRole, error: WebRelayError) -> SessionEntryFailure
     }
 }
 
-fn open_relay(driver: WebRelayDriver, attempt: &SessionAttempt) -> Result<(), SessionEntryFailure> {
+fn open_relay(driver: WebRelayDriver, attempt: &SessionAttempt, join_code: Option<Rc<HostJoinCode>>) -> Result<(), SessionEntryFailure> {
     let ticking_driver = driver.clone();
     let mut unreadable_messages = UnreadableMessageLog::default();
     let signals = attempt.signals;
@@ -170,7 +174,7 @@ fn open_relay(driver: WebRelayDriver, attempt: &SessionAttempt) -> Result<(), Se
     });
     let is_host = attempt.role == SessionRole::Host;
     let connecting_driver = driver.clone();
-    ACTIVE_RELAY.with(|slot| *slot.borrow_mut() = Some(ActiveRelay { driver, _tick_timer: tick_timer, is_host }));
+    ACTIVE_RELAY.with(|slot| *slot.borrow_mut() = Some(ActiveRelay { driver, _tick_timer: tick_timer, is_host, join_code }));
     attempt.set_step(SessionEntryStep::OpeningConnection);
     connecting_driver.connect().map_err(|error| entry_failure(attempt.role, error))
 }
@@ -232,17 +236,16 @@ async fn open_hosted_session(attempt: &SessionAttempt) -> Result<(), SessionEntr
         return Ok(());
     }
     let lookup = created.join_code.ok_or(SessionEntryFailure::RelayAnswerNotUnderstood)?;
-    let join_code = FieldJoinCode::with_generated_secret(lookup.lookup_code, &mut rng);
-
-    let config = RelayTransportConfig::default();
-    let mut responder = HostRelayJoinCodeResponder::new(
-        join_code.secret_password_bytes(),
+    let join_code = Rc::new(HostJoinCode::new(
+        lookup.lookup_code,
         session_id,
-        DEFAULT_MAXIMUM_FAILED_CONFIRMATIONS,
-        config.maximum_pending_join_code_exchanges,
-    );
+        session_key.clone(),
+        created.relay_session_name.clone(),
+        created.host_token.clone(),
+        &mut rng,
+    ));
     let session = RelayClientSession::new(
-        config,
+        RelayTransportConfig::default(),
         HOST_RELAY_PEER_ID,
         Some((&session_key, &session_id)),
         initial_sender_sequence(),
@@ -257,6 +260,7 @@ async fn open_hosted_session(attempt: &SessionAttempt) -> Result<(), SessionEntr
     .map_err(|error| entry_failure(SessionRole::Host, error))?;
     let sink_driver = driver.clone();
     let sink_attempt = attempt.clone();
+    let sink_join_code = join_code.clone();
     driver.set_event_sink(move |event| {
         if !sink_attempt.is_current() {
             return;
@@ -265,25 +269,42 @@ async fn open_hosted_session(attempt: &SessionAttempt) -> Result<(), SessionEntr
         match &event {
             // The host made the key itself; the session is open once the relay is.
             RelayClientEvent::Connected { peer_id, .. } => {
-                signals.join_code_display.set(Some(join_code.display_text()));
+                sink_join_code.show(signals);
                 sink_attempt.set_in_session(*peer_id, true);
             }
             RelayClientEvent::KeyExchangeFlightReceived { sender_peer_id, exchange } => {
-                let reply = responder.on_joiner_flight(*sender_peer_id, exchange, &session_key, &mut rng);
-                if let Some(failure) = &reply.failure {
-                    signals.log_relay(format!("join attempt from {sender_peer_id} refused: {failure:?}"));
-                }
-                if reply.joiner_received_session_key {
-                    signals.group_members.update(|members| members.on_peer_received_session_key(*sender_peer_id));
-                    signals.log_relay(format!("peer {sender_peer_id} joined by code (session key sent sealed)"));
-                }
-                send_key_exchange_flight(&sink_driver, *sender_peer_id, reply.reply_flight, signals);
+                let reply_flight = sink_join_code.answer_joiner(*sender_peer_id, exchange, &mut rng, signals);
+                send_key_exchange_flight(&sink_driver, *sender_peer_id, reply_flight, signals);
             }
             _ => {}
         }
         handle_common_event(&event, &sink_attempt);
     });
-    open_relay(driver, attempt)
+    open_relay(driver, attempt, Some(join_code))
+}
+
+/// Replaces a used-up code. The session and everyone in it stay.
+pub async fn renew_join_code(signals: FieldSignals) {
+    let Some(join_code) = ACTIVE_RELAY.with(|slot| slot.borrow().as_ref().and_then(|active| active.join_code.clone())) else {
+        return;
+    };
+    if !matches!(signals.join_code.get_untracked(), JoinCodeState::UsedUp { renewing: false, .. }) {
+        return;
+    }
+    let attempt_number = CURRENT_ATTEMPT_NUMBER.with(Cell::get);
+    signals.join_code.set(JoinCodeState::UsedUp { renewing: true, renewal_failure: None });
+    let outcome = match random_source() {
+        Ok(mut rng) => join_code.replace(&mut rng).await.map_err(|error| entry_failure(SessionRole::Host, error)),
+        Err(failure) => Err(failure),
+    };
+    // The person may have left the session meanwhile.
+    if CURRENT_ATTEMPT_NUMBER.with(Cell::get) != attempt_number {
+        return;
+    }
+    match outcome {
+        Ok(()) => join_code.show(signals),
+        Err(failure) => signals.join_code.set(JoinCodeState::UsedUp { renewing: false, renewal_failure: Some(failure) }),
+    }
 }
 
 pub async fn join_session_by_code(typed_code: String, signals: FieldSignals, app_state: AppState) {
@@ -365,7 +386,7 @@ async fn open_joined_session(typed_code: &str, attempt: &SessionAttempt) -> Resu
             _ => {}
         }
     });
-    open_relay(driver, attempt)
+    open_relay(driver, attempt, None)
 }
 
 /// A lost flight ends in the entry timeout; the log says why.

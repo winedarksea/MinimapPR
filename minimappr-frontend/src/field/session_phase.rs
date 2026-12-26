@@ -45,7 +45,7 @@ impl SessionEntryFailure {
             Self::RelayRefused { status_code } => format!("The relay could not do this (HTTP {status_code})."),
             Self::RelayAnswerNotUnderstood => "The relay sent an answer this page does not understand.".to_string(),
             Self::CodeRefusedByHost => {
-                "The host refused this code. Check the last 6 digits. After several wrong tries the host must start a new session.".to_string()
+                "The host refused this code. Check the last 6 digits. After several wrong tries a code stops working; then ask the host for a new one.".to_string()
             }
             Self::CodeCheckFailed => "The code could not be checked with the host.".to_string(),
             Self::BrowserHasNoWebCrypto => "This browser cannot encrypt a session here. Open the page over https.".to_string(),

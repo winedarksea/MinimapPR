@@ -32,7 +32,8 @@ function reviewDetection(scene, { params, body }) {
     review_label_id: label && `lbl-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
     review_label_category: label && (body.review_label_category ?? copies[0].label_category),
     review_notes: body.review_notes ?? null,
-    review_updated_ns: SCENE_NOW_NS,
+    // Later than the stored one, in steps a JavaScript number can hold.
+    review_updated_ns: Math.max(SCENE_NOW_NS, (copies[0].review_updated_ns ?? 0) + 1e9),
     promote_to_training: body.promote_to_training ?? false,
     // As the server: without a promotion the kind is kept as a mark.
     training_example_kind: body.training_example_kind ?? (body.promote_to_training ? "positive" : null),
@@ -42,6 +43,14 @@ function reviewDetection(scene, { params, body }) {
   }
   if (reviewed.promote_to_training && reviewed.review_state !== "confirmed") {
     return json({ detail: "Training promotion requires confirmed review state" }, 400);
+  }
+  // As the server: refused when the form was opened with an older review, unless nothing would change.
+  const isOutdated = "expected_review_updated_ns" in body
+    && body.expected_review_updated_ns !== (copies[0].review_updated_ns ?? null);
+  const wouldChange = Object.keys(reviewed)
+    .some((name) => !["review_updated_ns", "review_label_id"].includes(name) && reviewed[name] !== copies[0][name]);
+  if (isOutdated && wouldChange) {
+    return json({ detail: { code: "review_changed_elsewhere", message: "changed", detection: copies[0] } }, 409);
   }
   copies.forEach((detection) => Object.assign(detection, reviewed));
   return json(copies[0]);

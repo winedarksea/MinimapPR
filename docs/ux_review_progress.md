@@ -9,6 +9,9 @@ Contents: [Status](#status) · [How to use the pass conditions](#how-to-use-the-
 
 ## Status
 
+Finished packages are stacked on `ux/w0base` (worktree `~/ux_review/wt/w0base`); checked work goes from there to `ux-review`.
+A fix round is work on the branch `ux/<package>` after its check.
+
 Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole-build checks.
 
 | Package | State | Notes |
@@ -18,25 +21,25 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | in check |  |
-| 1B | in work |  |
-| 1C | in check |  |
-| 1D | in work |  |
-| 1E | in work |  |
-| 1F | not started | |
-| 1G | in check |  |
-| 1H | in work |  |
-| 1I | in check |  |
-| 1J | in check |  |
-| 1K | in check |  |
-| 1L | in work |  |
-| 1M | in work |  |
-| 2A | not started | |
-| 2B | not started | |
-| 2C | not started | |
-| 2D | not started | |
-| 2E | not started | |
-| 2F | not started | |
+| 1A | fix round 3 | open: label and category must merge as one; stale form can overwrite a newer edit |
+| 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
+| 1C | fix round 3 | `1C.spec.js:220` (dock scroll position after rows move) fails on the stack, not on the branch |
+| 1D | done | checked; small defects fixed |
+| 1E | done | checked; small defects fixed |
+| 1F | fix round 2 | open: false "Detection has stopped" on a quiet site; failed-feed texts |
+| 1G | done | checked |
+| 1H | fix round 2 | open: heat weight; double count in paging; read-only analytics connection; also owns the flaky map specs 1C:38 and 1H:58 |
+| 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
+| 1J | done | checked and rechecked; safety defects fixed |
+| 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
+| 1L | done | checked; nothing run on the phone |
+| 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Open for the user: relay tokens in a header are probably readable in `wrangler tail` |
+| 2A | in work |  |
+| 2B | in work |  |
+| 2C | in check |  |
+| 2D | in check |  |
+| 2E | fix round 2 | conditions 1-9 pass off the device; open: headline can give a new call an older position; bird label covered in the scene |
+| 2F | in work | same implementer as 2E, branch started from `ux/2E` |
 | 2G | not started | |
 | 3 | not started | |
 
@@ -187,7 +190,7 @@ Owns (after 0C): `src/state.rs`, `src/state/*`, `src/prefs.rs`, `src/workspace/l
 | `state/entities.rs` | `BirdEntity.canonical_detection_id`: the one call to open for a bird, equal to a `Detection.event_id`. `None`: say so. |
 | `state/selection.rs` | `state.select_cop_item(CopItemKind::Bird, entity_id)`, `clear_cop_selection()`. Rows: `begin_cop_hover(kind, id)` on enter and focus, `end_cop_hover(kind, id)` on leave, blur **and in `on_cleanup`** (a removed row sends no leave event). |
 | | `state.selected_item.get()`: `{selection, record, is_in_feed}`. `record` is a `CopRecord` and stays after the record left the feeds; then `is_in_feed` is false. `highlighted_cop_item()` is what the map marks: hovered, else selected. |
-| `state/review_drafts.rs` | `state.review_drafts`: `load_succeeded(id, saved)`, `edit(id, \|draft\| …)`, `status(id)`, `can_submit(id)`; `begin_save(id)` gives the draft to send or `None` (send nothing), then `save_succeeded(id, answer)` / `save_failed(id, reason)`. `SavedReview` decodes from the detail and PATCH answers. A failed load is the loading view's own state. `unsaved_fields(id)`, `fields_changed_elsewhere(id)`: a newer record updates only fields not edited here. |
+| `state/review_drafts.rs` | `state.review_drafts`: `load_succeeded(id, saved)`, `edit(id, \|draft\| …)`, `status(id)`, `can_submit(id)`; `begin_save(id, decision)` gives the draft to send or `None` (send nothing), then `save_succeeded(id, answer)` / `save_failed(id, reason)`. `SavedReview` decodes from the detail and PATCH answers. A failed load is the loading view's own state. `unsaved_fields(id)`, `fields_changed_elsewhere(id)`: a newer record updates only fields not edited here. |
 | `state/feed_health.rs` | `state.feed_health.availability(PolledFeed::Alerts)`: `Loading`, `Failed`, `Current` (only here may an empty list read "none"), `Stale`. `.of(feed)` has `last_success_ms` and `data_age_seconds(now_ms)`. New polled feed: a variant plus `refresh_feed` in `api/polling.rs`. |
 | `state/feeds.rs` | `upsert_newest`, `replace_feed`: an id occurs once in `detections` and `alerts`, so rows can be keyed by it. |
 | `event_text.rs` | `age_text`, `age_class`, `report_delay_notice`, `id_score_text`, `location_confidence_text`, `detection_location_text`, `located_coordinates_text`, `bearing_text`, `location_evidence_text`, `signed_coordinates_text` (nodes). Pass `js_sys::Date::now()`. They replace `ui::classify_age_from_ns`, `format_age_seconds` and local `format_age_ns` as each view is converted. |

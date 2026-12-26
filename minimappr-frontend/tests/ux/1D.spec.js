@@ -347,7 +347,7 @@ for (const width of [1181, 1024, 900]) {
 test("a zone's type names the zone once", async ({ page, open }) => {
   await open("/cop");
   await headingButton(page, "Zones").click();
-  await section(page, "Zones").getByRole("button", { name: "Pond" }).click();
+  await section(page, "Zones").locator("summary", { hasText: "Pond" }).click();
   await expect(selectedItem(page).locator(".selected-item-facts")).toContainText("Interest zone");
   await expect(selectedItem(page)).not.toContainText("zone zone");
 });
@@ -357,7 +357,7 @@ const closeSelected = (page) => selectedItem(page).getByTitle("Close inspector")
 test("closing a zone, a node or a bird gives the focus back to where it was chosen", async ({ page, open, api }) => {
   await open("/cop");
   await headingButton(page, "Zones").click();
-  const zone = section(page, "Zones").getByRole("button", { name: "Pond" });
+  const zone = section(page, "Zones").locator("summary", { hasText: "Pond" });
   const node = section(page, "Nodes").getByRole("button", { name: "ridge", exact: true });
   const bird = page.locator(".heard-nearby-row").first();
   for (const control of [zone, node, bird]) {
@@ -374,7 +374,7 @@ test("closing a zone, a node or a bird gives the focus back to where it was chos
 test("closing gives the focus to the list's heading when the row does not show", async ({ page, open }) => {
   await open("/cop");
   await headingButton(page, "Zones").click();
-  await section(page, "Zones").getByRole("button", { name: "Pond" }).click();
+  await section(page, "Zones").locator("summary", { hasText: "Pond" }).click();
   await headingButton(page, "Zones").click();
   await closeSelected(page);
   await expect(headingButton(page, "Zones")).toBeFocused();
