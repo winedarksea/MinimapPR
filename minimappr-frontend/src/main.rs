@@ -50,6 +50,7 @@ fn App() -> impl IntoView {
     audio::shared_player::provide_shared_player();
     camera_movements::provide_camera_movements();
     panels::alert_actions::provide_alert_work();
+    workspace::live_map_panels::provide_shown_live_map_panel();
     shell::unsaved_reviews::ask_before_losing_reviews(state.review_drafts);
 
     // Bootstrap WS + polling — live data flows regardless of which page is active.
@@ -105,6 +106,7 @@ fn App() -> impl IntoView {
                 <camera_movements::CameraStrip />
                 <audio::shared_player::SharedPlayerBar />
             </div>
+            <workspace::panel_switcher::PanelSwitcher />
         </Router>
     }
 }
