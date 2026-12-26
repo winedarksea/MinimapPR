@@ -72,6 +72,18 @@ def test_an_unknown_status_is_refused_for_the_list_and_for_a_change(client, stat
     assert _listed_ids(client, status="sent") == ["a1"]
 
 
+def test_a_person_cannot_report_a_failure_of_the_rule(client) -> None:
+    """``action_failed`` says what became of the rule's own action, which only the server knows."""
+    _store_alert(client, "a1", "sent")
+    refused = client.patch("/api/v1/alerts/a1", params={"status": "action_failed", "reason": "forged"})
+    assert refused.status_code == 422
+    assert "action_failed" in refused.json()["detail"]
+    [alert] = client.get("/api/v1/alerts").json()
+    assert (alert["status"], alert["payload"]) == ("sent", {})
+    for status in ("acknowledged", "dismissed", "sent"):
+        assert client.patch("/api/v1/alerts/a1", params={"status": status}).status_code == 200
+
+
 def test_the_open_count_is_the_open_list_and_drops_at_once(client) -> None:
     _store_alert(client, "old-open", "sent", age_seconds=86_400)
     _store_alert(client, "old-failed", "action_failed", age_seconds=86_400)

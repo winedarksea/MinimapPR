@@ -568,6 +568,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - `GET /api/v1/zones/occupancy`
 - `GET /api/v1/cop/status`
 - `GET /api/v1/alerts?limit=100` (`&status=sent&status=action_failed` lists the open ones; the filter comes before the limit)
+- `PATCH /api/v1/alerts/{alert_id}?status=acknowledged|dismissed|sent` (`action_failed` is set by the server only)
 - `GET /api/v1/environment?limit=500&node_id=...`
 - `GET /api/v1/environment/current?x=...&y=...&z=...`
 - `GET /api/v1/exports/ebird?format=json|csv&limit=500&since_hours=24`
