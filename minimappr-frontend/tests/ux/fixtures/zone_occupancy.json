@@ -1,0 +1,20 @@
+[
+ {
+  "occupied": false,
+  "occupying_labels": [],
+  "occupying_track_ids": [],
+  "updated_ns": 1781103600000000000,
+  "zone_id": "zone-pond",
+  "zone_name": "Pond",
+  "zone_type": "interest_zone"
+ },
+ {
+  "occupied": false,
+  "occupying_labels": [],
+  "occupying_track_ids": [],
+  "updated_ns": 1781103600000000000,
+  "zone_id": "zone-road",
+  "zone_name": "Road",
+  "zone_type": "exclusion_zone"
+ }
+]

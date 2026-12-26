@@ -13,7 +13,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 
 | Package | State | Notes |
 |---|---|---|
-| 0A | in progress | pass conditions written; harness next |
+| 0A | ready for check | pass conditions and harness written |
 | 0B | not started | |
 | 0C | not started | |
 | 0D | not started | |
@@ -93,7 +93,7 @@ are Wave 0's or the lead's: later packages make the smallest change in a separat
 
 | File | Who edits what |
 |---|---|
-| `minimappr-frontend/maplibre-interop.js` | 1C: `highlightCopItem` and detection hover highlight. 1E: bird-entity layers and their clicks. 2D: `startZoneDraw`, `startZoneEdit`, `cancelZoneDraw`. Each adds functions beside its own; nobody reorders the file. |
+| `minimappr-frontend/maplibre-interop.js` | 1C: `highlightCopItem` and detection hover highlight. 1E: bird-entity layers and their clicks, and how detection data reaches its source (`ensureDetectionLayer`, `setDetectionLayerData`, `removeLayer`). 2D: `startZoneDraw`, `startZoneEdit`, `cancelZoneDraw`. Each adds functions beside its own; nobody reorders the file. |
 | `src/panels/node_status.rs` | 1I first moves the delete button and its confirmation to a new `src/panels/node_delete.rs` and leaves one component call. 1D owns everything else and keeps that call. |
 | `src/panels/alerts.rs` | 0D: status names only. 1C: row keys, hover, age and coordinate text. Then 1F: counts and scope text. Then 2C: actions and playback. 1D does not edit it. |
 | `src/panels/tracks.rs` | 1C (hover, keys, text). 1E edits only `src/layers/tracks.rs`. |
@@ -152,6 +152,9 @@ Agree with 0C/0E: 0D changes only the `open_alerts` field in `state/models.rs`.
 Checked: `FusionNode.status()` returns, and `FusionStatusResponse` drops, `health`, `trigger_funnel`, `buffer_state`, `omni_scanner` and also
 `alert_evidence`, `coyote_candidates`, `ingest_metadata_writer`, `audio_outage_recorder`. `CopStatus.open_alerts` has `alias = "recent_alert_count"`.
 
+Rewrite the harness fixtures after these changes, and set `FAILED_ACTION_ALERT_STATUS` in `tests/ux_fixture_scene.py` to the new status.
+The dot rule is also in `minimappr-frontend/tests/ux/support/static-server.js`; change both together.
+
 1. `GET /api/v1/fusion/status` over HTTP contains `health`, with an active drought when the node reports one, and `trigger_funnel`, `buffer_state`, `omni_scanner`. (M1)
 2. A test compares the keys of `FusionNode.status()` with the response model, so a key added later cannot be dropped silently. (M1)
 3. `GET /api/v1/alerts?status=…` returns only the asked statuses, applied before the limit: with 60 newer dismissed rows and 1 older open row, asking for open returns that row at `limit=50`. An unknown status is 422. (M1)
@@ -193,7 +196,7 @@ Checked: the save is `PATCH /api/v1/detections/{id}/review` (not POST); Confirm 
 7. After a successful save, closing and reopening shows the saved values from the server's answer. (R1)
 8. With a second detection opened after the first, each keeps its own draft and saves to its own id. Repeat 1 with the keyboard only. (R1)
 9. "Negative example" together with Reject tells the reader what is stored and is sent, not silently dropped.
-10. The known-fault R1 test in `tests/ux` no longer has `test.fail()`.
+10. The known-fault R1 test in `tests/ux` no longer has `faultUntil`.
 
 ### 1B · Detail evidence and asset paths (R2, R3) · after 1A
 
@@ -204,9 +207,10 @@ Owns: `minimappr-frontend/index.html`, `src/audio/detection_analysis/` record, m
 3. `trunk build` output has no document-relative `src` or `href`; the Field build still works. (R2)
 4. A detail with `source_node_id` and `classifier_scores` shows Creek and every score with its classifier or origin. (R3)
 5. "No additional hits" appears only when scores are known and empty; missing scores say they were not recorded. (R3)
-6. `call-3` (no audio) opens, shows metadata and review, makes no request to `/audio`, and says "No clip available". (R3)
+6. `call-4` (no audio) opens, shows metadata and review, makes no request to `/audio`, and says "No clip available". (R3)
 7. A 404 and a 500 for the audio of a detection that has a clip each show a load error, not "No clip available". (R3)
 8. A corrected detection shows the model's label with its score and the person's decision as two separate items. (R3)
+9. The known-fault R2 test in `tests/ux` no longer has `faultUntil`.
 
 ### 1C · Live rows (M3, M4)
 
@@ -222,7 +226,7 @@ Checked: `highlightCopItem` looks up a DOM marker `det:<id>`, but detections are
 6. The bearing-only Blue Jay row shows no coordinates. A located row shows signed coordinates with no N or E; no output ever contains `-…°E`. (M3)
 7. Review/Analyze is offered on the detection without audio; Play is not. (R3)
 8. Row operation works with the keyboard: focus highlights, Enter selects.
-9. The known-fault M4 test in `tests/ux` no longer has `test.fail()`.
+9. The known-fault M4 test in `tests/ux` no longer has `faultUntil`.
 
 ### 1D · Selected item and docks (M3, M4) · after 1C
 
@@ -253,6 +257,10 @@ Checked: detections are suppressed by lowercase species name; `layers/tracks.rs`
 7. A bird without a linked call says that no reviewable call is available and offers no Play or Review; no request is made for another robin's detection. (M2)
 8. Heard-only, direction and position differ in shape, and each has text (legend or label) with the same words. (M2)
 9. A direction-only bird is never drawn as a point at a projected range. (M3)
+10. Calls sent to the map appear on it. Checked in Chromium: `setDetectionLayerData` goes through `ensureDetectionLayer`, which returns
+    nothing while `isStyleLoaded()` is false. That is the case whenever another source is loading, as on every poll, so the
+    source stays empty. `removeLayer` gives up in the same state. `upsertGeojsonLayer` already has the right retry. (new)
+11. The known-fault tests "M2" and "new: calls sent to the map appear on it" in `tests/ux` no longer have `faultUntil`.
 
 ### 1F · Honest status (M1) · after 1C
 
@@ -267,6 +275,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 7. Every alert count names its scope (open, last 5 minutes, loaded), and the main count opens the list with exactly that many rows. (M1)
 8. One dismissed alert 2 min old and one open alert 20 min old: the ribbon shows 1 open. (M1)
 9. The frontend decodes a status body with `open_alerts` and `recent_alert_count` together (0D's test still passes).
+10. The known-fault M1 test in `tests/ux` no longer has `faultUntil`.
 
 ### 1G · Hours and zones (A1)
 
@@ -275,7 +284,7 @@ Owns: Daily and label-detail routes and queries (0B's `analytics_daily_routes.py
 1. An event at 14:17 UTC in America/Chicago, 2026: 8 March → hour 09, 23 buckets; 1 November → 08, 25 buckets; 2 December → 08, 24 buckets. Headings and counts have equal length each time. (A1)
 2. On 1 November the two 01:00 hours are separate, marked by offset (−05:00 and −06:00), with an event in each counted once. (A1)
 3. A rolling 24-hour view has 24 buckets, also across both changes; headings are the buckets' own start instants. (A1)
-4. The label detail histograms (hour, weekday, month) use the requested zone: 14:17 UTC on 2 December is hour 8 for Chicago. An unknown zone is 422, not UTC. (A1)
+4. The label detail histograms (hour, weekday, month) use the requested zone: 14:17 UTC on 2 December is hour 8 for Chicago. An unknown zone is refused (400 or 422), not read as UTC. (A1)
 5. A call heard at 23:59 and reported after midnight is counted in the day it was heard. (A1)
 6. Labels with 7d + BirdNET, then American Robin: the detail request has `window=7d`, the classifier and the zone, and the page states all three. Changing the period on the detail page changes both request and text. (A1)
 7. The server filters label detail by classifier: totals, histograms and recent rows agree. (A1)
@@ -508,4 +517,52 @@ For 1K, 1L, 2E, 2F and wave 4. WSL cannot see the phone: build APKs in WSL, inst
 
 ## UX harness
 
-Written with the harness (package 0A, second part).
+`minimappr-frontend/tests/ux/`: the built app in Chromium against recorded server answers. No server, network or live data is used.
+
+```
+source ~/ux_review/env.sh ~/ux_review/wt/<pkg>
+~/ux_review/bin/build_ui $WT                         # builds minimappr-frontend/dist-check
+cd $WT/minimappr-frontend
+LD_LIBRARY_PATH="$PW_LD" ~/ux_review/bin/slot e2e npm run test:ux -- [file or -g title]
+UX_SHOW_FAULTS=1 … npm run test:ux -- known-faults   # shows how each known fault fails today
+node tests/ux/support/serve.js 19000                 # the same scene by hand; no live socket
+```
+
+`UX_BUNDLE_DIR` selects another bundle. Rebuild after a frontend change: the harness tests the bundle, not the source.
+Each worker serves on its own free port on 127.0.0.1.
+
+**A test** imports `test`, `expect`, `describeEachViewport` from `./support/harness` and uses these fixtures:
+
+| Fixture | Use |
+|---|---|
+| `open(address)` | opens a page with everything in place. An uncaught page error fails the test. |
+| `scene` | this test's editable copy of the data, by fixture file name: `scene.detections.push(…)`. The next poll shows it. |
+| `api.override("GET /api/v1/cop/status", answer)` | `{status, json, delayMs}`, or `body` + `contentType`, or a function of the request. Returns its undo. |
+| `api.requestsTo("PATCH /api/v1/detections/:id/review")` | recorded requests with `params`, `query`, `body` |
+| `live.send(event)`, `live.drop({refuse})`, `live.allow()` | `/ws/live`. `detectionEvent`, `entityEvent`, `detectionLike` in `support/scene.js` build events. |
+| `map.requestedDetectionIds()` | raw calls the app chose to draw |
+| `map.featureIds(sourceId)`, `map.sourceFeatures(sourceId)`, `map.sourceIds()` | what is really on the map |
+| `clock.advance(ms)`, `clock.set(ms)` | what the page takes for "now". Timers keep running. |
+
+Default size is 1440 × 900; `describeEachViewport` runs a block at 390, 768, 1440 and 1920 px. The page's time zone is America/Chicago.
+A request without an answer, or to another host, fails the test with its address: add `api.override`, or a route in `support/api-double.js`
+when several packages need it. The double does not apply query filters (window, classifier): check the recorded request for those.
+Map tiles are blocked, so the map says "Basemap unavailable".
+
+**The scene** (now = 2026-06-10 10:00 Chicago): `call-0` American Robin, located near Creek, ID score 0.95, location confidence 0.12;
+`call-1` another robin, heard only at Orchard, linked to the bird `entity-orchard-robin`; `call-2` Song Sparrow, located;
+`call-3` Blue Jay, bearing only, range unobservable; `call-4` Northern Cardinal without audio; `call-5` Chickadee, heard 3 min ago,
+reported 2 s ago. Creek and Orchard online, Ridge offline. One track (Canada Goose), one alert of each status plus an old open transcript alert
+without detection or track, two zones, and older calls behind the Analysis pages, three of them reviewed.
+
+**The fixtures are recorded, not written.** `tests/ux_fixture_scene.py` builds the scene from the server's models,
+`tests/ux_fixture_recorder.py` stores it in a real database and saves what the API answers. `tests/test_ux_fixture_contract.py` fails
+when the server's answer changes. After a deliberate change, or a merge conflict in `fixtures/`, run
+`UX_FIXTURES_UPDATE=1 python -m pytest tests/test_ux_fixture_contract.py` and commit the difference. Never edit the JSON by hand.
+A field the server does not send yet (`health` before 0D) belongs in a test's override, not in the fixtures.
+
+**Known faults** (`known-faults.spec.js`): R1 (1A), R2 (1B), M4 (1C), M2 and the dropped map data (1E), M1 (1F). The package that repairs one removes
+its `faultUntil` line; a repaired fault with the line still there fails the run.
+
+**Smoke test** (`npm run test:smoke`) against `serve.js`: 3 of 4 pass. "transcript review displays the complete persisted text" fails on this base:
+`getByRole('link', { name: 'Analysis' })` matches three links (top bar, audio sub-navigation, "← Audio analysis"). 2A changes the nav and repairs the test.

@@ -1,0 +1,799 @@
+{
+ "dow_histogram": [
+  0,
+  1,
+  1,
+  7,
+  0,
+  1,
+  0
+ ],
+ "first_seen_ns": 1780666987000000000,
+ "hour_histogram": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  5,
+  2,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "label": "American Robin",
+ "last_seen_ns": 1781103580000000000,
+ "month_histogram": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  10,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "recent": [
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.95,
+    "Veery": 0.08,
+    "Wood Thrush": 0.31
+   },
+   "confidence": 0.12,
+   "contributors": [],
+   "event_id": "call-0",
+   "feature_summary": {
+    "spatial_display_mode": "localized",
+    "winner_member": "birdnet"
+   },
+   "gdop": 2.0,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "call-0",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.95,
+   "label_id": null,
+   "position_covariance_m2": [
+    [
+     9.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     16.0
+    ]
+   ],
+   "position_geo": {
+    "alt_m": 226.0,
+    "lat": 40.0001619,
+    "lon": -87.9997182
+   },
+   "position_m": [
+    24.0,
+    18.0,
+    6.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "localized",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/call-0.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "localized",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781103580000000000,
+   "toa_ns": 1781103580000000000,
+   "tor_ns": 1781103581000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.81
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "call-1",
+   "feature_summary": {
+    "spatial_display_mode": "node_only",
+    "winner_member": "birdnet"
+   },
+   "gdop": null,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "call-1",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.81,
+   "label_id": null,
+   "position_covariance_m2": null,
+   "position_geo": {
+    "alt_m": 220.0,
+    "lat": 40.0003597,
+    "lon": -87.998239
+   },
+   "position_m": [
+    150.0,
+    40.0,
+    0.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "orchard:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "omni",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/call-1.wav",
+   "source_node_id": "orchard",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "orchard:0",
+    "orchard:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "node_only",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781103575000000000,
+   "toa_ns": 1781103575000000000,
+   "tor_ns": 1781103576000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-1",
+   "feature_summary": {
+    "spatial_display_mode": "node_only",
+    "winner_member": "birdnet"
+   },
+   "gdop": null,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-1",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": null,
+   "position_geo": {
+    "alt_m": 220.0,
+    "lat": 40.0,
+    "lon": -88.0
+   },
+   "position_m": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "omni",
+   "retention_tier": "short",
+   "review_label": "Song Sparrow",
+   "review_label_category": "wildlife",
+   "review_label_id": null,
+   "review_notes": "buzzy ending",
+   "review_state": "confirmed",
+   "review_updated_ns": 1781103600000000000,
+   "snippet_path": "snippets/past-robin-1.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "node_only",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781098981000000000,
+   "toa_ns": 1781098981000000000,
+   "tor_ns": 1781098982000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-0",
+   "feature_summary": {
+    "spatial_display_mode": "localized",
+    "winner_member": "birdnet"
+   },
+   "gdop": 2.0,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-0",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": [
+    [
+     9.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     16.0
+    ]
+   ],
+   "position_geo": {
+    "alt_m": 226.0,
+    "lat": 40.0001619,
+    "lon": -87.9997182
+   },
+   "position_m": [
+    24.0,
+    18.0,
+    6.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "localized",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "confirmed",
+   "review_updated_ns": 1781103600000000000,
+   "snippet_path": "snippets/past-robin-0.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "localized",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781098980000000000,
+   "toa_ns": 1781098980000000000,
+   "tor_ns": 1781098981000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-2",
+   "feature_summary": {
+    "spatial_display_mode": "localized",
+    "winner_member": "birdnet"
+   },
+   "gdop": 2.0,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-2",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": [
+    [
+     9.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     16.0
+    ]
+   ],
+   "position_geo": {
+    "alt_m": 226.0,
+    "lat": 40.0001619,
+    "lon": -87.9996948
+   },
+   "position_m": [
+    26.0,
+    18.0,
+    6.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "localized",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-2.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "localized",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781095382000000000,
+   "toa_ns": 1781095382000000000,
+   "tor_ns": 1781095383000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-3",
+   "feature_summary": {
+    "spatial_display_mode": "node_only",
+    "winner_member": "birdnet"
+   },
+   "gdop": null,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-3",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": null,
+   "position_geo": {
+    "alt_m": 220.0,
+    "lat": 40.0,
+    "lon": -88.0
+   },
+   "position_m": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "omni",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-3.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "node_only",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781091783000000000,
+   "toa_ns": 1781091783000000000,
+   "tor_ns": 1781091784000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-4",
+   "feature_summary": {
+    "spatial_display_mode": "localized",
+    "winner_member": "birdnet"
+   },
+   "gdop": 2.0,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-4",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": [
+    [
+     9.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     16.0
+    ]
+   ],
+   "position_geo": {
+    "alt_m": 226.0,
+    "lat": 40.0001619,
+    "lon": -87.9996713
+   },
+   "position_m": [
+    28.0,
+    18.0,
+    6.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "localized",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-4.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "localized",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781088184000000000,
+   "toa_ns": 1781088184000000000,
+   "tor_ns": 1781088185000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-5",
+   "feature_summary": {
+    "spatial_display_mode": "node_only",
+    "winner_member": "birdnet"
+   },
+   "gdop": null,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-5",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": null,
+   "position_geo": {
+    "alt_m": 220.0,
+    "lat": 40.0,
+    "lon": -88.0
+   },
+   "position_m": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "omni",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-5.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "node_only",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1781012585000000000,
+   "toa_ns": 1781012585000000000,
+   "tor_ns": 1781012586000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-6",
+   "feature_summary": {
+    "spatial_display_mode": "localized",
+    "winner_member": "birdnet"
+   },
+   "gdop": 2.0,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-6",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": [
+    [
+     9.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     4.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     16.0
+    ]
+   ],
+   "position_geo": {
+    "alt_m": 226.0,
+    "lat": 40.0001619,
+    "lon": -87.9996478
+   },
+   "position_m": [
+    30.0,
+    18.0,
+    6.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "localized",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-6.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "localized",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1780926186000000000,
+   "toa_ns": 1780926186000000000,
+   "tor_ns": 1780926187000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  },
+  {
+   "alternative_positions_m": null,
+   "candidate_score": null,
+   "classifier_scores": {
+    "American Robin": 0.9
+   },
+   "confidence": 0.8,
+   "contributors": [],
+   "event_id": "past-robin-7",
+   "feature_summary": {
+    "spatial_display_mode": "node_only",
+    "winner_member": "birdnet"
+   },
+   "gdop": null,
+   "height_assumption": null,
+   "horizontal_outcome": null,
+   "id": "past-robin-7",
+   "iff_category": "unknown",
+   "label": "American Robin",
+   "label_category": "wildlife",
+   "label_confidence": 0.9,
+   "label_id": null,
+   "position_covariance_m2": null,
+   "position_geo": {
+    "alt_m": 220.0,
+    "lat": 40.0,
+    "lon": -88.0
+   },
+   "position_m": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "promote_to_training": false,
+   "range_lower_bound_m": null,
+   "received_level_db": -48.5,
+   "reference_sensor": "creek:0",
+   "report_window_end_ns": null,
+   "report_window_start_ns": null,
+   "reporting_modality": "omni",
+   "retention_tier": "short",
+   "review_label": null,
+   "review_label_category": null,
+   "review_label_id": null,
+   "review_notes": null,
+   "review_state": "unreviewed",
+   "review_updated_ns": null,
+   "snippet_path": "snippets/past-robin-7.wav",
+   "source_node_id": "creek",
+   "source_observation_ids": [],
+   "source_sensors": [
+    "creek:0",
+    "creek:1"
+   ],
+   "source_type": "raw_sensor",
+   "spatial_display_mode": "node_only",
+   "stale_ns": null,
+   "tdoa_s": {},
+   "time_quality": "gps_locked",
+   "timestamp_ns": 1780666987000000000,
+   "toa_ns": 1780666987000000000,
+   "tor_ns": 1780666988000000000,
+   "track_id": null,
+   "training_example_kind": null,
+   "zone_ids": []
+  }
+ ],
+ "total": 10
+}

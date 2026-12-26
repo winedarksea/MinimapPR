@@ -1,0 +1,94 @@
+[
+ {
+  "audio_source": "detection",
+  "audio_unavailable_reason": null,
+  "destination": "cop",
+  "detection_id": "call-0",
+  "evidence_clip_id": null,
+  "evidence_status": null,
+  "id": "alert-open",
+  "payload": {
+   "message": "American Robin near Creek"
+  },
+  "priority": "high",
+  "rule_id": "robin-near-creek",
+  "status": "sent",
+  "timestamp_ns": 1781103580000000000,
+  "track_id": null,
+  "updated_ns": 1781103580000000000
+ },
+ {
+  "audio_source": "none",
+  "audio_unavailable_reason": null,
+  "destination": "effector",
+  "detection_id": null,
+  "evidence_clip_id": null,
+  "evidence_status": null,
+  "id": "alert-failed",
+  "payload": {
+   "delivered": false,
+   "error": "camera offline",
+   "message": "Point camera at Canada Goose"
+  },
+  "priority": "medium",
+  "rule_id": "goose-camera",
+  "status": "escalated",
+  "timestamp_ns": 1781103510000000000,
+  "track_id": "track-goose",
+  "updated_ns": 1781103510000000000
+ },
+ {
+  "audio_source": "detection",
+  "audio_unavailable_reason": null,
+  "destination": "cop",
+  "detection_id": "call-3",
+  "evidence_clip_id": null,
+  "evidence_status": null,
+  "id": "alert-dismissed",
+  "payload": {
+   "message": "Blue Jay calling"
+  },
+  "priority": "low",
+  "rule_id": "jay-loud",
+  "status": "dismissed",
+  "timestamp_ns": 1781103480000000000,
+  "track_id": null,
+  "updated_ns": 1781103480000000000
+ },
+ {
+  "audio_source": "none",
+  "audio_unavailable_reason": null,
+  "destination": "cop",
+  "detection_id": null,
+  "evidence_clip_id": null,
+  "evidence_status": null,
+  "id": "alert-acknowledged",
+  "payload": {
+   "message": "Canada Goose overhead"
+  },
+  "priority": "medium",
+  "rule_id": "goose-overhead",
+  "status": "acknowledged",
+  "timestamp_ns": 1781103060000000000,
+  "track_id": "track-goose",
+  "updated_ns": 1781103060000000000
+ },
+ {
+  "audio_source": "none",
+  "audio_unavailable_reason": null,
+  "destination": "cop",
+  "detection_id": null,
+  "evidence_clip_id": null,
+  "evidence_status": null,
+  "id": "alert-transcript",
+  "payload": {
+   "message": "Speech transcript contained \"help me\""
+  },
+  "priority": "high",
+  "rule_id": "speech-help",
+  "status": "sent",
+  "timestamp_ns": 1781102400000000000,
+  "track_id": null,
+  "updated_ns": 1781102400000000000
+ }
+]

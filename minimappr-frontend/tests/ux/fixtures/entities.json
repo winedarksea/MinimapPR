@@ -1,0 +1,34 @@
+{
+ "enabled": true,
+ "entities": [
+  {
+   "absorbed_detection_count": 0,
+   "bearing": null,
+   "canonical_detection_id": "call-1",
+   "contour_geo": null,
+   "detection_count": 1,
+   "first_heard_ns": 1781103575000000000,
+   "horizontal_uncertainty_m": null,
+   "id": "entity-orchard-robin",
+   "label_category": "wildlife",
+   "last_heard_ns": 1781103575000000000,
+   "last_pulse_ns": 1781103575000000000,
+   "last_spatial_update_ns": null,
+   "position_geo": null,
+   "position_m": null,
+   "reporting_node_id": "orchard",
+   "reporting_node_ids": [
+    "orchard"
+   ],
+   "species_belief": {
+    "American Robin": 0.81
+   },
+   "species_top_label": "American Robin",
+   "species_top_probability": 0.81,
+   "state": "heard_nearby",
+   "track_id": null,
+   "uncertainty_ellipse": null
+  }
+ ],
+ "generated_ns": 1781103600000000000
+}

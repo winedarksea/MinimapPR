@@ -1,0 +1,54 @@
+[
+ {
+  "created_ns": 1781103600000000000,
+  "id": "zone-pond",
+  "name": "Pond",
+  "polygon_geo": [
+   [
+    40.0001,
+    -88.0004
+   ],
+   [
+    40.0001,
+    -87.9997
+   ],
+   [
+    40.0006,
+    -87.9997
+   ],
+   [
+    40.0006,
+    -88.0004
+   ]
+  ],
+  "properties": {
+   "note": "nesting"
+  },
+  "zone_type": "interest_zone"
+ },
+ {
+  "created_ns": 1781103600000000000,
+  "id": "zone-road",
+  "name": "Road",
+  "polygon_geo": [
+   [
+    39.999,
+    -88.001
+   ],
+   [
+    39.999,
+    -87.998
+   ],
+   [
+    39.9993,
+    -87.998
+   ],
+   [
+    39.9993,
+    -88.001
+   ]
+  ],
+  "properties": {},
+  "zone_type": "exclusion_zone"
+ }
+]
