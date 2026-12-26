@@ -38,3 +38,9 @@ def json_loads(raw: str | None, fallback: Any) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return fallback
+
+
+def json_object(raw: str | None) -> dict[str, Any]:
+    """The stored object; empty for an unreadable column or another JSON type, so one bad row cannot fail a list."""
+    value = json_loads(raw, None)
+    return value if isinstance(value, dict) else {}
