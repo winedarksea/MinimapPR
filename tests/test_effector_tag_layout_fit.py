@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -69,6 +70,17 @@ def test_a_wrong_tape_distance_is_named() -> None:
     tags, pairs, angles = _measure(MountModel(10.0), seed=1)
     pairs[2] = TagToTagDistance(1, 3, pairs[2].distance_m + 0.4)
     assert "tag 1 to tag 3" in fit_tag_layout(tags, pairs, angles, upside_down=False).doubtful
+
+
+def test_swapped_tags_and_wrong_signs_are_contradicted_but_good_tapes_are_not() -> None:
+    mount = MountModel(322.0, 0.5, 1.5, -1.0)
+    for seed in range(12):
+        assert fit_tag_layout(*_measure(mount, seed=seed), upside_down=False).contradicted_tag_id is None
+    tags, pairs, angles = _measure(mount, seed=4)
+    swapped = {**angles, 1: angles[4], 4: angles[1]}
+    assert fit_tag_layout(tags, pairs, swapped, upside_down=False).contradicted_tag_id is not None
+    tags[1] = replace(tags[1], height_above_camera_m=-tags[1].height_above_camera_m)
+    assert fit_tag_layout(tags, pairs, angles, upside_down=False).contradicted_tag_id is not None
 
 
 def test_tags_the_camera_missed_do_not_prevent_a_fit() -> None:

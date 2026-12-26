@@ -44,6 +44,9 @@ class PtzCalibration:
     created_ns: int
     # What the fit said about itself, shown to the user as is.
     report: dict[str, Any] = field(default_factory=dict)
+    # The motor count was seen to shift. Kept here because a reconnect or a restart does
+    # not undo that; only a passed check or a new calibration does.
+    motor_count_shifted: bool = False
 
     def to_config(self) -> dict[str, Any]:
         return asdict(self)
@@ -65,6 +68,7 @@ class PtzCalibration:
                 picture=CameraPictureSettings(**value["picture"]),
                 created_ns=int(value["created_ns"]),
                 report=dict(value.get("report") or {}),
+                motor_count_shifted=bool(value.get("motor_count_shifted")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             logger.warning("saved camera calibration is unusable and is ignored: %s", exc)

@@ -19,6 +19,10 @@ from minimappr.models import Vec3
 
 effector_calibration_router = APIRouter(prefix="/api/v1/nodes/{node_id}/effector/calibration")
 
+# Far more than a room needs. The tape fit takes seconds beyond this.
+_MOST_TAGS = 16
+_MOST_TAG_PAIRS = _MOST_TAGS * (_MOST_TAGS - 1) // 2
+
 
 class _PointedAtBody(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
@@ -36,7 +40,7 @@ class _MeasuredTag(BaseModel):
 
 
 class _TagFitBody(BaseModel):
-    tags: list[_MeasuredTag] = Field(min_length=1, max_length=100)
+    tags: list[_MeasuredTag] = Field(min_length=1, max_length=_MOST_TAGS)
     # Measured from the camera instead of from the site origin.
     relative_to_camera: bool = False
 
@@ -56,7 +60,8 @@ class _TapedTagBody(BaseModel):
     distance_m: float = Field(gt=0.0)
     # Above the same floor as the lens height.
     height_m: float
-    # Compass bearing from the camera, clockwise from north.
+    # From the camera, clockwise from true north: a magnetic reading needs the local
+    # declination added first.
     bearing_deg: float
 
 
@@ -71,8 +76,8 @@ class _TapeFitBody(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     lens_height_m: float
-    tags: list[_TapedTagBody] = Field(min_length=1, max_length=100)
-    tag_distances: list[_TagPairBody] = Field(default_factory=list, max_length=1000)
+    tags: list[_TapedTagBody] = Field(min_length=1, max_length=_MOST_TAGS)
+    tag_distances: list[_TagPairBody] = Field(default_factory=list, max_length=_MOST_TAG_PAIRS)
 
     @field_validator("tags")
     @classmethod

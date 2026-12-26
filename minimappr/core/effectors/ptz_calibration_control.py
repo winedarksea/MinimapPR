@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Awaitable, Callable
 
-from minimappr.core.effectors.april_tag_survey import TagSurveyResult, survey_tags_in_view
-from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.april_tag_survey import TagSighting, TagSurveyResult, survey_tags_in_view
+from minimappr.core.effectors.base import EffectorDriverError, ExecutionResult
 from minimappr.core.effectors.ptz_calibration_record import CALIBRATION_CONFIG_KEY, PtzCalibration
 from minimappr.core.effectors.ptz_mount_calibration import (
     CalibrationError,
@@ -27,7 +28,7 @@ from minimappr.models import Vec3
 logger = logging.getLogger(__name__)
 
 
-def _failed(error: CalibrationError) -> ExecutionResult:
+def _failed(error: EffectorDriverError) -> ExecutionResult:
     return ExecutionResult(status="REJECTED", failure_class=error.reason)
 
 
@@ -60,6 +61,7 @@ class PtzCalibrationControlMixin:
             return rejection
         driver = runtime.driver
         found: list[TagSurveyResult] = []
+        count_epoch = driver.count_epoch
 
         async def _survey() -> ExecutionResult:
             found.append(await survey_tags_in_view(driver))
@@ -70,6 +72,9 @@ class PtzCalibrationControlMixin:
             # The motor count shifted, or a power cut may have shifted it.
             runtime.tag_sightings.clear()
             runtime.tag_sightings_count_epoch = driver.count_epoch
+        if found and driver.count_epoch is not count_epoch:
+            # Some of these were seen before the shift, some after.
+            return ExecutionResult(status="FAILED", failure_class="position_jumped")
         if found:
             runtime.tag_sightings.update({sighting.tag.tag_id: sighting for sighting in found[0].sightings})
             missed = found[0].missed_tag_ids
@@ -98,7 +103,22 @@ class PtzCalibrationControlMixin:
         driver = runtime.driver
         if driver.calibration is None:
             return ExecutionResult(status="REJECTED", failure_class="not_calibrated")
-        return await self._run_calibration_move(runtime, lambda: check_against_tags(driver, driver.calibration))
+        changed = [reason for reason in driver.calibration_outdated_by() if reason != "motor_count"]
+        if changed:
+            # The tags would look misplaced, and the motor count would get the blame.
+            return ExecutionResult(status="REJECTED", failure_class=f"calibration_outdated:{changed[0]}")
+        result = await self._run_calibration_move(runtime, lambda: check_against_tags(driver, driver.calibration))
+        await self._remember_motor_count_state(runtime)
+        return result
+
+    async def _remember_motor_count_state(self, runtime: PtzRuntime) -> None:
+        """Save whether the count shifted, for the next connection and the next start."""
+        calibration = getattr(runtime.driver, "calibration", None)
+        if calibration is None or calibration.motor_count_shifted == runtime.driver.motor_count_shifted:
+            return
+        await self._store_calibration(
+            runtime.spec.id, replace(calibration, motor_count_shifted=runtime.driver.motor_count_shifted)
+        )
 
     async def calibrate_from_pointing(self, node_id: str, point_m: Vec3) -> ExecutionResult:
         """The camera now looks at ``point_m``: set the heading, taking the mount as level."""
@@ -128,7 +148,7 @@ class PtzCalibrationControlMixin:
         """Fit the recorded sightings of these tags to their measured positions and save the result."""
 
         async def _fit(runtime: PtzRuntime) -> PtzCalibration:
-            return self._fit_tags(runtime, tag_positions_m, relative_to_camera)
+            return await self._fit_tags(runtime, tag_positions_m, relative_to_camera)
 
         return await self._calibrate(node_id, _fit)
 
@@ -142,21 +162,24 @@ class PtzCalibrationControlMixin:
             _require_same_count(runtime)
             picture = driver.picture_settings()
             sightings = {tag.tag_id: runtime.tag_sightings[tag.tag_id] for tag in tags if tag.tag_id in runtime.tag_sightings}
-            layout = fit_tag_layout(
+            # Off the event loop: it takes long enough to delay live audio.
+            layout = await asyncio.to_thread(
+                fit_tag_layout,
                 tags,
                 tag_to_tag,
                 {tag_id: driver.survey_angles(seen.position, seen.tag.x, seen.tag.y) for tag_id, seen in sightings.items()},
                 upside_down=picture.camera_is_upside_down,
             )
             report = _layout_report(layout)
-            if layout.mount.rms_error_deg > MountFitConfig().largest_rms_error_deg:
+            _refuse_bad_fit(runtime, layout.mount, report)
+            if layout.contradicted_tag_id is not None:
                 logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
-                raise CalibrationError("measurements_disagree:" + _worst_tag(layout.mount))
-            return self._tag_calibration(runtime, layout.mount, list(sightings), report)
+                raise CalibrationError(f"measurements_disagree:{layout.contradicted_tag_id}")
+            return self._tag_calibration(runtime, layout.mount, list(sightings.values()), report)
 
         return await self._calibrate(node_id, _fit)
 
-    def _fit_tags(
+    async def _fit_tags(
         self, runtime: PtzRuntime, tag_positions_m: dict[int, Vec3], relative_to_camera: bool
     ) -> PtzCalibration:
         driver, camera_m = runtime.driver, runtime.spec.position_m
@@ -172,18 +195,19 @@ class PtzCalibrationControlMixin:
                 point_m = tuple(camera + offset for camera, offset in zip(camera_m, point_m))
             sightings.append(MountSighting(str(tag_id), pan_deg, elevation_deg, point_m))
         picture = driver.picture_settings()
-        fit = fit_mount(sightings, camera_m, upside_down=picture.camera_is_upside_down)
+        recorded = [runtime.tag_sightings[tag_id] for tag_id in tag_positions_m]
+        fit = await asyncio.to_thread(fit_mount, sightings, camera_m, upside_down=picture.camera_is_upside_down)
         report = _report(fit, tag_positions_m, relative_to_camera)
-        if fit.rms_error_deg > MountFitConfig().largest_rms_error_deg:
-            logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
-            raise CalibrationError("measurements_disagree:" + _worst_tag(fit))
-        return self._tag_calibration(runtime, fit, list(tag_positions_m), report)
+        _refuse_bad_fit(runtime, fit, report)
+        return self._tag_calibration(runtime, fit, recorded, report)
 
     @staticmethod
     def _tag_calibration(
-        runtime: PtzRuntime, fit: MountFit, tag_ids: list[int], report: dict[str, Any]
+        runtime: PtzRuntime, fit: MountFit, sightings: list[TagSighting], report: dict[str, Any]
     ) -> PtzCalibration:
-        zooms = [runtime.tag_sightings[tag_id].position.zoom_counts for tag_id in tag_ids]
+        # Again, because the count can have shifted during the fit.
+        _require_same_count(runtime)
+        zooms = [sighting.position.zoom_counts for sighting in sightings]
         calibration = PtzCalibration(
             mount=fit.mount,
             camera_position_m=runtime.spec.position_m,
@@ -215,23 +239,29 @@ class PtzCalibrationControlMixin:
             return ExecutionResult(status="REJECTED", failure_class="camera_not_at_rest")
         try:
             calibration = await fit(runtime)
-        except CalibrationError as exc:
+        except EffectorDriverError as exc:
+            # Also a camera that does not answer when asked where it points.
             return _failed(exc)
         return await self._save_calibration(node_id, calibration)
 
     async def _save_calibration(self, node_id: str, calibration: PtzCalibration | None) -> ExecutionResult:
+        if not await self._store_calibration(node_id, calibration):
+            return ExecutionResult(status="FAILED", failure_class="not_found")
+        if calibration is not None:
+            self._runtimes[node_id].driver.motor_count_confirmed()
+        return ExecutionResult(status="COMPLETED")
+
+    async def _store_calibration(self, node_id: str, calibration: PtzCalibration | None) -> bool:
         node = await self._storage.get_node_by_id(node_id)
         if node is None:
-            return ExecutionResult(status="FAILED", failure_class="not_found")
+            return False
         capability_config = dict(node.get("capability_config") or {})
         capability_config.pop(CALIBRATION_CONFIG_KEY, None)
         if calibration is not None:
             capability_config[CALIBRATION_CONFIG_KEY] = calibration.to_config()
         await self._storage.update_node_operator_fields(node_id, capability_config=capability_config)
         await self.refresh_node({**node, "capability_config": capability_config})
-        if calibration is not None:
-            self._runtimes[node_id].driver.motor_count_confirmed()
-        return ExecutionResult(status="COMPLETED")
+        return True
 
 
 def _require_same_count(runtime: PtzRuntime) -> None:
@@ -239,10 +269,11 @@ def _require_same_count(runtime: PtzRuntime) -> None:
         raise CalibrationError("position_jumped")
 
 
-def _worst_tag(fit: MountFit) -> str:
-    # Without itself, a wrong point stands out; with it, it drags the others along.
-    errors = fit.error_deg_without_itself or fit.error_deg_by_label
-    return max(errors, key=errors.get)
+def _refuse_bad_fit(runtime: PtzRuntime, fit: MountFit, report: dict[str, Any]) -> None:
+    refusal = fit.refusal(MountFitConfig())
+    if refusal is not None:
+        logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
+        raise CalibrationError(refusal)
 
 
 def _layout_report(layout: TagLayoutFit) -> dict[str, Any]:

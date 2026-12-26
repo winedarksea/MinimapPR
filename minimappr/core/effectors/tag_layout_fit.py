@@ -55,6 +55,10 @@ class TagLayoutConfig:
     compass_sigma_deg: float = 5.0
     # A measurement this many sigmas off is named as doubtful.
     doubtful_sigmas: float = 2.5
+    # Tag positions are fitted too and bend to swapped tags or a wrong sign, so the camera's
+    # own error stays small. In a simulated room such mistakes gave 7 to 36; good
+    # measurements stayed below 3, there and in a real room.
+    largest_misfit_sigmas: float = 6.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +71,8 @@ class TagLayoutFit:
     # Measurement name to (what the solution implies, minus what was measured) in sigmas.
     misfit_sigmas: dict[str, float]
     doubtful: list[str]
+    # The tag whose measurements disagree most, if that is too much to use the fit.
+    contradicted_tag_id: int | None = None
 
 
 def fit_tag_layout(
@@ -236,5 +242,15 @@ def _report(
         tag_offsets_m=solution.offsets,
         heading_sigma_deg=solution.heading_sigma_deg,
         misfit_sigmas=solution.misfits,
+        contradicted_tag_id=_contradicted_tag(solution.misfits, seen, config),
         doubtful=sorted(name for name, sigmas in solution.misfits.items() if abs(sigmas) > config.doubtful_sigmas),
+    )
+
+
+def _contradicted_tag(misfits: dict[str, float], seen: list[TapedTag], config: TagLayoutConfig) -> int | None:
+    if max(map(abs, misfits.values())) <= config.largest_misfit_sigmas:
+        return None
+    return max(
+        (tag.tag_id for tag in seen),
+        key=lambda tag_id: sum(sigmas**2 for name, sigmas in misfits.items() if name.startswith(f"tag {tag_id} ")),
     )

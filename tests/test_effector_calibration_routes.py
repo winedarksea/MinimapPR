@@ -11,7 +11,7 @@ pytest.importorskip("cv2")
 
 from fastapi.testclient import TestClient
 
-from minimappr.core.effectors import april_tag_survey
+from minimappr.core.effectors import april_tag_survey, ptz_calibration_control
 from minimappr.core.effectors.april_tag_survey import TagSurveyConfig, find_april_tags
 from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.ptz_mount_calibration import MountModel
@@ -163,6 +163,18 @@ def test_a_shifted_motor_count_is_caught_by_looking_at_a_tag(client: TestClient,
     aimed = client.post(f"{_BASE}/aim", json={"target": [0.0, 5.0, 2.0]})
     assert aimed.json()["failure_class"] == "calibration_outdated:motor_count"
 
+    # Neither the tags recorded before the shift nor a new connection make it right again.
+    refit = client.post(f"{_BASE}/calibration/fit", json={"tags": _measured(_TAGS_M)})
+    assert refit.json()["failure_class"] == "position_jumped"
+    transport = {**_node_body()["transport"], "port": 8081}
+    assert client.patch("/api/v1/nodes/cam-1", json={"transport": transport}).status_code == 200
+    assert client.get(f"{_BASE}/calibration").json()["outdated_by"] == ["motor_count"]
+    camera.scene.mount = replace(camera.scene.mount, heading_deg=camera.scene.mount.heading_deg + 20.0)
+    camera.look_near(_TAGS_M[1])
+    assert client.post(f"{_BASE}/calibration/check").status_code == 200
+    state = client.get(f"{_BASE}/calibration").json()
+    assert (state["outdated_by"], state["calibration"]["motor_count_shifted"]) == ([], False)
+
 
 def test_moving_the_camera_node_makes_the_calibration_outdated(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
     client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
@@ -190,6 +202,39 @@ def test_nothing_is_recorded_without_usable_tags(client: TestClient, camera: _Sc
     assert unrecorded.json()["failure_class"] == "tags_not_recorded:3"
     twice = {"tags": _measured({3: _TAGS_M[3]}) * 2}
     assert client.post(f"{_BASE}/calibration/fit", json=twice).status_code == 422
+
+
+def test_one_tag_at_an_impossible_height_is_refused(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    _survey_all(client, camera)
+    east, north, up = _TAGS_M[0]
+    # A height above the floor, entered as if measured from the camera.
+    body = {"tags": [{"tag_id": 0, "position_m": [east, north, up]}], "relative_to_camera": True}
+    assert client.post(f"{_BASE}/calibration/fit", json=body).json()["failure_class"] == "mount_tilt_implausible"
+
+
+def test_pointing_reports_a_camera_that_does_not_answer(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    camera.refused_commands.add("GetPtzCurPos")
+    answer = client.post(f"{_BASE}/calibration/pointed-at", json={"point": [0.0, 5.0]})
+    assert (answer.status_code, answer.json()["failure_class"]) == (409, "command_refused")
+
+
+def test_a_count_shift_during_a_survey_discards_what_it_found(
+    client: TestClient, camera: _SceneCamera, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    survey = ptz_calibration_control.survey_tags_in_view
+
+    async def _survey_with_shift(driver):
+        result = await survey(driver)
+        driver.count_epoch = object()  # As when the status poll sees the jump.
+        return result
+
+    monkeypatch.setattr(ptz_calibration_control, "survey_tags_in_view", _survey_with_shift)
+    camera.look_near(_TAGS_M[0])
+    answer = client.post(f"{_BASE}/calibration/survey").json()
+    assert (answer["failure_class"], answer["state"]["recorded_tag_ids"]) == ("position_jumped", [])
 
 
 def test_a_small_distant_tag_is_found_where_it_is() -> None:

@@ -39,6 +39,9 @@ class MountFitConfig:
     worst_aim_sigma_for_lean_deg: float = 1.0
     # A worse fit than this means a wrong measurement or swapped tags, not noise.
     largest_rms_error_deg: float = 3.0
+    # One or two tags fit any position perfectly, by tilting the mount. A mount taken as
+    # level cannot be off by this much, so a height or distance must be wrong.
+    largest_level_tilt_deg: float = 10.0
     checked_elevations_deg: tuple[float, ...] = (0.0, 30.0)
     checked_pan_step_deg: int = 15
     jacobian_step: float = 1e-4
@@ -101,6 +104,16 @@ class MountFit:
     # How far each point is from where the other points alone would put it.
     # Only with enough points to spare; a mismeasured point stands out here.
     error_deg_without_itself: dict[str, float]
+
+    def refusal(self, config: MountFitConfig) -> str | None:
+        """Why this must not be saved: measurements that cannot be right."""
+        if self.rms_error_deg > config.largest_rms_error_deg:
+            # Without itself, a wrong point stands out; with it, it drags the others along.
+            errors = self.error_deg_without_itself or self.error_deg_by_label
+            return "measurements_disagree:" + max(errors, key=errors.get)
+        if self.method == "level_mount" and abs(self.mount.tilt_offset_deg) > config.largest_level_tilt_deg:
+            return "mount_tilt_implausible"
+        return None
 
 
 def unit_direction(clockwise_deg: float, elevation_deg: float) -> np.ndarray:
