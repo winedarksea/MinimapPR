@@ -12,7 +12,7 @@ fn unreadable(error: serde_json::Error) -> String {
 
 /// An answer that is one record.
 pub(super) fn read_record<T: DeserializeOwned>(text: &str) -> Result<FeedAnswer<T>, String> {
-    serde_json::from_str(text).map(FeedAnswer::complete).map_err(unreadable)
+    serde_json::from_str(text).map(FeedAnswer::one_record).map_err(unreadable)
 }
 
 pub(super) fn read_records<T: DeserializeOwned>(text: &str) -> Result<FeedAnswer<Vec<T>>, String> {
@@ -25,6 +25,7 @@ pub(super) fn read_bird_entities(text: &str) -> Result<FeedAnswer<(bool, Vec<Bir
     let birds = read_each(listing.entities)?;
     Ok(FeedAnswer {
         data: (listing.enabled, birds.data),
+        record_count: birds.record_count,
         unreadable_record_count: birds.unreadable_record_count,
     })
 }
@@ -43,7 +44,7 @@ fn read_each<T: DeserializeOwned>(records: Vec<Value>) -> Result<FeedAnswer<Vec<
     if record_count > 0 && readable.is_empty() {
         return Err(format!("none of its {record_count} records could be read"));
     }
-    Ok(FeedAnswer { unreadable_record_count: record_count - readable.len(), data: readable })
+    Ok(FeedAnswer { record_count, unreadable_record_count: record_count - readable.len(), data: readable })
 }
 
 #[cfg(test)]
@@ -59,7 +60,7 @@ mod tests {
         )
         .unwrap();
         let ids: Vec<_> = answer.data.iter().map(|call| call.event_id.as_str()).collect();
-        assert_eq!((ids, answer.unreadable_record_count), (vec!["a", "e"], 3));
+        assert_eq!((ids, answer.record_count, answer.unreadable_record_count), (vec!["a", "e"], 5, 3));
         let tracks = read_records::<Track>(r#"[{"id":"t"},{"id":"u","position_covariance_m2":[[null]]}]"#).unwrap();
         assert_eq!((tracks.data.len(), tracks.unreadable_record_count), (1, 1));
     }

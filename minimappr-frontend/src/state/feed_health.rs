@@ -62,12 +62,15 @@ pub enum FeedAvailability {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeedAnswer<T> {
     pub data: T,
+    /// All that were sent, the unreadable ones too.
+    pub record_count: usize,
     pub unreadable_record_count: usize,
 }
 
 impl<T> FeedAnswer<T> {
-    pub fn complete(data: T) -> Self {
-        Self { data, unreadable_record_count: 0 }
+    /// An answer that is one record.
+    pub fn one_record(data: T) -> Self {
+        Self { data, record_count: 1, unreadable_record_count: 0 }
     }
 }
 
@@ -78,6 +81,9 @@ pub struct FeedHealth {
     pub last_error: Option<String>,
     /// Browser wall clock, milliseconds.
     pub last_success_ms: Option<f64>,
+    /// Records that the last answer held. The shown data changes between answers, so only
+    /// this tells whether the answer was cut at its limit.
+    pub answered_record_count: usize,
     /// Records of the last answer that are missing in the shown data.
     pub unreadable_record_count: usize,
 }
@@ -87,8 +93,14 @@ impl FeedHealth {
         self.is_loading = true;
     }
 
-    fn load_succeeded(&mut self, now_ms: f64, unreadable_record_count: usize) {
-        *self = Self { is_loading: false, last_error: None, last_success_ms: Some(now_ms), unreadable_record_count };
+    fn load_succeeded(&mut self, now_ms: f64, answered_record_count: usize, unreadable_record_count: usize) {
+        *self = Self {
+            is_loading: false,
+            last_error: None,
+            last_success_ms: Some(now_ms),
+            answered_record_count,
+            unreadable_record_count,
+        };
     }
 
     fn load_failed(&mut self, reason: String) {
@@ -143,7 +155,9 @@ impl FeedHealthSignals {
     ) -> Option<T> {
         match outcome {
             Ok(answer) => {
-                self.of(feed).update(|health| health.load_succeeded(now_ms, answer.unreadable_record_count));
+                self.of(feed).update(|health| {
+                    health.load_succeeded(now_ms, answer.record_count, answer.unreadable_record_count);
+                });
                 Some(answer.data)
             }
             Err(reason) => {
@@ -163,7 +177,7 @@ mod tests {
         Owner::new().with(|| {
             let health = FeedHealthSignals::new();
             health.record_load_started(PolledFeed::CopStatus);
-            assert_eq!(health.record_outcome(PolledFeed::CopStatus, Ok(FeedAnswer::complete(3)), 1_000.0), Some(3));
+            assert_eq!(health.record_outcome(PolledFeed::CopStatus, Ok(FeedAnswer::one_record(3)), 1_000.0), Some(3));
             health.record_load_started(PolledFeed::CopStatus);
             let failed: Result<FeedAnswer<i32>, String> = Err("HTTP 503".to_string());
             assert_eq!(health.record_outcome(PolledFeed::CopStatus, failed, 4_000.0), None);
@@ -183,7 +197,7 @@ mod tests {
         health.load_failed("HTTP 500".to_string());
         health.load_started();
         assert_eq!(health.availability(), FeedAvailability::Failed { reason: "HTTP 500".to_string() });
-        health.load_succeeded(1.0, 0);
+        health.load_succeeded(1.0, 0, 0);
         assert_eq!(health.availability(), FeedAvailability::Current);
     }
 
