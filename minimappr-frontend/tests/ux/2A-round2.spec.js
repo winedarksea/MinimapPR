@@ -38,12 +38,12 @@ test("without a clip only “Do not include” can be chosen, and Confirm works"
   await expect(openCall(page)).toHaveText("call-4");
   await expect(panelOf(page)).toContainText("This call has no clip, so it cannot be a training example.");
   for (const value of ["positive", "negative"]) {
-    await expect(trainingField(page).locator(`option[value="${value}"]`)).toBeDisabled();
+    await expect(trainingField(page).locator(`option[value="${value}"]`)).toHaveJSProperty("disabled", true);
   }
-  await expect(trainingField(page).locator('option[value="none"]')).toBeEnabled();
+  await expect(trainingField(page).locator('option[value="none"]')).toHaveJSProperty("disabled", false);
   await button(panelOf(page), "Confirm").click();
   await expect(openCall(page)).toHaveText("call-5");
-  await expect(trainingField(page).locator('option[value="positive"]')).toBeEnabled();
+  await expect(trainingField(page).locator('option[value="positive"]')).toHaveJSProperty("disabled", false);
   expect(api.requestsTo(REVIEW).map(({ body }) => body.promote_to_training)).toEqual([false]);
 });
 
@@ -65,7 +65,7 @@ test("a clip that was cleaned up since cannot become a training example", async 
   api.override("GET /api/v1/detections/:id/audio", { status: 404, json: { detail: "Snippet has expired" } });
   await openReview(page, open);
   await expect(panelOf(page)).toContainText("This call has no clip, so it cannot be a training example.");
-  await expect(trainingField(page).locator('option[value="positive"]')).toBeDisabled();
+  await expect(trainingField(page).locator('option[value="positive"]')).toHaveJSProperty("disabled", true);
 });
 
 test("a draft survives leaving Review, and the browser asks before it is lost", async ({ page, open }) => {
