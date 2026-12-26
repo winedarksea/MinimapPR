@@ -16,7 +16,7 @@
 
 use super::*;
 use minimappr_core::localization_event_timing::{
-    derive_event_timing, same_event_trigger_window_seconds,
+    derive_event_timing, pair_arrival_lag_seconds, same_event_trigger_window_seconds,
     worst_two_node_clock_uncertainty_seconds, CrossNodeGeometry, DerivedEventTiming,
     EventTimingConfig,
 };
@@ -141,6 +141,30 @@ pub(crate) fn same_event_window_seconds_for_cooldown(
         f64::from(sound_speed_mps),
         &event_timing_config(config),
     )
+}
+
+/// The longest one sound can take between two different nodes of the layout,
+/// plus their clock margin; `None` for one node or a node not in the layout.
+pub(crate) fn cross_node_travel_seconds(
+    layout: &SolveSensorLayout,
+    config: &DspWorkerConfig,
+    sound_speed_mps: f32,
+    node_a: &str,
+    node_b: &str,
+    node_clock_uncertainty_seconds: impl Fn(&str) -> f64,
+) -> Option<f64> {
+    if node_a == node_b {
+        return None;
+    }
+    Some(pair_arrival_lag_seconds(
+        node_pair_distance_m(layout, node_a, node_b)?,
+        worst_two_node_clock_uncertainty_seconds([
+            node_clock_uncertainty_seconds(node_a),
+            node_clock_uncertainty_seconds(node_b),
+        ]),
+        f64::from(sound_speed_mps),
+        event_timing_config(config).clock_margin_sigma,
+    ))
 }
 
 fn eligible_sensors(layout: &SolveSensorLayout) -> impl Iterator<Item = &SolveSensorEntry> {

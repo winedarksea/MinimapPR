@@ -72,6 +72,8 @@ mod dsp_dispatch_gates;
 // Use-case plan 1E (pre-declared by 0A): per-event short classifier clips.
 #[path = "dsp_event_classifier_clip.rs"]
 mod dsp_event_classifier_clip;
+#[path = "dsp_event_first_arrival.rs"]
+mod dsp_event_first_arrival;
 // Use-case plan 2A (pre-declared by 0A): impulse detector family.
 #[path = "dsp_impulse_detector_family.rs"]
 mod dsp_impulse_detector_family;
