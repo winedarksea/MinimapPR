@@ -1,5 +1,6 @@
 //! A selected alert: what fired, and the way to the call or track behind it.
 
+use super::page_links::ReviewLink;
 use super::parts::{or_not_recorded, words_of, ActionRow, NameAndFacts, TechnicalDetails};
 use super::place::{place_of_call, place_of_track, PlaceBlock};
 use crate::event_text::age_text;
@@ -50,8 +51,10 @@ pub fn SelectedAlert(alert: Memo<Alert>) -> impl IntoView {
             })
         };
         let has_no_link = detection_id.is_none() && track_id.is_none();
+        let review_link = detection_id.clone().map(|call_id| view! { <ReviewLink call_id /> });
         view! {
             {button(CopItemKind::Detection, "Show its call", detection_id)}
+            {review_link}
             {button(CopItemKind::Track, "Show its track", track_id)}
             {has_no_link.then(|| view! { <span class="muted">"No call or track is linked to this alert"</span> })}
         }

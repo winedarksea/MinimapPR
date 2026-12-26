@@ -56,6 +56,20 @@ pub fn detection_map_anchor(detection: &Detection, nodes: &[NodeStatus]) -> Opti
     anchor.map(|geo| (geo.lat, geo.lon))
 }
 
+/// The same for a bird: its measured position, else the node that heard it.
+pub fn bird_map_anchor(bird: &BirdEntity, nodes: &[NodeStatus]) -> Option<(f64, f64)> {
+    let anchor = match bird.location_evidence() {
+        LocationEvidence::Located => bird.position_geo.clone(),
+        LocationEvidence::DirectionOnly => {
+            let origin_node_id = bird.bearing.as_ref().map(|bearing| bearing.origin_node_id.as_str());
+            node_position(nodes, origin_node_id.or(bird.reporting_node_id.as_deref()))
+        }
+        LocationEvidence::HeardOnly => node_position(nodes, bird.reporting_node_id.as_deref()),
+        LocationEvidence::Unknown => None,
+    };
+    anchor.map(|geo| (geo.lat, geo.lon))
+}
+
 fn detection_shape(detection: &Detection, nodes: &[NodeStatus]) -> Option<HighlightShape> {
     if own_location_evidence(detection) == LocationEvidence::DirectionOnly {
         if let Some(wedge) = direction_wedge(detection, nodes) {

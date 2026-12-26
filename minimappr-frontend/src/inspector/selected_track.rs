@@ -1,5 +1,6 @@
 //! A selected track.
 
+use super::page_links::TrendsLink;
 use super::parts::{or_not_recorded, words_of, ActionRow, NameAndFacts, TechnicalDetails};
 use super::place::{place_of_track, PlaceBlock};
 use super::selected_call::covariance_text;
@@ -62,6 +63,7 @@ pub fn SelectedTrack(track: Memo<Track>) -> impl IntoView {
         <PlaceBlock place=Signal::derive(move || track.with(place_of_track)) />
         <ActionRow>
             <TrackAudioActions track_id />
+            <TrendsLink label=Signal::derive(move || track.with(|track| track.label.clone())) />
             <CenterOnMapButton map_anchor title="Center the map on the track's marker" />
         </ActionRow>
         <TechnicalDetails rows=Signal::derive(move || track.with(technical_rows)) />
