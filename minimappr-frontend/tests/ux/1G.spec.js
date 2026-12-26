@@ -32,7 +32,7 @@ test("label detail keeps the period, classifier and zone of the list, and says s
 
   await page.reload();
   await expect(summary).toHaveText("Last 24 hours · classifier birdnet · corrected names · time zone America/Chicago");
-  await expect(page.locator(".classifier-chip.active")).toContainText("birdnet");
+  await expect(page.getByRole("button", { name: "birdnet" })).toHaveAttribute("aria-pressed", "true");
   expect(filtersOf(last(api.requestsTo(LABEL_DETAIL)))).toEqual({ ...asked, window: "24h" });
 });
 

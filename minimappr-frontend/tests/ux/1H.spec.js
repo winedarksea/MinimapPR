@@ -6,6 +6,11 @@ const LABELS = "GET /api/v1/analytics/labels";
 const LABEL_DETAIL = "GET /api/v1/analytics/labels/:label";
 const HEATMAP = "GET /api/v1/analytics/heatmap";
 const last = (requests) => requests[requests.length - 1];
+/** Loaded at one path level: at a deeper address the map's script is missing until 1B (R2). */
+async function openHeatmap(page, open, query) {
+  await open(`/analysis?${query}`);
+  await page.getByRole("link", { name: "Heatmap", exact: true }).click();
+}
 const heatmapAnswer = (scene, bins, changes = {}) => ({
   ...scene.analytics_heatmap,
   bins,
@@ -15,7 +20,7 @@ const heatmapAnswer = (scene, bins, changes = {}) => ({
 });
 
 test("the basis is corrected by default, sent by every page, shown, and carried along", async ({ page, open, api }) => {
-  await open("/analysis/daily");
+  await open("/analysis");
   const note = page.locator(".count-basis-note");
   await expect(note).toContainText("rejected calls are left out");
   await expect(note).toContainText("Counts are calls, faint ones included, not individual birds.");
@@ -36,6 +41,7 @@ test("the basis is corrected by default, sent by every page, shown, and carried 
   await page.getByRole("link", { name: "Heatmap", exact: true }).click();
   await expect(page.locator(".analysis-filter-summary")).toContainText("confirmed only");
   await expect.poll(() => last(api.requestsTo(HEATMAP))?.query.get("basis")).toBe("confirmed");
+  await page.getByRole("link", { name: "Daily", exact: true }).click();
   await page.reload();
   await expect(page.getByRole("button", { name: "Confirmed only" })).toHaveAttribute("aria-pressed", "true");
 });
@@ -50,7 +56,7 @@ test("daily and labels say how many labels are shown and count the calls of all"
 });
 
 test("the heatmap draws located calls and counts the others by reason", async ({ page, open, map }) => {
-  await open("/analysis/heatmap?window=7d");
+  await openHeatmap(page, open, "window=7d");
   await expect(page.locator(".analysis-count-summary")).toHaveText(
     "9 located calls in 3 places. Not on the map: 1 with a direction only, 10 heard without a position",
   );
@@ -59,14 +65,14 @@ test("the heatmap draws located calls and counts the others by reason", async ({
 });
 
 test("the heatmap of a label asks for that label and names it", async ({ page, open, api }) => {
-  await open("/analysis/heatmap?window=7d&label=St.%20Vincent%20%26%20Co%2F100%25");
+  await openHeatmap(page, open, "window=7d&label=St.%20Vincent%20%26%20Co%2F100%25");
   await expect(page.locator(".analysis-filter-summary")).toContainText("St. Vincent & Co/100% · Last 7 days");
-  expect(last(api.requestsTo(HEATMAP)).query.get("label")).toBe("St. Vincent & Co/100%");
+  await expect.poll(() => last(api.requestsTo(HEATMAP))?.query.get("label")).toBe("St. Vincent & Co/100%");
 });
 
 test("a failed heatmap is not an empty map, and an empty one still counts what it leaves out", async ({ page, open, api, scene, map }) => {
   const restore = api.override(HEATMAP, { status: 503, json: { detail: "The database is busy" } });
-  await open("/analysis/heatmap?window=7d");
+  await openHeatmap(page, open, "window=7d");
   await expect(page.locator(".daily-error")).toHaveText("The database is busy (HTTP 503)");
   await expect(page.locator(".heatmap-map-message")).toHaveText("The heatmap could not be loaded");
   await expect(page.locator(".heatmap-view")).not.toContainText(/No located|0 located/);
@@ -93,7 +99,7 @@ test("a late heatmap answer does not replace the one for the period chosen after
     const isYear = query.get("window") === "365d";
     return { json: heatmapAnswer(scene, isYear ? [bin(4444), { ...bin(1), lat: 41 }] : [bin(7)]), delayMs: isYear ? 1500 : 0 };
   });
-  await open("/analysis/heatmap?window=365d");
+  await openHeatmap(page, open, "window=365d");
   await page.getByRole("button", { name: "24h", exact: true }).click();
   const summary = page.locator(".analysis-count-summary");
   await expect(summary).toContainText("7 located calls in 1 place.");

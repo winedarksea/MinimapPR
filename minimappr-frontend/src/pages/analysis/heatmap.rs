@@ -7,11 +7,15 @@ use crate::pages::analysis::filter_address::{
     filter_summary_text, shared_request_parameters, AnalysisFilters, AnalysisPage, WindowButton,
 };
 use crate::url_encoding::encode_uri_component_pure;
+use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 const BIN_DEGREES: &str = "0.0001";
 const MOST_BINS_DRAWN: u32 = 5_000;
+const CONTAINER_CHECK_INTERVAL_MS: u32 = 16;
+/// Until the flex layout has given the map its size.
+const LAYOUT_SETTLE_MS: u32 = 250;
 
 /// "9 located calls in 3 places. Not on the map: 1 with a direction only, 10 heard without a position"
 fn located_calls_text(heatmap: &HeatmapResponse) -> String {
@@ -71,23 +75,33 @@ pub fn GeoHeatmapView() -> impl IntoView {
     });
     let answer = load_analysis_answer::<HeatmapResponse>(request_address);
 
-    // Init the MapLibre map then invalidate size so flex layout dimensions settle.
-    Effect::new(move |init_done: Option<bool>| {
-        if init_done.is_none() {
-            lfi::init(44.987, -93.258, 13);
-            // Delay longer than the 100ms in init() to catch post-flex-layout sizing.
-            spawn_local(async move {
-                gloo_timers::future::TimeoutFuture::new(250).await;
-                lfi::invalidate_map_size();
-            });
-        }
-        true
-    });
-    // After the map exists. Old points go at once: they do not answer the new filters.
+    // Opened from another page, this view is built before it is in the document,
+    // where the map looks for its container.
+    let map_container = NodeRef::<leptos::html::Div>::new();
+    let map_exists = RwSignal::new(false);
     Effect::new(move |_| {
+        let Some(container) = map_container.get() else { return };
+        spawn_local(async move {
+            while !container.is_connected() {
+                TimeoutFuture::new(CONTAINER_CHECK_INTERVAL_MS).await;
+                if map_exists.try_get_untracked().is_none() {
+                    return; // The page was left first.
+                }
+            }
+            lfi::init(44.987, -93.258, 13);
+            map_exists.set(true);
+            TimeoutFuture::new(LAYOUT_SETTLE_MS).await;
+            lfi::invalidate_map_size();
+        });
+    });
+    // Points given before the map exists would be lost. Old ones go at once: they do not answer the new filters.
+    Effect::new(move |_| {
+        if !map_exists.get() {
+            return;
+        }
         answer.with(|answer| match answer {
             AnalysisAnswer::Loaded(heatmap) => draw(heatmap),
-            AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => lfi::clear_heatmap(),
+            AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => draw_heatmap_bins(&[]),
         });
     });
 
@@ -126,7 +140,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
                 <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
             </div>
             <div class="leaflet-container-wrap heatmap-map-wrap">
-                <div id="mmp-map"></div>
+                <div id="mmp-map" node_ref=map_container></div>
                 {move || map_message().map(|message| view! {
                     <div class="heatmap-map-message"><span>{message}</span></div>
                 })}

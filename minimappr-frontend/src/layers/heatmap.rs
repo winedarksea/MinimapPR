@@ -16,13 +16,11 @@ fn heatmap_bins_to_js_points(bins: &[crate::api::HeatmapBin]) -> JsValue {
     points.into()
 }
 
-/// Paints the bins, scaled to the busiest one.
+/// Paints the bins, scaled to the busiest one. Without bins the layer is emptied,
+/// not removed: `clear_heatmap` does nothing while the map is loading.
 pub fn draw_heatmap_bins(bins: &[crate::api::HeatmapBin]) {
-    let Some(max_weight) = bins.iter().map(|bin| bin.weight).max() else {
-        clear_heatmap();
-        return;
-    };
-    set_heatmap_points(&heatmap_bins_to_js_points(bins), f64::from(max_weight.max(1)));
+    let max_weight = bins.iter().map(|bin| bin.weight).max().unwrap_or(1).max(1);
+    set_heatmap_points(&heatmap_bins_to_js_points(bins), f64::from(max_weight));
 }
 
 fn heatmap_response_is_current(
@@ -80,7 +78,7 @@ pub fn mount(state: &AppState) {
                     ) {
                         return;
                     }
-                    clear_heatmap();
+                    draw_heatmap_bins(&[]);
                     live_heatmap_bin_count.set(0);
                     live_heatmap_error.set(Some(message));
                 }
