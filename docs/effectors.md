@@ -45,7 +45,7 @@ tracks and map points.
 
 The camera only offers "start moving" and "stop", and reports its position in motor counts
 about 0.3 s late. On the real camera, 16 test moves ended within 0.7 degrees of the target.
-Most took 4 to 8 s, and the largest 10 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
+Nine aims of 20 to 165 degrees took 3.9 to 6.4 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
 camera to rest, then corrects with short slow pulses to within 3 counts (0.7 degrees).
 Measured with `scripts/probe_reolink_ptz.py --move`:
 
@@ -54,7 +54,11 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 | Pan | 1600 counts per turn (0.225 degrees each), endless, wraps to 0; "right" counts up |
 | Tilt | 25 to 460; "up" counts up |
 | Shortest pulse | usually 2 to 5 counts |
-| Speed | about 13 counts/s at the slowest, 165 at pan speed 20 |
+| Pan speed 1, 6, 20, 32, 48, 64 | 13, 49, 175, 306, 501, 704 counts/s |
+| Tilt speed 1, 6, 20, 32, 64 | 13, 30, 87, 138, 266 counts/s |
+| Start | the motor turns about 0.4 s after the request, when it is answered |
+| Halt after a Stop | later the faster it turned: 0.1 s at pan speed 6, 0.4 s at 32, 0.6 s at 64 |
+| Diagonal moves | work (`RightUp`, `LeftDown`); aiming does not use them |
 
 - **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
   turn. Targets end at 440, fast upward moves stop short, and a held "up" ends early.

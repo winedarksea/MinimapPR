@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, ClosedLoopSlew, SlewConfig, SlewError
+from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewConfig, SlewError
 from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
 from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkCameraError, ReolinkPosition
 
@@ -61,9 +61,10 @@ class _Motor:
         return seen
 
     async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
-        self._advance(self.random.uniform(0.03, 0.08))
-        rate = self.random.uniform(0.85, 1.15)
-        pan_rate, tilt_rate = max(13.0, 8.2 * speed) * rate, max(13.0, 5.0 * speed) * rate
+        # Answered after 0.32 to 0.6 s, which is also about when the motor starts.
+        self._advance(self.random.uniform(0.32, 0.6))
+        rate = self.random.uniform(0.93, 1.07)
+        pan_rate, tilt_rate = PAN_AXIS.rate(speed) * rate, TILT_AXIS.rate(speed) * rate
         self.velocity = {
             PtzDirection.RIGHT: (pan_rate, 0.0),
             PtzDirection.LEFT: (-pan_rate, 0.0),
@@ -73,12 +74,11 @@ class _Motor:
         self.moving = True
 
     async def stop(self) -> None:
-        self._advance(self.random.uniform(0.08, 0.4 if self.velocity != (0.0, 0.0) and self._is_slow() else 0.16))
+        # The faster it turned, the longer it takes to slow down. It halts within the answer's time or so.
+        pan_rate, tilt_rate = (abs(rate) for rate in self.velocity)
+        self._advance(self.random.uniform(0.95, 1.05) * (0.1 + 0.0009 * pan_rate + 0.0005 * tilt_rate + self.random.uniform(-0.05, 0.08)))
         self.velocity = (0.0, 0.0)
         self.moving = False
-
-    def _is_slow(self) -> bool:
-        return max(abs(rate) for rate in self.velocity) < 20.0
 
 
 def _slew(**motor) -> tuple[ClosedLoopSlew, _Motor]:

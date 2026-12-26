@@ -45,9 +45,14 @@ class SystemClock:
 class PtzAxis:
     increase: PtzDirection
     decrease: PtzDirection
-    # Counts per second per speed step, and the rate of the slowest speed.
-    counts_per_second_per_speed: float
-    slowest_counts_per_second: float
+    # Measured (speed, counts per second), slowest first; not proportional to the speed.
+    measured_rates: tuple[tuple[int, float], ...]
+    # The motor slows down gradually, so it halts later the faster it turned: this long
+    # after a Stop is sent, plus so much for every count per second.
+    halt_seconds: float
+    halt_seconds_per_rate: float
+    # (error at least this many counts, speed); the first match wins.
+    speed_steps: tuple[tuple[int, int], ...]
     # Set for an axis that turns endlessly and wraps to 0.
     counts_per_turn: int | None = None
     # Reachable targets, for an axis with ends.
@@ -65,7 +70,18 @@ class PtzAxis:
         return error
 
     def rate(self, speed: int) -> float:
-        return max(self.slowest_counts_per_second, self.counts_per_second_per_speed * speed)
+        """Counts per second, interpolated between the measured speeds."""
+        (low_speed, low_rate), *faster = self.measured_rates
+        for high_speed, high_rate in faster:
+            if speed <= high_speed:
+                break
+            low_speed, low_rate = high_speed, high_rate
+        share = min(1.0, max(0.0, (speed - low_speed) / max(1, high_speed - low_speed)))
+        return low_rate + share * (high_rate - low_rate)
+
+    def halt_delay_seconds(self, speed: int) -> float:
+        """From sending Stop to the halt, as time at full speed."""
+        return self.halt_seconds + self.halt_seconds_per_rate * self.rate(speed)
 
     def is_reachable(self, target: int) -> bool:
         if self.lowest_counts is not None and target < self.lowest_counts:
@@ -73,11 +89,28 @@ class PtzAxis:
         return self.highest_counts is None or target <= self.highest_counts
 
 
-PAN_AXIS = PtzAxis(PtzDirection.RIGHT, PtzDirection.LEFT, 8.2, 13.0, counts_per_turn=1600)
+PAN_AXIS = PtzAxis(
+    PtzDirection.RIGHT,
+    PtzDirection.LEFT,
+    measured_rates=((1, 13.0), (6, 49.0), (20, 175.0), (32, 306.0), (48, 501.0), (64, 704.0)),
+    halt_seconds=0.1,
+    halt_seconds_per_rate=0.0009,
+    # Speed 48 needs a long turn: it is still speeding up during the first 100 counts or so.
+    speed_steps=((600, 48), (170, 32), (60, 20), (0, 6)),
+    counts_per_turn=1600,
+)
 # The motor reaches 460. Holding "up" there flips the camera over (pan jumps half a
 # turn), so targets stay below it.
 TILT_AXIS = PtzAxis(
-    PtzDirection.UP, PtzDirection.DOWN, 5.0, 13.0, lowest_counts=25, highest_counts=440, hard_end_counts=460
+    PtzDirection.UP,
+    PtzDirection.DOWN,
+    measured_rates=((1, 13.0), (6, 30.0), (20, 87.0), (32, 138.0), (64, 266.0)),
+    halt_seconds=0.12,
+    halt_seconds_per_rate=0.0005,
+    speed_steps=((100, 32), (35, 20), (0, 6)),
+    lowest_counts=25,
+    highest_counts=440,
+    hard_end_counts=460,
 )
 
 
@@ -85,14 +118,16 @@ TILT_AXIS = PtzAxis(
 class SlewConfig:
     pan: PtzAxis = PAN_AXIS
     tilt: PtzAxis = TILT_AXIS
-    # (error at least this many counts, speed); the first match wins.
-    speed_steps: tuple[tuple[int, int], ...] = ((250, 32), (80, 20), (0, 6))
     # Below this error, single slow pulses instead of a monitored move.
     pulse_below_counts: int = 25
+    # From this error a pulse at speed 3 is still precise enough, and saves up to a second.
+    quicker_pulse_from_counts: int = 12
+    quicker_pulse_speed: int = 3
     # The shortest pulse still moves 2 to 5 counts.
     shortest_pulse_counts: float = 4.0
     tolerance_counts: int = 3
-    stop_delay_seconds: float = 0.12
+    # The motor starts to turn about when the start request is answered.
+    start_delay_seconds: float = 0.4
     # Moves are aimed this much travel below a hard end; a slower one finishes.
     hard_end_margin_seconds: float = 0.3
     # The camera is at rest within 0.3 s of a Stop, about when the Stop is answered.
@@ -170,9 +205,10 @@ class ClosedLoopSlew:
 
     async def _pulse(self, axis: PtzAxis, error: int) -> None:
         travel = max(0.0, abs(error) - self.config.shortest_pulse_counts)
+        speed = self.config.quicker_pulse_speed if abs(error) >= self.config.quicker_pulse_from_counts else 1
         try:
-            await self.motor.start_moving(axis.increase if error > 0 else axis.decrease, speed=1)
-            await self.clock.sleep(travel / axis.rate(1))
+            await self.motor.start_moving(axis.increase if error > 0 else axis.decrease, speed=speed)
+            await self.clock.sleep(travel / axis.rate(speed))
         finally:
             await asyncio.shield(self.motor.stop())
 
@@ -180,14 +216,15 @@ class ClosedLoopSlew:
         """One monitored move that ends when the predicted position reaches the target."""
         config, clock = self.config, self.clock
         heading = 1 if error > 0 else -1
-        speed = next(speed for threshold, speed in config.speed_steps if abs(error) >= threshold)
+        speed = next(speed for threshold, speed in axis.speed_steps if abs(error) >= threshold)
         rate = axis.rate(speed)
         if heading > 0 and axis.hard_end_counts is not None:
             aim = min(target, round(axis.hard_end_counts - rate * config.hard_end_margin_seconds))
             error, target = error + aim - target, aim
         # The camera sometimes answers seconds late. No request may outlast the
         # predicted arrival, so such a move still ends on time.
-        seconds_left = error * heading / rate
+        halt_delay_seconds = axis.halt_delay_seconds(speed)
+        seconds_left = max(0.0, config.start_delay_seconds + error * heading / rate - halt_delay_seconds)
         try:
             # Not ``wait_for``: on Python 3.11 it can swallow the cancellation Stop relies on.
             async with asyncio.timeout(seconds_left):
@@ -203,8 +240,8 @@ class ClosedLoopSlew:
                     previous, last_change = counts, answered
                 elif answered - last_change > config.stall_seconds:
                     raise SlewError("stalled")
-                # The motor kept turning since the read, and will until Stop takes effect.
-                lag = answered - (asked + answered) / 2.0 + config.stop_delay_seconds
+                # The motor kept turning since the read, and will for a while after Stop.
+                lag = answered - (asked + answered) / 2.0 + halt_delay_seconds
                 seconds_left = axis.error(counts, target) * heading / rate - lag
                 if seconds_left <= answered - asked:
                     # It would arrive before another read came back.
