@@ -251,13 +251,20 @@ does it. Code: `minimappr/core/alert_actions/`; each destination is one handler,
 rule's cue does not replace it (`held_by_manual`), and the camera stays there. Arming, rate limit and
 no-go zones apply as for `aim`.
 
+**Stop counts from the moment the request arrives**, also while it waits for the database or the zone
+check. A Stop, a disarm or a new connection setting (`transport`) in that time refuses it with `stopped`,
+and nothing turns. The same holds for `aim`, `center`, `move`, `calibration/survey` and
+`calibration/check`. In code: take `manager.movement_permit(node_id)` (or `movement_permits()` when the
+camera is only known later) before the first `await`, and pass it on as `permit`. An alert action
+handler does that in `state_at_arrival()`, and gets it back in `run`.
+
 **Where it points** (`aimed_at.basis`):
 
 | Basis | When |
 |---|---|
-| `live_track` | The alert's track is not dropped, is located and was heard in the last `effector_aim_max_target_age_seconds`. |
+| `live_track` | The alert's track is not dropped, is located and was heard in the last `effector_aim_max_target_age_seconds`, and the detection that placed it last says that the distance was measured (`range_refined`). Without that detection the track is not used. |
 | `where_heard` | Otherwise: the snapshot stored with the alert, if it says that the distance was measured (`range_projection_mode` is `range_refined`). |
-| `direction_heard` | The distance is assumed or not known, but the camera is within `effector_aim_bearing_only_max_node_distance_m` of a fixed microphone node that heard it. Only the direction is real. |
+| `direction_heard` | The distance is assumed or not known, but the camera is within `effector_aim_bearing_only_max_node_distance_m` of a fixed microphone node that heard it. Only the direction is real: `position_m` is null, and `bearing_deg` (compass) from `heard_from_node_id` says where. |
 
 **GET** answers `{alert_id, actions, history}`; an unknown alert is a 404. There is one entry per action
 and camera:
@@ -268,7 +275,8 @@ and camera:
   "target_id": "cam-1", "target_name": "cam-1",
   "available": true, "failure_class": null, "reason": null,
   "aimed_at": {"basis": "where_heard", "label": "coyote", "track_id": null,
-               "position_m": [10.0, 0.0, 2.0], "heard_ns": 1766700000000000000, "age_seconds": 600.0}
+               "position_m": [10.0, 0.0, 2.0], "heard_from_node_id": null, "bearing_deg": null,
+               "heard_ns": 1766700000000000000, "age_seconds": 600.0}
 }
 ```
 
@@ -289,7 +297,8 @@ stored).
 | `distance_not_recorded` | The snapshot does not say whether the distance was assumed (alerts from before this was stored). |
 | `target_time_in_future` | A clock was wrong. |
 | `no_camera`, `unknown_camera`, `camera_not_chosen`, `not_found`, `camera_position_unknown` | Which camera. `not_found`: the server is not connected to it. |
-| `interlock:disarmed`, `interlock:no_go_zone`, `rate_limited`, `not_calibrated`, ... | As from the camera routes. GET leaves out `rate_limited`, which is over in seconds. |
+| `interlock:disarmed`, `interlock:no_go_zone`, `rate_limited`, `not_calibrated`, ... | As from the camera routes. GET leaves out `rate_limited`, which is over in seconds, and still reports a no-go zone during it. |
+| `stopped` | Stop, disarm or a new connection setting, before the camera turned or while it did. |
 | `already_running` | The same request is still being carried out. |
 | `bridge_disabled`, `bridge_not_connected`, `bridge_events_off`, `bridge_purged`, `bridge_in_other_process`, `queue_full` | Home Assistant. |
 
