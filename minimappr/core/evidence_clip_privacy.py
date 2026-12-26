@@ -1,8 +1,9 @@
 """Speech that the speech pipeline may not keep stays out of evidence clips too.
 
 An evidence clip is raw audio in which no talker can be silenced, so one talker who must
-not be recorded bars the whole clip. Only the speech pipeline says so: it has its own
-detector of speech and knows the zones. A classifier's speech label bars nothing (owner's
+not be recorded bars the whole clip. Only the speech pipeline says so, while it runs: it
+has its own detector of speech and knows the zones. When it keeps text only
+(``speech_audio_retention_enabled`` off), all speech it hears is barred. A classifier's speech label bars nothing (owner's
 decision: YAMNet is not accurate enough, and real bird clips were lost to it).
 
 The pipeline judges later than the alert rules, so what it bars is remembered here for

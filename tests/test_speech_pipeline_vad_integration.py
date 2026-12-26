@@ -76,6 +76,8 @@ async def test_enabled_pipeline_turns_talker_clip_into_one_transcript_row(tmp_pa
     )
     published: list = []
 
+    async def _on_speech_barred(_utterance) -> None: ...
+
     async def _on_transcript(record) -> None:
         published.append(record)
 
@@ -92,7 +94,7 @@ async def test_enabled_pipeline_turns_talker_clip_into_one_transcript_row(tmp_pa
         zone_matcher=SimpleNamespace(),
         _on_transcript=_on_transcript,
         _position_observations=lambda: None,
-        alert_evidence=SimpleNamespace(on_speech_barred=_on_transcript),
+        alert_evidence=SimpleNamespace(on_speech_barred=_on_speech_barred),
     )
     pipeline = build_speech_pipeline(host)
     await pipeline.start()

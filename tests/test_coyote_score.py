@@ -11,6 +11,7 @@ import pytest
 from minimappr.classifiers import factory
 from minimappr.classifiers.base import AudioClassifier
 from minimappr.classifiers.birdnet import BirdNETClassifier, _DirectBirdNET
+from minimappr.classifiers.birdnet_two_threshold import DisplayThresholdAnnotatingClassifier
 from minimappr.classifiers.chaining import ChainedClassifier, ChainStage
 from minimappr.classifiers.composite import CompositeClassifier, CompositeMember
 from minimappr.classifiers.coyote_score import (
@@ -21,6 +22,7 @@ from minimappr.classifiers.coyote_score import (
     coyote_score_from_features,
 )
 from minimappr.classifiers.drone_head import QUALIFIED_LABELS_FEATURE
+from minimappr.classifiers.preprocessed import PreprocessedClassifier
 from minimappr.classifiers.routing import (
     CONTEXT_CONTINUOUS_CLIP,
     CONTEXT_LOCALIZED_RENDER,
@@ -229,3 +231,13 @@ def test_birdnet_says_whether_it_can_score(monkeypatch) -> None:
     assert not _birdnet(monkeypatch, [], allowed_species=None, species=SPECIES[:1]).gives_coyote_score
     assert ChainedClassifier(_Scoring("x", 0.0)).gives_coyote_score
     assert not _head().gives_coyote_score
+
+
+@pytest.mark.parametrize("base", [_Scoring("x", 0.0), StubClassifier("x", 0.0)], ids=["scores", "does_not"])
+def test_a_wrapped_birdnet_says_the_same(base) -> None:
+    for wrapped in (
+        DisplayThresholdAnnotatingClassifier(base, 0.5),
+        PreprocessedClassifier(base, None, "profile"),
+        ChainedClassifier(DisplayThresholdAnnotatingClassifier(PreprocessedClassifier(base, None, "profile"), 0.5)),
+    ):
+        assert wrapped.gives_coyote_score is base.gives_coyote_score
