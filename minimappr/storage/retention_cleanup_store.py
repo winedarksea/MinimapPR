@@ -50,6 +50,7 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
         "server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
     ),
     ("audio_streams", "audio_streams", "last_audio_ns <= ?"),
+    ("detection_list_changes", "detection_list_changes", "changed_ns <= ?"),
     # By the end of the day, so a day is not cut short.
     ("audio_loss_daily", "audio_loss_daily", f"day_start_ns <= ? - {NANOSECONDS_PER_DAY}"),
 )
@@ -277,6 +278,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "audio_outages": 0,
             "audio_streams": 0,
             "audio_loss_daily": 0,
+            "detection_list_changes": 0,
             "file_delete_errors": 0,
         }
         operational_ttls = operational_ttls_seconds or {}

@@ -304,7 +304,7 @@ async def _run_cleanup(*, args: argparse.Namespace, settings: Settings, parser: 
         return
 
     if args.cleanup_mode == "partial":
-        storage = Storage(settings.db_path)
+        storage = Storage(settings.db_path, limits=settings.storage_limits())
         await storage.initialize()
         try:
             cleanup_service = CleanupService(settings=settings, storage=storage)

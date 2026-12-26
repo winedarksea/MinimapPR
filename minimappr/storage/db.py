@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from minimappr.storage.like_pattern import json_string_member_like_patterns
 from minimappr.storage.retention_batching import SQLITE_ANALYSIS_ROW_LIMIT
 from minimappr.storage.retention_cleanup_store import RetentionCleanupStoreMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
+from minimappr.storage.storage_limits import StorageLimits
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
 from minimappr.storage.recording_session_store import (
     RECORDING_SESSION_COLUMNS,
@@ -107,8 +108,9 @@ class Storage(
     AnalyticsDetectionListQueriesMixin,
     HeatmapQueriesMixin,
 ):
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, limits: StorageLimits = StorageLimits()) -> None:
         self.db_path = db_path
+        self._limits = limits
         self._db: aiosqlite.Connection | None = None
         self._analytics_reads = AnalyticsReadConnection(db_path)
         self._write_lock = asyncio.Lock()
@@ -663,7 +665,7 @@ class Storage(
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
         await ensure_analytics_detection_indexes(db)
-        await ensure_detection_list_changes(db)
+        await ensure_detection_list_changes(db, entries_kept=self._limits.detection_list_changes_kept)
         await ensure_alert_status_index(db)
         await ensure_alert_action_table(db)
         await ensure_audio_outage_tables(db)
@@ -694,6 +696,10 @@ class Storage(
         await db.execute("PRAGMA foreign_keys=ON;")
         await db.execute("PRAGMA auto_vacuum=INCREMENTAL;")
         await db.execute("PRAGMA synchronous=NORMAL;")
+        async with db.execute(
+            f"PRAGMA journal_size_limit={int(self._limits.sqlite_journal_size_limit_bytes)};"
+        ) as cursor:
+            await cursor.fetchall()
 
     async def _ensure_incremental_auto_vacuum(self) -> None:
         db = self._db
@@ -3749,5 +3755,5 @@ class Storage(
             raise RuntimeError("Storage is not initialized")
         return self._db
 
-    def _require_analytics_read_db(self) -> aiosqlite.Connection:
-        return self._analytics_reads.require()
+    def _analytics_snapshot(self) -> AbstractAsyncContextManager[aiosqlite.Connection]:
+        return self._analytics_reads.snapshot()

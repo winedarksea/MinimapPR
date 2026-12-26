@@ -27,14 +27,16 @@ async def _index_names(storage: Storage) -> set[str]:
 
 async def _plans_of(storage: Storage, monkeypatch, query) -> list[str]:
     """The table access of every statement on ``detections`` that `query` runs."""
-    db = storage._require_analytics_read_db()
+    db = storage._analytics_reads._connection
     statements = []
-    execute = db.execute
-    monkeypatch.setattr(db, "execute", lambda sql, parameters=(): statements.append((sql, parameters)) or execute(sql, parameters))
+    execute = db.execute_fetchall
+    monkeypatch.setattr(db, "execute_fetchall", lambda sql, parameters=(): statements.append((sql, parameters)) or execute(sql, parameters))
     await query()
     monkeypatch.undo()
     plans = []
     for sql, parameters in statements:
+        if "FROM detections" not in sql and "JOIN detections" not in sql:
+            continue
         assert "COALESCE(label" not in sql.replace(" ", "")
         plan = await (await db.execute(f"EXPLAIN QUERY PLAN {sql}", parameters)).fetchall()
         plans += [row["detail"] for row in plan if "detections USING" in row["detail"] or row["detail"] == "SCAN detections"]
