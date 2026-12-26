@@ -420,13 +420,27 @@ Answer: `{label, basis, classifier, tz, start_ns, end_ns, total, detections, nex
 in none of them; show the newest page's `total`, which also follows calls deleted or merged meanwhile. A `window` is counted back from
 each request, so a list opened later than its count can differ by the calls of that time.
 
-A call whose time changes while the list is read is listed once, where it was first sent. A cursor is good for the next 50,000 stored or
-moved calls (`detection_list_changes`); after that the answer is 400 and the list has to be begun again.
+A call whose time changes while the list is read is listed once, where it was first sent; one not yet sent stays to come, unless it is now
+newer than the last call sent. The cursor needs the changes since the first page (`detection_list_changes`: a day and 50,000 entries, settings
+`retention_detection_list_changes_seconds` and `detection_list_changes_kept`) and names at most 100 calls that crossed its place. Beyond that the
+answer is 400 and the list has to be begun again; the page says so and offers it.
 
-Analytics queries run on a read-only connection of their own (`Storage._require_analytics_read_db`), so they never delay the ingest. They
-see everything committed. Use it for any new query that can read many calls, and read each statement to its end (`fetchall`).
+Known limit: a call that is relabelled or reviewed into the filter while the list is read, and whose time also moves from among the sent
+calls to later in the list, is left out until the list is begun again. The change log holds times, not whether a call met the filter before.
 
-- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it that connection.
+Analytics queries run on read-only connections of their own (`analytics_read_connections`, default 3), so they never delay the ingest. A
+request gets one with `async with self._analytics_snapshot() as db`: all its statements see the database at one moment, with everything
+committed before. Use it for any new query that can read many calls, with `execute_fetchall`, and do work on the rows after it.
+
+- `_analytics_snapshot(reads_many_calls=True)` when the time grows with all the calls stored in the period: the label counts, the Daily grid,
+  the heatmap, the classifier list and a call list without a label. Such requests never hold the last connection. Without it for one label,
+  one page of a short period, or one call: these wait only for each other. A query marked wrongly holds up everybody else.
+- The log of the database (`-wal`) is copied back up to the oldest request that still reads, and starts over at the first write when nobody
+  does. Under heavy requests without any pause it grows by all that is stored (about 90 kB a call, as with one connection); afterwards it is
+  cut back to `sqlite_journal_size_limit_bytes`.
+- The first start with `idx_detections_classifier_heard` reads every stored call once (8 s for 300,000 calls on the development machine).
+
+- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it such a snapshot.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.
 - Daily: `total` and `bucket_totals` cover all `label_count` labels, `labels` the `max_labels` most heard.
 

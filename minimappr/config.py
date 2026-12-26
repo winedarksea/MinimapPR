@@ -72,6 +72,8 @@ from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
 )
+from minimappr.storage import storage_limits as storage_limit_defaults
+from minimappr.storage.storage_limits import StorageLimits
 from minimappr.utils.platform_compatibility import executable_file_name
 
 if TYPE_CHECKING:
@@ -2006,6 +2008,16 @@ class Settings:
     retention_bit_reports_seconds: int = 604_800
     # Outage records and daily audio-loss totals (small rows); -1 keeps them.
     retention_audio_outages_seconds: int = 7_776_000
+    # Which calls were stored or moved, for lists of calls being read page by page
+    # (storage/detection_list_changes.py): at most this long and this many.
+    retention_detection_list_changes_seconds: int = (
+        storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_RETENTION_SECONDS
+    )
+    detection_list_changes_kept: int = storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
+    # What the database's write-ahead log is cut back to after it had to grow; -1 never cuts it.
+    sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
+    # Analysis requests that read at the same time; long ones never use the last connection.
+    analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -3123,6 +3135,7 @@ class Settings:
             "retention_experiment_seconds",
             "retention_bit_reports_seconds",
             "retention_audio_outages_seconds",
+            "retention_detection_list_changes_seconds",
             "retention_pings_seconds",
             "retention_track_updates_seconds",
             "retention_alerts_seconds",
@@ -3132,6 +3145,12 @@ class Settings:
             value = getattr(self, field_name)
             if value < -1:
                 raise ValueError(f"{field_name} must be >= -1")
+        if self.detection_list_changes_kept < 1:
+            raise ValueError("detection_list_changes_kept must be >= 1")
+        if self.sqlite_journal_size_limit_bytes < -1:
+            raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
+        if self.analytics_read_connections < 2:
+            raise ValueError("analytics_read_connections must be >= 2")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -4146,6 +4165,20 @@ class Settings:
             retention_experiment_seconds=_env_int("MINIMAPPR_RETENTION_EXPERIMENT_SECONDS", 21_600),
             retention_bit_reports_seconds=_env_int("MINIMAPPR_RETENTION_BIT_REPORTS_SECONDS", 604_800),
             retention_audio_outages_seconds=_env_int("MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS", 7_776_000),
+            retention_detection_list_changes_seconds=_env_int(
+                "MINIMAPPR_RETENTION_DETECTION_LIST_CHANGES_SECONDS",
+                storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_RETENTION_SECONDS,
+            ),
+            detection_list_changes_kept=_env_int(
+                "MINIMAPPR_DETECTION_LIST_CHANGES_KEPT", storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
+            ),
+            sqlite_journal_size_limit_bytes=_env_int(
+                "MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES",
+                storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
+            ),
+            analytics_read_connections=_env_int(
+                "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+            ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
             retention_alerts_seconds=_env_int("MINIMAPPR_RETENTION_ALERTS_SECONDS", 2_592_000),
@@ -4985,6 +5018,13 @@ class Settings:
             retention_environment_seconds=self.retention_environment_seconds,
             retention_dropped_tracks_seconds=self.retention_dropped_tracks_seconds,
             large_artifact_dir=self.large_artifact_dir,
+        )
+
+    def storage_limits(self) -> StorageLimits:
+        return StorageLimits(
+            detection_list_changes_kept=self.detection_list_changes_kept,
+            sqlite_journal_size_limit_bytes=self.sqlite_journal_size_limit_bytes,
+            analytics_read_connections=self.analytics_read_connections,
         )
 
     # --- Field Mode W3-entity ---

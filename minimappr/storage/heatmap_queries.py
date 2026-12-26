@@ -1,6 +1,6 @@
 """Density of located calls by position, for the heatmaps.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``).
 """
 
 from __future__ import annotations
@@ -32,13 +32,12 @@ class HeatmapQueriesMixin:
         `bins` holds the `max_bins` heaviest of `bin_count`; `located_calls`
         counts all of them, and `excluded` the other calls by reason.
         """
-        db = self._require_analytics_read_db()
         where, parameters = detection_filter.where()
         # Grouped by the evidence too, so one scan gives bins and excluded counts.
         # MATERIALIZED: merged into the outer query, the evidence would be worked
         # out several times per call, and it reads the call's JSON.
-        rows = await (
-            await db.execute(
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
+            rows = await db.execute_fetchall(
                 f"""
                 WITH heard AS MATERIALIZED (
                     SELECT lat, lon, {LOCATION_EVIDENCE_SQL} AS evidence FROM detections WHERE {where}
@@ -60,7 +59,6 @@ class HeatmapQueriesMixin:
                 """,
                 (*parameters, float(bin_deg), float(bin_deg)),
             )
-        ).fetchall()
         located = [row for row in rows if row["placement"] == LOCATED]
         excluded = {DIRECTION_ONLY: 0, HEARD_ONLY: 0, NO_MAP_POSITION: 0}
         excluded.update({row["placement"]: int(row["calls"]) for row in rows if row["placement"] != LOCATED})

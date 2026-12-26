@@ -39,8 +39,8 @@ _IS_CONFIRMED_SQL = f"review_state = '{DetectionReviewState.CONFIRMED.value}'"
 _IS_NOT_REJECTED_SQL = f"review_state <> '{DetectionReviewState.REJECTED.value}'"
 
 MODEL_LABEL_SQL = "label"
-# Indexed as written here (``analytics_detection_indexes``): SQLite uses an index
-# on an expression only for the same expression.
+# This and the classifier are indexed as written here (``analytics_detection_indexes``):
+# SQLite uses an index on an expression only for the same expression.
 CORRECTED_LABEL_SQL = f"CASE WHEN {_IS_CONFIRMED_SQL} THEN IFNULL(review_label, label) ELSE label END"
 _CORRECTED_CATEGORY_SQL = (
     f"CASE WHEN {_IS_CONFIRMED_SQL} AND review_label IS NOT NULL"
@@ -99,6 +99,7 @@ class AnalyticsDetectionFilter:
             clauses.append("label_confidence >= ?")
             parameters.append(float(self.min_label_confidence))
         if self.classifier:
-            clauses.append(f"{CLASSIFIER_SQL} = ?")
+            # A label leaves fewer calls to read than a classifier: the plus keeps SQLite on its index.
+            clauses.append(f"{'' if self.label is None else '+'}{CLASSIFIER_SQL} = ?")
             parameters.append(self.classifier)
         return " AND ".join(clauses), tuple(parameters)

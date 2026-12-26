@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import aiosqlite
 import pytest
 
 from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter, CountBasis
@@ -27,16 +28,21 @@ async def _index_names(storage: Storage) -> set[str]:
 
 async def _plans_of(storage: Storage, monkeypatch, query) -> list[str]:
     """The table access of every statement on ``detections`` that `query` runs."""
-    db = storage._require_analytics_read_db()
     statements = []
-    execute = db.execute
-    monkeypatch.setattr(db, "execute", lambda sql, parameters=(): statements.append((sql, parameters)) or execute(sql, parameters))
+    execute = aiosqlite.Connection.execute_fetchall
+    monkeypatch.setattr(
+        aiosqlite.Connection,
+        "execute_fetchall",
+        lambda db, sql, parameters=(): statements.append((sql, parameters)) or execute(db, sql, parameters),
+    )
     await query()
     monkeypatch.undo()
     plans = []
     for sql, parameters in statements:
+        if "FROM detections" not in sql and "JOIN detections" not in sql:
+            continue
         assert "COALESCE(label" not in sql.replace(" ", "")
-        plan = await (await db.execute(f"EXPLAIN QUERY PLAN {sql}", parameters)).fetchall()
+        plan = await (await storage._require_db().execute(f"EXPLAIN QUERY PLAN {sql}", parameters)).fetchall()
         plans += [row["detail"] for row in plan if "detections USING" in row["detail"] or row["detail"] == "SCAN detections"]
     return plans
 
@@ -68,6 +74,45 @@ async def test_label_queries_use_an_index_on_label_and_time(tmp_path, monkeypatc
     for query in queries:
         plans = await _plans_of(storage, monkeypatch, query)
         assert plans and all(" USING INDEX " in plan and "timestamp_ns>?" in plan for plan in plans), plans
+    await storage.close()
+
+
+@pytest.mark.parametrize("has_statistics", [False, True])
+async def test_the_classifier_queries_read_no_feature_summary(tmp_path, monkeypatch, has_statistics) -> None:
+    storage = Storage(tmp_path / "classifiers.db")
+    await storage.initialize()
+    async with storage.begin_batch():
+        for index in range(600):
+            await store_call(storage, f"Species {index % 20}", minutes_ago=index)
+    if has_statistics:
+        await storage._require_db().execute("ANALYZE")
+    (plan,) = await _plans_of(storage, monkeypatch, storage.list_classifiers)
+    assert "USING" in plan and "idx_detections_classifier_heard" in plan
+    # The label leaves fewer calls to read than the classifier does.
+    of_both = AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS, label="Species 1", classifier="yamnet")
+    plans = await _plans_of(storage, monkeypatch, lambda: storage.analytics_detection_page(of_both, limit=2))
+    assert plans and all(plan.endswith(LABEL_INDEX[CountBasis.CORRECTED]) for plan in plans), plans
+    await storage.close()
+
+
+async def test_an_index_on_an_outdated_expression_is_built_again(tmp_path: Path) -> None:
+    """Which JSON check is indexed depends on the SQLite version; another one's index would never be read."""
+    storage = Storage(tmp_path / "other_sqlite.db")
+    await storage.initialize()
+    schema_sql = "SELECT name, rootpage, sql FROM sqlite_master WHERE type = 'index' ORDER BY name"
+    db = storage._require_db()
+    current = [tuple(row) for row in await db.execute_fetchall(schema_sql)]
+    await storage.close()
+    await storage.initialize()
+    db = storage._require_db()
+    assert [tuple(row) for row in await db.execute_fetchall(schema_sql)] == current  # Not built at every start.
+    await db.execute("DROP INDEX idx_detections_classifier_heard")
+    await db.execute("CREATE INDEX idx_detections_classifier_heard ON detections(json_valid(feature_summary_json))")
+    await db.commit()
+    await storage.close()
+    await storage.initialize()
+    rebuilt = await storage._require_db().execute_fetchall(schema_sql)
+    assert {row["name"]: row["sql"] for row in rebuilt} == {name: sql for name, _, sql in current}
     await storage.close()
 
 

@@ -1,6 +1,6 @@
 """Detection counts per label and time bucket, for the daily view.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``).
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ class DetectionMatrixQueriesMixin:
 
         Bucket `i` is `[bucket_edges_ns[i], bucket_edges_ns[i + 1])`; widths may differ.
         """
-        db = self._require_analytics_read_db()
         buckets = list(pairwise(bucket_edges_ns))
         where, parameters = detection_filter.where()
         bucket_rows = ",".join("(?,?,?)" for _ in buckets)
@@ -42,8 +41,8 @@ class DetectionMatrixQueriesMixin:
             int(value) for index, (start_ns, end_ns) in enumerate(buckets) for value in (index, start_ns, end_ns)
         ]
         # CROSS JOIN: one range of the time index per bucket.
-        rows = await (
-            await db.execute(
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
+            rows = await db.execute_fetchall(
                 f"""
                 WITH bucket(bucket_index, bucket_start_ns, bucket_end_ns) AS (VALUES {bucket_rows})
                 SELECT bucket_index, {detection_filter.counted_label_sql} AS counted_label, COUNT(*) AS c
@@ -54,7 +53,6 @@ class DetectionMatrixQueriesMixin:
                 """,
                 (*bucket_parameters, *parameters),
             )
-        ).fetchall()
 
         label_totals: Counter[str] = Counter()
         bucket_totals = [0] * len(buckets)

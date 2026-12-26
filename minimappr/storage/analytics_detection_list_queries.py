@@ -1,6 +1,6 @@
 """The calls behind an Analysis count, page by page.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``,
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``,
 ``_row_to_detection`` and ``enrich_detections_with_contributor_summaries``).
 """
 
@@ -20,14 +20,16 @@ class AnalyticsDetectionListQueriesMixin:
     ) -> tuple[list[dict], int, DetectionPageCursor | None]:
         """Returns (detections as in ``list_detections``, total over all pages, cursor of the next page)."""
         where, parameters = detection_filter.where()
-        page = await read_detection_page(
-            self._require_analytics_read_db(),
-            where=where,
-            parameters=parameters,
-            period_ns=(detection_filter.start_ns, detection_filter.end_ns),
-            limit=limit,
-            cursor=cursor,
-        )
+        # The total of a list of every label counts the whole period.
+        async with self._analytics_snapshot(reads_many_calls=detection_filter.label is None) as db:
+            page = await read_detection_page(
+                db,
+                where=where,
+                parameters=parameters,
+                period_ns=(detection_filter.start_ns, detection_filter.end_ns),
+                limit=limit,
+                cursor=cursor,
+            )
         detections = [self._row_to_detection(row).model_dump(mode="json") for row in page.rows]
         await self.enrich_detections_with_contributor_summaries(detections)
         return detections, page.total, page.next_cursor

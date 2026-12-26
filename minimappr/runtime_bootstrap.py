@@ -448,7 +448,7 @@ async def _initialize_storage_and_resolve_site_origin(
     *,
     log_resolution: bool,
 ):
-    storage = Storage(settings.storage_config().db_path)
+    storage = Storage(settings.storage_config().db_path, limits=settings.storage_limits())
     await storage.initialize()
     # Boot reconciliation: the in-memory TrackManager never rehydrates from
     # storage, so tracks persisted as active before a restart are never re-aged

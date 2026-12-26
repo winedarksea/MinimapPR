@@ -2,11 +2,13 @@
 
 ``read_detection_page`` takes any condition on ``detections``. The first page
 notes the newest entry of ``detection_list_changes``; no page lists a call stored
-after it, also not a late report of an older sound, nor lists a call again whose
-time was changed after it was sent. Each page continues after the last call sent,
-not at an offset. ``total`` is the calls sent so far plus those still to come, so
-it equals the number of distinct calls over all pages even when some are deleted,
-merged, moved or reviewed in between.
+after it, also not a late report of an older sound. Each page continues after the
+last call sent, not at an offset. A call whose time changes can cross that place,
+so the cursor names those that did: one already sent is not listed again, one not
+yet sent stays to come unless it is now newer than the last call sent. ``total``
+is the calls sent so far plus those still to come, so it equals the number of
+distinct calls over all pages even when some are deleted, merged, moved or
+reviewed in between.
 """
 
 from __future__ import annotations
@@ -16,12 +18,15 @@ import binascii
 import hashlib
 import json
 from collections.abc import Sequence
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, field
 from typing import Any
 
 from minimappr.storage.detection_list_changes import has_every_change_after, newest_change
 
 _LARGEST_SQLITE_INTEGER = 2**63 - 1
+# Named in the cursor, which travels in an address. Few calls cross the one place where a list stands.
+MOST_CALLS_NAMED_IN_A_CURSOR = 100
+_CURSOR_VALUE_TYPES = (int, int, int, int, int, int, str, str, list, list)
 
 
 class UnusablePageCursor(ValueError):
@@ -35,11 +40,21 @@ class DetectionPageCursor:
     # The period of the first page; one counted back from "now" would move between pages.
     period_start_ns: int
     period_end_ns: int
-    newest_change: int
+    # No page lists a call stored after this entry of ``detection_list_changes``.
+    first_page_change: int
+    # The entries up to here are taken into account in the two lists below.
+    seen_change: int
     listed_count: int
     last_timestamp_ns: int
     last_id: str
     condition_fingerprint: str
+    # Calls whose time changed so that they crossed the last call sent.
+    sent_but_now_older: tuple[str, ...] = field(default=())
+    unsent_but_now_newer: tuple[str, ...] = field(default=())
+
+    @property
+    def position(self) -> tuple[int, str]:
+        return self.last_timestamp_ns, self.last_id
 
     def encode(self) -> str:
         return base64.urlsafe_b64encode(json.dumps(astuple(self)).encode()).decode().rstrip("=")
@@ -50,13 +65,16 @@ class DetectionPageCursor:
             values = json.loads(base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True))
         except (binascii.Error, ValueError, RecursionError) as exc:
             raise UnusablePageCursor("The page cursor is unreadable; start again without it") from exc
-        if (
-            not isinstance(values, list)
-            or [type(value) for value in values] != [int] * 5 + [str] * 2
-            or not all(0 <= value <= _LARGEST_SQLITE_INTEGER for value in values[:5])
+        if not isinstance(values, list) or tuple(type(value) for value in values) != _CURSOR_VALUE_TYPES:
+            raise UnusablePageCursor("The page cursor is unreadable; start again without it")
+        *numbers_and_texts, sent_but_now_older, unsent_but_now_newer = values
+        if not (
+            all(0 <= value <= _LARGEST_SQLITE_INTEGER for value in values if isinstance(value, int))
+            and all(isinstance(call_id, str) for call_id in (*sent_but_now_older, *unsent_but_now_newer))
+            and len(sent_but_now_older) + len(unsent_but_now_newer) <= MOST_CALLS_NAMED_IN_A_CURSOR
         ):
             raise UnusablePageCursor("The page cursor is unreadable; start again without it")
-        return cls(*values)
+        return cls(*numbers_and_texts, tuple(sent_but_now_older), tuple(unsent_but_now_newer))
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,66 +96,104 @@ async def read_detection_page(
     """One page of the detections that meet `where`.
 
     With a `cursor`, `where` must be the condition of the first page, with the
-    cursor's own period in it; any other condition is refused.
+    cursor's own period in it; any other condition is refused. All statements
+    must see one state of the database (``AnalyticsReadPool.snapshot``).
     """
     fingerprint = _fingerprint(where, parameters)
     if cursor is not None and cursor.condition_fingerprint != fingerprint:
         raise UnusablePageCursor("The page cursor belongs to other filters; start again without it")
+    seen_change = await newest_change(db)
     if cursor is None:
-        first_page_change = await newest_change(db)
+        first_page_change = seen_change
         listed_before = 0
         position = None
+        sent_but_now_older, unsent_but_now_newer = set(), set()
     else:
-        first_page_change = cursor.newest_change
+        first_page_change = cursor.first_page_change
         if not await has_every_change_after(db, first_page_change):
-            raise UnusablePageCursor("The list was begun too many calls ago; start again without the cursor")
+            raise UnusablePageCursor("Too much has changed since this list was begun; start again without the cursor")
         listed_before = cursor.listed_count
-        position = (cursor.last_timestamp_ns, cursor.last_id)
+        position = cursor.position
+        sent_but_now_older, unsent_but_now_newer = await _calls_across_the_position(db, cursor)
 
-    to_come, to_come_parameters = _still_to_come(first_page_change, position)
+    to_come, to_come_parameters = _still_to_come(position, first_page_change, sent_but_now_older)
     rows = list(
-        await (
-            await db.execute(
-                f"SELECT * FROM detections WHERE ({where}) AND {to_come} ORDER BY timestamp_ns DESC, id DESC LIMIT ?",
-                (*parameters, *to_come_parameters, int(limit)),
-            )
-        ).fetchall()
+        await db.execute_fetchall(
+            f"SELECT * FROM detections WHERE ({where}) AND {to_come} ORDER BY timestamp_ns DESC, id DESC LIMIT ?",
+            (*parameters, *to_come_parameters, int(limit)),
+        )
     )
     listed = listed_before + len(rows)
     if len(rows) < limit:
         return DetectionPage(rows=rows, total=listed, next_cursor=None)
 
     position = (int(rows[-1]["timestamp_ns"]), rows[-1]["id"])
-    to_come, to_come_parameters = _still_to_come(first_page_change, position)
-    ((remaining,),) = await (
-        await db.execute(
-            f"SELECT COUNT(*) FROM detections WHERE ({where}) AND {to_come}", (*parameters, *to_come_parameters)
-        )
-    ).fetchall()
+    to_come, to_come_parameters = _still_to_come(position, first_page_change, sent_but_now_older)
+    ((remaining,),) = await db.execute_fetchall(
+        f"SELECT COUNT(*) FROM detections WHERE ({where}) AND {to_come}", (*parameters, *to_come_parameters)
+    )
     next_cursor = DetectionPageCursor(
         period_start_ns=int(period_ns[0]),
         period_end_ns=int(period_ns[1]),
-        newest_change=first_page_change,
+        first_page_change=first_page_change,
+        seen_change=seen_change,
         listed_count=listed,
         last_timestamp_ns=position[0],
         last_id=position[1],
         condition_fingerprint=fingerprint,
+        sent_but_now_older=tuple(sorted(sent_but_now_older)),
+        unsent_but_now_newer=tuple(sorted(unsent_but_now_newer)),
     )
     return DetectionPage(rows=rows, total=listed + remaining, next_cursor=next_cursor if remaining else None)
 
 
-def _still_to_come(first_page_change: int, position: tuple[int, str] | None) -> tuple[str, tuple[object, ...]]:
+async def _calls_across_the_position(db: Any, cursor: DetectionPageCursor) -> tuple[set[str], set[str]]:
+    """The cursor's two lists, brought up to date with the times changed since its page.
+
+    The first change after that page tells where a call stood then: at or above
+    the last call sent it had been sent, unless it is known to have come there unsent.
+    """
+    crossings = await db.execute_fetchall(
+        """
+        SELECT detection_id, (timestamp_ns_before, detection_id) >= (?1, ?2) AS stood_among_the_sent
+        FROM (
+            SELECT detection_id, timestamp_ns_before, MIN(sequence)
+            FROM detection_list_changes WHERE sequence > ?3 GROUP BY detection_id
+        ) JOIN detections ON id = detection_id
+        WHERE timestamp_ns_before IS NOT NULL AND stood_among_the_sent <> ((timestamp_ns, id) >= (?1, ?2))
+        LIMIT ?4
+        """,
+        (*cursor.position, cursor.seen_change, MOST_CALLS_NAMED_IN_A_CURSOR + 1),
+    )
+    sent_but_now_older = set(cursor.sent_but_now_older)
+    unsent_but_now_newer = set(cursor.unsent_but_now_newer)
+    for detection_id, stood_among_the_sent in crossings:
+        if stood_among_the_sent:
+            if detection_id in unsent_but_now_newer:
+                unsent_but_now_newer.remove(detection_id)
+            else:
+                sent_but_now_older.add(detection_id)
+        elif detection_id not in sent_but_now_older:
+            unsent_but_now_newer.add(detection_id)
+    if len(sent_but_now_older) + len(unsent_but_now_newer) > MOST_CALLS_NAMED_IN_A_CURSOR:
+        raise UnusablePageCursor("Too much has changed since this list was begun; start again without the cursor")
+    return sent_but_now_older, unsent_but_now_newer
+
+
+def _still_to_come(
+    position: tuple[int, str] | None, first_page_change: int, sent_but_now_older: set[str]
+) -> tuple[str, tuple[object, ...]]:
     """The condition for the calls after `position`, the last call sent; None before the first page."""
-    changed = "id NOT IN (SELECT detection_id FROM detection_list_changes WHERE sequence > ? AND {})"
     if position is None:
-        return changed.format("timestamp_ns_before IS NULL"), (first_page_change,)
+        return "TRUE", ()
     timestamp_ns, detection_id = position
-    # A changed call is left out only if it stood where pages have been sent already.
-    stored_or_sent = "(timestamp_ns_before IS NULL OR timestamp_ns_before > ? OR (timestamp_ns_before = ? AND detection_id >= ?))"
     return (
         # `timestamp_ns <=` is what the index serves; calls heard at the same instant follow by id.
-        f"timestamp_ns <= ? AND (timestamp_ns < ? OR id < ?) AND {changed.format(stored_or_sent)}",
-        (timestamp_ns, timestamp_ns, detection_id, first_page_change, timestamp_ns, timestamp_ns, detection_id),
+        "timestamp_ns <= ? AND (timestamp_ns < ? OR id < ?)"
+        " AND id NOT IN (SELECT detection_id FROM detection_list_changes"
+        " WHERE sequence > ? AND timestamp_ns_before IS NULL)"
+        f" AND id NOT IN ({', '.join('?' * len(sent_but_now_older))})",
+        (timestamp_ns, timestamp_ns, detection_id, first_page_change, *sorted(sent_but_now_older)),
     )
 
 
