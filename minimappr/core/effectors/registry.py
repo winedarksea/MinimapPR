@@ -72,7 +72,9 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
         self._live_callback = live_callback
         self._config = config
         self._connections = PtzConnectionKeeper(
-            config, build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir)
+            config,
+            build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir),
+            end_movement=lambda runtime: self._movements.end_current(runtime.movement),
         )
         self._movements = PtzMovementControl(manual_hold_seconds=config.manual_hold_seconds)
         self._automatic_aim = AutomaticAimWorkers(self, storage=storage, config=config.automatic_aim)
@@ -204,6 +206,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        runtime.cancel_home_return()
         await self._movements.end_current(runtime.movement)
         try:
             accepted = await runtime.driver.disarm()
@@ -289,9 +292,28 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
 
         now_ns = time.time_ns()
         dest_path = self._config.snapshot_dir / f"{node_id}-{now_ns}.jpg"
+        insert: asyncio.Future[str] | None = None
         try:
             await runtime.driver.snapshot(dest_path=dest_path)  # type: ignore[attr-defined]
-        except Exception as exc:
+            insert = asyncio.ensure_future(
+                self._storage.insert_node_artifact(
+                    node_id=node_id,
+                    track_id=track_id,
+                    detection_id=detection_id,
+                    kind="snapshot",
+                    path=str(dest_path),
+                    created_ns=now_ns,
+                )
+            )
+            artifact_id = await asyncio.shield(insert)
+        except BaseException as exc:
+            if insert is not None:
+                await asyncio.wait({insert})
+            if insert is None or insert.cancelled() or insert.exception() is not None:
+                # Cleanup goes by database rows, so a file without one would stay for good.
+                dest_path.unlink(missing_ok=True)
+            if not isinstance(exc, Exception):
+                raise
             logger.warning("ptz node %s snapshot failed: %s", node_id, describe_camera_error(runtime, exc))
             return ExecutionResult(
                 status="FAILED",
@@ -299,14 +321,6 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
                 failure_class=short_failure_reason(exc),
             )
 
-        artifact_id = await self._storage.insert_node_artifact(
-            node_id=node_id,
-            track_id=track_id,
-            detection_id=detection_id,
-            kind="snapshot",
-            path=str(dest_path),
-            created_ns=now_ns,
-        )
         await self._broadcast_status(node_id)
         return ExecutionResult(
             status="COMPLETED",
@@ -364,7 +378,8 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
     async def _home_return_after_dwell(self, runtime: PtzRuntime) -> None:
         await asyncio.sleep(self._config.slew_dwell_seconds)
         driver = runtime.driver
-        if driver is None:
+        # A still that was being taken during a disarm schedules this after it.
+        if driver is None or (runtime.spec.safety.require_arm_for_action and not runtime.armed):
             return
 
         async def _go_home() -> ExecutionResult:
@@ -390,15 +405,16 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
                 metadata=spec.metadata,
             )
 
-        runtime = PtzRuntime(spec=spec)
-        # The old driver stops the camera and logs out before the new one connects.
+        # Known before it is connected, which can take a while: a node edit or deletion in
+        # the meantime must reach it. ``connecting`` keeps the status poll from connecting too.
+        runtime = PtzRuntime(spec=spec, connecting=True)
         async with self._lock:
-            replaced = self._runtimes.pop(spec.id, None)
+            replaced = self._runtimes.get(spec.id)
+            self._runtimes[spec.id] = runtime
+        # The old driver stops the camera and logs out before the new one connects.
         if replaced is not None:
             await self._shut_down(replaced)
         await self._connections.try_connect(runtime)
-        async with self._lock:
-            self._runtimes[spec.id] = runtime
         await self._broadcast_status(spec.id)
 
     async def _shut_down(self, runtime: PtzRuntime) -> None:
@@ -432,6 +448,7 @@ class EffectorManager(PtzManualControlMixin, PtzCalibrationControlMixin, PtzAuto
     async def _poll_runtime(self, runtime: PtzRuntime) -> None:
         if runtime.driver is not None:
             await self._connections.refresh_status(runtime)
+            await self._remember_motor_count_state(runtime)
         if self._connections.should_reconnect(runtime):
             await self._connections.try_connect(runtime)
         await self._broadcast_status(runtime.spec.id)

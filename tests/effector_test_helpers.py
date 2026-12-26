@@ -5,10 +5,19 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
+
+from minimappr.core.effectors import registry as registry_module
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
+from minimappr.core.effectors.ptz_movement import HoldToMoveConfig, PtzMovementControl
 from minimappr.core.effectors.registry import EffectorManager, EffectorManagerConfig
+from minimappr.core.effectors.reolink_http import ReolinkHttpClient
+from minimappr.core.effectors.reolink_ptz import ReolinkPtzDriver
 from minimappr.models import DetectionEvent, NodeCapability, NodeSpec, NodeType, TimeQuality, TrackState
 from minimappr.storage.db import Storage
+from tests.fake_reolink_camera import FAKE_CAMERA_PASSWORD, FakeReolinkCamera
+
+REOLINK_NODE = {"id": "cam-1", "position_m": [1.0, 2.0, 300.0], "transport": {"host": "192.0.2.1"}}
 
 
 class MockCameraDriver:
@@ -131,3 +140,45 @@ async def insert_alert(storage: Storage, alert_id: str) -> str:
 
 async def stored_alert(storage: Storage, alert_id: str) -> dict:
     return next(alert for alert in await storage.list_alerts(limit=100) if alert["id"] == alert_id)
+
+
+class NoNodeStorage:
+    async def update_node_operator_fields(self, node_id: str, **fields) -> bool:
+        return True
+
+
+def motor_operations(camera: FakeReolinkCamera) -> list[str]:
+    return [parameters["op"] for command, parameters in camera.commands if command == "PtzCtrl"]
+
+
+async def reolink_camera_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **node):
+    camera = FakeReolinkCamera()
+
+    def _build(spec, *, snapshot_dir):
+        return ReolinkPtzDriver(
+            effector_id=spec.id,
+            client=ReolinkHttpClient(
+                host="192.0.2.1", port=80, username="admin", password=FAKE_CAMERA_PASSWORD, transport=camera.transport()
+            ),
+        )
+
+    monkeypatch.setattr(registry_module, "_build_driver", _build)
+    events: list[dict] = []
+
+    async def _record(event: dict) -> None:
+        events.append(event)
+
+    manager = EffectorManager(
+        storage=NoNodeStorage(),  # type: ignore[arg-type]
+        live_callback=_record,
+        config=EffectorManagerConfig(
+            snapshot_dir=tmp_path, status_poll_interval_seconds=3600.0, moving_status_interval_seconds=0.02
+        ),
+    )
+    manager._movements = PtzMovementControl(
+        manual_hold_seconds=60.0, hold=HoldToMoveConfig(renewal_limit_seconds=0.15)
+    )
+    await manager.register_node({**REOLINK_NODE, **node})
+    assert motor_operations(camera) == ["Stop"], "connecting stops a camera left turning"
+    camera.commands.clear()
+    return manager, camera, events

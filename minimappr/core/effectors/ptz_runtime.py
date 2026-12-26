@@ -58,6 +58,7 @@ class PtzRuntime:
     movement: MovementState = field(default_factory=MovementState)
     # Set once the node is detached, so a connect still in flight is discarded.
     shut_down: bool = False
+    connecting: bool = False
     connect_failure_reason: str | None = None
     next_connect_attempt_monotonic: float = 0.0
     connect_retry_delay_seconds: float = 0.0

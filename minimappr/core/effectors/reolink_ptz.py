@@ -18,7 +18,7 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewError
@@ -58,6 +58,11 @@ class ReolinkMovementConfig:
     # A read slower than this ends an upward hold, before the motor reaches the top.
     hold_up_read_limit_seconds: float = 0.4
     hold_check_seconds: float = 0.05
+    # An unanswered start may already turn the motor, so a hold does not wait longer for it.
+    # Answers normally take 0.2 to 0.45 s.
+    hold_start_limit_seconds: float = 0.9
+    # A start request that was cut short may reach the camera after the Stop that ended it.
+    late_start_seconds: float = 1.0
     # Tracking, patrol and guard can be switched on in the camera's app at any time.
     self_movement_check_interval_seconds: float = 15.0
 
@@ -84,6 +89,8 @@ class ReolinkPtzDriver:
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
         self._stop_failed = False
+        self._start_may_land_until_monotonic = float("-inf")
+        self._repeated_stop: asyncio.Task[None] | None = None
         self._picture: CameraPictureSettings | None = None
         self._position_m: Vec3 | None = None
         self.calibration: PtzCalibration | None = None
@@ -93,6 +100,7 @@ class ReolinkPtzDriver:
         # Replaced whenever the count may mean other directions than before; a new
         # connection has its own. Sightings are only comparable within one.
         self.count_epoch = object()
+        self._count_epoch_of_move: object | None = None
 
     async def connect(self) -> None:
         await self._client.login()
@@ -125,7 +133,9 @@ class ReolinkPtzDriver:
         self._self_movement_sources = sources
 
     async def close(self) -> None:
-        if self._stop_failed:
+        stop_is_due = self._stop_failed or self._repeated_stop is not None
+        self._cancel_repeated_stop()
+        if stop_is_due:
             with contextlib.suppress(ReolinkCameraError):
                 await self._client.stop()
         await self._client.close()
@@ -142,13 +152,21 @@ class ReolinkPtzDriver:
 
     def apply_calibration(self, position_m: Vec3 | None, saved_calibration: Any) -> None:
         self._position_m = position_m
+        first_time = self.calibration is None
         self.calibration = PtzCalibration.from_config(saved_calibration)
+        if first_time and self.calibration is not None and self.calibration.motor_count_shifted:
+            # Found by an earlier connection. Later on, this driver knows better than the record.
+            self._motor_count.jumped = True
 
     def calibration_outdated_by(self) -> list[str]:
         if self.calibration is None:
             return []
         changed = self.calibration.outdated_by(position_m=self._position_m, picture=self._picture)
-        return [*changed, "motor_count"] if self._motor_count.jumped else changed
+        return [*changed, "motor_count"] if self.motor_count_shifted else changed
+
+    @property
+    def motor_count_shifted(self) -> bool:
+        return self._motor_count.jumped
 
     def motor_count_confirmed(self) -> None:
         """A known tag was where the count says, or a new calibration uses the count as it is now."""
@@ -157,6 +175,8 @@ class ReolinkPtzDriver:
 
     def motor_count_refuted(self) -> None:
         self._motor_count.jumped = True
+        # Tags recorded so far belong to the count as it was.
+        self.count_epoch = object()
 
     def picture_settings(self) -> CameraPictureSettings:
         if self._picture is None:
@@ -191,7 +211,8 @@ class ReolinkPtzDriver:
         return TILT_AXIS.is_reachable(tilt_counts)
 
     async def turn_to_counts(self, pan_counts: int, tilt_counts: int) -> None:
-        await self._slew.slew_to(pan_counts=pan_counts, tilt_counts=tilt_counts)
+        with self._one_count_epoch():
+            await self._slew.slew_to(pan_counts=pan_counts, tilt_counts=tilt_counts)
 
     async def full_still(self) -> bytes:
         return await self._client.still_jpeg()
@@ -239,19 +260,51 @@ class ReolinkPtzDriver:
             raise
         self._stop_failed = False
         self._motor_count.movement_stopped(time.monotonic())
+        self._cancel_repeated_stop()
+        if time.monotonic() < self._start_may_land_until_monotonic:
+            self._repeated_stop = asyncio.create_task(self._stop_again(), name=f"ptz-stop-again-{self._effector_id}")
+
+    async def _stop_again(self) -> None:
+        await asyncio.sleep(self._start_may_land_until_monotonic - time.monotonic())
+        # From here on nothing may cancel it, itself included.
+        self._repeated_stop = None
+        with contextlib.suppress(ReolinkCameraError):
+            await self.stop()
+
+    def _cancel_repeated_stop(self) -> None:
+        task, self._repeated_stop = self._repeated_stop, None
+        if task is not None:
+            task.cancel()
 
     async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
         # This move sends its own Stop; repeating an older one would cut it short.
         self._stop_failed = False
+        self._cancel_repeated_stop()
         self._motor_count.movement_started(speed)
-        await self._client.start_moving(direction, speed=speed)
+        try:
+            await self._client.start_moving(direction, speed=speed)
+        except BaseException:
+            self._start_may_land_until_monotonic = time.monotonic() + self._movement.late_start_seconds
+            raise
 
     async def position(self) -> ReolinkPosition:
         """Raises ``position_jumped`` instead of steering by a count that just shifted."""
         position, jumped = await self._read_position()
-        if jumped:
+        # A status poll can be the one that sees the jump, and it does not steer.
+        jumped_during_move = self._count_epoch_of_move not in (None, self.count_epoch)
+        if jumped or jumped_during_move:
             raise SlewError("position_jumped")
         return position
+
+    @contextlib.contextmanager
+    def _one_count_epoch(self) -> Iterator[None]:
+        """Around one move, which a shift of the count ends."""
+        outer = self._count_epoch_of_move
+        self._count_epoch_of_move = outer or self.count_epoch
+        try:
+            yield
+        finally:
+            self._count_epoch_of_move = outer
 
     async def _read_position(self) -> tuple[ReolinkPosition, bool]:
         position = await self._client.position()
@@ -268,6 +321,10 @@ class ReolinkPtzDriver:
 
     async def move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
         """Move while ``expired()`` is false, keeping "up" clear of the flip at the top."""
+        with self._one_count_epoch():
+            return await self._move_until(direction, speed, expired)
+
+    async def _move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
@@ -276,7 +333,8 @@ class ReolinkPtzDriver:
         if going_up and not await self._may_go_up(speed):
             return at_the_top
         try:
-            await self.start_moving(direction, speed=speed)
+            async with asyncio.timeout(self._movement.hold_start_limit_seconds):
+                await self.start_moving(direction, speed=speed)
             while not expired():
                 if going_up:
                     async with asyncio.timeout(self._movement.hold_up_read_limit_seconds):
@@ -297,8 +355,9 @@ class ReolinkPtzDriver:
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
-        position = await self.position()
-        await self.turn_to_counts(*self.counts_facing(position, x_fraction, y_fraction))
+        with self._one_count_epoch():
+            position = await self.position()
+            await self.turn_to_counts(*self.counts_facing(position, x_fraction, y_fraction))
         return ExecutionResult(status="COMPLETED")
 
     def _elevation_deg(self, position: ReolinkPosition) -> float:

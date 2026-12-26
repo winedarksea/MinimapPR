@@ -3,6 +3,7 @@ interlock — all against a mock PTZ driver (no network)."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
@@ -425,3 +426,53 @@ async def test_register_without_transport_host_leaves_driver_none(tmp_path: Path
     status = await manager.get_status("cam-no-host")
     assert status is not None
     assert status.state == "offline"
+
+
+@pytest.mark.asyncio
+async def test_disarming_drops_a_pending_home_return(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager, storage, _ = await _manager(tmp_path, slew_dwell_seconds=0.05)
+    driver = _HomingDriver()
+    monkeypatch.setattr(registry_module, "_build_driver", lambda spec, *, snapshot_dir: driver)
+    await _register_ptz_node(manager, storage, "cam-1")
+    await manager.update_safety("cam-1", NodeSafetyConfig(require_arm_for_action=True))
+    await manager.arm("cam-1")
+    assert (await manager.slew_to_target("cam-1", (10.0, 0.0, 0.0))).status == "COMPLETED"
+    await manager.disarm("cam-1")
+    # As after a still that was being taken during the disarm.
+    manager._schedule_home_return(manager._runtimes["cam-1"])
+    await asyncio.sleep(0.15)
+    assert driver.home_calls == 0
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_still_without_its_database_row_is_not_left_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager, storage, _ = await _manager(tmp_path)
+    written = asyncio.Event()
+
+    class _StallsAfterWriting(_MockDriver):
+        async def snapshot(self, *, dest_path: Path) -> Path:
+            await super().snapshot(dest_path=dest_path)
+            written.set()
+            await asyncio.sleep(3600)
+            return dest_path
+
+    monkeypatch.setattr(registry_module, "_build_driver", lambda spec, *, snapshot_dir: _StallsAfterWriting())
+    await _register_ptz_node(manager, storage, "cam-1")
+    capture = asyncio.create_task(manager.capture("cam-1"))
+    await written.wait()
+    capture.cancel()
+    await asyncio.wait({capture})
+    assert capture.cancelled()
+    assert list(tmp_path.rglob("*.jpg")) == []
+
+    async def _refuse(**fields) -> str:
+        raise RuntimeError("the node was deleted")
+
+    monkeypatch.setattr(storage, "insert_node_artifact", _refuse)
+    manager._runtimes["cam-1"].driver = _MockDriver()
+    assert (await manager.capture("cam-1")).status == "FAILED"
+    assert list(tmp_path.rglob("*.jpg")) == []
+    await manager.stop()

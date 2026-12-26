@@ -288,6 +288,10 @@ class OnvifPtzDriver:
             self._state = "slewing"
             try:
                 await self._move_via_selected_strategy(pan_deg, tilt_deg)
+            except asyncio.CancelledError:
+                # While "slewing", get_status does not ask the camera where it is.
+                self._state = "idle"
+                raise
             except Exception as exc:
                 self._state = "error"
                 logger.warning("ptz node %s move failed: %s", self._effector_id, self._describe(exc))
@@ -335,6 +339,9 @@ class OnvifPtzDriver:
                         self._describe(exc),
                     )
                     await self._move_via_selected_strategy(0.0, 0.0)
+            except asyncio.CancelledError:
+                self._state = "idle"
+                raise
             except Exception:
                 self._state = "error"
                 raise

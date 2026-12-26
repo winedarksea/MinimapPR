@@ -145,6 +145,47 @@ async def test_connect_finishing_after_detach_is_discarded(tmp_path: Path, monke
 
 
 @pytest.mark.asyncio
+async def test_a_camera_can_be_edited_and_removed_while_it_connects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = asyncio.Event()
+
+    class _SlowDriver(_Driver):
+        async def connect(self) -> None:
+            await release.wait()
+
+    replaced, removed = _SlowDriver(), _SlowDriver()
+    manager = _manager(tmp_path, monkeypatch, [replaced, removed])
+    first = asyncio.create_task(manager.register_node(_NODE))
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(manager.register_node(_NODE))
+    await asyncio.sleep(0.01)
+    await manager.refresh_node({**_NODE, "safety": {"require_arm_for_action": True}})
+    assert manager._runtimes["cam-1"].spec.safety.require_arm_for_action
+    await manager._poll_once()  # Must not connect a third time.
+    await manager.detach("cam-1")
+    release.set()
+    await asyncio.gather(first, second)
+    assert replaced.closed and removed.closed
+    assert not manager.has_camera("cam-1")
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_bad_port_leaves_the_camera_offline_and_the_server_running(tmp_path: Path) -> None:
+    manager = EffectorManager(
+        storage=_StorageStub(),  # type: ignore[arg-type]
+        live_callback=None,
+        config=EffectorManagerConfig(snapshot_dir=tmp_path, status_poll_interval_seconds=3600.0),
+    )
+    for port in ("abc", None):
+        await manager.register_node({**_NODE, "transport": {"host": "192.0.2.1", "port": port}})
+        status = await manager.get_status("cam-1")
+        assert (status.state, status.failure_reason) == ("offline", "driver_not_configured")
+    await manager.stop()
+
+
+@pytest.mark.asyncio
 async def test_live_frames_are_shared_and_never_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     manager = _manager(tmp_path, monkeypatch, [_Driver()])
     await manager.register_node(_NODE)

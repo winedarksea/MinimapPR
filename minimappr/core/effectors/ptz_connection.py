@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from minimappr.core.effectors.base import Effector
 from minimappr.core.effectors.error_redaction import describe_error_safely, short_failure_reason
@@ -24,21 +25,43 @@ def describe_camera_error(runtime: PtzRuntime, exc: BaseException) -> str:
 
 
 class PtzConnectionKeeper:
-    def __init__(self, config: "EffectorManagerConfig", *, build_driver: Callable[..., Effector | None]) -> None:
+    def __init__(
+        self,
+        config: "EffectorManagerConfig",
+        *,
+        build_driver: Callable[..., Effector | None],
+        end_movement: Callable[[PtzRuntime], Awaitable[None]],
+    ) -> None:
         self._config = config
         self._build_driver = build_driver
+        self._end_movement = end_movement
 
     def should_reconnect(self, runtime: PtzRuntime) -> bool:
         driver_is_stuck = runtime.consecutive_status_failures >= self._config.status_failures_before_reconnect
         return (
             (runtime.driver is None or driver_is_stuck)
             and not runtime.slewing
+            and not runtime.connecting
             and time.monotonic() >= runtime.next_connect_attempt_monotonic
         )
 
     async def try_connect(self, runtime: PtzRuntime) -> None:
         """Connect a new driver and swap it in; on failure keep the old one and back off."""
-        driver = self._build_driver(runtime.spec, snapshot_dir=self._config.snapshot_dir)
+        if runtime.shut_down:
+            return
+        runtime.connecting = True
+        try:
+            await self._connect(runtime)
+        finally:
+            runtime.connecting = False
+
+    async def _connect(self, runtime: PtzRuntime) -> None:
+        try:
+            driver = self._build_driver(runtime.spec, snapshot_dir=self._config.snapshot_dir)
+        except (TypeError, ValueError) as exc:
+            # Such as a port that is no number: it must not keep the server from starting.
+            logger.warning("ptz node %s has unusable settings: %s", runtime.spec.id, describe_camera_error(runtime, exc))
+            driver = None
         if driver is None:
             runtime.connect_failure_reason = "driver_not_configured"
             return
@@ -61,6 +84,10 @@ class PtzConnectionKeeper:
                 describe_camera_error(runtime, exc),
             )
             return
+        move_was_running = runtime.slewing
+        while runtime.slewing:
+            # It started while this was connecting, and its Stop needs the driver it runs on.
+            await self._end_movement(runtime)
         if runtime.shut_down:
             await self._close_driver(runtime, driver)
             return
@@ -81,6 +108,10 @@ class PtzConnectionKeeper:
         )
         if previous_driver is not None and previous_driver is not driver:
             await self._close_driver(runtime, previous_driver)
+        if move_was_running and hasattr(driver, "stop"):
+            # The old connection was failing, so its Stop may not have arrived.
+            with contextlib.suppress(Exception):
+                await driver.stop()
         await self.refresh_status(runtime)
 
     async def refresh_status(self, runtime: PtzRuntime) -> None:

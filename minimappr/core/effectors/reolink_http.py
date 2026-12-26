@@ -55,6 +55,9 @@ class ReolinkHttpConfig:
     stop_attempts: int = 3
     # Renew before the lease ends, so a move never starts on a dying token.
     login_renewal_margin_seconds: float = 120.0
+    # The camera locks the account after a few wrong passwords, and status polls and live
+    # frames all want a login. A new connection makes a new client, which tries at once.
+    login_pause_after_rejection_seconds: float = 300.0
     # The camera answers about one still request in twenty with an empty 404;
     # asking again shortly after works.
     still_attempts: int = 3
@@ -96,6 +99,8 @@ class ReolinkHttpClient:
         )
         self._token: str | None = None
         self._token_renew_at_monotonic = 0.0
+        self._token_expires_at_monotonic = 0.0
+        self._login_paused_until_monotonic = float("-inf")
         self._login_lock = asyncio.Lock()
         self._last_position: ReolinkPosition | None = None
         self._last_position_monotonic = 0.0
@@ -113,6 +118,9 @@ class ReolinkHttpClient:
                 await self._post("Logout", {}, action=0, token=token)
         await self._http.aclose()
 
+    def _unexpired_token(self) -> str | None:
+        return self._token if time.monotonic() < self._token_expires_at_monotonic else None
+
     async def _current_token(self, *, rejected_token: str | None) -> str:
         """Return a usable token, logging in if there is none, it is near expiry,
         or it is the one the camera just rejected. Concurrent callers share one login."""
@@ -123,28 +131,45 @@ class ReolinkHttpClient:
                 and time.monotonic() < self._token_renew_at_monotonic
             ):
                 return self._token
-            self._token = None
+            if self._token == rejected_token:
+                self._token = None
             try:
-                value = await self._post(
-                    "Login",
-                    {"User": {"userName": self._username, "password": self._password}},
-                    action=0,
-                    token=None,
-                )
-            except ReolinkCameraError as exc:
-                if exc.reason == "command_refused":
-                    raise ReolinkCameraError("login_rejected", rsp_code=exc.rsp_code) from None
-                raise
-            try:
-                token = str(value["Token"]["name"])
-                lease_seconds = float(value["Token"]["leaseTime"])
-            except (KeyError, TypeError, ValueError):
-                raise ReolinkCameraError("bad_response") from None
-            self._token = token
-            self._token_renew_at_monotonic = time.monotonic() + max(
-                0.0, lease_seconds - self._config.login_renewal_margin_seconds
+                return await self._log_in()
+            except ReolinkCameraError:
+                # Renewal starts early, so the old token usually still works.
+                still_valid = self._unexpired_token()
+                if still_valid is None:
+                    raise
+                return still_valid
+
+    async def _log_in(self) -> str:
+        if time.monotonic() < self._login_paused_until_monotonic:
+            raise ReolinkCameraError("login_rejected")
+        try:
+            value = await self._post(
+                "Login",
+                {"User": {"userName": self._username, "password": self._password}},
+                action=0,
+                token=None,
             )
-            return token
+        except ReolinkCameraError as exc:
+            if exc.reason == "command_refused":
+                self._login_paused_until_monotonic = (
+                    time.monotonic() + self._config.login_pause_after_rejection_seconds
+                )
+                raise ReolinkCameraError("login_rejected", rsp_code=exc.rsp_code) from None
+            raise
+        try:
+            token = str(value["Token"]["name"])
+            lease_seconds = float(value["Token"]["leaseTime"])
+        except (KeyError, TypeError, ValueError):
+            raise ReolinkCameraError("bad_response") from None
+        self._token = token
+        self._token_expires_at_monotonic = time.monotonic() + lease_seconds
+        self._token_renew_at_monotonic = time.monotonic() + max(
+            0.0, lease_seconds - self._config.login_renewal_margin_seconds
+        )
+        return token
 
     # -- requests --------------------------------------------------------
 
@@ -191,9 +216,12 @@ class ReolinkHttpClient:
         *,
         action: int = 0,
         timeout_seconds: float | None = None,
+        waits_for_login_renewal: bool = True,
     ) -> dict[str, Any]:
         """Run one command, logging in again once if the token was rejected."""
-        token = await self._current_token(rejected_token=None)
+        token = None if waits_for_login_renewal else self._unexpired_token()
+        if token is None:
+            token = await self._current_token(rejected_token=None)
         try:
             return await self._post(
                 command, parameters, action=action, token=token, timeout_seconds=timeout_seconds
@@ -313,6 +341,7 @@ class ReolinkHttpClient:
                     "PtzCtrl",
                     {"channel": self._channel, "op": "Stop"},
                     timeout_seconds=self._config.stop_timeout_seconds,
+                    waits_for_login_renewal=False,
                 )
                 # Read before the camera came to rest, so status must ask again.
                 self._last_position = None

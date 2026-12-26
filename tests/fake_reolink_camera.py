@@ -23,6 +23,8 @@ class FakeReolinkCamera:
         self.stops_to_refuse = 0
         self.stills_to_refuse = 0
         self.hang = False
+        # Seconds between obeying a command (or a move, by its "op") and answering it.
+        self.answer_delays: dict[str, float] = {}
         self.position: dict[str, int] = {"Fpos": 186, "Ppos": 25, "Tpos": 115, "Zpos": 26, "channel": 0}
         self.ai_config: dict[str, Any] = {"aiTrack": 1, "bSmartTrack": 0, "trackType": {"people": 1}}
         self.patrols: list[dict[str, Any]] = [{"id": 0, "enable": 0, "running": 0}]
@@ -42,6 +44,7 @@ class FakeReolinkCamera:
         query = request.url.params
         command = query["cmd"]
         if command == "Login":
+            await asyncio.sleep(self.answer_delays.get("Login", 0.0))
             return self._login(json.loads(request.content)[0]["param"]["User"])
         if query.get("token") not in self.valid_tokens:
             return _error(command, -6, "please login first")
@@ -53,6 +56,7 @@ class FakeReolinkCamera:
             return httpx.Response(200, content=FAKE_REDUCED_JPEG if "width" in query else FAKE_FULL_JPEG)
         parameters = json.loads(request.content)[0]["param"]
         self.commands.append((command, parameters))
+        await asyncio.sleep(self.answer_delays.get(parameters.get("op") or command, 0.0))
         if command in self.refused_commands:
             return _error(command, -9, "not support")
         if command == "PtzCtrl" and parameters["op"] == "Stop" and self.stops_to_refuse > 0:

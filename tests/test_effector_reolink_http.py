@@ -89,6 +89,34 @@ async def test_lease_is_renewed_before_it_ends() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_failed_early_renewal_keeps_the_login_that_still_works() -> None:
+    camera = FakeReolinkCamera()
+    client = _client(camera, login_renewal_margin_seconds=3600.0)
+    await client.position()
+    client._password = "changed-meanwhile"
+    await client.position()
+    await client.position()
+    assert camera.login_count == 2, "a rejected login is not tried again at once"
+    camera.expire_logins()
+    with pytest.raises(ReolinkCameraError) as rejected:
+        await client.position()
+    assert (rejected.value.reason, camera.login_count) == ("login_rejected", 2)
+
+
+@pytest.mark.asyncio
+async def test_stop_does_not_wait_for_a_login_renewal() -> None:
+    camera = FakeReolinkCamera()
+    client = _client(camera, login_renewal_margin_seconds=3600.0)
+    await client.position()
+    camera.answer_delays["Login"] = 3600.0
+    renewal = asyncio.create_task(client.position())
+    await asyncio.sleep(0.01)
+    async with asyncio.timeout(1.0):
+        await client.stop()
+    renewal.cancel()
+
+
+@pytest.mark.asyncio
 async def test_failures_carry_a_reason_and_no_secret(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     wrong_password = "planted-wrong-password"

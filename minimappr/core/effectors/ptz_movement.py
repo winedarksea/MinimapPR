@@ -79,6 +79,7 @@ class PtzMovementControl:
 
         ``move`` must stop the camera itself when cancelled.
         """
+        stop_count = state.stop_count
         task_or_rejection = await self._start(state, owner, move, on_started)
         if isinstance(task_or_rejection, ExecutionResult):
             return task_or_rejection
@@ -93,7 +94,7 @@ class PtzMovementControl:
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
         if task.cancelled():
-            return _rejected("superseded")
+            return _rejected("superseded" if state.stop_count == stop_count else "stopped")
         error = task.exception()
         if error is not None:
             logger.warning("camera movement failed: %s", short_failure_reason(error))
@@ -157,6 +158,10 @@ class PtzMovementControl:
             state.ended_hold_ids.append(previous_hold_id)
         outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started)
         if isinstance(outcome, ExecutionResult):
+            # Or a renewal would take whatever is moving instead for this hold.
+            state.ended_hold_ids.append(hold_id)
+            if state.hold_id == hold_id:
+                state.hold_id = None
             return outcome
         outcome.add_done_callback(_log_hold_failure)
         return ExecutionResult(status="COMPLETED")
