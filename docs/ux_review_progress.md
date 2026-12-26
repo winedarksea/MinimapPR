@@ -3,13 +3,17 @@
 Resume here. The findings are in `docs/ux_review/` (their `evidence/` images were never supplied).
 Branch `ux-review`, started from `main` at `63376bb66`. One branch per package (`ux/<package>`), merged by the lead.
 
+Contents: [Status](#status) · [How to use the pass conditions](#how-to-use-the-pass-conditions) ·
+[Decisions, choices and deferred items](#decisions-choices-and-deferred-items) · [Files with several owners](#files-with-several-owners) ·
+[Wave 0](#wave-0) · [Wave 1](#wave-1) · [Wave 2](#wave-2) · [Wave 3](#wave-3) · [Pixel checks](#pixel-checks) · [UX harness](#ux-harness)
+
 ## Status
 
 Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole-build checks.
 
 | Package | State | Notes |
 |---|---|---|
-| 0A | not started | |
+| 0A | ready for check | pass conditions and harness written |
 | 0B | not started | |
 | 0C | not started | |
 | 0D | not started | |
@@ -35,3 +39,530 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 2F | not started | |
 | 2G | not started | |
 | 3 | not started | |
+
+## How to use the pass conditions
+
+- Each numbered condition is judged PASS, FAIL or NOT VERIFIED. The ids in brackets (R1, M3 …) are the findings in `checks.md`.
+  *new* marks a fault found while preparing this plan.
+- "Harness" means the intercepted-data browser harness (last section). Paths are relative to the repository root;
+  `src/` alone means `minimappr-frontend/src/`, `kt/` means `field-app/shared/src/commonMain/kotlin/com/minimappr/field/`.
+- "Checked:" notes say what was confirmed in the source at `63376bb66`. Line numbers move, so none are given.
+- Conditions that hold for **every** package: existing tests still pass except the known baseline failures; nothing tracked under
+  `minimappr/frontend/` changes; no detection threshold, audio retention or hot-path change; new files are under 500 lines;
+  new saved-layout or preference fields have `#[serde(default)]`.
+
+## Decisions, choices and deferred items
+
+**Decided by the user. Do not change.**
+
+| Topic | Decision |
+|---|---|
+| Base | `main` after the PTZ camera merge |
+| Native Field | built in WSL, tested on the attached Pixel 7a |
+| Analysis counts | corrected results by default; toggle for raw model and confirmed only |
+| Review queue | recent unreviewed birds and alert-linked calls above the normal confidence; toggles "Include faint" and "All sounds" |
+| Escalate | becomes an alert action menu; first use is sending an alert's location to a PTZ camera |
+| Browser Field | fix and reorder; no redesign |
+| Field Stop | confirm only when hosting others; then a text-only "Heard this session" list |
+| Extra scope | settings data loss, phone-size UI, zone editing, alerts and playback |
+
+**Choices in the approved plan. A checker must not report these as faults.**
+
+- Nav is Live map · Review · Analysis · Recordings · Settings; existing URLs keep working.
+- Tracks, detections and alerts stay separate lists. The floating inspector becomes a selected-item section in the right dock.
+- Host and Join are smaller buttons under a large Listen button.
+- The heatmap shows located calls only, with excluded counts. A call placed along a bearing at an assumed distance
+  (`localization_range_projection_mode = "range_bearing_projected"`) counts as direction only, as it does for camera aiming. The live map's heat layer uses the same data.
+- The time zone is the browser's, shown on the page and carried in links.
+- A person's camera request outranks rules. While Follow runs, automatic cues for that camera are skipped.
+
+**Deferred: these reviewer checks read "not met" by design. Nobody "fixes" them in this work.**
+
+- Arrow keys in the Daily matrix. Exact map extent on Back. Telling expired clips from never-saved ones.
+- Sensor-activity heatmap. Resizable label column. "3 new" in Field. A guaranteed five-minute Field history (the session picture keeps 50 calls).
+
+**Not covered anywhere:** outdoor readability, real multi-phone sessions, the lock screen on other phones, iOS, the mini250 server,
+WebKit (its system libraries are missing here), a real camera. A browser joining a phone by code only checks that the phone counts a peer;
+they use different relay lanes and exchange no calls. 360 × 740 dp is simulated.
+
+## Files with several owners
+
+Two packages that can run at the same time never edit the same part of a file. Order: 0B→0D, 0C→0E, 1A→1B, 1C→1D, 1C→1F, 1G→1H, 2E→2F, 2C→2G, 3 last.
+`main.py`, `models.py`, `db.py`, `config.py`, `config_groups.py`, `pipeline_graph.py`, `main.rs`, `state.rs` and `state/*`
+are Wave 0's or the lead's: later packages make the smallest change in a separate `shared: …` commit and report it.
+
+| File | Who edits what |
+|---|---|
+| `minimappr-frontend/maplibre-interop.js` | 1C: `highlightCopItem` and detection hover highlight. 1E: bird-entity layers and their clicks, and how detection data reaches its source (`ensureDetectionLayer`, `setDetectionLayerData`, `removeLayer`). 2D: `startZoneDraw`, `startZoneEdit`, `cancelZoneDraw`. Each adds functions beside its own; nobody reorders the file. |
+| `src/panels/node_status.rs` | 1I first moves the delete button and its confirmation to a new `src/panels/node_delete.rs` and leaves one component call. 1D owns everything else and keeps that call. |
+| `src/panels/alerts.rs` | 0D: status names only. 1C: row keys, hover, age and coordinate text. Then 1F: counts and scope text. Then 2C: actions and playback. 1D does not edit it. |
+| `src/panels/tracks.rs` | 1C (hover, keys, text). 1E edits only `src/layers/tracks.rs`. |
+| `src/inspector/mod.rs` | 1D. 1E puts bird details in a new `src/inspector/selected_bird.rs` and adds one mount line, which 1D keeps when it moves the section. |
+| `src/pages/analysis/labels.rs` | 1G (time, classifier, zone, Analyze without audio), then 1H (basis, totals), then 2B (navigation). 1B does not edit it. |
+| `src/audio/detection_actions.rs` | 1C (Review offered without audio), then 2C (shared player). |
+| `src/audio/detection_analysis/*` | 1A: `review_form.rs`, the drawer and Expand. Then 1B: record, metadata and player modules. |
+| `src/api.rs`, `src/api/polling.rs` | 0C, 0E, then 1F for polling. New endpoints go in new `src/api/<topic>.rs` files plus one `mod` line. |
+| `minimappr/api/alert_routes.py` | 0B, then 0D. 1J adds `alert_action_routes.py` instead. |
+| `FieldCaptureForegroundService.kt` | 1K: the notification text functions. 1L: `foregroundTypeFor` and re-promotion after a grant. Then 2F: session list and stop. |
+| `kt/ui/settings/FieldSettingsUserFacingText.kt` | 1K: the range-filter sentence. 1L: the relay sentences. |
+| `kt/ui/live/*` | 1K in Wave 1. If 1L needs a prompt there it adds a new file and one call in `LiveScreen.kt`. Then 2E, then 2F. |
+| `minimappr-frontend/styles/*` | append rules for your own classes to the file of that screen; do not restyle shared classes. 1D owns `workspace-docks.css` and `workspace-inspector.css`. 3 owns the phone breakpoint. |
+| `minimappr-frontend/tests/ux/` | 0A. Later packages add `tests/ux/<package>.spec.js`; fixture changes must keep `tests/test_ux_fixture_contract.py` green. |
+
+## Wave 0
+
+### 0A · Pass conditions and browser harness
+
+Owns: this file, `minimappr-frontend/tests/ux/`, `tests/test_ux_fixture_contract.py`, the `test:ux` line in `package.json`.
+
+1. Every package in the plan has a section here with owned files and 3 to 12 numbered conditions.
+2. `npm run test:ux` loads `/cop` and an analysis page in Chromium and checks names from the fixtures, at 390, 768, 1440 and 1920 px.
+3. A request to an unhandled `/api` or `/ws` address fails the test and names the URL. No request leaves the machine.
+4. The static server answers 404 for `/audio/d/audio-interop.js` and serves `index.html` for `/audio/d/call-0`.
+5. R1 and the M4 hover fault are reproduced as `test.fail()` tests that name the package that will flip them.
+6. The Python contract test fails when a fixture field is removed or renamed in a server model.
+
+### 0B · Analytics and alert routes out of `main.py` and `db.py`
+
+Owns: `minimappr/main.py` and `minimappr/storage/db.py` (removals), new modules in `minimappr/api/` and `minimappr/storage/`.
+
+1. The OpenAPI document (`app.openapi()`) before and after is identical in paths, methods, parameters and response schemas.
+2. For one seeded database, the responses of `/api/v1/alerts`, `PATCH /api/v1/alerts/{id}`, `/api/v1/labels`, `/api/v1/analytics/{daily,labels,labels/{label},classifiers,heatmap}` are byte-identical before and after.
+3. No moved route handler or SQL text remains in `main.py` or `db.py`; both files are shorter; each new module is under 500 lines.
+4. Known faults are kept, not fixed here (UTC histogram, `COALESCE`, raw heatmap grouping): 0D, 1G and 1H own them.
+5. The analytics, alert and storage test files pass unchanged except for import paths.
+
+### 0C · Frontend splits
+
+Owns: `src/api.rs` and `src/api/`, `src/audio/detection_analysis.rs` and its folder, `src/workspace/mod.rs`, `src/workspace/zones_pane.rs`.
+
+1. `detection_analysis.rs`, `api.rs` and `workspace/mod.rs` are split by responsibility; every resulting file is under 500 lines.
+2. `/cop`, `/audio/d/call-0` and the zones pane show the same text and send the same requests before and after.
+3. The poll still requests the same addresses at the same 3 s interval.
+4. `cargo test` for the frontend, `npm test` and the smoke tests that passed before still pass.
+5. No behaviour is corrected here: R1 is still reproducible afterwards.
+
+### 0D · Server contracts
+
+Owns: `minimappr/models.py`, `minimappr/main.py`, `minimappr/storage/db.py` and the 0B alert modules (after 0B), `AlertStatus` writers
+(`minimappr/core/fusion_node.py` rule dispatch, `minimappr/core/effectors/automatic_aim.py`), the `CopStatus` and alert-status readers in
+`src/state/models.rs`, `src/panels/alerts.rs`, `src/ui.rs`.
+Agree with 0C/0E: 0D changes only the `open_alerts` field in `state/models.rs`.
+
+Checked: `FusionNode.status()` returns, and `FusionStatusResponse` drops, `health`, `trigger_funnel`, `buffer_state`, `omni_scanner` and also
+`alert_evidence`, `coyote_candidates`, `ingest_metadata_writer`, `audio_outage_recorder`. `CopStatus.open_alerts` has `alias = "recent_alert_count"`.
+
+Rewrite the harness fixtures after these changes, and set `FAILED_ACTION_ALERT_STATUS` in `tests/ux_fixture_scene.py` to the new status.
+The dot rule is also in `minimappr-frontend/tests/ux/support/static-server.js`; change both together.
+
+1. `GET /api/v1/fusion/status` over HTTP contains `health`, with an active drought when the node reports one, and `trigger_funnel`, `buffer_state`, `omni_scanner`. (M1)
+2. A test compares the keys of `FusionNode.status()` with the response model, so a key added later cannot be dropped silently. (M1)
+3. `GET /api/v1/alerts?status=…` returns only the asked statuses, applied before the limit: with 60 newer dismissed rows and 1 older open row, asking for open returns that row at `limit=50`. An unknown status is 422. (M1)
+4. `/api/v1/cop/status` sends an open-alert count made with the same filter as the Open list (`sent` and `action_failed`, any age). Dismissing the last open alert makes it 0 at once. `recent_alert_count` keeps its five-minute meaning. (M1)
+5. The Rust `CopStatus` decodes a body with both `open_alerts` and `recent_alert_count`. The test fails while the serde alias is present (serde rejects the duplicate and the status silently disappears). (M1, new)
+6. A failing rule action stores `action_failed` with its reason in `payload`; so does a failed automatic aim. Nothing in Python or the frontend writes or reads `escalated` afterwards, apart from the migration and a PATCH refusal test.
+7. Migration: rows with failure evidence (`payload` has `error`, `failure_class` or `delivered: false`) become `action_failed`; other `escalated` rows (such as "operator escalation from COP triage") become `sent`. Running it twice changes nothing the second time. Other statuses, payloads and `updated_ns` are untouched.
+8. `action_failed` is in the Open list, its count, and the badge styling; the `Escalate` button is gone or no longer sends `escalated`.
+9. `GET /analysis/labels/St.%20Vincent%20Amazon` returns `index.html`; `GET /audio/d/audio-interop.js`, `/missing.js` and `/maplibre/none.css` return 404; `/api/v1/nope.x` returns JSON 404. (A1, new)
+
+### 0E · Shared frontend state
+
+Owns (after 0C): `src/state.rs`, `src/state/*`, `src/prefs.rs`, `src/workspace/layout.rs`, new shared modules.
+Suggested names, so later packages find them: `state/selection.rs`, `state/review_drafts.rs`, `state/feed_health.rs`, `event_text.rs`, `analysis_filters.rs`. Report the real names here.
+
+1. The detection wire type keeps sound time (`timestamp_ns`) and report time (`tor_ns`) as two fields; both the REST and the WebSocket shape decode. Sound 3 min ago, reported 2 s ago gives those two ages. (M3)
+2. Detections carry `review_state`, reviewed label and category; an unknown review state decodes as unknown, not "unreviewed". (R3, A2)
+3. Bird entities decode `canonical_detection_id` and `last_spatial_update_ns`; a body without them still decodes. (M2)
+4. Hover and selection are separate signals: setting and clearing hover never changes the selection. A bird can be selected by entity id. (M4)
+5. The drafts store holds one draft per detection id, separates "not loaded" from "empty", and two detections never share a draft. (R1)
+6. Each polled feed records loading, last error and last success time. After a success then a 503, the old data stays, the error is set and the last success time does not move. (M1)
+7. One module makes all age, score and coordinate text: "ID score 95%", signed coordinates without N/E, no coordinate text for a bearing-only or node-only event, unknown time as words. (M3)
+8. Analysis filters (window or day, classifier, zone, basis, label) go to a query string and back without loss for labels with spaces, `/`, `.`, `%`, `&` and `'`; unknown or missing parameters give the default and no panic. (A1)
+9. A layout saved by the current build still loads: a stored JSON without the new fields keeps dock widths and pane order. (new)
+
+## Wave 1
+
+### 1A · One review draft (R1)
+
+Owns: `src/audio/detection_analysis/review_form.rs`, `src/audio/detection_analysis.rs`, `src/audio/drawer.rs`.
+Checked: the save is `PATCH /api/v1/detections/{id}/review` (not POST); Confirm reads the first element with the id `review-label-<id>` in the document.
+
+1. Analysis → Labels → American Robin → Analyze, type "Song Sparrow", Expand, add the note "irregular chirr", Confirm: exactly one PATCH, with decision `confirmed`, label "Song Sparrow" and the note. (R1)
+2. After Expand the drawer is closed and the page has one review form; no element id occurs twice in the document. (R1)
+3. The submitted values come from the store: changing an input's DOM value without an input event does not change the request. (R1)
+4. Confirm, Correct and Reject are disabled until the detection has loaded. With a detail response delayed 3 s, a click or Enter sends nothing, and the saved notes survive. (new)
+5. If loading fails, the form says so and cannot be submitted.
+6. A 503 on save keeps label, category, notes and focus, and shows the error; the second try sends the same draft. (R1)
+7. After a successful save, closing and reopening shows the saved values from the server's answer. (R1)
+8. With a second detection opened after the first, each keeps its own draft and saves to its own id. Repeat 1 with the keyboard only. (R1)
+9. "Negative example" together with Reject tells the reader what is stored and is sent, not silently dropped.
+10. The known-fault R1 test in `tests/ux` no longer has `faultUntil`.
+
+### 1B · Detail evidence and asset paths (R2, R3) · after 1A
+
+Owns: `minimappr-frontend/index.html`, `src/audio/detection_analysis/` record, metadata, player and label-suggestion modules, `src/audio/similar_detections.rs`.
+
+1. A fresh tab at `/audio/d/call-0` requests the interop scripts and MapLibre files from the root; none is 404; `window.audioInterop` and `window.mapInterop` exist. (R2)
+2. A waveform is drawn (non-blank canvas or decoded duration above 0) after in-app navigation, a pasted link and a reload. `/analysis/heatmap` pasted into a new tab creates a map. The transcript route loads its scripts. (R2)
+3. `trunk build` output has no document-relative `src` or `href`; the Field build still works. (R2)
+4. A detail with `source_node_id` and `classifier_scores` shows Creek and every score with its classifier or origin. (R3)
+5. "No additional hits" appears only when scores are known and empty; missing scores say they were not recorded. (R3)
+6. `call-4` (no audio) opens, shows metadata and review, makes no request to `/audio`, and says "No clip available". (R3)
+7. A 404 and a 500 for the audio of a detection that has a clip each show a load error, not "No clip available". (R3)
+8. A corrected detection shows the model's label with its score and the person's decision as two separate items. (R3)
+9. The known-fault R2 test in `tests/ux` no longer has `faultUntil`.
+
+### 1C · Live rows (M3, M4)
+
+Owns: `src/panels/detections.rs`, `src/panels/tracks.rs`, `src/panels/alerts.rs` (rows and hover only), `src/audio/detection_actions.rs`,
+`highlightCopItem` in `maplibre-interop.js`, `src/map/bindings.rs` for it.
+Checked: `highlightCopItem` looks up a DOM marker `det:<id>`, but detections are GeoJSON features, so hover highlights nothing today; it needs feature state or a filter layer.
+
+1. Click American Robin, then hover Song Sparrow: the selected item stays American Robin; leaving the row changes nothing. (M4)
+2. Hovering a detection row visibly highlights that feature on the map, and leaving removes it. Same for tracks and alerts with a position. (M4)
+3. Open the American Robin row, then deliver a poll with a new detection on top: the open row is still American Robin, with the same id. Also when a row above is removed. (new)
+4. Sound 3 min ago, reported 2 s ago: the row's age is 3 min, with a separate delay notice. A call reported within a few seconds shows no notice. (M3)
+5. The row says "ID score 95%" for `label_confidence` 0.95; localization confidence 0.12 appears only as location confidence. A row without a species score does not present 0.12 as one. (M3)
+6. The bearing-only Blue Jay row shows no coordinates. A located row shows signed coordinates with no N or E; no output ever contains `-…°E`. (M3)
+7. Review/Analyze is offered on the detection without audio; Play is not. (R3)
+8. Row operation works with the keyboard: focus highlights, Enter selects.
+9. The known-fault M4 test in `tests/ux` no longer has `faultUntil`.
+
+### 1D · Selected item and docks (M3, M4) · after 1C
+
+Owns: `src/inspector/`, `src/workspace/dock.rs`, `src/workspace/registry.rs`, `src/workspace/mod.rs` layout, `src/panels/node_status.rs` except the delete block, `styles/workspace-docks.css`, `styles/workspace-inspector.css`.
+
+1. The selected item is a section in the right dock. At 1440 × 900 with both docks at default width at least 700 px of map is free, and nothing overlaps the status ribbon; same at 1920 × 1080. (M4)
+2. It starts with name, age, review status, location and actions, visible without scrolling at 1440 × 900. IDs, covariance and diagnostics are collapsed below. (M4)
+3. The bearing-only Blue Jay shows the origin node, the angle and "Distance unknown", and no projected coordinate anywhere in the section. (M3)
+4. A located item shows its uncertainty and when the position was measured, separately from when it was last heard. (M3)
+5. A selection whose record leaves the poll stays, marked as no longer updating; it does not vanish or change to another record. (M4)
+6. Dock widths change with arrow keys on a focusable separator (with `aria-valuenow`) and with touch pointers, stay within the limits, and survive a reload. (M4)
+7. Node health is a compact summary that names the offline node (Ridge) and expands to the present cards. (M1)
+8. Empty sections are collapsed to a heading with their state; a section whose feed failed is not shown as empty. (M1)
+9. Open alerts are visible without scrolling the dock when there are any.
+10. A saved layout from before this change loads with its widths. (new)
+
+### 1E · Birds and raw calls on the map (M2)
+
+Owns: `src/layers/{detections,tracks,bird_entities,omni,uncertainty}.rs`, `src/panels/heard_nearby_tray.rs`, new `src/inspector/selected_bird.rs`, bird layers in `maplibre-interop.js`.
+Checked: detections are suppressed by lowercase species name; `layers/tracks.rs` hides every entity-bound track even when the bird is heard-only or its layer is off.
+
+1. Robin `call-0` localized at Creek plus a heard-only robin entity at Orchard linked to another detection: the map keeps `call-0, call-2, call-3`. (M2)
+2. An entity with a drawable position and `canonical_detection_id = call-0` hides `call-0` only, not another robin. (M2)
+3. Turning the bird layer off brings `call-0` back; turning the raw layer off hides raw calls whatever the birds do. (M2)
+4. A track bound to a heard-only bird, or to a bird whose layer is off, is drawn. (M2, new)
+5. A bird can be selected on the map and in Heard nearby, by mouse and keyboard. (M2)
+6. The selected bird stays selected through heard-only → direction only → estimated position → heard-only, delivered as WebSocket events, while an unrelated robin stays on the map. (M2)
+7. A bird without a linked call says that no reviewable call is available and offers no Play or Review; no request is made for another robin's detection. (M2)
+8. Heard-only, direction and position differ in shape, and each has text (legend or label) with the same words. (M2)
+9. A direction-only bird is never drawn as a point at a projected range. (M3)
+10. Calls sent to the map appear on it. Checked in Chromium: `setDetectionLayerData` goes through `ensureDetectionLayer`, which returns
+    nothing while `isStyleLoaded()` is false. That is the case whenever another source is loading, as on every poll, so the
+    source stays empty. `removeLayer` gives up in the same state. `upsertGeojsonLayer` already has the right retry. (new)
+11. The known-fault tests "M2" and "new: calls sent to the map appear on it" in `tests/ux` no longer have `faultUntil`.
+
+### 1F · Honest status (M1) · after 1C
+
+Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/polling.rs`, count text in `src/panels/alerts.rs`, one new node-health helper module, a new map banner component.
+
+1. Creek and Orchard online, Ridge offline, `/api/v1/cop/status` 503, drought true, lag 0.2 s: the ribbon shows 2 online, 1 offline and does not look healthy. (M1)
+2. One helper counts nodes by health; ribbon, status strip and node pane give the same numbers for online, degraded, offline and unknown nodes. `nodes.len()` is never shown as "online". (M1)
+3. Socket connection, sensor coverage and processing are three separate states with text. With the socket closed and polls working, only the first is bad. (M1)
+4. `health` with an active detection drought shows a warning on the live map, and it goes when the drought ends. A quiet session without drought shows none. (M1)
+5. After a success then failures, the age of the data is shown and grows; the numbers are marked stale. (M1)
+6. A feed that has never loaded says loading or failed; "No alerts", "No detections" and "No nodes" appear only after a successful empty answer. (M1)
+7. Every alert count names its scope (open, last 5 minutes, loaded), and the main count opens the list with exactly that many rows. (M1)
+8. One dismissed alert 2 min old and one open alert 20 min old: the ribbon shows 1 open. (M1)
+9. The frontend decodes a status body with `open_alerts` and `recent_alert_count` together (0D's test still passes).
+10. The known-fault M1 test in `tests/ux` no longer has `faultUntil`.
+
+### 1G · Hours and zones (A1)
+
+Owns: Daily and label-detail routes and queries (0B's `analytics_daily_routes.py`, `analytics_label_detail_routes.py`, `detection_matrix_queries.py`, `label_detail_queries.py`), `src/pages/analysis/{daily,labels}.rs`, `pyproject.toml` (`tzdata`).
+
+1. An event at 14:17 UTC in America/Chicago, 2026: 8 March → hour 09, 23 buckets; 1 November → 08, 25 buckets; 2 December → 08, 24 buckets. Headings and counts have equal length each time. (A1)
+2. On 1 November the two 01:00 hours are separate, marked by offset (−05:00 and −06:00), with an event in each counted once. (A1)
+3. A rolling 24-hour view has 24 buckets, also across both changes; headings are the buckets' own start instants. (A1)
+4. The label detail histograms (hour, weekday, month) use the requested zone: 14:17 UTC on 2 December is hour 8 for Chicago. An unknown zone is refused (400 or 422), not read as UTC. (A1)
+5. A call heard at 23:59 and reported after midnight is counted in the day it was heard. (A1)
+6. Labels with 7d + BirdNET, then American Robin: the detail request has `window=7d`, the classifier and the zone, and the page states all three. Changing the period on the detail page changes both request and text. (A1)
+7. The server filters label detail by classifier: totals, histograms and recent rows agree. (A1)
+8. The daily page and label detail name the zone in use. `tzdata` is a declared dependency, and the zone tests pass without a system zone database (`PYTHONTZPATH=`). (A1)
+9. Recent rows in label detail offer Analyze for a detection without audio. (R3)
+10. A label link works for a label with `/`, `.`, `%` or a space: `src/pages/analysis/labels.rs` encodes it. Checked: `LabelSummaryView` formats `/analysis/labels/{label}` unencoded, while the API request is encoded. (new)
+
+### 1H · Counts, heatmap and call lists (A2) · after 1G
+
+Owns: `analytics_heatmap_routes.py`, `analytics_label_routes.py`, `heatmap_queries.py`, `label_summary_queries.py` and 1G's files after it, a new detections-list route and store, index module, `src/pages/analysis/heatmap.rs`, `src/layers/heatmap.rs`.
+Checked: `label` is `NOT NULL`, so `COALESCE(label,'unknown')` only defeats an index; the heatmap's `GROUP BY lat, lon` binds to the raw columns, not the rounded aliases.
+
+1. One localized, one bearing-only, one node-only and one `range_bearing_projected` record: the heatmap has 1 bin of weight 1 and excluded counts by reason adding to 3. (A2)
+2. Two located calls inside one bin give one bin of weight 2; bin count does not grow with calls at the same place. (A2, new)
+3. "Located" is one function or SQL fragment, used by the heatmap and agreeing with `minimappr/core/effector_aim_target.py` for the four records of 1. (A2)
+4. `basis=corrected` (default) counts a robin corrected to Song Sparrow as Song Sparrow and leaves out a rejected call; `model` counts the model's label; `confirmed` counts only confirmed or corrected calls. Daily, labels, label detail and heatmap agree for each basis. An unknown basis is 422. (A2)
+5. Totals cover all labels, not the top 64: with 70 labels the total equals the number of calls, and the page says how many labels are shown. (A2)
+6. `GET /api/v1/analytics/detections` (label, basis, classifier, start/end or window, zone, paging) returns a total equal to the number of distinct ids over all pages, also when new calls arrive during paging. (A2, A3)
+7. For every nonzero Daily cell and label total in a seeded database, the list with the same filters has exactly that total. (A2)
+8. Faint calls below the normal live-list confidence are in that list. (A3)
+9. `EXPLAIN QUERY PLAN` for label summary, label detail and the list uses an index for a label and time range, for the corrected label too; no query wraps `label` in `COALESCE`. (new)
+10. Start-up creates the indexes on an existing database, twice without error, and does not block ingest for longer than the existing index migrations do.
+11. The basis in use and the excluded counts are shown on the pages; a failed heatmap load is not an empty map. (A2)
+
+### 1I · Settings that keep what you typed (new)
+
+Owns: `src/panels/config.rs`, `src/pages/settings/` (nodes detail, wizard, audio pipeline, node list, overlays, rules, integrations, camera forms, server), new number-field component, new `src/panels/node_delete.rs`.
+Checked: `parse().unwrap_or(default)` is in the config panel, node detail and wizard, overlays, rules, audio pipeline and Home Assistant forms.
+
+1. Clear a node's latitude and save: no request is sent, the field shows an error and Save says why. Today it saves 0.
+2. The same for `abc`, `1e999` and a lone `-` in one number field of each form listed above; an optional field may be blank and is then sent as null, not 0.
+3. A valid value is sent exactly: `0`, `-0.5` and `41.80` reach the request as those numbers.
+4. Edit two config groups, save the first: the second's draft is still there. A `config_updated` event and a poll do not erase drafts.
+5. "Restart required" stays after a save, a poll and a page change until the server restarts or says it is no longer needed.
+6. If the server refuses a value (422), the draft stays and the reason shows at the field or form.
+7. Open the delete-node confirmation, let two polls pass: it is still open for the same node. This holds in the node pane and on the settings page.
+8. A refused delete (409, 500) shows the reason and the node stays listed. Checked: the settings page ignores the error today.
+9. Node links work for ids that need encoding (`/settings/nodes/<id>`).
+
+### 1J · Alert action server
+
+Owns: new `minimappr/api/alert_action_routes.py`, `minimappr/core/alert_actions/`, `minimappr/storage/alert_action_store.py`; `minimappr/storage/retention_cleanup_store.py` and the cleanup service's TTL map; `shared:` lines in `config*.py`, `pipeline_graph.py`, `main.py`.
+Checked: cleanup is a fixed list (`_OPERATIONAL_TTL_PREDICATES` and the summary) plus TTLs in the cleanup service. Transcript rules create alerts with no detection and no track. The evidence snapshot stores `position_m` for any event with `reporting_modality = "localized"`, bearing-only ones included, and does not store the range-projection mode.
+
+1. `GET /api/v1/alerts/{id}/actions` lists every action with `available` and, when false, a reason in words. Unknown alert: 404.
+2. *Point camera* on a live located track sends the fake camera towards the track's present position; the answer names what it aimed at.
+3. Without a live track it is offered as "Point to where it was heard", with the sound's age, using the stored snapshot; an alert 10 min old works (the 20 s limit of automatic cues does not apply).
+4. Refused with a reason and no camera movement: heard-only (node position), bearing-only from a node farther away than `bearing_only_max_node_distance_m`, an assumed-distance position, a transcript alert ("no position"), no camera, camera position unknown.
+5. A snapshot that cannot say whether its distance was assumed is not treated as located; new snapshots record it.
+6. Disarmed, rate-limited and no-go-zone refusals reach the caller with the same failure class as the effector routes, and are recorded.
+7. It is a manual move: a rule's cue during the hold does not replace it, and the camera is not sent home by the automatic queue.
+8. *Point and save photo* stores one photo linked to the action, or reports which half failed.
+9. *Send to Home Assistant* is unavailable with a reason when the bridge is off or not connected; otherwise one publish for an alert whose destination is not `cop`.
+10. Requests and outcomes are only in `alert_actions`: the alert's `status`, `payload` and its own failure reason are byte-identical before and after a failed action. A crash between request and outcome leaves a row that reads as unfinished, not as success.
+11. Cleanup deletes old `alert_actions` rows by its own TTL and with their alert, reports the count, and removes orphans. New settings appear once in `config_groups.py` and in `pipeline_graph.py` (`tests/test_config_structured.py`).
+12. Two quick identical POSTs do not make two movements without the second being recorded as refused or as its own request.
+
+### 1K · Field headline call (F1)
+
+Owns: `kt/ui/live/LiveSpeciesRows.kt`, `LiveScreenModel.kt`, `LiveSpeciesList.kt`, `LiveSpeciesCards.kt`, `kt/ui/NotificationSpeciesSummary.kt`, a new latest-call module, the notification text functions of `FieldCaptureForegroundService.kt`. No Rust change.
+
+1. Two robins heard by different phones 5 s apart: the headline is the later call with only its own phones, time and bearing. (F1)
+2. A late report with an earlier capture time does not replace a headline captured later. (F1)
+3. Twelve ordinary species, then an unusual thirteenth: the headline is the unusual one, marked in place. (F1)
+4. An unnamed sound or a voice, newest: neither the headline nor the notification shows it. (F1)
+5. For every case above, headline and notification have the same call id. (F1)
+6. No session clock: the text says "received" and that the time is unknown; no age is made up. (F1)
+7. The bearing shown belongs to the headline call; when that call has none, none is shown, not an older one. (F1)
+8. Lists cut at the row cap offer "Show all recent"; the settings sentence about hiding matches what happens. (F1)
+9. Drone and gunshot alerts stay separate from the headline.
+
+### 1L · Field first use (F2)
+
+Owns: `FieldMainActivity.kt`, `AndroidSessionEntryCoordinator.kt`, `foregroundTypeFor` and re-promotion in `FieldCaptureForegroundService.kt`, `kt/ui/start/` (entry, join and host screens), relay text in `FieldSettingsUserFacingText.kt`, new permission modules.
+Keep every `StartFlowTestTags` value.
+
+1. Fresh install, Listen: an explanation of the microphone, then only the microphone dialog. (F2)
+2. Notifications are asked only after listening has started; denying them does not stop listening. (F2)
+3. Location is asked when "unusual here" or a map feature is used, local network at host or join, motion where it is used. Solo listening works with only the microphone. (F2)
+4. Granting location during a run adds the location service type without restarting the run (`dumpsys activity services` shows the types; the run id stays). (F2)
+5. Microphone denied: the screen explains and offers another try; denied for good: a button opens this app's Android settings, and returning with it granted works without an app restart. (F2)
+6. Cellular host or join with no relay address offers relay setup before the code entry. The words about a built-in relay match the app. (F2)
+7. A typed code survives going to relay setup and back, and rotation. (F2)
+8. A script launch (intent extras) never waits behind an optional dialog.
+
+### 1M · Browser Field results (F3)
+
+Owns: `src/field/`, `minimappr-frontend/tests/field-pwa.spec.js`. Fix and reorder only. Keep the existing `data-testid` values.
+Checked: the latest guess is published before the 0.25 report threshold; peers' detections only go to the relay log.
+
+1. A guess of 0.10 is not in the main results; it is in Diagnostics as a raw guess. A 0.60 call is in the main results with source and capture time. The 0.25 threshold is unchanged. (F3)
+2. Accepted detections come before diagnostics in page order, at 390 px too. (F3)
+3. A peer's detection message appears in the results, marked "received", with the peer's name or id and its time; a malformed one is logged and not shown. (F3)
+4. Stop then Start: earlier results are marked previous, and the newest-result area does not show an old one as new. (F3)
+5. A failed join (bad code, relay down, timeout) shows as failed with Retry and Leave; Retry uses the typed code; Leave returns to solo. No state says "joined" before the session key is installed. (F3)
+6. "Model unavailable" and "Inference failed" stay visible while they block identification, outside Diagnostics. (F3)
+7. Coverage text says what is counted (peers), and does not claim that phones share calls they do not exchange. (F3)
+
+## Wave 2
+
+### 2A · Review page (R1, A3)
+
+Owns: new `src/pages/review/`, new review-queue route and store on the server, `src/shell/top_bar.rs`, nav `shared:` lines in `main.rs`, the action row of the selected item in `src/inspector/`.
+
+1. Nav reads Live map · Review · Analysis · Recordings · Settings at 1440 px; `/cop`, `/analysis/*`, `/audio`, `/audio/d/{id}` and `/settings/*` still open.
+2. The queue sits beside waveform, spectrogram and decision at 1440 × 900; all four decisions (Confirm, Correct, Reject, Skip) are visible without scrolling.
+3. Default queue: recent unreviewed birds and alert-linked calls above the normal confidence. "Include faint" adds lower ones; "All sounds" adds non-birds. The scope is stated in words. (A3)
+4. The total equals the number of distinct records reached by paging to the end, for each toggle combination. (A3)
+5. Saving moves on only after a 2xx. With 503 the draft, focus and queue position stay; with a slow answer a second click sends nothing. (R1)
+6. Skip sends no request and does not change the record; a skipped record can be reached again.
+7. Training use is separate, off by default and never sent unless chosen.
+8. Records arriving or leaving during review do not change the selected record.
+9. A call without a clip can be reviewed; the page says "No clip available". (R3)
+10. The selected item on the live map has "Review", "View trends" and "Show on map", each opening that same detection or label.
+11. All decisions work with the keyboard; typing in a text field does not trigger them.
+12. A failed queue load is not "Nothing to review". (M1)
+
+### 2B · Analysis pages (A1, A2)
+
+Owns: `src/pages/analysis/`, `styles/page-analysis.css`.
+
+1. 7d + BirdNET + basis survive label detail, opening a call, Back and reload; the URL carries them and a pasted URL gives the same page. (A1)
+2. A nonzero Daily cell opens a list with exactly that many calls for that label and hour. (A2)
+3. A cell on the other side of midnight names its date; the list has that date. On 1 November each 01:00 cell opens its own calls. (A1, A2)
+4. Empty cells are not buttons and not in the tab order. (A2)
+5. Text contrast is at least 4.5 : 1 in every cell from lowest to highest. The reviewer measured 1.35 : 1. (A2)
+6. "Share" for 60 and 40 of 100 shows 60% and 40%. (A2)
+7. A row name opens the label's history; a second link opens the heatmap for that label; both keep the filters. (A2)
+8. Long names (Black-crowned Night Heron) are readable at 1440 px without hovering. (A2)
+9. Every count shows its basis and zone. Heatmap shows excluded counts. (A2)
+10. Choose A, then B, with A's answer slower: the page shows B. (new)
+11. Back returns to the page and filters. Exact map extent and arrow keys are deferred.
+
+### 2C · Alerts and playback
+
+Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_actions.rs`, new shared player and alert-action modules, `src/api/alert_actions.rs`, `styles/page-alerts.css`.
+
+1. Each alert has an action menu filled from `GET …/actions`; unavailable actions are shown with their reason. No "Escalate" text remains.
+2. Point camera sends one POST; the result (moved, refused with reason, failed) shows on that alert and survives two polls.
+3. The alert's own failure reason (`action_failed`) is shown separately from the outcome of a person's action.
+4. A failed Acknowledge or Dismiss keeps the alert as it was and shows an error that survives polls.
+5. One player on the page: starting a second clip stops the first. It names what is playing and has Stop.
+6. A missing clip says "Clip unavailable" with the server's reason if any; a network error is different text.
+7. Playback continues through polls and list changes; leaving the page stops it.
+8. An alert without detection or track opens without error and offers no position actions.
+
+### 2D · Zones
+
+Owns: `src/workspace/zones_pane.rs`, `src/workspace/context_menu.rs` (zone draft), `src/layers/zones.rs`, zone functions in `maplibre-interop.js`, new `src/api/zones.rs`.
+Checked: the interop's zone drawing has no Rust caller; the server has PUT and DELETE `/api/v1/zones/{id}`; the frontend has no delete.
+
+1. A zone can be added from the zones pane with visible controls, without right-click, with mouse and with touch.
+2. Rename changes only the name: polygon, type and properties in the PUT equal the stored ones.
+3. Reshape by moving, adding and removing points; the saved polygon equals the drawn one, in the server's coordinate order. Cancel or Escape restores it and sends nothing.
+4. Fewer than 3 points or a self-crossing outline cannot be saved, with a reason.
+5. Delete asks first, names the zone and says if rules use it; a refused delete keeps the zone and shows the reason.
+6. A failed save keeps the draft; polls do not disturb an edit in progress.
+7. Add, rename and delete can be done with the keyboard; while drawing, map clicks do not select birds.
+
+### 2E · Native Field screens
+
+Owns: `kt/ui/start/`, `kt/ui/live/`, `kt/ui/theme` additions, their tests. After Wave 1's 1K and 1L.
+Keep the test tags `START_*` (all of `StartFlowTestTags`), and `HEADER_TITLE`, `STOP`, `SETTINGS` of `LiveScreenTestTags`.
+
+1. Start has one large Listen button naming the chosen sound type; Host and Join are smaller, below it.
+2. Without a model it offers the download with progress and error with retry; listening without names is still possible.
+3. Live has a fixed bar with state, phone count or "Solo", and Stop, visible while the list scrolls. The count uses connected phones, not phones ever seen.
+4. The headline call is on top; "Recent calls" is grouped by species; scores are in the detail only.
+5. The host's code is behind Invite, not permanently on screen.
+6. Until there are positions or directions a small indicator is shown instead of an empty map; then the scene with "Relative to phones" when it has no true north or place.
+7. An ambiguous bearing shows both sides and says so.
+8. A screen reader hears name, age and location for the headline and each row; touch targets are at least 48 dp.
+9. At 360 × 740 dp and 1.5 × text, Listen, Host, Join and Stop are visible or reachable by scrolling and not cut off.
+10. The existing smoke, start-flow and accessibility device tests pass with the same tags.
+
+### 2F · Field Stop and session list · after 2E
+
+Owns: `FieldCaptureForegroundService.kt` (stop and collection), new session-list module and screen, the Stop handling in `LiveScreen.kt`.
+Checked: `memberCount` is the number of phones in the session picture and never drops members who left; use `session.transport.connectedPeerCount > 0`.
+
+1. Hosting with one connected phone: Stop asks, naming the effect; Cancel keeps listening.
+2. Hosting when the other phone has left: no question. Solo or joined: no question.
+3. After Stop, "Heard this session" lists every named call of the run as text, also when more than 50 calls were heard (the picture keeps 50).
+4. It uses the same filter as the headline: no voices, no unnamed sounds. Nothing heard: it says so.
+5. Stop from the notification does not ask; the list shows when the app is next opened.
+6. The list is text only: no audio is kept for it, and it does not survive into the next run as new.
+7. Collection survives screen lock and rotation, and has a configured upper limit that is stated when reached.
+
+### 2G · Camera Follow · after 2C
+
+Owns: new `minimappr/core/effectors/follow_*.py`, its handler in `minimappr/core/alert_actions/`, `tests/test_effector_follow.py`, the Follow item in 2C's menu. **Safety relevant: every ending below has its own test with `tests/fake_reolink_camera.py`.**
+Checked: Stop only sets a temporary manual hold (`manual_hold_seconds`) and raises `stop_count`; when the hold ends a naive Follow would aim again. `_check_interlocks` is awaited before `run()` reads `stop_count`, so a Stop in between is not seen by that move. Re-registering a node makes a new runtime with `stop_count` 0. Hold, centre and aim do not raise `stop_count`.
+
+1. Follow re-aims as the live track moves, no faster than its configured interval and the camera's rate limit.
+2. Stop ends it: no movement command after Stop, checked for longer than `manual_hold_seconds`. (safety)
+3. Stop during the interlock check, during a movement and between re-aims: the same result. Follow reads `stop_count` and the runtime's identity before each re-aim and compares them after every wait. (safety)
+4. Any other manual move (hold a direction, centre, aim, preset, calibration) ends it. (safety)
+5. Disarm ends it, and arming again does not restart it. Re-registering or reconnecting the camera ends it. (safety)
+6. Loss of the track, or a track that becomes heard-only or direction-only, ends it with that reason; it does not jump to another track of the same species. (safety)
+7. The configured time limit ends it. Server restart does not resume it. (safety)
+8. No-go zones and refusals apply to each re-aim; a refusal is recorded and does not turn into repeated attempts.
+9. While it runs, rule cues for that camera are skipped, other cameras are not affected, and a second Follow for the camera replaces the first.
+10. The menu and camera panel show that Follow is on, with Stop, and afterwards why it ended; the outcome is in `alert_actions`.
+
+## Wave 3
+
+### 3 · Phone-size main UI
+
+Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-switcher component, layout parts of workspace, Review and Analysis.
+
+1. At 390 × 844, `/cop`, Review and each Analysis page have no horizontal page scroll. The Daily matrix may scroll inside itself.
+2. Below 820 px the live map shows one panel at a time (map, birds/calls, alerts, nodes) with a bottom switcher; its current item is marked for screen readers.
+3. Switching panels keeps the selection, the open row, an unsent review draft and the map's position.
+4. Selecting an item offers its details without covering the switcher. Stop for the player and for a camera stays reachable.
+5. Touch targets in the switcher and decision buttons are at least 44 px; nothing depends on hover or right-click.
+6. The warning states of 1F are visible on every panel.
+7. At 820 px and wider, 1440 and 1920 px look as before this package (screenshots compared). Rotating or resizing across the limit does not lose saved dock widths.
+8. The page is usable with the on-screen keyboard open in Review.
+
+## Pixel checks
+
+For 1K, 1L, 2E, 2F and wave 4. WSL cannot see the phone: build APKs in WSL, install and run from Windows with `adb`. One agent at a time (`slot phone`).
+
+1. **Copy the device data first and verify the copy** (file count, sizes, hashes) before anything that could uninstall. Try an in-place update; a different signing key needs an uninstall, which deletes recordings, settings and the model. Note the relay address and phone name.
+2. **First run without a model is tested before the model is pushed.**
+3. Push the model from `data\models\birdnet_v3` on Windows; `push_birdnet_model.sh` does not cross the WSL boundary.
+4. Device tests: `adb shell am instrument -w com.minimappr.field.test/androidx.test.runner.AndroidJUnitRunner`. Judge by the printed result (`OK (n tests)` or `FAILURES!!!`), **not** by the exit code, which is 0 either way.
+5. Then: microphone denied and recovered, 1.5 × text, a robin recording played aloud, notification text equal to the headline, Stop and its list.
+6. Restore volume, text size and permissions. A lock screen with a PIN needs the user; report it as not verified.
+
+## UX harness
+
+`minimappr-frontend/tests/ux/`: the built app in Chromium against recorded server answers. No server, network or live data is used.
+
+```
+source ~/ux_review/env.sh ~/ux_review/wt/<pkg>
+~/ux_review/bin/build_ui $WT                         # builds minimappr-frontend/dist-check
+cd $WT/minimappr-frontend
+LD_LIBRARY_PATH="$PW_LD" ~/ux_review/bin/slot e2e npm run test:ux -- [file or -g title]
+UX_SHOW_FAULTS=1 … npm run test:ux -- known-faults   # shows how each known fault fails today
+node tests/ux/support/serve.js 19000                 # the same scene by hand; no live socket
+```
+
+`UX_BUNDLE_DIR` selects another bundle. Rebuild after a frontend change: the harness tests the bundle, not the source.
+Each worker serves on its own free port on 127.0.0.1.
+
+**A test** imports `test`, `expect`, `describeEachViewport` from `./support/harness` and uses these fixtures:
+
+| Fixture | Use |
+|---|---|
+| `open(address)` | opens a page with everything in place. An uncaught page error fails the test. |
+| `scene` | this test's editable copy of the data, by fixture file name: `scene.detections.push(…)`. The next poll shows it. |
+| `api.override("GET /api/v1/cop/status", answer)` | `{status, json, delayMs}`, or `body` + `contentType`, or a function of the request. Returns its undo. |
+| `api.requestsTo("PATCH /api/v1/detections/:id/review")` | recorded requests with `params`, `query`, `body` |
+| `live.send(event)`, `live.drop({refuse})`, `live.allow()` | `/ws/live`. `detectionEvent`, `entityEvent`, `detectionLike` in `support/scene.js` build events. |
+| `map.requestedDetectionIds()` | raw calls the app chose to draw |
+| `map.featureIds(sourceId)`, `map.sourceFeatures(sourceId)`, `map.sourceIds()` | what is really on the map |
+| `clock.advance(ms)`, `clock.set(ms)` | what the page takes for "now". Timers keep running. |
+
+Default size is 1440 × 900; `describeEachViewport` runs a block at 390, 768, 1440 and 1920 px. The page's time zone is America/Chicago.
+A request without an answer, or to another host, fails the test with its address: add `api.override`, or a route in `support/api-double.js`
+when several packages need it. The double does not apply query filters (window, classifier): check the recorded request for those.
+Map tiles are blocked, so the map says "Basemap unavailable".
+
+**The scene** (now = 2026-06-10 10:00 Chicago): `call-0` American Robin, located near Creek, ID score 0.95, location confidence 0.12;
+`call-1` another robin, heard only at Orchard, linked to the bird `entity-orchard-robin`; `call-2` Song Sparrow, located;
+`call-3` Blue Jay, bearing only, range unobservable; `call-4` Northern Cardinal without audio; `call-5` Chickadee, heard 3 min ago,
+reported 2 s ago. Creek and Orchard online, Ridge offline. One track (Canada Goose), one alert of each status plus an old open transcript alert
+without detection or track, two zones, and older calls behind the Analysis pages, three of them reviewed.
+
+**The fixtures are recorded, not written.** `tests/ux_fixture_scene.py` builds the scene from the server's models,
+`tests/ux_fixture_recorder.py` stores it in a real database and saves what the API answers. `tests/test_ux_fixture_contract.py` fails
+when the server's answer changes. After a deliberate change, or a merge conflict in `fixtures/`, run
+`UX_FIXTURES_UPDATE=1 python -m pytest tests/test_ux_fixture_contract.py` and commit the difference. Never edit the JSON by hand.
+A field the server does not send yet (`health` before 0D) belongs in a test's override, not in the fixtures.
+
+**Known faults** (`known-faults.spec.js`): R1 (1A), R2 (1B), M4 (1C), M2 and the dropped map data (1E), M1 (1F). The package that repairs one removes
+its `faultUntil` line; a repaired fault with the line still there fails the run.
+
+**Smoke test** (`npm run test:smoke`) against `serve.js`: 3 of 4 pass. "transcript review displays the complete persisted text" fails on this base:
+`getByRole('link', { name: 'Analysis' })` matches three links (top bar, audio sub-navigation, "← Audio analysis"). 2A changes the nav and repairs the test.
