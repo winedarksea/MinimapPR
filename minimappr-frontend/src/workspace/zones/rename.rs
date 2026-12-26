@@ -93,8 +93,11 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
     let name_input = NodeRef::<leptos::html::Input>::new();
     Effect::new(move |_| {
         if let Some(input) = name_input.get() {
-            let _ = input.focus();
-            input.select();
+            // The old name must be in the field first: setting it takes the selection away.
+            request_animation_frame(move || {
+                let _ = input.focus();
+                input.select();
+            });
         }
     });
 
@@ -118,6 +121,7 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
                     type="text"
                     autocomplete="off"
                     node_ref=name_input
+                    readonly=is_saving
                     prop:value=read(|draft| Some(draft.typed_name.clone()))
                     on:input=move |event| {
                         let typed_name = event_target_value(&event);

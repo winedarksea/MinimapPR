@@ -1,71 +1,16 @@
 // Zones: adding, renaming, reshaping and deleting them, with mouse, touch and keyboard.
 const { expect, test } = require("./support/harness");
-
-const PUT_ZONE = "PUT /api/v1/zones/:id";
-const DELETE_ZONE = "DELETE /api/v1/zones/:id";
-const ZONE_USAGE = "GET /api/v1/zones/:id/usage";
-const UNUSED = {
-  zone_id: "", no_go_node_ids: [], speech_capture: null, rules: [], discards_sounds: "none",
-  has_sounds_reported_only_inside: false,
-};
-/** Longer than two polls. */
-const TWO_POLLS_MS = 11_000;
-
-const zonesSection = (page) => page.getByRole("region", { name: "Zones", exact: true });
-const editor = (page) => page.locator(".zone-editor");
-const points = (page) => page.locator(".zone-point");
-const sides = (page) => page.locator(".zone-side:visible");
-const button = (scope, name) => scope.getByRole("button", { name, exact: true });
-
-/** Stores as the server does; `usage` by zone id. */
-function serveZones(api, scene, usage = {}) {
-  api.override(PUT_ZONE, ({ params, body }) => {
-    const index = scene.zones.findIndex((zone) => zone.id === params.id);
-    const saved = { ...structuredClone(body), created_ns: index < 0 ? 1 : scene.zones[index].created_ns };
-    if (index < 0) scene.zones.push(saved);
-    else scene.zones[index] = saved;
-    return { json: { ok: true, zone_id: params.id } };
-  });
-  api.override(DELETE_ZONE, ({ params }) => {
-    if (!scene.zones.some((zone) => zone.id === params.id)) return { status: 404, json: { detail: "Zone not found" } };
-    scene.zones = scene.zones.filter((zone) => zone.id !== params.id);
-    return { json: { ok: true, zone_id: params.id } };
-  });
-  api.override(ZONE_USAGE, ({ params }) => ({ json: { ...UNUSED, zone_id: params.id, ...usage[params.id] } }));
-}
-
-async function openZones(page) {
-  const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
-  await expect(heading).toContainText(/\d|None/);
-  if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();
-  await expect(button(zonesSection(page), "Add zone")).toBeVisible();
-}
-
-async function openZone(page, name) {
-  await openZones(page);
-  const row = zonesSection(page).locator("details").filter({ hasText: name });
-  await row.locator("summary").click();
-  await expect(row).toHaveAttribute("open", "");
-  return row;
-}
-
-/** The map stands still, so that places on the screen stay where they are. */
-async function waitForStillMap(page) {
-  await expect.poll(() => page.evaluate(() => {
-    const map = globalThis.__uxMaps.at(-1);
-    return map.loaded() && !map.isMoving();
-  })).toBe(true);
-}
-
-const geoAt = (page, x, y) => page.evaluate(([left, top]) => {
-  const map = globalThis.__uxMaps.at(-1);
-  const box = map.getContainer().getBoundingClientRect();
-  const place = map.unproject([left - box.left, top - box.top]);
-  return [place.lat, place.lng];
-}, [x, y]);
+const {
+  DELETE_ZONE, PUT_ZONE, ZONE_USAGE, button, centerOf, drag, drawnRing,
+  editor, expectSamePlaces, geoAt, openZone, openZones, points, serveZones, sides, waitForStillMap, waitForTwoPolls, zonesSection,
+  zoneRow,
+} = require("./support/zones-page");
 
 /** Moves the map so that a bird's call is at `place`; answers where it and the nearest node are then. */
 async function showBirdAndNodeAt(page, place) {
+  const isCallDrawn = () => globalThis.__uxMaps.at(-1).queryRenderedFeatures()
+    .some((feature) => feature.geometry.type === "Point");
+  await expect.poll(() => page.evaluate(isCallDrawn)).toBe(true);
   await page.evaluate(({ x, y }) => {
     const map = globalThis.__uxMaps.at(-1);
     const call = map.queryRenderedFeatures().find((feature) => feature.geometry.type === "Point");
@@ -89,29 +34,8 @@ async function showBirdAndNodeAt(page, place) {
   return { bird: place, node };
 }
 
-async function centerOf(locator) {
-  const box = await locator.boundingBox();
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
-async function drag(page, locator, dx, dy) {
-  const from = await centerOf(locator);
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 });
-  await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
-  await page.mouse.up();
-}
-
-const drawnRing = async (map) => (await map.sourceFeatures("zone-draft"))[0]?.geometry.coordinates[0] ?? [];
-
-function expectSamePlaces(actual, expected, digits = 6) {
-  expect(actual).toHaveLength(expected.length);
-  actual.forEach((point, index) => point.forEach((value, axis) => expect(value).toBeCloseTo(expected[index][axis], digits)));
-}
-
-test("a zone is added with the mouse, and the clicks place points instead of selecting birds", async ({
-  page, open, api, scene, map,
+test("while a zone is drawn, clicks on a bird and a node place points instead of selecting them", async ({
+  page, open, api, scene,
 }) => {
   serveZones(api, scene);
   await open("/cop");
@@ -120,18 +44,28 @@ test("a zone is added with the mouse, and the clicks place points instead of sel
   const { bird, node } = await showBirdAndNodeAt(page, { x: 680, y: 600 });
   await button(zonesSection(page), "Add zone").click();
   await expect(editor(page)).toContainText("0 points");
-  await expect(button(zonesSection(page), "Add zone")).toBeDisabled();
-  const corners = [bird, { x: 950, y: 600 }, { x: 950, y: 800 }, { x: 540, y: 800 }, node];
-  const expected = [];
-  for (const corner of corners) {
-    expected.push(await geoAt(page, corner.x, corner.y));
-    await page.mouse.click(corner.x, corner.y);
-    await expect(points(page)).toHaveCount(expected.length);
+  for (const [index, { x, y }] of [bird, node].entries()) {
+    await page.mouse.click(x, y);
+    await expect(points(page)).toHaveCount(index + 1);
   }
   await expect(page.getByRole("region", { name: "Selected entity inspector" })).toHaveCount(0);
+});
+
+test("a zone is added with the mouse, point by point", async ({ page, open, api, scene, map }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await openZones(page);
+  await waitForStillMap(page);
+  await button(zonesSection(page), "Add zone").click();
+  await expect(button(zonesSection(page), "Add zone")).toBeDisabled();
+  const expected = [];
+  for (const [x, y] of [[560, 560], [950, 600], [950, 800], [540, 800]]) {
+    expected.push(await geoAt(page, x, y));
+    await page.mouse.click(x, y);
+    await expect(points(page)).toHaveCount(expected.length);
+  }
   await editor(page).getByLabel("Name", { exact: true }).fill("Orchard edge");
   await editor(page).getByLabel("Type").selectOption("alert_zone");
-  await page.screenshot({ path: test.info().outputPath("adding.png") });
   await button(editor(page), "Save zone").click();
   await expect(editor(page)).toHaveCount(0);
 
@@ -173,8 +107,9 @@ test.describe("touch", () => {
     }
     await touch("touchEnd");
     await expect(points(page)).toHaveCount(3);
+    // A tap in the same moment as the end of the drag can get lost while the map is redrawn.
+    await waitForStillMap(page);
     await editor(page).getByLabel("Name", { exact: true }).fill("Gate");
-    await page.screenshot({ path: test.info().outputPath("phone.png") });
     await button(editor(page), "Save zone").tap();
     await expect(editor(page)).toHaveCount(0);
     const [request] = api.requestsTo(PUT_ZONE);
@@ -199,7 +134,7 @@ test("a rename sends the stored polygon, type and properties unchanged", async (
   scene.zones[0].polygon_geo[1] = [40.0002, -87.9996];
   scene.zones[0].properties = { note: "nesting", count: 3 };
   const stored = structuredClone(scene.zones[0]);
-  await page.waitForTimeout(TWO_POLLS_MS);
+  await waitForTwoPolls(api);
   await expect(name).toHaveValue("Duck pond");
   await name.press("Enter");
   await expect(zonesSection(page).getByText("Duck pond")).toBeVisible();
@@ -231,9 +166,29 @@ test("a refused rename keeps what was typed, and a name changed by someone else 
   await expect.poll(() => scene.zones[0].name).toBe("Lake");
 });
 
-test("an outline is reshaped by moving, adding and removing points, whatever polls bring", async ({
-  page, open, api, scene, map,
-}) => {
+test("a moved point stays where it was dropped, whatever polls bring", async ({ page, open, api, scene }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  const row = await openZone(page, "Pond");
+  await button(row, "Edit outline").click();
+  await expect(points(page)).toHaveCount(4);
+  await waitForStillMap(page);
+  const original = structuredClone(scene.zones[0].polygon_geo);
+  const target = await centerOf(points(page).nth(2));
+  const moved = await geoAt(page, target.x - 40, target.y + 30);
+  await drag(page, points(page).nth(2), -40, 30);
+  await expect(button(editor(page), "Remove point 3")).toBeEnabled();
+  await waitForTwoPolls(api);
+  await expect(points(page)).toHaveCount(4);
+  await button(editor(page), "Save outline").click();
+  await expect(editor(page)).toHaveCount(0);
+  const { polygon_geo: polygon, ...rest } = api.requestsTo(PUT_ZONE)[0].body;
+  expectSamePlaces([polygon[2]], [moved], 6);
+  expect(polygon.toSpliced(2, 1)).toEqual(original.toSpliced(2, 1));
+  expect(rest).toMatchObject({ id: "zone-pond", name: "Pond", zone_type: "interest_zone", properties: { note: "nesting" } });
+});
+
+test("points are added on a side and removed, and what is drawn is saved", async ({ page, open, api, scene, map }) => {
   serveZones(api, scene);
   await open("/cop");
   const row = await openZone(page, "Pond");
@@ -241,16 +196,7 @@ test("an outline is reshaped by moving, adding and removing points, whatever pol
   await expect(points(page)).toHaveCount(4);
   await waitForStillMap(page);
   await expect(sides(page)).toHaveCount(4);
-  await page.screenshot({ path: test.info().outputPath("reshaping.png") });
   const original = structuredClone(scene.zones[0].polygon_geo);
-
-  const target = await centerOf(points(page).nth(2));
-  const moved = await geoAt(page, target.x - 40, target.y + 30);
-  await drag(page, points(page).nth(2), -40, 30);
-  await expect(button(editor(page), "Remove point 3")).toBeEnabled();
-  await page.waitForTimeout(TWO_POLLS_MS);
-  await expect(points(page)).toHaveCount(4);
-
   await sides(page).nth(0).click();
   await expect(points(page)).toHaveCount(5);
   // A click beside the outline is no point.
@@ -259,17 +205,13 @@ test("an outline is reshaped by moving, adding and removing points, whatever pol
   await points(page).nth(4).click();
   await button(editor(page), "Remove point 5").click();
   await expect(points(page)).toHaveCount(4);
-
   const drawn = (await drawnRing(map)).slice(0, -1).map(([lon, lat]) => [lat, lon]);
   await button(editor(page), "Save outline").click();
   await expect(editor(page)).toHaveCount(0);
-  const [request] = api.requestsTo(PUT_ZONE);
-  const { polygon_geo: polygon, ...rest } = request.body;
+  const polygon = api.requestsTo(PUT_ZONE)[0].body.polygon_geo;
   expect(polygon).toEqual(drawn);
-  expect([polygon[0], polygon[2]]).toEqual([original[0], original[1]]);
+  expect([polygon[0], polygon[2], polygon[3]]).toEqual(original.slice(0, 3));
   expect(polygon[1][0]).toBeCloseTo(original[0][0], 6);
-  expectSamePlaces([polygon[3]], [moved], 6);
-  expect(rest).toMatchObject({ id: "zone-pond", name: "Pond", zone_type: "interest_zone", properties: { note: "nesting" } });
 });
 
 test("Cancel and Escape restore the outline and send nothing", async ({ page, open, api, scene, map }) => {
@@ -347,7 +289,6 @@ test("deleting asks, names the zone and says who uses it; a refusal keeps it", a
   await expect(question).toContainText("the camera porch-camera may not aim into it. Once it is deleted, the camera can aim");
   await expect(question).toContainText("Speech is never captured in it");
   await expect(question).toContainText("“drone-alert”");
-  await page.screenshot({ path: test.info().outputPath("deleting.png") });
   await button(question, "Keep it").click();
   await expect(question).toHaveCount(0);
   expect(api.requestsTo(DELETE_ZONE)).toEqual([]);
@@ -394,7 +335,6 @@ test("a new outline for a camera no-go zone is confirmed first", async ({ page, 
   await drag(page, points(page).nth(1), 30, -30);
   await button(editor(page), "Save outline").click();
   await expect(editor(page).getByRole("alert")).toContainText("the camera can aim at everything outside it");
-  await page.screenshot({ path: test.info().outputPath("confirming.png") });
   await page.keyboard.press("Escape");
   await expect(button(editor(page), "Save outline")).toBeVisible();
   expect(api.requestsTo(PUT_ZONE)).toEqual([]);
@@ -440,14 +380,14 @@ test("add, move, rename and delete with the keyboard alone", async ({ page, open
   const heightM = (saved.body.polygon_geo[2][0] - saved.body.polygon_geo[1][0]) * 111_195;
   expect(heightM).toBeCloseTo(80, 0);
 
-  const row = zonesSection(page).locator("details").filter({ hasText: "Barn" });
+  const row = zoneRow(page, "Barn");
   await expect(row.locator("summary")).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(row.getByLabel("New name")).toBeFocused();
   await page.keyboard.type("Stable");
   await page.keyboard.press("Enter");
-  const renamed = zonesSection(page).locator("details").filter({ hasText: "Stable" });
+  const renamed = zoneRow(page, "Stable");
   await expect(renamed.locator("summary")).toBeFocused();
   await button(renamed, "Delete").focus();
   await page.keyboard.press("Enter");

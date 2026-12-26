@@ -1,7 +1,7 @@
 //! The zone being drawn or reshaped, before anything is sent. It lives in
 //! `AppState`, so polls do not touch it and leaving the page does not lose it.
 
-use super::outline::{open_outline, outline_problem, square_around, stored_polygon, OutlinePoint, MIN_OUTLINE_POINTS};
+use super::outline::{open_outline, outline_problem, square_around, values_after_position, OutlinePoint, MIN_OUTLINE_POINTS};
 use super::usage::UsageSentence;
 use crate::api::ZoneChange;
 use crate::state::ZoneSpec;
@@ -70,29 +70,39 @@ impl OutlineEvent {
     }
 }
 
+/// The fields are private: whatever a control, the map or a key asks for goes through a
+/// method, and none of these changes anything while a save runs. Else its answer would
+/// meet another draft than the one that was sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZoneDraft {
-    pub purpose: ZoneDraftPurpose,
-    pub points: Vec<OutlinePoint>,
-    pub selected_point: Option<usize>,
-    pub square: Option<StarterSquare>,
+    purpose: ZoneDraftPurpose,
+    points: Vec<OutlinePoint>,
+    /// An altitude, for points that had one; one entry for each of `points`.
+    values_after_position: Vec<Vec<f64>>,
+    selected_point: Option<usize>,
+    square: Option<StarterSquare>,
     /// Why the size typed for `square` is none: the square on the map is not what the field says.
-    pub square_size_problem: Option<String>,
-    pub step: SaveStep,
+    square_size_problem: Option<String>,
+    step: SaveStep,
     /// Why the last save did not happen.
-    pub problem: Option<String>,
+    problem: Option<String>,
+    /// New zones that were sent; the answer to one may have been lost.
+    sent_new_zones: Vec<ZoneSpec>,
 }
 
 impl ZoneDraft {
     fn of(purpose: ZoneDraftPurpose, points: Vec<OutlinePoint>) -> Self {
+        let values_after_position = vec![vec![]; points.len()];
         Self {
             purpose,
             points,
+            values_after_position,
             selected_point: None,
             square: None,
             square_size_problem: None,
             step: SaveStep::Editing,
             problem: None,
+            sent_new_zones: vec![],
         }
     }
 
@@ -107,7 +117,34 @@ impl ZoneDraft {
             name: zone.name.clone(),
             known_polygon: zone.polygon_geo.clone(),
         };
-        Self::of(purpose, open_outline(&zone.polygon_geo))
+        Self {
+            values_after_position: values_after_position(&zone.polygon_geo),
+            ..Self::of(purpose, open_outline(&zone.polygon_geo))
+        }
+    }
+
+    pub fn purpose(&self) -> &ZoneDraftPurpose {
+        &self.purpose
+    }
+
+    pub fn points(&self) -> &[OutlinePoint] {
+        &self.points
+    }
+
+    pub fn selected_point(&self) -> Option<usize> {
+        self.selected_point
+    }
+
+    pub fn square(&self) -> Option<StarterSquare> {
+        self.square
+    }
+
+    pub fn step(&self) -> &SaveStep {
+        &self.step
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
     }
 
     pub fn new_zone_details(&self) -> Option<&NewZoneDetails> {
@@ -119,6 +156,9 @@ impl ZoneDraft {
 
     /// Typing in the form of a new zone.
     pub fn edit_details(&mut self, edit: impl FnOnce(&mut NewZoneDetails)) {
+        if self.is_saving() {
+            return;
+        }
         if let ZoneDraftPurpose::NewZone(details) = &mut self.purpose {
             edit(details);
             self.problem = None;
@@ -138,9 +178,26 @@ impl ZoneDraft {
     }
 
     pub fn place_square(&mut self, square: StarterSquare) {
+        if self.is_saving() {
+            return;
+        }
         self.points = square_around(square.center, square.half_width_m);
+        self.values_after_position = vec![vec![]; self.points.len()];
         self.points_changed(None);
         self.square = Some(square);
+    }
+
+    pub fn set_square_size_problem(&mut self, problem: Option<String>) {
+        if !self.is_saving() {
+            self.square_size_problem = problem;
+        }
+    }
+
+    /// The answer "no" to `SaveStep::NeedsConfirmation`.
+    pub fn back_to_drawing(&mut self) {
+        if !self.is_saving() {
+            self.step = SaveStep::Editing;
+        }
     }
 
     fn points_changed(&mut self, selected_point: Option<usize>) {
@@ -160,10 +217,12 @@ impl ZoneDraft {
         match event {
             OutlineEvent::Add(point) if self.map_clicks_add_points() => {
                 self.points.push(point);
+                self.values_after_position.push(vec![]);
                 self.points_changed(Some(count));
             }
             OutlineEvent::Insert(index, point) if index <= count => {
                 self.points.insert(index, point);
+                self.values_after_position.insert(index, vec![]);
                 self.points_changed(Some(index));
             }
             OutlineEvent::Move(index, point) if index < count => {
@@ -172,6 +231,7 @@ impl ZoneDraft {
             }
             OutlineEvent::Remove(index) if index < count => {
                 self.points.remove(index);
+                self.values_after_position.remove(index);
                 self.points_changed((count > 1).then(|| index.saturating_sub(1)));
             }
             OutlineEvent::Select(index) if index < count => self.selected_point = Some(index),
@@ -197,22 +257,43 @@ impl ZoneDraft {
         if let Some(problem) = self.square_size_problem.clone().or_else(|| outline_problem(&self.points)) {
             return Err(problem);
         }
-        let polygon = stored_polygon(&self.points);
+        let polygon = self
+            .points
+            .iter()
+            .zip(&self.values_after_position)
+            .map(|(point, further)| [point.as_slice(), further].concat())
+            .collect();
         Ok(Some(match &self.purpose {
-            ZoneDraftPurpose::NewZone(details) => ZoneChange::Create(ZoneSpec {
-                id: details.id.trim().to_string(),
-                name: details.name.trim().to_string(),
-                zone_type: details.zone_type.clone(),
-                polygon_geo: polygon,
-                properties: json!({}),
-                created_ns: None,
-            }),
+            ZoneDraftPurpose::NewZone(details) => ZoneChange::Create {
+                zone: ZoneSpec {
+                    id: details.id.trim().to_string(),
+                    name: details.name.trim().to_string(),
+                    zone_type: details.zone_type.clone(),
+                    polygon_geo: polygon,
+                    properties: json!({}),
+                    created_ns: None,
+                },
+                sent_before: self.sent_new_zones.clone(),
+            },
             ZoneDraftPurpose::Reshape { zone_id, known_polygon, .. } => ZoneChange::Reshape {
                 zone_id: zone_id.clone(),
                 known_polygon: known_polygon.clone(),
                 new_polygon: polygon,
             },
         }))
+    }
+
+    /// From here on nothing changes until `save_failed`, `ask_for_confirmation` or the end of the draft.
+    pub fn begin_save(&mut self, change: &ZoneChange) {
+        self.problem = None;
+        self.step = SaveStep::Saving;
+        if let ZoneChange::Create { zone, .. } = change {
+            self.sent_new_zones.push(zone.clone());
+        }
+    }
+
+    pub fn ask_for_confirmation(&mut self, sentences: Vec<UsageSentence>) {
+        self.step = SaveStep::NeedsConfirmation(sentences);
     }
 
     pub fn save_failed(&mut self, reason: String) {
@@ -265,7 +346,7 @@ mod tests {
             draft.apply(OutlineEvent::Add(point));
         }
         assert_eq!(draft.selected_point, Some(2));
-        let Ok(Some(ZoneChange::Create(zone))) = draft.change_to_save() else { panic!("expected a new zone") };
+        let Ok(Some(ZoneChange::Create { zone, .. })) = draft.change_to_save() else { panic!("expected a new zone") };
         assert_eq!(zone.polygon_geo, vec![vec![40.0, -88.0], vec![40.0, -87.999], vec![40.001, -87.999]]);
         draft.apply(OutlineEvent::Remove(2));
         assert_eq!((draft.points.len(), draft.selected_point), (2, Some(1)));
@@ -308,6 +389,38 @@ mod tests {
     }
 
     #[test]
+    fn altitudes_stay_with_their_points() {
+        let mut zone = pond();
+        for (index, point) in zone.polygon_geo.iter_mut().enumerate() {
+            point.push(210.0 + index as f64);
+        }
+        let mut draft = ZoneDraft::reshape(&zone);
+        assert_eq!(draft.change_to_save(), Ok(None));
+        draft.apply(OutlineEvent::Insert(1, [39.9999, -88.0]));
+        draft.apply(OutlineEvent::Move(2, [39.9998, -87.9]));
+        draft.apply(OutlineEvent::Remove(0));
+        let Ok(Some(ZoneChange::Reshape { new_polygon, .. })) = draft.change_to_save() else {
+            panic!("expected a new outline")
+        };
+        assert_eq!(new_polygon[..2], [vec![39.9999, -88.0], vec![39.9998, -87.9, 211.0]]);
+        assert_eq!(new_polygon[2..], zone.polygon_geo[2..]);
+    }
+
+    #[test]
+    fn a_new_zone_remembers_what_it_sent() {
+        let mut draft = named_square();
+        let change = draft.change_to_save().unwrap().unwrap();
+        draft.begin_save(&change);
+        draft.save_failed("no answer".to_string());
+        let (Ok(Some(ZoneChange::Create { sent_before, .. })), ZoneChange::Create { zone, .. }) =
+            (draft.change_to_save(), change)
+        else {
+            panic!("expected new zones")
+        };
+        assert_eq!(sent_before, [zone]);
+    }
+
+    #[test]
     fn a_zone_stored_without_an_outline_can_be_drawn() {
         let mut draft = ZoneDraft::reshape(&ZoneSpec { polygon_geo: vec![], ..pond() });
         draft.apply(OutlineEvent::Add([40.0, -88.0]));
@@ -315,13 +428,29 @@ mod tests {
     }
 
     #[test]
-    fn nothing_moves_during_a_save_and_a_failed_one_keeps_the_points() {
+    fn nothing_changes_the_draft_during_a_save_and_a_failed_one_keeps_it() {
         let mut draft = named_square();
-        let points = draft.points.clone();
-        draft.step = SaveStep::Saving;
-        draft.apply(OutlineEvent::Move(0, [1.0, 1.0]));
+        let before = draft.clone();
+        let change = draft.change_to_save().unwrap().unwrap();
+        draft.begin_save(&change);
+        let saving = draft.clone();
+        for event in [
+            OutlineEvent::Add([1.0, 1.0]),
+            OutlineEvent::Insert(1, [1.0, 1.0]),
+            OutlineEvent::Move(0, [1.0, 1.0]),
+            OutlineEvent::Select(2),
+            OutlineEvent::Remove(0),
+        ] {
+            draft.apply(event);
+        }
+        draft.place_square(StarterSquare { center: [40.0, -88.0], half_width_m: 200.0 });
+        draft.set_square_size_problem(Some("Half-width: enter a number".to_string()));
+        draft.edit_details(|details| details.name = "Other".to_string());
+        draft.back_to_drawing();
+        assert_eq!(draft, saving);
         draft.save_failed("HTTP 500".to_string());
-        assert_eq!((draft.points.clone(), draft.is_saving()), (points, false));
+        assert_eq!((&draft.points, &draft.purpose, draft.square), (&before.points, &before.purpose, before.square));
+        assert!(!draft.is_saving());
         assert_eq!(draft.problem.as_deref(), Some("HTTP 500"));
         draft.step = SaveStep::NeedsConfirmation(vec![]);
         draft.apply(OutlineEvent::Move(0, [39.9, -88.1]));

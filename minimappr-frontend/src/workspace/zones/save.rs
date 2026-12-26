@@ -54,17 +54,14 @@ pub fn save_zone_draft(state: &AppState) {
         Ok(None) => return state.zone_draft.set(None),
         Err(problem) => return update_draft(state, |draft| draft.save_failed(format!("Not saved. {problem}"))),
     };
-    update_draft(state, |draft| {
-        draft.problem = None;
-        draft.step = SaveStep::Saving;
-    });
+    update_draft(state, |draft| draft.begin_save(&change));
     let state = state.clone();
     spawn_local(async move {
         if let ZoneChange::Reshape { zone_id, .. } = &change {
             // Asked again when the uses are no longer those that were confirmed.
             let sentences = check_usage(zone_id, PlannedChange::NewOutline).await;
-            if !sentences.is_empty() && draft.step != SaveStep::NeedsConfirmation(sentences.clone()) {
-                return update_draft(&state, |draft| draft.step = SaveStep::NeedsConfirmation(sentences));
+            if !sentences.is_empty() && *draft.step() != SaveStep::NeedsConfirmation(sentences.clone()) {
+                return update_draft(&state, |draft| draft.ask_for_confirmation(sentences));
             }
         }
         match save_zone_change(&change).await {

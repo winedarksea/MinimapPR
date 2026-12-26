@@ -12,18 +12,22 @@ const EARTH_RADIUS_M: f64 = 6_371_000.0;
 /// Keeps the metres per degree of longitude above zero at the poles.
 const MIN_LONGITUDE_SCALE: f64 = 0.01;
 
-/// Of a stored polygon, which may repeat its first point at the end.
-pub fn open_outline(polygon_geo: &[Vec<f64>]) -> Vec<OutlinePoint> {
-    let mut points: Vec<OutlinePoint> =
-        polygon_geo.iter().filter(|point| point.len() >= 2).map(|point| [point[0], point[1]]).collect();
-    if points.len() > 1 && points.first() == points.last() {
-        points.pop();
+/// The points of a stored polygon, which may repeat its first one at the end.
+fn open_ring(polygon_geo: &[Vec<f64>]) -> Vec<&[f64]> {
+    let mut ring: Vec<&[f64]> = polygon_geo.iter().map(Vec::as_slice).filter(|point| point.len() >= 2).collect();
+    if ring.len() > 1 && ring[0][..2] == ring[ring.len() - 1][..2] {
+        ring.pop();
     }
-    points
+    ring
 }
 
-pub fn stored_polygon(points: &[OutlinePoint]) -> Vec<Vec<f64>> {
-    points.iter().map(|point| point.to_vec()).collect()
+pub fn open_outline(polygon_geo: &[Vec<f64>]) -> Vec<OutlinePoint> {
+    open_ring(polygon_geo).into_iter().map(|point| [point[0], point[1]]).collect()
+}
+
+/// What is stored after latitude and longitude, an altitude, for each point of `open_outline`.
+pub fn values_after_position(polygon_geo: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    open_ring(polygon_geo).into_iter().map(|point| point[2..].to_vec()).collect()
 }
 
 /// The middle of the points; `None` without any.
@@ -179,10 +183,13 @@ mod tests {
 
     #[test]
     fn a_stored_outline_is_kept_exactly() {
-        let mut closed = stored_polygon(&SQUARE);
+        let mut closed: Vec<Vec<f64>> = SQUARE.iter().map(|point| point.to_vec()).collect();
         assert_eq!(open_outline(&closed), SQUARE);
         closed.push(closed[0].clone());
         assert_eq!(open_outline(&closed), SQUARE);
+        closed[1].push(210.5);
+        assert_eq!(open_outline(&closed), SQUARE);
+        assert_eq!(values_after_position(&closed), [vec![], vec![210.5], vec![], vec![]]);
         assert_eq!(outline_center(&[]), None);
     }
 

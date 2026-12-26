@@ -1327,7 +1327,8 @@
 
   // MapLibre ends a drag only when the button is released over the map.
   function endDragAnywhere(map) {
-    const endings = ["mouseup", "touchcancel"];
+    // "touchend" comes from the handle, wherever the finger is; the map hears it itself.
+    const endings = ["mouseup", "touchend", "touchcancel"];
     const release = function (event) {
       endings.forEach(function (name) { document.removeEventListener(name, release, true); });
       if (event.type === "touchcancel" || !map.getCanvasContainer().contains(event.target)) map.fire("mouseup");
