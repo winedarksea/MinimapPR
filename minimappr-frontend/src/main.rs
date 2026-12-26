@@ -63,6 +63,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("") view=|| view! { <Redirect path="/cop" /> } />
 
                     <Route path=path!("/cop") view=pages::cop::CopPage />
+                    <Route path=path!("/review") view=pages::review::ReviewPage />
 
                     <ParentRoute path=path!("/analysis") view=pages::analysis::AnalysisLayout>
                         <Route path=path!("")         view=pages::analysis::daily::DailyDetectionsView />
@@ -106,7 +107,7 @@ fn NotFound() -> impl IntoView {
     view! {
         <div class="page-stub">
             <h2>"Page not found"</h2>
-            <p>"That route doesn't exist — try COP, Analysis, Audio, or Settings above."</p>
+            <p>"That route doesn't exist — try Live map, Review, Analysis, Recordings or Settings above."</p>
         </div>
     }
 }

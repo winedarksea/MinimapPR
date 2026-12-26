@@ -115,7 +115,7 @@ pub fn CenterOnMapButton(#[prop(into)] map_anchor: Signal<Option<(f64, f64)>>, t
     move || {
         map_anchor.get().map(|(lat, lon)| view! {
             <button class="btn-sm" title=title on:click=move |_| pan_to(lat, lon)>
-                "Center on map"
+                "Show on map"
             </button>
         })
     }

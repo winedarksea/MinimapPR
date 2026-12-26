@@ -1,5 +1,6 @@
 //! A selected detection.
 
+use super::page_links::{ReviewLink, TrendsLink};
 use super::parts::{or_not_recorded, ActionRow, NameAndFacts, TechnicalDetails};
 use super::place::{place_of_call, PlaceBlock};
 use crate::audio::detection_actions::DetectionAudioActions;
@@ -56,10 +57,11 @@ pub fn SelectedCall(call: Memo<Detection>, #[prop(into)] is_in_feed: Signal<bool
     let now_ms = ticking_now_ms();
     let event_id = call.with_untracked(|call| call.event_id.clone());
 
-    let name = move || {
+    let review_call_id = event_id.clone();
+    let label = Signal::derive(move || {
         call.with(|call| call.corrected_label().map(str::to_string).or_else(|| call.label.clone()))
-            .unwrap_or_else(|| "No label".to_string())
-    };
+    });
+    let name = move || label.get().unwrap_or_else(|| "No label".to_string());
     let review_state = {
         let event_id = event_id.clone();
         Memo::new(move |_| {
@@ -92,6 +94,8 @@ pub fn SelectedCall(call: Memo<Detection>, #[prop(into)] is_in_feed: Signal<bool
             .map(|notice| view! { <p class="selected-item-warning">{notice}</p> })}
         <PlaceBlock place=Signal::derive(move || call.with(|call| place_of_call(call, now_ms.get()))) />
         <ActionRow>
+            <ReviewLink call_id=review_call_id />
+            <TrendsLink label />
             {move || view! { <DetectionAudioActions event_id=event_id.clone() has_audio=has_audio.get() /> }}
             <CenterOnMapButton map_anchor title="Center the map on where this was, or on what heard it" />
         </ActionRow>
