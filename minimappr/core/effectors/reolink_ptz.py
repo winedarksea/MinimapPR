@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
-from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew
+from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewError
+from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.ptz_calibration_record import CameraPictureSettings, PtzCalibration
 from minimappr.core.effectors.ptz_mount_calibration import CalibrationError, direction_to
 from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
@@ -86,6 +87,12 @@ class ReolinkPtzDriver:
         self._picture: CameraPictureSettings | None = None
         self._position_m: Vec3 | None = None
         self.calibration: PtzCalibration | None = None
+        self._motor_count = MotorCountMonitor()
+        # A power cut can shift the count unnoticed, so a new connection starts unchecked.
+        self.count_checked_since_connect = False
+        # Replaced whenever the count may mean other directions than before; a new
+        # connection has its own. Sightings are only comparable within one.
+        self.count_epoch = object()
 
     async def connect(self) -> None:
         await self._client.login()
@@ -140,7 +147,16 @@ class ReolinkPtzDriver:
     def calibration_outdated_by(self) -> list[str]:
         if self.calibration is None:
             return []
-        return self.calibration.outdated_by(position_m=self._position_m, picture=self._picture)
+        changed = self.calibration.outdated_by(position_m=self._position_m, picture=self._picture)
+        return [*changed, "motor_count"] if self._motor_count.jumped else changed
+
+    def motor_count_confirmed(self) -> None:
+        """A known tag was where the count says, or a new calibration uses the count as it is now."""
+        self._motor_count.trust_again()
+        self.count_checked_since_connect = True
+
+    def motor_count_refuted(self) -> None:
+        self._motor_count.jumped = True
 
     def picture_settings(self) -> CameraPictureSettings:
         if self._picture is None:
@@ -162,9 +178,9 @@ class ReolinkPtzDriver:
         return position.pan_counts * self._movement.degrees_per_count + pan_deg, elevation_deg + tilt_deg
 
     def counts_facing(self, position: ReolinkPosition, x_fraction: float, y_fraction: float) -> tuple[int, int]:
-        return self._counts_at(*self.survey_angles(position, x_fraction, y_fraction))
+        return self.counts_at(*self.survey_angles(position, x_fraction, y_fraction))
 
-    def _counts_at(self, pan_deg: float, elevation_deg: float) -> tuple[int, int]:
+    def counts_at(self, pan_deg: float, elevation_deg: float) -> tuple[int, int]:
         scale = self._movement.degrees_per_count
         return (
             round(pan_deg / scale) % PAN_AXIS.counts_per_turn,
@@ -204,7 +220,7 @@ class ReolinkPtzDriver:
             direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
         except CalibrationError as exc:
             return ExecutionResult(status="REJECTED", failure_class=exc.reason)
-        await self.turn_to_counts(*self._counts_at(*self.calibration.mount.pan_and_elevation(direction)))
+        await self.turn_to_counts(*self.counts_at(*self.calibration.mount.pan_and_elevation(direction)))
         return ExecutionResult(status="COMPLETED")
 
     def movement_refusal(self) -> ExecutionResult | None:
@@ -222,14 +238,33 @@ class ReolinkPtzDriver:
             self._stop_failed = True
             raise
         self._stop_failed = False
+        self._motor_count.movement_stopped(time.monotonic())
 
     async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
         # This move sends its own Stop; repeating an older one would cut it short.
         self._stop_failed = False
+        self._motor_count.movement_started(speed)
         await self._client.start_moving(direction, speed=speed)
 
     async def position(self) -> ReolinkPosition:
-        return await self._client.position()
+        """Raises ``position_jumped`` instead of steering by a count that just shifted."""
+        position, jumped = await self._read_position()
+        if jumped:
+            raise SlewError("position_jumped")
+        return position
+
+    async def _read_position(self) -> tuple[ReolinkPosition, bool]:
+        position = await self._client.position()
+        jumped = self._motor_count.observe(position, time.monotonic())
+        if jumped:
+            self.count_epoch = object()
+            logger.error(
+                "ptz node %s: the motor count jumped to pan %d, tilt %d; aiming is refused until it is checked",
+                self._effector_id,
+                position.pan_counts,
+                position.tilt_counts,
+            )
+        return position, jumped
 
     async def move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
         """Move while ``expired()`` is false, keeping "up" clear of the flip at the top."""
@@ -256,13 +291,13 @@ class ReolinkPtzDriver:
 
     async def _may_go_up(self, speed: int) -> bool:
         reaction_counts = TILT_AXIS.rate(speed) * self._movement.hold_up_reaction_seconds
-        return (await self._client.position()).tilt_counts + reaction_counts < TILT_AXIS.highest_counts
+        return (await self.position()).tilt_counts + reaction_counts < TILT_AXIS.highest_counts
 
     async def center_on_picture_point(self, x_fraction: float, y_fraction: float) -> ExecutionResult:
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
-        position = await self._client.position()
+        position = await self.position()
         await self.turn_to_counts(*self.counts_facing(position, x_fraction, y_fraction))
         return ExecutionResult(status="COMPLETED")
 
@@ -277,7 +312,7 @@ class ReolinkPtzDriver:
             await self._check_camera_settings()
         position = self._client.recent_position(self._movement.status_reuse_seconds)
         if position is None:
-            position = await self._client.position()
+            position, _ = await self._read_position()
         return {
             **self._site_direction_status(position),
             "state": "idle",

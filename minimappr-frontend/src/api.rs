@@ -734,6 +734,7 @@ pub enum CalibrationAction {
     Survey,
     PointedAt,
     Fit,
+    Check,
     Clear,
 }
 
@@ -758,6 +759,7 @@ pub async fn camera_calibration_action(
         CalibrationAction::Survey => Request::post(&effector_url(node_id, "calibration/survey")),
         CalibrationAction::PointedAt => Request::post(&effector_url(node_id, "calibration/pointed-at")),
         CalibrationAction::Fit => Request::post(&effector_url(node_id, "calibration/fit")),
+        CalibrationAction::Check => Request::post(&effector_url(node_id, "calibration/check")),
         CalibrationAction::Clear => Request::delete(&effector_url(node_id, "calibration")),
     };
     let answer = async {
@@ -778,7 +780,10 @@ pub async fn camera_calibration_action(
     let text = |key: &str| answer.get(key).and_then(|value| value.as_str());
     let outcome = if text("status") == Some("COMPLETED") {
         // A completed survey can still have missed a tag.
-        text("detail").map_or(Ok(()), |detail| Err(describe_ptz_failure(detail)))
+        match text("detail") {
+            Some(detail) if !detail.starts_with("tags_off_by:") => Err(describe_ptz_failure(detail)),
+            _ => Ok(()),
+        }
     } else {
         Err(describe_ptz_failure(text("failure_class").unwrap_or("action failed")))
     };

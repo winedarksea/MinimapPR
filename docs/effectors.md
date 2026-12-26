@@ -101,6 +101,7 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 | `POST /survey` | Centers every AprilTag in the current picture, one after another, and records it. **Moves the camera.** |
 | `POST /fit` `{tags: [{tag_id, position_m}], relative_to_camera}` | Fits the recorded tags to their measured positions and saves the result. |
 | `POST /fit-tape` | Same, from what a tape and a compass give (below). |
+| `POST /check` | Looks at a tag of the calibration and compares. **May move the camera.** |
 | `GET`, `DELETE` | The calibration in use and the tags recorded so far; forget both. |
 
 - **Tags** are family 36h11. `python scripts/make_april_tag_sheets.py tags.pdf` writes sheets
@@ -129,6 +130,15 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 - With too few or bunched tags the fit takes the mount as level and says so
   (`level_mount_reason`). Above 3 degrees average error it saves nothing and names the
   worst tag (`measurements_disagree:<tag>`).
+- **The motor count can shift by itself.** On the RLC-823S1 it once did so by about 480 counts
+  (108 degrees), probably during a turn some hours after a power cut. It could not be
+  reproduced; over 15 further turns the count matched the picture within about a degree.
+  - `core/effectors/motor_count_monitor.py` notices a change faster than the motor can turn,
+    or one at rest. The move ends (`position_jumped`), aiming is refused
+    (`calibration_outdated:motor_count`) and recorded tags are dropped.
+  - It cannot see a blocked head whose count runs on, or a shift while the server was not
+    connected. **Run `/check` after a power cut or reconnect.** `checked_since_connect` says
+    whether that happened. More than 4 degrees off fails the check (`calibration_shifted`).
 - The result is stored in `capability_config.ptz_calibration`. Changing the camera's position,
   flip or mirror makes it outdated, and aiming is refused (`calibration_outdated:<what>`).
 - Status then also reports `bearing_deg` (clockwise from north) and `elevation_deg`.

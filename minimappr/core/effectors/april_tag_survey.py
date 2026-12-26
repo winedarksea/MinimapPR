@@ -109,7 +109,7 @@ async def survey_tags_in_view(camera: SurveyCamera, config: TagSurveyConfig | No
     Runs inside a movement, so Stop cancels it and ``turn_to_counts`` stops the camera.
     """
     config = config or TagSurveyConfig()
-    start, seen = await _tags_at_rest(camera, config)
+    start, seen = await tags_at_rest(camera, config)
     if not seen:
         raise CalibrationError("no_tags_seen")
     sightings, missed, out_of_reach = [], [], []
@@ -149,14 +149,14 @@ async def _center(camera: SurveyCamera, sighting: TagSighting, config: TagSurvey
 async def _look_for(camera: SurveyCamera, tag_id: int, config: TagSurveyConfig) -> TagSighting | None:
     """More than one still: right after a move the picture can still be late or out of focus."""
     for _ in range(config.still_attempts):
-        position, seen = await _tags_at_rest(camera, config)
+        position, seen = await tags_at_rest(camera, config)
         found = next((tag for tag in seen if tag.tag_id == tag_id), None)
         if found is not None:
             return TagSighting(found, position)
     return None
 
 
-async def _tags_at_rest(camera: SurveyCamera, config: TagSurveyConfig) -> tuple[ReolinkPosition, list[SeenTag]]:
+async def tags_at_rest(camera: SurveyCamera, config: TagSurveyConfig) -> tuple[ReolinkPosition, list[SeenTag]]:
     """Tags in a still, and the position it was taken at: read before and after, and equal."""
     for _ in range(config.still_attempts):
         await asyncio.sleep(config.still_delay_seconds)

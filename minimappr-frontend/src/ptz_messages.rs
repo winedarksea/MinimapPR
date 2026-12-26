@@ -18,6 +18,10 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         return format!("Recorded, except tag {tags}: too low or high for the camera, or lost while centering.");
     }
     match reason {
+        "position_jumped" => "The camera's motor count shifted by itself. Check the calibration against a tag, or record the tags again.",
+        "calibration_shifted" => "The tag is not where the calibration says. Record the tags and calibrate again.",
+        "no_known_tag_in_view" => "No calibration tag was where it should be. Put the tags back, or calibrate again.",
+        "calibration_has_no_tags" => "This calibration was made without tags, so there is nothing to check it against.",
         "no_tags_seen" => "No tags found in the picture. Move closer, add light, or use larger tags.",
         "tags_out_of_reach" => "The camera cannot look that low or high. Move the tag nearer to the camera's height.",
         "tags_lost_after_centering" => "The tag was lost while centering it. Try again.",

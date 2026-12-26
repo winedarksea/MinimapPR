@@ -387,6 +387,7 @@ Near-term speech work is under [Speech](#speech).
 Built: ONVIF driver, Reolink driver (view, manual control and click-to-center), slew to detection, still capture, rule actions with a background worker per camera. See `docs/effectors.md`.
 
 - [ ] **Reolink aiming** — moves are accurate on the real camera. Calibration is built. Next: run it on the real camera and measure the aim error at points that were not used.
+- [ ] **Camera motor count after a power cut** — it shifted once by 108 degrees. Reproduce it: cut the power during a turn, then compare the count with a tag before and after a full turn. Leaving one tag up would let the server check by itself.
 - [ ] **Camera watchdog** — if the server dies during a move, the camera keeps turning until the server is back. A small separate process should send the Stop.
 - [ ] **Automatic aim on the real camera** — built and tested against fakes only. Next: simulated detections, then a real sound.
 - [ ] **Skipped birds** — a rule fires once per bird, so one first heard during a manual hold is never looked at. Let the entity's rule stay open when the camera was not aimed.

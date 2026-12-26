@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from minimappr.core.effectors import april_tag_survey
 from minimappr.core.effectors.april_tag_survey import TagSurveyConfig, find_april_tags
+from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.ptz_mount_calibration import MountModel
 from minimappr.core.effectors.reolink_ptz import ReolinkPtzDriver
 from tests.fake_reolink_camera import FAKE_FULL_JPEG, FakeReolinkCamera
@@ -49,6 +51,8 @@ def camera(monkeypatch: pytest.MonkeyPatch) -> _SceneCamera:
 
     # The motor loop has its own tests.
     monkeypatch.setattr(ReolinkPtzDriver, "turn_to_counts", _turn)
+    # These tests put the camera elsewhere at once, which is what the monitor looks for.
+    monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, now: False)
     monkeypatch.setattr(april_tag_survey.asyncio, "sleep", _no_wait(april_tag_survey.asyncio.sleep))
     return camera
 
@@ -100,7 +104,7 @@ def test_a_wider_lens_than_assumed_still_centers_every_tag(client: TestClient, c
     client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
     # Raised, because the first estimate of a tag at the lowest reach can fall below it.
     tags_m = {tag_id: (east, north, up + 0.4) for tag_id, (east, north, up) in _TAGS_M.items()}
-    camera.scene = TagScene(camera.scene.mount, _CAMERA_M, tags_m, view_deg=80.0)
+    camera.scene = TagScene(camera.scene.mount, _CAMERA_M, tags_m, view_deg=90.0)
     _survey_all(client, camera)
     report = client.post(f"{_BASE}/calibration/fit", json={"tags": _measured(tags_m)}).json()["state"]
     assert report["calibration"]["report"]["rms_error_deg"] < 0.6
@@ -141,6 +145,25 @@ def test_tape_heights_and_compass_calibrate_the_camera(client: TestClient, camer
     assert camera.scene.aim_error_deg(camera.position["Ppos"], camera.position["Tpos"], (-2.0, 3.0, 2.5)) < 2.0
 
 
+def test_a_shifted_motor_count_is_caught_by_looking_at_a_tag(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    assert client.post(f"{_BASE}/calibration/check").json()["failure_class"] == "not_calibrated"
+    _survey_all(client, camera)
+    assert client.post(f"{_BASE}/calibration/fit", json={"tags": _measured(_TAGS_M)}).status_code == 200
+    # From where no tag is in view it turns to one.
+    camera.position["Tpos"] = 400
+    checked = client.post(f"{_BASE}/calibration/check")
+    assert (checked.status_code, checked.json()["state"]["checked_since_connect"]) == (200, True), checked.json()
+
+    # The head looks where it did, but every count now means 20 degrees further left.
+    camera.scene.mount = replace(camera.scene.mount, heading_deg=camera.scene.mount.heading_deg - 20.0)
+    camera.look_near(_TAGS_M[1])
+    shifted = client.post(f"{_BASE}/calibration/check").json()
+    assert shifted["failure_class"] == "calibration_shifted", shifted
+    aimed = client.post(f"{_BASE}/aim", json={"target": [0.0, 5.0, 2.0]})
+    assert aimed.json()["failure_class"] == "calibration_outdated:motor_count"
+
+
 def test_moving_the_camera_node_makes_the_calibration_outdated(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
     client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
     pointed = client.post(f"{_BASE}/calibration/pointed-at", json={"point": [0.0, 5.0]})
@@ -170,7 +193,7 @@ def test_nothing_is_recorded_without_usable_tags(client: TestClient, camera: _Sc
 
 
 def test_a_small_distant_tag_is_found_where_it_is() -> None:
-    scene = TagScene(MountModel(0.0), (0.0, 0.0, 0.0), {7: (1.0, 9.0, 0.5)})
+    scene = TagScene(MountModel(0.0), (0.0, 0.0, 0.0), {7: (1.0, 9.0, 0.5)}, view_deg=62.0)
     (tag,) = find_april_tags(scene.jpeg(0, 60))
     assert tag.tag_id == 7
     assert (tag.x, tag.y) == pytest.approx((0.592, 0.418), abs=0.002)

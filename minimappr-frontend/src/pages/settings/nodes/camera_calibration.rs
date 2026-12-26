@@ -18,6 +18,8 @@ pub struct CalibrationState {
     #[serde(default)]
     pub outdated_by: Vec<String>,
     #[serde(default)]
+    pub checked_since_connect: bool,
+    #[serde(default)]
     pub recorded_tag_ids: Vec<u32>,
 }
 
@@ -67,7 +69,12 @@ fn describe_calibration(state: &CalibrationState) -> String {
         Some(_) => " Taken as level: the tags are too close together to find a lean.",
         None => "",
     };
-    format!("Calibrated with {} tag(s).{accuracy}{mount}", report.tags.len())
+    let check = if state.checked_since_connect {
+        ""
+    } else {
+        " Not checked since the camera connected: after a power cut its motor count can be off."
+    };
+    format!("Calibrated with {} tag(s).{accuracy}{mount}{check}", report.tags.len())
 }
 
 /// East, north and up as typed for one tag.
@@ -241,6 +248,14 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                     <button class="btn-sm btn-primary" disabled=move || busy.get() on:click=fit_tags>"Calibrate"</button>
                 })}
                 {move || state.with(|state| state.as_ref().is_some_and(|state| {
+                    state.calibration.as_ref().is_some_and(|calibration| !calibration.report.tags.is_empty())
+                })).then(|| view! {
+                    <button class="btn-sm" disabled=move || busy.get()
+                        title="The camera turns to a tag if none is in view"
+                        on:click=move |_| run(CalibrationAction::Check, json!({}), "Looking for a tag. The camera may move…")
+                    >"Check against the tags (may move the camera)"</button>
+                })}
+                {move || state.with(|state| state.as_ref().is_some_and(|state| {
                     state.calibration.is_some() || !state.recorded_tag_ids.is_empty()
                 })).then(|| view! {
                     <button class="btn-sm" disabled=move || busy.get()
@@ -262,6 +277,7 @@ mod tests {
             "supported": true,
             "camera_position_m": [0.0, 0.0, 2.0],
             "calibration": {"report": report, "mount": {"heading_deg": 1.0}},
+            "checked_since_connect": true,
             "outdated_by": outdated_by,
             "recorded_tag_ids": [0],
         }))

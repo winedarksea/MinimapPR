@@ -184,10 +184,11 @@ def _offset(x: float, y: float, *, zoom: int = 26, elevation: float = 0.0) -> tu
 
 def test_picture_point_offsets() -> None:
     assert _offset(0.5, 0.5) == pytest.approx((0.0, 0.0))
-    assert _offset(1.0, 0.5) == pytest.approx((31.0, 0.0))
+    assert _offset(1.0, 0.5) == pytest.approx((45.3, 0.0), abs=0.1)
     assert _offset(0.5, 0.0)[1] > 0 > _offset(0.5, 1.0)[1]
-    # The move Set3DPos made on the camera for the same point: 38 counts at 0.225 degrees.
-    assert _offset(0.625, 0.5)[0] == pytest.approx(38 * 0.225, abs=0.2)
+    # Measured on the camera from overlapping stills.
+    assert _offset(0.625, 0.5)[0] == pytest.approx(10.7, abs=0.1)
+    assert _offset(0.875, 0.5)[0] == pytest.approx(33.3, abs=0.1)
     # Zoomed in, the same point is a smaller turn; looking up, a larger pan.
-    assert _offset(1.0, 0.5, zoom=754)[0] == pytest.approx(6.85, abs=0.05)
-    assert _offset(1.0, 0.5, elevation=60.0)[0] == pytest.approx(50.2, abs=0.1)
+    assert _offset(1.0, 0.5, zoom=754)[0] == pytest.approx(8.5, abs=0.1)
+    assert _offset(1.0, 0.5, elevation=60.0)[0] == pytest.approx(63.7, abs=0.2)

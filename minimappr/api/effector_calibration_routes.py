@@ -135,6 +135,12 @@ async def calibrate_from_tape(node_id: str, payload: _TapeFitBody, request: Requ
     return _response(manager, node_id, result)
 
 
+@effector_calibration_router.post("/check")
+async def check_calibration(node_id: str, request: Request) -> JSONResponse:
+    manager = await require_ptz_manager(request, node_id)
+    return _response(manager, node_id, await manager.check_calibration(node_id))
+
+
 @effector_calibration_router.delete("")
 async def clear_calibration(node_id: str, request: Request) -> JSONResponse:
     manager = await require_ptz_manager(request, node_id)

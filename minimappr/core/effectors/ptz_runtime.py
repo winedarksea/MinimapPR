@@ -68,6 +68,7 @@ class PtzRuntime:
     live_frame: SharedLiveFrame | None = None
     # Recorded for the next calibration, by tag number. A restart forgets them.
     tag_sightings: dict[int, TagSighting] = field(default_factory=dict)
+    tag_sightings_count_epoch: object | None = None
     background_tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
     @property

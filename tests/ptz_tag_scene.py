@@ -16,7 +16,7 @@ DEGREES_PER_COUNT = 0.225
 
 class TagScene:
     def __init__(
-        self, mount: MountModel, camera_m, tags_m: dict[int, tuple], *, tag_size_m: float = 0.16, view_deg: float = 62.0
+        self, mount: MountModel, camera_m, tags_m: dict[int, tuple], *, tag_size_m: float = 0.16, view_deg: float = 73.1
     ) -> None:
         self.half_width = math.tan(math.radians(view_deg / 2.0))
         self.mount, self.camera_m, self.tags_m, self.tag_size_m = mount, np.array(camera_m, float), tags_m, tag_size_m

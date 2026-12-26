@@ -9,6 +9,7 @@ import pytest
 
 from minimappr.core.effectors import registry as registry_module
 from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.ptz_movement import HoldToMoveConfig, MovementOwner, MovementState, PtzMovementControl
 from minimappr.core.effectors.registry import EffectorManager, EffectorManagerConfig
 from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkHttpClient
@@ -176,6 +177,8 @@ async def test_stop_ends_a_hold_and_ignores_its_late_renewal(tmp_path: Path, mon
 async def test_up_is_refused_near_the_flip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     manager, camera, _ = await _camera_manager(tmp_path, monkeypatch)
     camera.position["Tpos"] = 435
+    # Put there by the test, so not a count that shifted.
+    manager._runtimes["cam-1"].driver._motor_count = MotorCountMonitor()
     await asyncio.sleep(0.02)
     await manager.hold_to_move("cam-1", PtzDirection.UP, speed="normal", hold_id="press-1")
     await asyncio.sleep(0.05)
