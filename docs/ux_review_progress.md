@@ -385,6 +385,31 @@ Owns: `kt/ui/live/LiveSpeciesRows.kt`, `LiveScreenModel.kt`, `LiveSpeciesList.kt
 8. Lists cut at the row cap offer "Show all recent"; the settings sentence about hiding matches what happens. (F1)
 9. Drone and gunshot alerts stay separate from the headline.
 
+**For 2E and 2F.** `LiveScreenModel.headlineCall` (`kt/ui/live/LiveHeadlineCall.kt`) is the call to put on top; it is not drawn yet. `timeText()` words its age.
+`isHeadlineEligible` is the privacy filter for any list that must match it. The card lists in the model are complete; `LiveSpeciesList` cuts them.
+
+#### Field build
+
+In WSL, with the worktree's `field-app/.local-jdk` linked. First run in a new worktree compiles Rust too; times are from this PC with other packages running.
+
+```
+source ~/ux_review/env.sh ~/ux_review/wt/<pkg>; cd $WT
+export GRADLE_USER_HOME=$UXR/tools/gradle-home
+export RUSTUP_HOME=$UXR/tools/rustup-field RUSTUP_TOOLCHAIN=1.92.0
+G="$UXR/bin/slot gradle bash field-app/scripts/gradlew_local.sh --no-daemon"
+$G :shared:jvmTest                          # 11 min first, 1-4 min after; 347 tests (337 before 1K)
+$G :shared:jvmTest --tests '*ui.live*'      # one area
+$G :shared:testDebugUnitTest                # 1.5 min; the 253 common tests again on the Android variant
+$G :androidApp:assembleDebug                # 4.5 min first
+$G :androidApp:assembleDebugAndroidTest     # 2 min
+```
+
+- **Rust 1.92.0 is required, not the default 1.100.1.** Newer cargo lays out `target/*/build` differently and Gobley 0.3.7 (the newest) fails with `FileNotFoundException: …/target/release/build/quote/<hash>/output`. 1.92.0 is in its own `RUSTUP_HOME`; the default toolchain is unchanged.
+  If a worktree was already built with 1.100.1 and this error appears, delete that worktree's `target` first.
+- `:androidApp` has no JVM unit tests (`testDebugUnitTest` is NO-SOURCE); its tests are the device tests.
+- Results: `field-app/shared/build/test-results/jvmTest/*.xml`. APKs: `field-app/androidApp/build/outputs/apk/debug/androidApp-debug.apk` and `…/apk/androidTest/debug/androidApp-debug-androidTest.apk`, arm64 only.
+- The debug key is new on this PC (`~/.android/debug.keystore`, made by the build, SHA-256 `E4:2C:D6:B6…`). An app signed elsewhere cannot be updated in place: see Pixel checks, step 1.
+
 ### 1L · Field first use (F2)
 
 Owns: `FieldMainActivity.kt`, `AndroidSessionEntryCoordinator.kt`, `foregroundTypeFor` and re-promotion in `FieldCaptureForegroundService.kt`, `kt/ui/start/` (entry, join and host screens), relay text in `FieldSettingsUserFacingText.kt`, new permission modules.
