@@ -342,6 +342,32 @@ Checked: `label` is `NOT NULL`, so `COALESCE(label,'unknown')` only defeats an i
 10. Start-up creates the indexes on an existing database, twice without error; on a synthetic database of 500,000 detections the first start takes under 30 s more than without them (report the number).
 11. The basis in use and the excluded counts are shown on the pages, which say that counts are calls, not individual birds; a failed heatmap load is not an empty map. (A2)
 
+**What it provides.** The bases are defined in `minimappr/storage/analytics_detection_filter.py`. Every counting route
+(`/api/v1/analytics/daily`, `labels`, `labels/{label}`, `heatmap`, `detections`) takes `basis`, `classifier` and `min_label_confidence`
+and answers with the `basis` used. No ID score is left out by default: a count and its list both include faint calls, so they agree.
+
+`GET /api/v1/analytics/detections`, newest heard first:
+
+| Parameter | Meaning |
+|---|---|
+| `label` | the label a call counts under on this basis (the corrected name on `corrected`); absent: all labels |
+| `basis` | `corrected` (default), `model`, `confirmed`; anything else is 422 |
+| `classifier`, `min_label_confidence` | as on the counting routes; absent: no limit |
+| `window` | `24h`, `7d` … up to now; default `30d`. Not together with `start` |
+| `start`, `end` | ISO 8601, `[start, end)`; `end` defaults to now. For a Daily cell: `bucket_starts[i]` and `bucket_starts[i + 1]`, or `end` for the last one, **URL-encoded** (`+` is `%2B`) |
+| `tz` | zone of a `start` or `end` without an offset; default UTC |
+| `limit` | 1 to 200, default 50 |
+| `cursor` | `next_cursor` of the page before, with the same other parameters; other filters or another period are 400 |
+
+Answer: `{label, basis, classifier, tz, start_ns, end_ns, total, detections, next_cursor}`. `detections` have the shape of
+`/api/v1/detections`; `next_cursor` is null on the last page. `total` is the distinct calls over all pages. Calls stored after the first page are
+in none of them; show the newest page's `total`, which also follows calls deleted or merged meanwhile. A `window` is counted back from
+each request, so a list opened later than its count can differ by the calls of that time.
+
+- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way.
+- Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.
+- Daily: `total` and `bucket_totals` cover all `label_count` labels, `labels` the `max_labels` most heard.
+
 ### 1I · Settings that keep what you typed (new)
 
 Owns: `src/panels/config.rs`, `src/pages/settings/` (nodes detail, wizard, audio pipeline, node list, overlays, rules, integrations, camera forms, server), new number-field component, new `src/panels/node_delete.rs`.
