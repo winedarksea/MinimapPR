@@ -28,10 +28,13 @@ HUMAN_CATEGORY_LABELS_WITHOUT_VOICE = (
     - _BIRDNET_VOICE_LABELS
 )
 
-# YAMNet classes in which words can be heard, lower-cased. Laughter, crying, "Whoop" and
-# "Bellow" are not here: YAMNet gives those names to animals as well, coyotes among them.
+# YAMNet's classes of people's voices, lower-cased. Laughter, crying, "Whoop" and "Bellow" are
+# not here: YAMNet gives those names to animals as well, coyotes among them.
+# Compared with a call's own label only: a bird is not left out because YAMNet heard a voice too.
 VOICE_LABELS = _BIRDNET_VOICE_LABELS | {
     "speech", "child speech, kid speaking", "conversation", "narration, monologue", "babbling", "speech synthesizer",
     "shout", "yell", "children shouting", "screaming", "whispering", "singing", "child singing", "synthetic singing",
-    "chant", "chatter", "crowd", "hubbub, speech noise, speech babble", "children playing",
+    "chant", "choir", "yodeling", "mantra", "rapping", "humming", "beatboxing", "vocal music", "a capella", "opera",
+    "gospel music", "lullaby", "chatter", "crowd", "cheering", "hubbub, speech noise, speech babble",
+    "children playing",
 }

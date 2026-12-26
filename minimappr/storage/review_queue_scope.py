@@ -15,6 +15,7 @@ noted counts there as well.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from minimappr.core.voice_label_names import (
     HUMAN_CATEGORY_LABELS_WITHOUT_VOICE,
@@ -22,9 +23,10 @@ from minimappr.core.voice_label_names import (
     VOICE_LABELS,
 )
 from minimappr.models import DetectionReviewState
+from minimappr.storage.review_queue_limits import RECENT_DAYS
 
-RECENT_DAYS = 7
-RECENT_PERIOD_NS = RECENT_DAYS * 24 * 60 * 60 * 1_000_000_000
+NANOSECONDS_PER_SECOND = 1_000_000_000
+RECENT_PERIOD_NS = RECENT_DAYS * 24 * 60 * 60 * NANOSECONDS_PER_SECOND
 # The classifiers file every animal species under "wildlife"; "bird" comes from site
 # configuration and older reviews.
 BIRD_LABEL_CATEGORIES = ("bird", "wildlife")
@@ -59,6 +61,12 @@ class ReviewQueueScope:
     include_uncertain: bool = False
     all_sounds: bool = False
 
+    @classmethod
+    def ending_at(cls, now_ns: int, clock_tolerance_seconds: float, **limits: Any) -> ReviewQueueScope:
+        """The recent calls, with those a node stamped up to the tolerance ahead of ``now_ns``."""
+        end_ns = now_ns + round(clock_tolerance_seconds * NANOSECONDS_PER_SECOND)
+        return cls(start_ns=now_ns - RECENT_PERIOD_NS, end_ns=end_ns, **limits)
+
     def conditions(self) -> dict[str, SqlCondition]:
         """What a listed call must meet, by the name of what is wrong with one that does not."""
         model_voice, model_parameters = _is_voice("label", "label_category")
@@ -66,7 +74,8 @@ class ReviewQueueScope:
         # The cheap ones first; SQLite stops at the first that is not met.
         conditions: dict[str, SqlCondition] = {
             "decided": (f"review_state = '{DetectionReviewState.UNREVIEWED.value}'", ()),
-            "not_recent": ("timestamp_ns >= ? AND timestamp_ns < ?", (int(self.start_ns), int(self.end_ns))),
+            "not_recent": ("timestamp_ns >= ?", (int(self.start_ns),)),
+            "ahead_of_clock": ("timestamp_ns < ?", (int(self.end_ns),)),
         }
         if not self.include_uncertain:
             conditions["uncertain"] = ("label_confidence >= ?", (float(self.normal_confidence),))
