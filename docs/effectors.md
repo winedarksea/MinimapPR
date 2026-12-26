@@ -45,7 +45,7 @@ tracks and map points.
 
 The camera only offers "start moving" and "stop", and reports its position in motor counts
 about 0.3 s late. On the real camera, 16 test moves ended within 0.7 degrees of the target.
-Nine aims of 20 to 165 degrees took 3.9 to 6.4 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
+Aims of 20 to 175 degrees took 3.4 to 8.0 s, most of them about 6 s. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
 camera to rest, then corrects with short slow pulses to within 3 counts (0.7 degrees).
 Measured with `scripts/probe_reolink_ptz.py --move`:
 
