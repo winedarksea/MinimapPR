@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -87,6 +87,11 @@ from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.audio_outage_routes import audio_outage_router
 from minimappr.api.zone_usage_routes import zone_usage_router
+from minimappr.api.detection_review_conflict import (
+    next_review_updated_ns,
+    one_review_update_at_a_time,
+    refuse_outdated_review,
+)
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -4978,14 +4983,14 @@ async def get_detection_by_id(detection_id: str, request: Request) -> dict:
     return detection
 
 
-@app.patch("/api/v1/detections/{detection_id}/review")
+@app.patch("/api/v1/detections/{detection_id}/review", dependencies=[Depends(one_review_update_at_a_time)])
 async def update_detection_review(
     detection_id: str,
     payload: DetectionReviewUpdateRequest,
     request: Request,
 ) -> dict:
     state = _require_state(request)
-    if not payload.model_fields_set:
+    if not payload.model_fields_set - {"expected_review_updated_ns"}:
         raise HTTPException(status_code=400, detail="Review update must include at least one field")
 
     detection = await state.storage.get_detection(detection_id)
@@ -4993,7 +4998,7 @@ async def update_detection_review(
         raise HTTPException(status_code=404, detail="Detection not found")
 
     fields_set = payload.model_fields_set
-    now_ns = time.time_ns()
+    now_ns = next_review_updated_ns(detection)
     review_state = detection.get("review_state") or DetectionReviewState.UNREVIEWED.value
     review_label_id = detection.get("review_label_id")
     review_label = detection.get("review_label")
@@ -5061,6 +5066,19 @@ async def update_detection_review(
 
     if review_label is not None:
         review_label_category = review_label_category or detection_label_category
+    refuse_outdated_review(
+        payload,
+        detection,
+        requested={
+            "review_state": review_state,
+            "review_label": review_label,
+            "review_label_category": review_label_category,
+            "review_notes": review_notes,
+            "promote_to_training": promote_to_training,
+            "training_example_kind": training_example_kind,
+        },
+    )
+    if review_label is not None:
         review_label_id = await state.storage.upsert_label(
             name=review_label,
             category=review_label_category,
