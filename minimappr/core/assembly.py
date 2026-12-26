@@ -31,7 +31,7 @@ from minimappr.core.handoff_spatial_status import (
     LOCALIZATION_SOLVE_BEARING_FEATURE_KEY,
 )
 from minimappr.core.node_registry import NodeRegistry
-from minimappr.core.non_event_audio import is_non_event
+from minimappr.core.non_event_audio import DEFAULT_NON_EVENT_ANIMAL_MIN_SCORE, is_non_event
 from minimappr.audio_processing.chain import NodePreprocessorFactory
 from minimappr.core.retention import RetentionPolicy
 from minimappr.core.snippet_orphan_sweep import discard_unreferenced_snippet_file
@@ -215,9 +215,11 @@ class DetectionAssembler:
         snippet_max_age_resolver: Callable[[dict[str, Any]], int | None] | None = None,
         event_stale_seconds: float,
         coyote_candidate_min_score: Callable[[], float] = lambda: DEFAULT_COYOTE_CANDIDATE_MIN_SCORE,
+        non_event_animal_min_score: Callable[[], float] = lambda: DEFAULT_NON_EVENT_ANIMAL_MIN_SCORE,
     ) -> None:
         self._storage = storage
         self._coyote_candidate_min_score = coyote_candidate_min_score
+        self._non_event_animal_min_score = non_event_animal_min_score
         self._coordinate_frame = coordinate_frame
         self._zone_matcher = zone_matcher
         self._registry = registry
@@ -263,12 +265,19 @@ class DetectionAssembler:
         })
 
     def audio_is_never_stored(
-        self, *, label: str, classification_features: dict[str, Any], retention_tier: str
+        self,
+        *,
+        label: str,
+        scores: dict[str, float],
+        classification_features: dict[str, Any],
+        retention_tier: str,
+        keeps_non_events: bool = False,
     ) -> bool:
         """Every rule but the retention policy file that keeps a call's audio off the disk.
 
         Alert evidence (``alert_evidence.py``) asks this too, so a new rule belongs here. It
         reads the policy file itself, because the one loaded for detections is that of the start.
+        ``keeps_non_events``: for a sample that has to hold them (``non_event_audio.py``).
         """
         if retention_tier in {"ephemeral", "experiment"}:
             return True
@@ -276,8 +285,12 @@ class DetectionAssembler:
         # classifier outputs; per-classifier defaults must not override it.
         if self._snippet_retention_seconds <= 0:
             return True
-        if is_non_event(
-            label, classification_features, coyote_candidate_min_score=self._coyote_candidate_min_score()
+        if not keeps_non_events and is_non_event(
+            label,
+            scores,
+            classification_features,
+            coyote_candidate_min_score=self._coyote_candidate_min_score(),
+            animal_min_score=self._non_event_animal_min_score(),
         ):
             return True
         # Classifiers report a negative label ("unknown"/"ambient"/"no_drone")
@@ -286,11 +299,17 @@ class DetectionAssembler:
         return not _classifier_retains_audio(audio_classifier_source(classification_features), label)
 
     def audio_lifetime_seconds(
-        self, *, label: str, confidence: float, classification_features: dict[str, Any], retention_tier: str
+        self,
+        *,
+        label: str,
+        confidence: float,
+        scores: dict[str, float],
+        classification_features: dict[str, Any],
+        retention_tier: str,
     ) -> float | None:
         """How long a call's audio may be stored: 0 = never write it, ``None`` = no limit."""
         if self.audio_is_never_stored(
-            label=label, classification_features=classification_features, retention_tier=retention_tier
+            label=label, scores=scores, classification_features=classification_features, retention_tier=retention_tier
         ):
             return 0
         return self._resolve_audio_retention_seconds(
@@ -539,6 +558,7 @@ class DetectionAssembler:
         classifier_audio_retention_seconds = self.audio_lifetime_seconds(
             label=classification_label,
             confidence=classification_confidence,
+            scores=classification_scores,
             classification_features=classification_features,
             retention_tier=retention_tier,
         )
@@ -578,6 +598,7 @@ class DetectionAssembler:
             and existing_detection.get("label") != classification_label
             and self.audio_is_never_stored(
                 label=classification_label,
+                scores=classification_scores,
                 classification_features=classification_features,
                 retention_tier=retention_tier,
             )

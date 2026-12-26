@@ -56,6 +56,9 @@ EVIDENCE_PENDING = "pending"
 EVIDENCE_SAVED = "saved"
 EVIDENCE_NOT_SAVED_PREFIX = "not_saved:"
 NOT_SAVED_QUOTA = f"{EVIDENCE_NOT_SAVED_PREFIX}quota_full"
+NOT_SAVED_BETTER_CLIP_NEAR = f"{EVIDENCE_NOT_SAVED_PREFIX}better_clip_of_the_same_time"
+# Of any period; no clip at a spacing of 0.
+_NEAR_IN_TIME_SQL = "category = ? AND event_time_ns > ? AND event_time_ns < ?"
 # The operator's retention rules, asked before the write and again by the housekeeping.
 WITHHELD_BY_RETENTION = "audio_not_kept_for_this_label"
 NOT_SAVED_BY_RETENTION = f"{EVIDENCE_NOT_SAVED_PREFIX}{WITHHELD_BY_RETENTION}"
@@ -133,23 +136,35 @@ class EvidenceClipStoreMixin:
         for statement in _INDEXES_DDL:
             await db.execute(statement)
 
-    async def _evidence_quota_state(self, category: str, quota_period: str) -> tuple[int, float | None]:
-        """(clips kept, lowest score among them); call under the write guard."""
-        rows = await self._require_db().execute_fetchall(
-            "SELECT COUNT(*) AS kept, MIN(score) AS lowest FROM evidence_clips WHERE category = ? AND quota_period = ?",
-            (category, quota_period),
+    async def _evidence_quota_refusal(
+        self, *, category: str, quota_period: str, event_time_ns: int, score: float, max_clips: int, min_spacing_ns: int
+    ) -> tuple[str | None, int]:
+        """(why the clip is not kept, clips past the quota if it is); call under the write guard."""
+        db = self._require_db()
+        near = (category, event_time_ns - min_spacing_ns, event_time_ns + min_spacing_ns)
+        ((best_near,),) = await db.execute_fetchall(
+            f"SELECT MAX(score) FROM evidence_clips WHERE {_NEAR_IN_TIME_SQL}", near
         )
-        row = list(rows)[0]
-        return int(row["kept"]), row["lowest"]
+        if best_near is not None and score <= best_near:
+            return NOT_SAVED_BETTER_CLIP_NEAR, 0
+        # The weaker ones near it make room for it, so they do not count.
+        ((kept, lowest_score),) = await db.execute_fetchall(
+            f"SELECT COUNT(*), MIN(score) FROM evidence_clips WHERE category = ? AND quota_period = ? "
+            f"AND NOT ({_NEAR_IN_TIME_SQL})",
+            (category, quota_period, *near),
+        )
+        surplus = kept + 1 - max_clips
+        if surplus > 0 and (max_clips <= 0 or score <= lowest_score):
+            return NOT_SAVED_QUOTA, 0
+        return None, max(0, surplus)
 
-    async def evidence_quota_admits(self, *, category: str, quota_period: str, score: float, max_clips: int) -> bool:
-        """Whether a clip of this score would be kept now. ``insert_evidence_clip`` decides for good."""
+    async def evidence_quota_refusal(self, **clip_and_limits: Any) -> str | None:
+        """Why a clip would not be kept now; None: it would. ``insert_evidence_clip`` decides for good."""
         async with self._write_guard():
-            kept, lowest_score = await self._evidence_quota_state(category, quota_period)
-        return max_clips > 0 and (kept < max_clips or score > lowest_score)
+            return (await self._evidence_quota_refusal(**clip_and_limits))[0]
 
     async def insert_evidence_clip(
-        self, clip: EvidenceClipRow, *, max_clips: int, alert_ids: Sequence[str] = ()
+        self, clip: EvidenceClipRow, *, max_clips: int, min_spacing_ns: int = 0, alert_ids: Sequence[str] = ()
     ) -> EvidenceClipInsertOutcome:
         """Insert the row, link it from its alerts and drop weaker clips past the quota, in one transaction.
 
@@ -162,14 +177,25 @@ class EvidenceClipStoreMixin:
                 await db.execute_fetchall(f"SELECT id FROM alerts WHERE id IN ({marks}) LIMIT 1", tuple(alert_ids))
             ):
                 return EvidenceClipInsertOutcome(NOT_SAVED_ALERT_GONE)
-            kept, lowest_score = await self._evidence_quota_state(clip.category, clip.quota_period)
-            surplus = kept + 1 - max_clips
-            if surplus > 0 and (max_clips <= 0 or clip.score <= lowest_score):
-                return EvidenceClipInsertOutcome(NOT_SAVED_QUOTA)
-            replaced: list[Any] = []
+            refusal, surplus = await self._evidence_quota_refusal(
+                category=clip.category,
+                quota_period=clip.quota_period,
+                event_time_ns=clip.event_time_ns,
+                score=clip.score,
+                max_clips=max_clips,
+                min_spacing_ns=min_spacing_ns,
+            )
+            if refusal is not None:
+                return EvidenceClipInsertOutcome(refusal)
+            replaced: list[Any] = list(
+                await db.execute_fetchall(
+                    f"DELETE FROM evidence_clips WHERE {_NEAR_IN_TIME_SQL} RETURNING file_name",
+                    (clip.category, clip.event_time_ns - min_spacing_ns, clip.event_time_ns + min_spacing_ns),
+                )
+            )
             if surplus > 0:
                 # More than one only after the limit was lowered. The newest of equals goes first.
-                replaced = list(
+                replaced += list(
                     await db.execute_fetchall(
                         """
                         DELETE FROM evidence_clips WHERE id IN (

@@ -24,6 +24,7 @@ from minimappr.core.coyote_candidate_config import (
     coyote_candidate_setting_errors,
 )
 from minimappr.core.evidence_clip_config import EVIDENCE_CLIP_SETTING_SPECS, evidence_clip_setting_errors
+from minimappr.core.non_event_audio import NON_EVENT_AUDIO_SETTING_SPECS, non_event_audio_setting_errors
 from minimappr.core.object_recording_config import (
     OBJECT_RECORDING_SETTING_SPECS,
     object_recording_setting_errors,
@@ -42,6 +43,7 @@ _CONTRACT_GROUPS: tuple[tuple[str, str, tuple[SettingSpec, ...]], ...] = (
     ("speech", "Speech & Transcripts", SPEECH_SETTING_SPECS),
     ("evidence_clips", "Evidence Clips", EVIDENCE_CLIP_SETTING_SPECS),
     ("coyote_candidates", "Coyote Candidates", COYOTE_CANDIDATE_SETTING_SPECS),
+    ("non_event_audio", "Audio of Non-Events", NON_EVENT_AUDIO_SETTING_SPECS),
 )
 _CONTRACT_ERROR_FUNCTIONS = (
     object_recording_setting_errors,
@@ -49,6 +51,7 @@ _CONTRACT_ERROR_FUNCTIONS = (
     speech_setting_errors,
     evidence_clip_setting_errors,
     coyote_candidate_setting_errors,
+    non_event_audio_setting_errors,
 )
 
 RECORDING_OBJECTS_SETTING_SPECS: tuple[SettingSpec, ...] = tuple(

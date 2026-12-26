@@ -209,6 +209,9 @@ def _add_coyote_candidates_node(
                 "coyote_candidate_retention_seconds",
                 suffix=" s",
             ),
+            make_param(
+                "One clip per", settings.coyote_candidate_spacing_seconds, "coyote_candidate_spacing_seconds", suffix=" s"
+            ),
             make_param("Night starts at", settings.coyote_candidate_day_start_hour, "coyote_candidate_day_start_hour"),
         ],
         status=PipelineStageStatus(health=_health(fusion_available) if enabled else "off"),

@@ -731,6 +731,7 @@ class FusionNode:
             snippet_max_age_resolver=_build_snippet_max_age_resolver(settings),
             event_stale_seconds=settings.event_stale_seconds,
             coyote_candidate_min_score=lambda: settings.coyote_candidate_min_score,
+            non_event_animal_min_score=lambda: settings.non_event_animal_min_score,
         )
 
         self._candidate_counter = itertools.count(1)

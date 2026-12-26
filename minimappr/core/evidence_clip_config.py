@@ -63,6 +63,10 @@ class EvidenceCategoryPolicy:
     period_start_hour: int = 0
     # Clips of this category go when no alert links to them any more.
     owned_by_alerts: bool = False
+    # Clips closer together in time than this show the same sound: only the best stays.
+    min_spacing_seconds: float = 0.0
+    # Also takes audio under labels that otherwise save none (``non_event_audio.py``).
+    keeps_non_events: bool = False
 
     def quota_period(self, event_time_ns: int) -> str:
         """The day (its starting date) whose quota an event counts against."""
@@ -96,10 +100,16 @@ def evidence_clip_config_from_settings(settings) -> EvidenceClipConfig:
                 max_clips_per_period=int(clips_per_night),
                 max_age_seconds=float(settings.coyote_candidate_retention_seconds),
                 period_start_hour=int(settings.coyote_candidate_day_start_hour),
+                **particulars,
             )
-            for category, clips_per_night in (
-                (COYOTE_CANDIDATE_CATEGORY, settings.coyote_candidate_clips_per_night),
-                (COYOTE_RANDOM_SAMPLE_CATEGORY, settings.coyote_random_clips_per_night),
+            for category, clips_per_night, particulars in (
+                (
+                    COYOTE_CANDIDATE_CATEGORY,
+                    settings.coyote_candidate_clips_per_night,
+                    {"min_spacing_seconds": float(settings.coyote_candidate_spacing_seconds)},
+                ),
+                # It is there to find what the score misses, such as a faint call under wind.
+                (COYOTE_RANDOM_SAMPLE_CATEGORY, settings.coyote_random_clips_per_night, {"keeps_non_events": True}),
             )
         ),
     )

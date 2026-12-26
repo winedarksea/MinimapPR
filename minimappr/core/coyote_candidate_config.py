@@ -24,6 +24,9 @@ DEFAULT_COYOTE_RANDOM_CLIPS_PER_NIGHT = 5
 DEFAULT_COYOTE_CANDIDATE_RETENTION_SECONDS = 15_552_000
 # Noon to noon: from midnight, daytime noise would fill the limit before the night.
 DEFAULT_COYOTE_CANDIDATE_DAY_START_HOUR = 12
+# Longer than a render (20-30 s), so the omni and the localized clip of a call, and overlapping
+# renders, are one. 40 places then last for 40 minutes of calling without a pause.
+DEFAULT_COYOTE_CANDIDATE_SPACING_SECONDS = 60.0
 HOURS_PER_DAY = 24
 
 COYOTE_CANDIDATE_SETTING_SPECS: tuple[SettingSpec, ...] = (
@@ -51,6 +54,11 @@ COYOTE_CANDIDATE_SETTING_SPECS: tuple[SettingSpec, ...] = (
         "coyote_candidate_day_start_hour", int, DEFAULT_COYOTE_CANDIDATE_DAY_START_HOUR, True,
         "Local hour at which the nightly limits start over.",
     ),
+    SettingSpec(
+        "coyote_candidate_spacing_seconds", float, DEFAULT_COYOTE_CANDIDATE_SPACING_SECONDS, True,
+        "Of candidates closer together than this only the best is kept, so one bout cannot fill the night. "
+        "0 = keep all.",
+    ),
 )
 
 
@@ -65,6 +73,7 @@ def coyote_candidate_setting_errors(values) -> list[str]:
         "coyote_candidate_clips_per_night",
         "coyote_random_clips_per_night",
         "coyote_candidate_retention_seconds",
+        "coyote_candidate_spacing_seconds",
     ):
         if getattr(values, key) < 0:
             errors.append(f"{key}: must be >= 0")

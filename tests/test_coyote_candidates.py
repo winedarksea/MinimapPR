@@ -52,6 +52,7 @@ async def scene(tmp_path: Path):
 
 async def test_every_scored_clip_from_the_bar_on_is_kept_whatever_its_label(scene) -> None:
     """The second and third calls are merged into the first one's report, which stores no audio of theirs."""
+    scene.fusion.settings.coyote_candidate_spacing_seconds = 0.0
     await scene.hear(0, position_m=DEN_M, features=scored(0.9))
     await scene.hear(10, position_m=DEN_M, features=scored(0.05))
     await scene.hear(20, features=scored(0.6))
@@ -70,10 +71,34 @@ async def test_every_scored_clip_from_the_bar_on_is_kept_whatever_its_label(scen
 
 async def test_only_the_best_of_a_night_stay(scene) -> None:
     scene.fusion.settings.coyote_candidate_clips_per_night = 2
-    for at_s, score in ((0, 0.3), (10, 0.2), (20, 0.9), (30, 0.1)):
+    for at_s, score in ((0, 0.3), (100, 0.2), (200, 0.9), (300, 0.1)):
         await scene.hear(at_s, features=scored(score))
     assert [row["score"] for row in await clips(scene)] == [0.3, 0.9]
     assert len(list(scene.fusion.settings.evidence_clip_dir.glob("*"))) == 2
+
+
+async def test_one_call_or_bout_takes_one_place(scene) -> None:
+    """The omni and the localized clip of a call hold the same sound; so do overlapping renders."""
+    for at_s, position_m, score in ((0, None, 0.3), (0, DEN_M, 0.6), (30, DEN_M, 0.4), (59, None, 0.5), (60, None, 0.2)):
+        await scene.hear(at_s, position_m=position_m, features=scored(score))
+    kept = await clips(scene)
+    assert [row["score"] for row in kept] == [0.6, 0.2]
+    assert len(list(scene.fusion.settings.evidence_clip_dir.glob("*"))) == 2
+
+
+async def test_the_random_sample_holds_what_saves_no_audio_otherwise(tmp_path: Path) -> None:
+    """It is there to find what the score misses, such as a faint coyote under wind."""
+    scene = await entity_alert_scene(tmp_path, rules=NO_RULES, coyote_random_clips_per_night=5, **AUDIO_KEPT)
+    try:
+        labels = ["Wind", "Silence", "Outside, rural or natural", "Rustle"]
+        for index, label in enumerate(labels):
+            await scene.hear(100 * index, label=label, confidence=0.2, features=scored(0.01))
+        assert [row["label"] for row in await clips(scene, COYOTE_RANDOM_SAMPLE_CATEGORY)] == labels
+        await add_square_zone(scene, "private", DEN_M, 2.0, zone_type="exclusion_zone")
+        await scene.hear(900, label="Wind", position_m=DEN_M, features=scored(0.01))
+        assert len(await clips(scene, COYOTE_RANDOM_SAMPLE_CATEGORY)) == len(labels)
+    finally:
+        await scene.close()
 
 
 async def test_the_random_sample_is_a_limited_category_of_its_own(tmp_path: Path) -> None:
@@ -181,6 +206,7 @@ def test_the_night_runs_from_noon_to_noon() -> None:
         ({"coyote_label_min_score": 0.01}, "coyote_candidate_min_score"),
         ({"coyote_candidate_clips_per_night": -1}, "coyote_candidate_clips_per_night"),
         ({"coyote_candidate_day_start_hour": 24}, "coyote_candidate_day_start_hour"),
+        ({"coyote_candidate_spacing_seconds": -1.0}, "coyote_candidate_spacing_seconds"),
     ],
 )
 def test_settings_are_checked(change, error) -> None:
@@ -255,6 +281,19 @@ def test_a_merged_row_does_not_inherit_another_calls_score() -> None:
     carried = carried_over_feature_summary({"feature_summary": {"birdnet:coyote_score": 0.9, "model": "yamnet"}})
     assert carried == {"model": "yamnet"}
     assert coyote_score_from_features({"birdnet:coyote_score": 0.1, "head:coyote_score": 0.4}) == 0.4
+
+
+async def test_a_rule_for_several_species_judges_only_its_coyotes_by_the_score(tmp_path: Path) -> None:
+    when = {"labels": [COYOTE, "fox"], "min_confidence": 0.5, "min_candidate_score": 0.2}
+    rules = [{"id": "canids", "when": when, "actions": [{"type": "alert", "destination": "cop"}]}]
+    scene = await entity_alert_scene(tmp_path, rules=rules)
+    try:
+        await scene.hear(0, label="fox", confidence=0.9, features=scored(0.0))
+        await scene.hear(100, confidence=0.9, features=scored(0.1))
+        await scene.end_grace()
+        assert [alert["payload"]["evidence"]["label"] for alert in await scene.alerts("canids")] == ["fox"]
+    finally:
+        await scene.close()
 
 
 def test_the_default_rule_uses_both_minimums() -> None:

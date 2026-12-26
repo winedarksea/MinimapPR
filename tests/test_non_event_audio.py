@@ -13,6 +13,7 @@ from tests.entity_alert_scene import DEN_M, EntityAlertScene, entity_alert_scene
 
 AUDIO_KEPT = {"snippet_retention_seconds": 86_400}
 CANDIDATE_BAR = 0.05
+ANIMAL_BAR = 0.2
 ANY_RULE = [{"id": "any", "when": {"labels": ["wind", "silence"]}, "actions": [{"type": "alert"}]}]
 
 
@@ -20,8 +21,10 @@ def _member(member_id: str, label: str, confidence: float = 0.5) -> dict:
     return {"member_id": member_id, "label": label, "confidence": confidence}
 
 
-def _is_non_event(label: str, **features) -> bool:
-    return is_non_event(label, features, coyote_candidate_min_score=CANDIDATE_BAR)
+def _is_non_event(label: str, scores: dict | None = None, **features) -> bool:
+    return is_non_event(
+        label, scores or {}, features, coyote_candidate_min_score=CANDIDATE_BAR, animal_min_score=ANIMAL_BAR
+    )
 
 
 def test_every_listed_label_is_one_yamnet_can_give() -> None:
@@ -60,6 +63,17 @@ def test_only_a_coyote_the_score_does_not_rule_out_saves_the_audio() -> None:
     assert not _is_non_event("Wind", **head)  # no BirdNET to ask
 
 
+@pytest.mark.parametrize("animal", ["Animal", "Wild animals", "Bird", "Howl", "Owl", "Yip", "Frog", "Insect", "yamnet:Bark"])
+def test_an_animal_scored_beside_the_label_saves_the_audio(animal) -> None:
+    assert not _is_non_event("Wind", {"Wind": 0.4, animal: 0.2})
+    assert _is_non_event("Wind", {"Wind": 0.4, animal: 0.19})
+
+
+def test_other_scores_beside_the_label_do_not_save_the_audio() -> None:
+    scores = {"Speech": 0.9, "Vehicle": 0.9, "Rain": 0.9, "drone_head:coyote": 0.99, "drone_head:ambient": 0.9}
+    assert _is_non_event("Wind", scores, **{"birdnet:coyote_score": 0.0})
+
+
 # --- through the pipeline -----------------------------------------------------------------------
 
 
@@ -90,6 +104,15 @@ async def test_a_bird_under_wind_keeps_its_audio(scene) -> None:
     await scene.hear(0, label="Wind", confidence=0.6, position_m=DEN_M, features={"ensemble": ensemble})
     (row,) = await _rows(scene)
     assert row["snippet_path"]
+
+
+async def test_a_faint_animal_under_wind_keeps_its_audio_and_the_bar_is_a_live_setting(scene) -> None:
+    call = {"label": "Wind", "confidence": 0.6, "position_m": DEN_M, "extra_scores": {"Animal": 0.25}}
+    await scene.hear(0, **call)
+    scene.fusion.settings.non_event_animal_min_score = 0.3
+    await scene.hear(1_000, **call)
+    newer, older = await _rows(scene)
+    assert (bool(older["snippet_path"]), newer["snippet_path"]) == (True, None)
 
 
 async def test_a_coyote_candidate_under_wind_keeps_its_audio(scene) -> None:

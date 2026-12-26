@@ -159,7 +159,8 @@ class AlertEvidenceRecorder:
         """What is already known to keep this call's audio off the disk: then it is not even held."""
         classification = classified.classification
         config = self._host.settings.evidence_clip_config()
-        if config.policy_for(category).max_clips_per_period <= 0:
+        policy = config.policy_for(category)
+        if policy.max_clips_per_period <= 0:
             return WITHHELD_DISABLED
         if suppressed_by_zone:
             return WITHHELD_BY_ZONE
@@ -168,8 +169,10 @@ class AlertEvidenceRecorder:
             return WITHHELD_BELOW_DISPLAY
         if self._host._detection_assembler.audio_is_never_stored(
             label=classification.label,
+            scores=classification.scores,
             classification_features=classification.features,
             retention_tier=retention_tier,
+            keeps_non_events=policy.keeps_non_events,
         ):
             return WITHHELD_BY_RETENTION
         return None
