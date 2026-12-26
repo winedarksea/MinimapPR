@@ -8,8 +8,6 @@ use super::ReviewState;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-const CHANGED_ELSEWHERE_REASON: &str =
-    "the review was changed elsewhere since it was opened here. What you did not edit now shows the newer review";
 const NOT_STORED_REASON: &str = "the server does not have this review";
 const UNKNOWN_LABEL_CATEGORY: &str = "unknown";
 
@@ -133,16 +131,27 @@ pub enum ReviewDraftStatus {
     /// It holds unsaved changes.
     Dirty,
     Saving,
+    /// The server holds a newer review than the one this draft was based on.
+    SaveRefused,
     /// The last save failed; the draft is unchanged and can be sent again.
     SaveFailed { reason: String },
     /// Nobody knows whether the last save was stored. Loading the record again tells.
     SaveUnanswered { reason: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedReview {
+    pub detection_id: String,
+    /// The model's label.
+    pub label: String,
+    pub status: ReviewDraftStatus,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum SaveProgress {
     Idle,
     InFlight { sent: SentReview },
+    ChangedElsewhere,
     Failed { reason: String },
     Unanswered { reason: String },
 }
@@ -188,7 +197,10 @@ impl DraftEntry {
     fn was_sent_from_here(&self, field: ReviewField, on_server: &ReviewDraft) -> bool {
         let in_flight = match &self.save {
             SaveProgress::InFlight { sent } => Some(sent),
-            SaveProgress::Idle | SaveProgress::Failed { .. } | SaveProgress::Unanswered { .. } => None,
+            SaveProgress::Idle
+            | SaveProgress::ChangedElsewhere
+            | SaveProgress::Failed { .. }
+            | SaveProgress::Unanswered { .. } => None,
         };
         in_flight.into_iter().chain(&self.unanswered).any(|sent| !field.differs_between(&sent.draft, on_server))
     }
@@ -242,10 +254,22 @@ impl ReviewDrafts {
                 match entry.unanswered.clone().filter(|sent| !is_saving && sent.is_stored_in(&saved)) {
                     Some(sent) => entry.accept(&sent, saved),
                     None => {
-                        if matches!(entry.save, SaveProgress::Unanswered { .. }) {
-                            entry.save = SaveProgress::Failed { reason: NOT_STORED_REASON.to_string() };
-                        }
+                        let is_same_review = saved.review_updated_ns == entry.saved.review_updated_ns;
                         entry.merge(saved);
+                        match entry.save {
+                            SaveProgress::Failed { .. } | SaveProgress::Unanswered { .. } if !is_same_review => {
+                                entry.save = SaveProgress::ChangedElsewhere;
+                                // Based on the older review, so the server cannot store it any more.
+                                entry.unanswered = None;
+                            }
+                            SaveProgress::Unanswered { .. } => {
+                                entry.save = SaveProgress::Failed { reason: NOT_STORED_REASON.to_string() };
+                            }
+                            SaveProgress::Idle
+                            | SaveProgress::InFlight { .. }
+                            | SaveProgress::ChangedElsewhere
+                            | SaveProgress::Failed { .. } => {}
+                        }
                     }
                 }
             }
@@ -280,6 +304,7 @@ impl ReviewDrafts {
         };
         match &entry.save {
             SaveProgress::InFlight { .. } => ReviewDraftStatus::Saving,
+            SaveProgress::ChangedElsewhere => ReviewDraftStatus::SaveRefused,
             SaveProgress::Failed { reason } => ReviewDraftStatus::SaveFailed { reason: reason.clone() },
             SaveProgress::Unanswered { reason } => ReviewDraftStatus::SaveUnanswered { reason: reason.clone() },
             SaveProgress::Idle if entry.is_unchanged() => ReviewDraftStatus::Loaded,
@@ -295,13 +320,55 @@ impl ReviewDrafts {
 
     /// Closing the browser page now would lose something a person entered.
     pub fn would_lose_entries(&self) -> bool {
-        self.entries.keys().any(|id| match self.status(id) {
+        self.entries.iter().any(|(id, entry)| match self.status(id) {
+            // The refused decision itself is no loss: a newer one is stored.
+            ReviewDraftStatus::SaveRefused => !entry.is_unchanged(),
             ReviewDraftStatus::Saving
             | ReviewDraftStatus::SaveFailed { .. }
             | ReviewDraftStatus::SaveUnanswered { .. } => true,
             ReviewDraftStatus::Dirty => self.has_changes_a_save_would_keep(id),
             ReviewDraftStatus::NotLoaded | ReviewDraftStatus::Loaded => false,
         })
+    }
+
+    /// Every review with something that did not reach the server, or perhaps did not.
+    pub fn unfinished(&self) -> Vec<UnfinishedReview> {
+        let mut unfinished: Vec<UnfinishedReview> = self
+            .entries
+            .iter()
+            .map(|(id, entry)| UnfinishedReview {
+                detection_id: id.clone(),
+                label: entry.saved.label.clone().unwrap_or_else(|| "a call without a label".to_string()),
+                status: self.status(id),
+            })
+            .filter(|review| match review.status {
+                ReviewDraftStatus::SaveRefused
+                | ReviewDraftStatus::SaveFailed { .. }
+                | ReviewDraftStatus::SaveUnanswered { .. } => true,
+                ReviewDraftStatus::Dirty => self.has_changes_a_save_would_keep(&review.detection_id),
+                ReviewDraftStatus::NotLoaded | ReviewDraftStatus::Loaded | ReviewDraftStatus::Saving => false,
+            })
+            .collect();
+        unfinished.sort_by(|one, other| (&one.label, &one.detection_id).cmp(&(&other.label, &other.detection_id)));
+        unfinished
+    }
+
+    /// The person saw that the decision was refused, and leaves the call. What they typed stays.
+    pub fn leave_refused_decision(&mut self, detection_id: &str) {
+        let has_entries = self.entries.get(detection_id).is_some_and(|entry| !entry.is_unchanged());
+        if self.status(detection_id) == ReviewDraftStatus::SaveRefused && !has_entries {
+            self.discard(detection_id);
+        }
+    }
+
+    /// Back to what the server has.
+    pub fn discard(&mut self, detection_id: &str) {
+        if let Some(entry) = self.entries.get_mut(detection_id) {
+            entry.draft = ReviewDraft::from_saved(&entry.saved);
+            entry.save = SaveProgress::Idle;
+            entry.unanswered = None;
+            entry.changed_elsewhere.clear();
+        }
     }
 
     /// `None` when not loaded, which is not the same as an empty draft.
@@ -350,7 +417,10 @@ impl ReviewDrafts {
         };
         let sent = match &entry.save {
             SaveProgress::InFlight { sent } => sent.clone(),
-            SaveProgress::Idle | SaveProgress::Failed { .. } | SaveProgress::Unanswered { .. } => {
+            SaveProgress::Idle
+            | SaveProgress::ChangedElsewhere
+            | SaveProgress::Failed { .. }
+            | SaveProgress::Unanswered { .. } => {
                 SentReview { draft: entry.draft.clone(), decision: saved.review_state }
             }
         };
@@ -387,7 +457,7 @@ impl ReviewDrafts {
             return OtherReview::OwnEarlierSave;
         }
         entry.merge(current);
-        entry.save = SaveProgress::Failed { reason: CHANGED_ELSEWHERE_REASON.to_string() };
+        entry.save = SaveProgress::ChangedElsewhere;
         OtherReview::SomebodyElses
     }
 }
