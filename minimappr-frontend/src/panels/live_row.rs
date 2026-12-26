@@ -25,6 +25,16 @@ pub fn end_cop_hover_with_the_row(state: &AppState, kind: CopItemKind, id: &str)
     on_cleanup(move || state.end_cop_hover(kind, id.clone()));
 }
 
+/// For `mousemove`, not `mouseenter`: that one also fires when the list shifts under a
+/// resting pointer, as it does when the selected item opens, and would then highlight
+/// a row nobody pointed at.
+pub fn begin_cop_hover_while_moving(state: &AppState, kind: CopItemKind, id: &str) {
+    let is_hovered = state.hovered_cop_item.with_untracked(|hovered| is_cop_item_selected(hovered, kind, id));
+    if !is_hovered {
+        state.begin_cop_hover(kind, id);
+    }
+}
+
 /// `summary` is always shown, `body` only while the row is open. A click selects
 /// the record and shows `map_anchor` on the map; on an open row it closes it.
 #[component]
@@ -47,7 +57,7 @@ pub fn LiveRow(
     });
     let begin_hover = {
         let (state, id) = (state.clone(), id.clone());
-        move || state.begin_cop_hover(kind, id.clone())
+        move || begin_cop_hover_while_moving(&state, kind, &id)
     };
     let end_hover = {
         let (state, id) = (state.clone(), id.clone());
@@ -75,7 +85,7 @@ pub fn LiveRow(
                 class:cop-row-selected=move || is_open.get()
                 class:track-row-stale=move || is_dimmed.get()
                 open=move || is_open.get()
-                on:mouseenter=move |_| begin_hover()
+                on:mousemove=move |_| begin_hover()
                 on:mouseleave=move |_| end_hover()
                 on:focusin=move |_| begin_focus()
                 on:focusout=move |_| end_focus()

@@ -1,7 +1,7 @@
 use crate::event_text::{age_class, age_text};
 use crate::panels::alert_audio::AlertAudio;
 use crate::panels::live_clock::ticking_now_ms;
-use crate::panels::live_row::{end_cop_hover_with_the_row, row_record_memo};
+use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
 use crate::ptz_messages::describe_camera_alert;
 use crate::state::{Alert, AppState, CopItemKind};
 use crate::ui::{
@@ -45,7 +45,7 @@ fn alert_severity(alert: &Alert) -> &str {
     alert.severity.as_deref().unwrap_or("normal")
 }
 
-fn is_actionable_alert(alert: &Alert) -> bool {
+pub fn is_actionable_alert(alert: &Alert) -> bool {
     matches!(alert_status(alert), "sent" | "action_failed")
 }
 
@@ -234,7 +234,7 @@ fn AlertCard(
         let (state, alert_id) = (state.clone(), alert_id.clone());
         move || {
             if has_row_id {
-                state.begin_cop_hover(CopItemKind::Alert, alert_id.clone());
+                begin_cop_hover_while_moving(&state, CopItemKind::Alert, &alert_id);
             }
         }
     };
@@ -289,7 +289,7 @@ fn AlertCard(
                 if is_actionable.get() { " alert-live" } else { "" },
                 if is_selected.get() { " cop-row-selected" } else { "" },
             )
-            on:mouseenter=move |_| begin_hover()
+            on:mousemove=move |_| begin_hover()
             on:mouseleave=move |_| end_hover()
             on:focusin=move |_| begin_focus()
             on:focusout=move |_| end_focus()

@@ -1,29 +1,44 @@
 pub mod context_menu;
 pub mod dock;
+pub mod dock_section;
 pub mod layout;
 pub mod registry;
+pub mod section_status;
 pub mod status_ribbon;
 pub mod zones_pane;
 
-use crate::components::drawer_shell::DrawerShell;
-use crate::inspector::EntityInspector;
+use crate::inspector::SelectedItemSection;
 use crate::map::MapPanel;
+use crate::panels::alerts::{is_actionable_alert, AlertsPane};
+use crate::panels::heard_nearby_tray::HeardNearbyTray;
+use crate::panels::node_status::health_summary::{node_health_heading, NodeHealthSummary};
 use crate::panels::{
-    alerts::AlertsPane, detections::DetectionsPane, node_status::NodeStatusPanel,
-    rf_panel::RfPanel, seismic_panel::SeismicPanel, speech_panel::SpeechPanel, tracks::TracksPane,
+    detections::DetectionsPane, node_status::NodeStatusPanel, rf_panel::RfPanel, seismic_panel::SeismicPanel,
+    speech_panel::SpeechPanel, tracks::TracksPane,
 };
-use crate::state::AppState;
-use layout::{clamp_dock_width, WorkspaceLayout};
+use crate::state::{AppState, PolledFeed};
+use dock::{dock_width_properties, WorkspaceDock};
+use dock_section::{DockSection, HeadingTone, SectionHeading};
+use layout::{DockSide, WorkspaceLayout};
 use leptos::prelude::*;
 use registry::DrawerId;
+use status_ribbon::StatusRibbon;
 use zones_pane::ZonesPane;
+
+/// Open alerts only: the list also holds handled ones, behind its filters.
+fn alerts_heading(open_alert_count: usize) -> SectionHeading {
+    match open_alert_count {
+        0 => SectionHeading { text: "None open".to_string(), tone: HeadingTone::Neutral, starts_closed: true },
+        count => SectionHeading { text: format!("{count} open"), tone: HeadingTone::Danger, starts_closed: false },
+    }
+}
 
 #[component]
 pub fn MapWorkspace() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let persisted_layout = WorkspaceLayout::load();
 
-    let nodes_open = RwSignal::new(persisted_layout.nodes_open);
+    let node_cards_open = RwSignal::new(persisted_layout.node_cards_open);
     let tracks_open = RwSignal::new(persisted_layout.tracks_open);
     let detections_open = RwSignal::new(persisted_layout.detections_open);
     let alerts_open = RwSignal::new(persisted_layout.alerts_open);
@@ -31,12 +46,12 @@ pub fn MapWorkspace() -> impl IntoView {
     let rf_open = RwSignal::new(persisted_layout.rf_open);
     let seismic_open = RwSignal::new(persisted_layout.seismic_open);
     let speech_open = RwSignal::new(persisted_layout.speech_open);
-    let left_dock_width_px = RwSignal::new(clamp_dock_width(persisted_layout.left_dock_width_px));
-    let right_dock_width_px = RwSignal::new(clamp_dock_width(persisted_layout.right_dock_width_px));
+    let left_dock_width_px = RwSignal::new(DockSide::Left.clamp_width(persisted_layout.left_dock_width_px));
+    let right_dock_width_px = RwSignal::new(DockSide::Right.clamp_width(persisted_layout.right_dock_width_px));
 
     Effect::new(move |_| {
         WorkspaceLayout {
-            nodes_open: nodes_open.get(),
+            node_cards_open: node_cards_open.get(),
             tracks_open: tracks_open.get(),
             detections_open: detections_open.get(),
             alerts_open: alerts_open.get(),
@@ -50,85 +65,152 @@ pub fn MapWorkspace() -> impl IntoView {
         .save();
     });
 
-    let node_count = Signal::derive(move || state.nodes.get().len());
-    let track_count = Signal::derive(move || state.tracks.get().len());
-    let detection_count = Signal::derive(move || state.detections.get().len());
-    let alert_count = Signal::derive(move || state.alerts.get().len());
-    let zone_count = Signal::derive(move || state.zones.get().len());
-    let rf_node_count = Signal::derive(move || {
-        state
-            .nodes
-            .get()
-            .into_iter()
-            .filter(|node| node.has_capability("sdr") || node.has_capability("radar_24g"))
-            .count()
+    let nodes = state.nodes;
+    let node_count = Signal::derive(move || nodes.with(Vec::len));
+    let node_heading = Signal::derive(move || nodes.with(|nodes| node_health_heading(nodes)));
+    // Without nodes it holds one line that says so, and the section opens without the saved choice.
+    let shows_node_panel = Signal::derive(move || node_cards_open.get() || nodes.with(Vec::is_empty));
+    let track_count = Signal::derive(move || state.tracks.with(Vec::len));
+    let detection_count = Signal::derive(move || state.detections.with(|calls| calls.len()));
+    let alert_count = Signal::derive(move || state.alerts.with(|alerts| alerts.len()));
+    let alert_heading = Signal::derive(move || {
+        alerts_heading(state.alerts.with(|alerts| alerts.iter().filter(|alert| is_actionable_alert(alert)).count()))
     });
-    let seismic_node_count = Signal::derive(move || {
-        state
-            .nodes
-            .get()
-            .into_iter()
-            .filter(|node| node.has_capability("seismic"))
-            .count()
+    let zone_count = Signal::derive(move || state.zones.with(Vec::len));
+    let has_node_with = move |capabilities: &'static [&'static str]| {
+        Memo::new(move |_| {
+            nodes.with(|nodes| {
+                nodes.iter().any(|node| capabilities.iter().any(|capability| node.has_capability(capability)))
+            })
+        })
+    };
+    let has_rf_node = has_node_with(&["sdr", "radar_24g"]);
+    let has_seismic_node = has_node_with(&["seismic"]);
+    let rf_emitter_count = Signal::derive(move || {
+        state.modality.rf_spectra.with(|frames| frames.iter().map(|frame| frame.emitters.len()).sum::<usize>())
     });
-    let rf_badge_count = Signal::derive(move || {
-        state
-            .modality
-            .rf_spectra
-            .get()
-            .into_iter()
-            .map(|frame| frame.emitters.len())
-            .sum::<usize>()
-    });
-    let seismic_badge_count = Signal::derive(move || state.modality.seismic_traces.get().len());
-    let speech_badge_count = Signal::derive(move || state.modality.speech_lines.get().len());
+    let seismic_trace_count = Signal::derive(move || state.modality.seismic_traces.with(|traces| traces.len()));
+    let speech_line_count = Signal::derive(move || state.modality.speech_lines.with(|lines| lines.len()));
 
     view! {
-        <main class="cop-workspace">
+        <main
+            class="cop-workspace"
+            style=move || dock_width_properties(left_dock_width_px.get(), right_dock_width_px.get())
+        >
             <div class="cop-workspace-map">
                 <MapPanel />
-                <crate::panels::heard_nearby_tray::HeardNearbyTray />
             </div>
 
-            <status_ribbon::StatusRibbon />
+            <WorkspaceDock side=DockSide::Left width_px=left_dock_width_px>
+                <div class="workspace-dock-sections">
+                    <DockSection
+                        title=DrawerId::Nodes.title()
+                        icon="hub"
+                        feed=PolledFeed::Nodes
+                        open=node_cards_open
+                        item_count=node_count
+                        heading=node_heading
+                        summary=|| view! { <NodeHealthSummary /> }
+                    >
+                        <NodeStatusPanel is_shown=shows_node_panel />
+                    </DockSection>
+                </div>
+            </WorkspaceDock>
 
-            <dock::WorkspaceDock side="left" width_px=left_dock_width_px>
-                <DrawerShell title=DrawerId::Nodes.title() icon="hub" open=nodes_open badge=node_count>
-                    <NodeStatusPanel />
-                </DrawerShell>
-            </dock::WorkspaceDock>
+            // Between the docks, whatever their width: nothing here can cover a dock or be covered.
+            <div class="workspace-center">
+                <StatusRibbon />
+                <HeardNearbyTray />
+            </div>
 
-            <dock::WorkspaceDock side="right" width_px=right_dock_width_px>
-                <DrawerShell title=DrawerId::Tracks.title() icon="near_me" open=tracks_open badge=track_count>
-                    <TracksPane />
-                </DrawerShell>
-                <DrawerShell title=DrawerId::Detections.title() icon="graphic_eq" open=detections_open badge=detection_count>
-                    <DetectionsPane />
-                </DrawerShell>
-                <DrawerShell title=DrawerId::Alerts.title() icon="notification_important" open=alerts_open badge=alert_count>
-                    <AlertsPane />
-                </DrawerShell>
-                <DrawerShell title=DrawerId::Zones.title() icon="polyline" open=zones_open badge=zone_count>
-                    <ZonesPane />
-                </DrawerShell>
-                <DrawerShell title=DrawerId::Speech.title() icon="record_voice_over" open=speech_open badge=speech_badge_count>
-                    <SpeechPanel />
-                </DrawerShell>
-                {move || (rf_node_count.get() > 0).then(|| view! {
-                    <DrawerShell title=DrawerId::Rf.title() icon="settings_input_antenna" open=rf_open badge=rf_badge_count>
-                        <RfPanel />
-                    </DrawerShell>
-                })}
-                {move || (seismic_node_count.get() > 0).then(|| view! {
-                    <DrawerShell title=DrawerId::Seismic.title() icon="monitor_heart" open=seismic_open badge=seismic_badge_count>
-                        <SeismicPanel />
-                    </DrawerShell>
-                })}
-            </dock::WorkspaceDock>
+            <WorkspaceDock side=DockSide::Right width_px=right_dock_width_px>
+                <div class="workspace-dock-sections">
+                    // First, so that an open alert shows without scrolling.
+                    <DockSection
+                        title=DrawerId::Alerts.title()
+                        icon="notification_important"
+                        feed=PolledFeed::Alerts
+                        open=alerts_open
+                        item_count=alert_count
+                        heading=alert_heading
+                    >
+                        <AlertsPane />
+                    </DockSection>
+                    <DockSection
+                        title=DrawerId::Tracks.title()
+                        icon="near_me"
+                        feed=PolledFeed::Tracks
+                        open=tracks_open
+                        item_count=track_count
+                    >
+                        <TracksPane />
+                    </DockSection>
+                    <DockSection
+                        title=DrawerId::Detections.title()
+                        icon="graphic_eq"
+                        feed=PolledFeed::Detections
+                        open=detections_open
+                        item_count=detection_count
+                    >
+                        <DetectionsPane />
+                    </DockSection>
+                    <DockSection
+                        title=DrawerId::Zones.title()
+                        icon="polyline"
+                        feed=PolledFeed::Zones
+                        open=zones_open
+                        item_count=zone_count
+                    >
+                        <ZonesPane />
+                    </DockSection>
+                    <DockSection
+                        title=DrawerId::Speech.title()
+                        icon="record_voice_over"
+                        feed=PolledFeed::Transcripts
+                        open=speech_open
+                        item_count=speech_line_count
+                    >
+                        <SpeechPanel />
+                    </DockSection>
+                    {move || has_rf_node.get().then(|| view! {
+                        <DockSection
+                            title=DrawerId::Rf.title()
+                            icon="settings_input_antenna"
+                            open=rf_open
+                            item_count=rf_emitter_count
+                        >
+                            <RfPanel />
+                        </DockSection>
+                    })}
+                    {move || has_seismic_node.get().then(|| view! {
+                        <DockSection
+                            title=DrawerId::Seismic.title()
+                            icon="monitor_heart"
+                            open=seismic_open
+                            item_count=seismic_trace_count
+                        >
+                            <SeismicPanel />
+                        </DockSection>
+                    })}
+                </div>
+                <SelectedItemSection />
+            </WorkspaceDock>
 
-            <EntityInspector right_dock_width_px />
             <context_menu::MapContextMenu />
             <context_menu::ZoneDraftDialog />
         </main>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_open_alerts_open_their_section() {
+        assert!(alerts_heading(0).starts_closed);
+        assert_eq!(alerts_heading(0).text, "None open");
+        assert!(!alerts_heading(2).starts_closed);
+        assert_eq!((alerts_heading(2).text.as_str(), alerts_heading(2).tone), ("2 open", HeadingTone::Danger));
     }
 }

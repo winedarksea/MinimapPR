@@ -14,9 +14,13 @@ const PLACES = {
   "settings page": { address: "/settings/nodes", container: (page) => page.locator("tr", { hasText: "ridge" }), button: /^Delete/ },
 };
 
-async function askToDelete(page, { container, button }) {
-  const details = container(page).locator("details");
-  if (await details.count()) await details.evaluate((element) => { element.open = true; });
+/** The live map page shows a summary of the nodes until its heading is clicked. */
+async function showNodes(page, address) {
+  if (address === "/cop") await page.getByRole("region", { name: "Nodes", exact: true }).getByRole("button").first().click();
+}
+
+async function askToDelete(page, { address, container, button }) {
+  await showNodes(page, address);
   await container(page).getByRole("button", { name: button }).click();
 }
 
@@ -65,6 +69,7 @@ for (const address of ["/cop", "/settings/nodes"]) {
     scene.nodes[2].id = ODD_ID;
     api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
     await open(address);
+    await showNodes(page, address);
     const container = page.locator(address === "/cop" ? ".node-card" : "tr", { hasText: ODD_ID });
     await container.getByRole("link", { name: "Configure" }).click();
     await expect(page.locator(".node-detail-header h2")).toHaveText(ODD_ID);
