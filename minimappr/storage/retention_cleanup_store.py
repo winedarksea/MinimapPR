@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from minimappr.storage.alert_action_store import expired_alert_actions
 from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.detection_owned_files import (
     FileUnlinkOutcome,
@@ -270,6 +271,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "bit_reports": 0,
             "track_updates": 0,
             "alerts": 0,
+            "alert_actions": 0,
             "environment": 0,
             "dropped_tracks": 0,
             "audio_outages": 0,
@@ -311,4 +313,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             if ttl_s is None or ttl_s < 0:
                 continue
             await expire_rows(key, table, where_sql, (now_ns - int(ttl_s * NANOSECONDS_PER_SECOND),))
+        # After the alerts, so the actions of those just deleted go too.
+        where_sql, cutoffs_ns = expired_alert_actions(now_ns=now_ns, operational_ttls_seconds=operational_ttls)
+        await expire_rows("alert_actions", "alert_actions", where_sql, cutoffs_ns)
         return summary

@@ -235,6 +235,79 @@ the example: a call that was not located then does not use up the rule.
 answered the alert in the meantime, their status stays. If the server is
 killed during a move, the alert keeps `queued` without a `status`.
 
+## Alert actions (a person asks from an alert)
+
+`GET /api/v1/alerts/{id}/actions` lists what can be done with an alert, `POST` on the same address
+does it. Code: `minimappr/core/alert_actions/`; each destination is one handler, listed in
+`minimappr/api/alert_action_routes.py`. Tested with fake cameras and a fake broker only.
+
+| `action` | What it does |
+|---|---|
+| `point_camera` | Aims once. |
+| `point_camera_and_save_photo` | Aims, waits for arrival and saves one still. |
+| `send_to_home_assistant` | Publishes the event the bridge sends by itself for `cop` alerts. For a `cop` alert it is sent again. |
+
+**It is a manual move.** It does not use the queue of automatic aim: old sounds are allowed, a
+rule's cue does not replace it (`held_by_manual`), and the camera stays there. Arming, rate limit and
+no-go zones apply as for `aim`.
+
+**Where it points** (`aimed_at.basis`):
+
+| Basis | When |
+|---|---|
+| `live_track` | The alert's track is not dropped, is located and was heard in the last `effector_aim_max_target_age_seconds`. |
+| `where_heard` | Otherwise: the snapshot stored with the alert, if it says that the distance was measured (`range_projection_mode` is `range_refined`). |
+| `direction_heard` | The distance is assumed or not known, but the camera is within `effector_aim_bearing_only_max_node_distance_m` of a fixed microphone node that heard it. Only the direction is real. |
+
+**GET** answers `{alert_id, actions, history}`; an unknown alert is a 404. There is one entry per action
+and camera:
+
+```json
+{
+  "action": "point_camera", "destination": "camera", "label": "Point to where it was heard",
+  "target_id": "cam-1", "target_name": "cam-1",
+  "available": true, "failure_class": null, "reason": null,
+  "aimed_at": {"basis": "where_heard", "label": "coyote", "track_id": null,
+               "position_m": [10.0, 0.0, 2.0], "heard_ns": 1766700000000000000, "age_seconds": 600.0}
+}
+```
+
+`reason` is `failure_class` in words, for people. `history` has the newest 20 rows of `alert_actions`
+for this alert, with `reason` and `running`.
+
+**POST** takes `{"action": ..., "target_id": ...}`. `target_id` is the camera; it can be left out when
+there is only one. The answer comes when the camera has arrived, often after 4 to 8 s: 200 when `status`
+is `COMPLETED`, 409 when it is `REJECTED` or `FAILED`, 422 for an unknown action or field. It has the
+columns of the row below, `reason`, and `recorded` (false: it happened, but the outcome could not be
+stored).
+
+| `failure_class` | Meaning |
+|---|---|
+| `no_position`, `evidence_unreadable` | No snapshot (transcript and older alerts), or a broken one. |
+| `placed_at_node` | Heard but not located. |
+| `bearing_only_camera_far`, `bearing_origin_unknown` | Only a direction is known, and the camera is not beside the node, or the node moves or is gone. |
+| `distance_not_recorded` | The snapshot does not say whether the distance was assumed (alerts from before this was stored). |
+| `target_time_in_future` | A clock was wrong. |
+| `no_camera`, `unknown_camera`, `camera_not_chosen`, `not_found`, `camera_position_unknown` | Which camera. `not_found`: the server is not connected to it. |
+| `interlock:disarmed`, `interlock:no_go_zone`, `rate_limited`, `not_calibrated`, ... | As from the camera routes. GET leaves out `rate_limited`, which is over in seconds. |
+| `already_running` | The same request is still being carried out. |
+| `bridge_disabled`, `bridge_not_connected`, `bridge_events_off`, `bridge_purged`, `bridge_in_other_process`, `queue_full` | Home Assistant. |
+
+`detail` for a photo says which half failed: `not_aimed`, or `aimed_without_still`.
+`camera_moved_during_still` comes with a saved photo. For Home Assistant it is `handed_to_bridge`: the
+bridge does not report whether the broker got it.
+
+**The record is `alert_actions`, never the alert.** Columns: `id`, `alert_id`, `action`, `destination`,
+`target_id`, `requested_ns`, `finished_ns`, `status`, `execution_id`, `failure_class`, `detail`,
+`result_refs` (photo ids for `/api/v1/node-artifacts/{id}`), `aimed_at`. The row is written before
+anything moves, with `status` `UNFINISHED`. If it stays so while `running` is false, the server ended
+in between and nobody knows how it went. Rows are deleted after `retention_alert_actions_seconds`
+(default 30 days), or with their alert.
+
+**Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
+does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is
+refused with `bridge_in_other_process`.
+
 ## ONVIF driver behavior
 
 - **Move mode.** At connect, the driver picks the first move mode the camera supports, in
@@ -265,7 +338,7 @@ so `data/config.yml` ignores them.
 ## Safety interlocks
 
 `EffectorManager._check_interlocks` (`minimappr/core/effectors/registry.py`) runs before
-every aim at a site position (rules, `aim`). `move`, `center` and calibration follow arming
+every aim at a site position (rules, `aim`, alert actions). `move`, `center` and calibration follow arming
 only, and `stop` skips every check. It checks the node's `safety` block, which you edit with
 `PATCH /api/v1/nodes/{node_id}/safety`:
 
@@ -276,4 +349,4 @@ only, and `stop` skips every check. It checks the node's `safety` block, which y
 | No-go zones | `interlock:no_go_zone` | `no_go_zone_ids`: the slew is refused if the target point falls inside any listed zone |
 
 A rejection returns a `REJECTED` execution result with the reason as `failure_class`, and is
-logged at INFO. It is not written to a persistent audit log.
+logged at INFO. Only [alert actions](#alert-actions-a-person-asks-from-an-alert) keep a record of it.
