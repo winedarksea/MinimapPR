@@ -1,5 +1,7 @@
 package com.minimappr.field
 
+import com.minimappr.field.heard.HeardSessionConfiguration
+
 /**
  * Operational constants for the shell, in one place (AGENTS.md: no magic
  * numbers). Mesh/DSP tunables live in minimappr-core (reached through
@@ -245,4 +247,5 @@ data class FieldAppConfiguration(
     val identity: FieldIdentityConfiguration = FieldIdentityConfiguration(),
     val location: FieldLocationConfiguration = FieldLocationConfiguration(),
     val regional: FieldRegionalLikelihoodConfiguration = FieldRegionalLikelihoodConfiguration(),
+    val heardSession: HeardSessionConfiguration = HeardSessionConfiguration(),
 )

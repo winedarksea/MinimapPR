@@ -48,7 +48,7 @@ class LiveScreenUiTest {
 
     @Test
     fun theBarStaysWhileTheListScrolls() = runSmallPhoneUiTest {
-        showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.longList))
+        showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.longList, connectedPeerCount = 0))
         onNodeWithTag(LiveScreenTestTags.speciesCard(LiveSoundKey.Species(LiveScreenUiFixtures.OLDEST_LABEL_ID))).performScrollTo()
         onNodeWithTag(LiveScreenTestTags.HEADLINE).assertIsNotDisplayed()
         for (tag in listOf(LiveScreenTestTags.HEADER_TITLE, LiveScreenTestTags.PHONE_COUNT, LiveScreenTestTags.STOP)) onNodeWithTag(tag).assertIsDisplayed()

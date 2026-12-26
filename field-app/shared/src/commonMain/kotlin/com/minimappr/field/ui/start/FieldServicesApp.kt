@@ -27,6 +27,7 @@ import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldPlatformBackHandler
 import com.minimappr.field.ui.FieldScreen
+import com.minimappr.field.ui.heard.HeardSessionScreen
 import com.minimappr.field.ui.live.LiveInviteCardState
 import com.minimappr.field.ui.live.LiveScreen
 import com.minimappr.field.ui.permissions.FieldEntryPermissionScreen
@@ -48,8 +49,8 @@ class FieldServicesAppInputs(
 
 /**
  * The app once the shell provides [FieldAppServices]: Start / Join / Host /
- * Settings / Developer tools by route, Preparing / Failed / Live by session
- * state ([resolveFieldAppScreen]). The route stack lives in saved state.
+ * Settings / Developer tools by route, Preparing / Failed / Live / Heard this
+ * session by session state ([resolveFieldAppScreen]). The route stack lives in saved state.
  */
 @Composable
 fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs) {
@@ -73,7 +74,8 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
     val permissionState by services.permissions.state.collectAsState()
     var joinDraft by rememberSaveable(stateSaver = JoinEntryDraft.Saver) { mutableStateOf(JoinEntryDraft()) }
 
-    val screen = resolveFieldAppScreen(routeStack, entryState, inputs.serviceStatus)
+    val unreadHeardSession by services.heardSessions.unread.collectAsState()
+    val screen = resolveFieldAppScreen(routeStack, entryState, inputs.serviceStatus, unreadHeardSession)
     val currentRouteStack by rememberUpdatedState(routeStack)
     LaunchedEffect(screen == FieldAppScreen.Live) {
         if (screen == FieldAppScreen.Live) {
@@ -103,6 +105,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
         when (backAction) {
             is FieldAppBackAction.PopRoute -> navigateTo(backAction.remaining)
             FieldAppBackAction.CancelSessionEntry -> sessionEntry.cancel()
+            FieldAppBackAction.DismissHeardSession -> services.heardSessions.dismiss()
             FieldAppBackAction.NotHandled -> Unit
         }
     }
@@ -120,6 +123,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
             entryState.liveInviteCard(advertisedPhoneName = settings.device.phoneName),
             onOpenSettings = { push(FieldAppRoute.SETTINGS) },
         )
+        is FieldAppScreen.HeardThisSession -> HeardSessionScreen(screen.heard, services.clockText, onDone = services.heardSessions::dismiss)
         FieldAppScreen.ChirpLabRun -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = null)
         is FieldAppScreen.Route -> when (screen.route) {
             FieldAppRoute.START -> FieldStartDestination(services, inputs.configuration, push, startRequest)

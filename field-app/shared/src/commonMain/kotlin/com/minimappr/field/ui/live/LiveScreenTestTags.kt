@@ -6,6 +6,11 @@ object LiveScreenTestTags {
     const val HEADER_TITLE = "field-live-header-title"
     const val STOP = "field-live-stop"
 
+    /** Asked after [STOP] while hosting connected phones. */
+    const val STOP_QUESTION = "field-live-stop-question"
+    const val STOP_CONFIRM = "field-live-stop-confirm"
+    const val STOP_CANCEL = "field-live-stop-cancel"
+
     /** The fixed bar and what it holds besides [HEADER_TITLE], [STOP] and [SETTINGS]. */
     const val STATUS_BAR = "field-live-bar"
     const val PHONE_COUNT = "field-live-phone-count"

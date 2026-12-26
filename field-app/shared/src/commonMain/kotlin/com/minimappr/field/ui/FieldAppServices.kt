@@ -1,11 +1,14 @@
 package com.minimappr.field.ui
 
+import com.minimappr.field.heard.HeardSessionKeeper
 import com.minimappr.field.models.FieldModelStore
 import com.minimappr.field.permissions.FieldPermissionFlow
 import com.minimappr.field.permissions.NoRuntimePermissionsPlatform
 import com.minimappr.field.session.entry.SessionEntryCoordinator
 import com.minimappr.field.settings.FieldSettingsValidator
 import com.minimappr.field.settings.FieldUserSettingsStore
+import com.minimappr.field.ui.heard.FieldClockText
+import com.minimappr.field.ui.heard.UtcClockText
 import com.minimappr.field.ui.settings.ClassifierChainEditor
 
 /**
@@ -23,4 +26,7 @@ class FieldAppServices(
     val appVersionText: String,
     /** Runtime permissions; the default never asks (platforms and tests without them). */
     val permissions: FieldPermissionFlow = FieldPermissionFlow(NoRuntimePermissionsPlatform),
+    /** The finished run whose "Heard this session" list is still to be read; the service fills it. */
+    val heardSessions: HeardSessionKeeper = HeardSessionKeeper(),
+    val clockText: FieldClockText = UtcClockText,
 )

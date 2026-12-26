@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import com.minimappr.field.heard.HeardSessionKeeper
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.settings.FieldUserSettings
 import com.minimappr.field.ui.FieldApp
@@ -26,7 +27,11 @@ internal const val TEST_RELAY_ADDRESS = "https://relay.example.org"
 internal fun settingsWithRelay(relayUrl: String?): FieldUserSettings =
     FieldSettingsTestFixtures.settings().let { it.copy(device = it.device.copy(relayUrl = relayUrl)) }
 
-internal fun startFlowTestServices(coordinator: FakeSessionEntryCoordinator, relayUrl: String?): FieldAppServices {
+internal fun startFlowTestServices(
+    coordinator: FakeSessionEntryCoordinator,
+    relayUrl: String?,
+    heardSessions: HeardSessionKeeper = HeardSessionKeeper(),
+): FieldAppServices {
     val validator = FakeFieldSettingsValidator()
     return FieldAppServices(
         sessionEntry = coordinator,
@@ -35,6 +40,7 @@ internal fun startFlowTestServices(coordinator: FakeSessionEntryCoordinator, rel
         settingsValidator = validator,
         classifierChainEditor = FakeClassifierChainEditor(),
         appVersionText = "ui-test",
+        heardSessions = heardSessions,
     )
 }
 

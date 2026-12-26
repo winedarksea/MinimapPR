@@ -1,0 +1,163 @@
+package com.minimappr.field.heard
+
+import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.ffi.FieldPictureCall
+import com.minimappr.field.ffi.FieldPictureCoupleBearing
+import com.minimappr.field.node.FieldServiceMode
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.session.FieldCallCaptureTimeMemory
+import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.ui.live.LiveTestPictures
+import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
+import com.minimappr.field.ui.live.LiveTestPictures.bearing
+import com.minimappr.field.ui.live.LiveTestPictures.call
+import com.minimappr.field.ui.live.LiveTestPictures.dogId
+import com.minimappr.field.ui.live.LiveTestPictures.humanId
+import com.minimappr.field.ui.live.LiveTestPictures.partnerId
+import com.minimappr.field.ui.live.LiveTestPictures.picture
+import com.minimappr.field.ui.live.LiveTestPictures.selfId
+import com.minimappr.field.ui.live.LiveTestPictures.wrenId
+import com.minimappr.field.ui.live.headlineCall
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val STARTED_AT_MS = 1_800_000_000_000L
+/** How many calls a picture keeps. */
+private const val PICTURE_CALL_CAPACITY = 50
+
+class HeardSessionCollectorTest {
+    private val captureTimes = FieldCallCaptureTimeMemory()
+
+    private fun collector(configuration: HeardSessionConfiguration = HeardSessionConfiguration()) =
+        HeardSessionCollector(configuration, LiveTestPictures.liveViewConfiguration, STARTED_AT_MS)
+
+    /** The status after one poll at session second [seconds]. */
+    private fun poll(
+        seconds: Long,
+        calls: List<FieldPictureCall>,
+        bearings: List<FieldPictureCoupleBearing> = emptyList(),
+        names: FieldSpeciesNameLookup = LiveTestPictures.names,
+    ): FieldServiceStatus {
+        val polled = picture(bearings, emptyList(), calls).copy(sessionTimeNs = seconds * SECOND_NS)
+        val session = FieldSessionStatus(isHost = true, picture = polled, callCaptureTimesNs = captureTimes.remember(polled))
+        return FieldServiceStatus(mode = FieldServiceMode.SESSION, speciesNames = names, session = session)
+    }
+
+    private fun wallClock(seconds: Long) = STARTED_AT_MS + seconds * 1_000
+
+    private fun HeardSessionCollector.absorbAt(seconds: Long, status: FieldServiceStatus) = absorb(status, wallClock(seconds))
+    private fun HeardSessionCollector.finishAt(seconds: Long, status: FieldServiceStatus) = assertNotNull(finish(status, wallClock(seconds)))
+
+    private fun robin(id: Int, seconds: Long = id.toLong(), windows: UInt = 1u) = call(id.toULong(), seconds * SECOND_NS, 0.8f, listOf(selfId), windowCount = windows)
+
+    /** One call a second; the picture holds the last 50. */
+    private fun HeardSessionCollector.hear(callCount: Int): HeardSession {
+        val all = (1..callCount).map(::robin)
+        for (now in 1..callCount) absorbAt(now.toLong(), poll(now.toLong(), all.take(now).takeLast(PICTURE_CALL_CAPACITY)))
+        return finishAt(callCount.toLong(), poll(callCount.toLong(), all.takeLast(PICTURE_CALL_CAPACITY)))
+    }
+
+    @Test
+    fun callsThatLeftThePictureAreStillListed() {
+        val heard = collector().hear(callCount = 120)
+        assertEquals((120L downTo 1L).map(::wallClock), heard.calls.map { it.capturedAtUnixMs })
+        assertEquals(0, heard.leftOutCallCount)
+        assertEquals(STARTED_AT_MS to wallClock(120), heard.startedAtUnixMs to heard.endedAtUnixMs)
+    }
+
+    @Test
+    fun onlyWhatTheHeadlineMayShowIsListed() {
+        val calls = listOf(
+            robin(1),
+            call(2u, 2 * SECOND_NS, 0.9f, listOf(selfId), label = humanId),
+            call(3u, 3 * SECOND_NS, 0.9f, listOf(selfId), label = dogId),
+            call(4u, 4 * SECOND_NS, 0.9f, listOf(selfId), label = 9_999u),
+            call(5u, 5 * SECOND_NS, 0.9f, listOf(selfId), label = null),
+        )
+        for (count in 1..calls.size) {
+            val status = poll(10, calls.take(count))
+            val heard = collector().finishAt(10, status)
+            assertEquals(listOfNotNull(status.headlineCall(LiveTestPictures.liveViewConfiguration)?.commonName), heard.calls.map { it.commonName })
+        }
+    }
+
+    @Test
+    fun aCallThatTurnsOutToBeAVoiceIsTakenOffAgain() {
+        val collector = collector()
+        collector.absorbAt(5, poll(5, listOf(robin(1), robin(2))))
+        val heard = collector.finishAt(6, poll(6, listOf(robin(1), call(2u, 2 * SECOND_NS, 0.95f, listOf(selfId), label = humanId, windowCount = 2u))))
+        assertEquals(listOf<Long?>(wallClock(1)), heard.calls.map { it.capturedAtUnixMs })
+    }
+
+    @Test
+    fun aCallIsNamedOnceItsNamesHaveLoaded() {
+        val collector = collector()
+        collector.absorbAt(2, poll(2, listOf(robin(1)), names = FieldSpeciesNameLookup.NONE))
+        assertEquals(listOf("American Robin"), collector.finishAt(3, poll(3, listOf(robin(1)))).calls.map { it.commonName })
+    }
+
+    @Test
+    fun aCallKeepsItsLatestNameAndTheDirectionThePictureDropped() {
+        val collector = collector()
+        val pairCall = call(1u, 10 * SECOND_NS, 0.5f, listOf(selfId, partnerId), bearingCallId = 1u)
+        collector.absorbAt(12, poll(12, listOf(pairCall), listOf(bearing(40 * PI / 180, partnerId, 10 * SECOND_NS))))
+        val renamed = call(1u, 10 * SECOND_NS, 0.9f, listOf(selfId, partnerId), label = wrenId, windowCount = 2u)
+        val only = collector.finishAt(90, poll(90, listOf(renamed))).calls.single()
+        assertEquals("House Wren", only.commonName)
+        assertTrue("SM-A037F's end" in only.whereText && "either side" in only.whereText, only.whereText)
+        assertEquals(wallClock(10), only.capturedAtUnixMs)
+    }
+
+    @Test
+    fun aCallWithoutADirectionSaysWhoHeardItAndNoTimeIsMadeUp() {
+        val only = collector().finishAt(20, poll(20, listOf(call(1u, null, 0.9f, listOf(partnerId))))).calls.single()
+        assertEquals("heard near SM-A037F", only.whereText)
+        assertNull(only.capturedAtUnixMs)
+    }
+
+    @Test
+    fun aLateReportTakesItsEarlierPlace() {
+        val heard = collector().finishAt(30, poll(30, listOf(robin(1, seconds = 20), call(2u, 5 * SECOND_NS, 0.9f, listOf(partnerId), label = wrenId))))
+        assertEquals(listOf("American Robin", "House Wren"), heard.calls.map { it.commonName })
+    }
+
+    @Test
+    fun pastTheLimitTheOldestAreLeftOutAndCounted() {
+        val heard = collector(HeardSessionConfiguration(maximumCallCount = 30)).hear(callCount = 80)
+        assertEquals((80L downTo 51L).map(::wallClock), heard.calls.map { it.capturedAtUnixMs })
+        assertEquals(50, heard.leftOutCallCount)
+    }
+
+    @Test
+    fun anIdReusedByARewrittenLogIsAnotherCall() {
+        val collector = collector()
+        collector.absorbAt(12, poll(12, listOf(robin(1, seconds = 10, windows = 3u))))
+        val heard = collector.finishAt(62, poll(62, listOf(robin(1, seconds = 60, windows = 1u))))
+        assertEquals(listOf<Long?>(wallClock(60), wallClock(10)), heard.calls.map { it.capturedAtUnixMs })
+    }
+
+    @Test
+    fun aCallThatLostWindowsToARewrittenLogIsNotListedTwice() {
+        val collector = collector()
+        collector.absorbAt(12, poll(12, listOf(robin(1, seconds = 10, windows = 3u))))
+        assertEquals(1, collector.finishAt(13, poll(13, listOf(robin(1, seconds = 10, windows = 1u)))).calls.size)
+    }
+
+    @Test
+    fun aRunThatHeardNothingIsEmptyAndOneThatNeverListenedIsNone() {
+        assertEquals(emptyList(), collector().finishAt(5, poll(5, emptyList())).calls)
+        assertNull(collector().finish(FieldServiceStatus(mode = FieldServiceMode.SESSION, session = FieldSessionStatus()), wallClock(5)))
+    }
+
+    @Test
+    fun nothingIsCollectedAfterTheEnd() {
+        val collector = collector()
+        collector.finishAt(5, poll(5, listOf(robin(1))))
+        collector.absorbAt(6, poll(6, listOf(robin(1), robin(6))))
+        assertEquals(1, collector.finishAt(7, poll(7, listOf(robin(1), robin(6)))).calls.size)
+    }
+}

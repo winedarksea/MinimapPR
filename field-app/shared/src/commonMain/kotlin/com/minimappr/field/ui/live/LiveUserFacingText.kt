@@ -17,6 +17,13 @@ private const val ONE_DECIMAL = 10.0
 object LiveUserFacingText {
     // Header
     const val STOP = "Stop"
+    const val STOP_QUESTION_TITLE = "Stop for everyone?"
+    const val STOP_FOR_EVERYONE = "Stop"
+    const val KEEP_LISTENING = "Keep listening"
+    fun stopQuestion(connectedPhoneCount: Int): String = when (connectedPhoneCount) {
+        1 -> "This phone hosts the session. If you stop, the other phone loses its connection to it."
+        else -> "This phone hosts the session. If you stop, the $connectedPhoneCount other phones lose their connection to it."
+    }
     const val SETTINGS = "Settings"
     const val SOLO = "Solo"
     const val INVITE = "Invite"

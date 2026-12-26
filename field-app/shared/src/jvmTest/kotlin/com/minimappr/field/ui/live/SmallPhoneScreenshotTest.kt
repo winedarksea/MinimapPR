@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.minimappr.field.heard.HeardCall
+import com.minimappr.field.heard.HeardSession
+import com.minimappr.field.heard.HeardSessionKeeper
 import com.minimappr.field.models.FieldModelCatalog
 import com.minimappr.field.models.FieldModelFileState
 import com.minimappr.field.node.FieldServiceStatus
@@ -34,12 +37,13 @@ class SmallPhoneScreenshotTest {
         status: FieldServiceStatus = FieldServiceStatus(),
         entryState: SessionEntryState = SessionEntryState.Idle,
         birdModel: FieldModelFileState = StartModelFixtures.ready,
+        heardSessions: HeardSessionKeeper = HeardSessionKeeper(),
         prepare: SkikoComposeUiTest.() -> Unit = {},
     ) = listOf(1f, 1.5f).forEach { fontScale ->
         runSmallPhoneUiTest(fontScale) {
             val models = FakeFieldModelStore(listOf(StartModelFixtures.memberState(FieldModelCatalog.birdnet, birdModel)))
             val services = startFlowTestServices(FakeSessionEntryCoordinator(entryState), relayUrl = null).run {
-                FieldAppServices(sessionEntry, settingsStore, models, settingsValidator, classifierChainEditor, appVersionText)
+                FieldAppServices(sessionEntry, settingsStore, models, settingsValidator, classifierChainEditor, appVersionText, heardSessions = heardSessions)
             }
             StartFlowUiHarness(this, services).serviceStatus = status
             waitForIdle()
@@ -56,6 +60,14 @@ class SmallPhoneScreenshotTest {
         draw("start-no-model", birdModel = FieldModelFileState.Missing)
         draw("start-downloading", birdModel = FieldModelFileState.Downloading(20_000_000, 80_000_000))
         draw("start-download-failed", birdModel = FieldModelFileState.Failed("no space left"))
+    }
+
+    @Test
+    fun heardThisSession() {
+        val calls = (12 downTo 1).map { HeardCall(if (it % 3 == 0) "House Wren" else "American Robin", it * 600_000L, "heard near this phone", unusualHere = it == 11) }
+        for ((name, session) in mapOf("heard-calls" to HeardSession(0, 7_200_000, calls, leftOutCallCount = 40), "heard-nothing" to HeardSession(0, 7_200_000, emptyList()))) {
+            draw(name, heardSessions = HeardSessionKeeper().apply { onRunEnded(session) })
+        }
     }
 
     @Test

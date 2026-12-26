@@ -86,7 +86,7 @@ class SessionServiceRun(
 
     /** Guards [runner] / [stopped]: stop() (main thread) may land while start() is still awaiting the stores. */
     private val attachLock = Any()
-    private var stopped = false
+    @Volatile private var stopped = false
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun start(scope: CoroutineScope) {
@@ -120,7 +120,8 @@ class SessionServiceRun(
             sessionRunner.controller.collect { controller ->
                 controller?.status?.collect { session ->
                     FieldServiceStatusBoard.update {
-                        it.copy(session = session, captureSourceName = sessionRunner.captureSourceName, classifier = sessionRunner.classifierStatus?.value)
+                        // A stopped run's last value must not land in the next run's fresh status.
+                        if (stopped) it else it.copy(session = session, captureSourceName = sessionRunner.captureSourceName, classifier = sessionRunner.classifierStatus?.value)
                     }
                 }
             }

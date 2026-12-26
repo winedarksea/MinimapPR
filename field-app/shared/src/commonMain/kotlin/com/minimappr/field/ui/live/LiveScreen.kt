@@ -56,14 +56,29 @@ fun LiveScreen(
     var inviteOpenedOrClosedByUser by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val inviteIsOpen = inviteCard != null &&
         (inviteOpenedOrClosedByUser ?: inviteCard.opensByItself(connectedPeerCount = serviceStatus.session?.transport?.connectedPeerCount ?: 0))
+    // Saveable: a rotation must neither answer the question nor lose it.
+    var stopQuestionPhoneCount by rememberSaveable { mutableStateOf<Int?>(null) }
     val bodyScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
 
+    stopQuestionPhoneCount?.let { phoneCount ->
+        LiveStopQuestion(
+            phoneCount,
+            onStop = {
+                stopQuestionPhoneCount = null
+                actions.onStopService()
+            },
+            onKeepListening = { stopQuestionPhoneCount = null },
+        )
+    }
     Column(modifier = modifier.fillMaxSize().testTag(LiveScreenTestTags.SCREEN)) {
         LiveStatusBar(
             model.statusBar,
             LiveStatusBarActions(
-                onStop = actions.onStopService,
+                onStop = {
+                    val phoneCount = serviceStatus.phonesCutOffByStop()
+                    if (phoneCount > 0) stopQuestionPhoneCount = phoneCount else actions.onStopService()
+                },
                 onOpenSettings = onOpenSettings,
                 onToggleInvite = inviteCard?.let {
                     {

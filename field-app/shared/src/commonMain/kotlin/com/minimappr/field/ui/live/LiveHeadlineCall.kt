@@ -6,6 +6,7 @@ import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
 import com.minimappr.field.classify.sessionSpeciesNames
+import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.callCaptureTimesNs
@@ -50,11 +51,19 @@ fun FieldSessionPicture.headlineCall(
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
     captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
+): LiveHeadlineCall? = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs)
+    .firstNotNullOfOrNull { namedBirdCall(it.call, it.captureSessionTimeNs, names, configuration, regional) }
+
+/** [call] as the headline would show it, or null when it is not eligible for that. */
+internal fun FieldSessionPicture.namedBirdCall(
+    call: FieldPictureCall,
+    capturedSessionTimeNs: Long?,
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture,
 ): LiveHeadlineCall? {
-    val newest = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs).firstOrNull { names.isHeadlineEligible(it.call.labelId) } ?: return null
-    val call = newest.call
-    val labelId = call.labelId ?: return null
-    val captureNs = newest.captureSessionTimeNs?.takeIf { sessionTimeNs != null }
+    val labelId = call.labelId?.takeIf(names::isHeadlineEligible) ?: return null
+    val captureNs = capturedSessionTimeNs?.takeIf { sessionTimeNs != null }
     val heardByNodeIds = call.heardByNodeIds.distinct().sorted()
     val bearing = coupleBearings.firstOrNull { it.callId == call.callId }
     return LiveHeadlineCall(
