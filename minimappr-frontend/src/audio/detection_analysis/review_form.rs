@@ -7,7 +7,7 @@
 use super::label_suggestions::{suggested_category_for_label, LabelSuggestionSignals};
 use super::queue_host::{listen_for_decision_keys, DecisionKey, DecisionKeyHint, ReviewQueueHost};
 use super::review_request::{
-    stored_review_text, training_choice_explanation, ReviewDecision, NOTES_MAX_CHARACTERS,
+    missing_clip_text, stored_review_text, training_choice_explanation, ReviewDecision, NOTES_MAX_CHARACTERS,
 };
 use super::review_save::{save_review, ReviewSaveOutcome};
 use super::review_state_badge::ReviewStateBadge;
@@ -37,6 +37,8 @@ pub fn DetectionReviewForm(
     /// Makes this form's element ids its own.
     element_id_prefix: String,
     #[prop(into)] record_load: Signal<ReviewRecordLoad>,
+    /// Known to have none; the server then refuses to make it a training example.
+    #[prop(into)] has_no_clip: Signal<bool>,
     on_reload_requested: Callback<()>,
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
     queue_host: Option<ReviewQueueHost>,
@@ -65,17 +67,21 @@ pub fn DetectionReviewForm(
     };
     let is_loaded = move || draft.with(Option::is_some);
     let is_saving = move || status.get() == ReviewDraftStatus::Saving;
+    let shown_training_use =
+        move || draft.with(|draft| draft.as_ref().map(|draft| draft.training_use).unwrap_or_default());
+    let asks_for_a_missing_clip = move || has_no_clip.get() && shown_training_use() != TrainingUse::NotIncluded;
     let cannot_send = move |decision: ReviewDecision| {
         queue_host.is_some_and(|host| !host.may_decide.get())
             || record_load.with(|load| *load != ReviewRecordLoad::Loaded)
             || !draft.with(|draft| draft.as_ref().is_some_and(|draft| decision.is_possible_for(draft)))
+            || (decision == ReviewDecision::Confirm && asks_for_a_missing_clip())
     };
+    // Possible with an empty label: it then asks for one.
+    let cannot_correct = move || cannot_send(ReviewDecision::Reject) || asks_for_a_missing_clip();
     let shown_label = move || draft.with(|draft| draft.as_ref().map(|draft| draft.label.clone()).unwrap_or_default());
     let shown_category =
         move || draft.with(|draft| draft.as_ref().map(|draft| draft.category.clone()).unwrap_or_default());
     let shown_notes = move || draft.with(|draft| draft.as_ref().map(|draft| draft.notes.clone()).unwrap_or_default());
-    let shown_training_use =
-        move || draft.with(|draft| draft.as_ref().map(|draft| draft.training_use).unwrap_or_default());
 
     let was_just_saved = RwSignal::new(false);
     let edit = move |change: &dyn Fn(&mut ReviewDraft)| {
@@ -114,10 +120,15 @@ pub fn DetectionReviewForm(
     };
     let is_hosted = queue_host.is_some();
     if let Some(host) = queue_host {
+        Effect::new(move |_| {
+            if record_load.with(|load| *load == ReviewRecordLoad::Loaded) {
+                untrack(|| host.on_record_loaded.run(id.get_value()));
+            }
+        });
         listen_for_decision_keys(move |key| match key {
             DecisionKey::Skip => host.on_skip.run(()),
             DecisionKey::Confirm if !untrack(|| cannot_send(ReviewDecision::Confirm)) => submit(ReviewDecision::Confirm),
-            DecisionKey::Correct if !untrack(|| cannot_send(ReviewDecision::Reject)) => correct(),
+            DecisionKey::Correct if !untrack(cannot_correct) => correct(),
             DecisionKey::Reject if !untrack(|| cannot_send(ReviewDecision::Reject)) => submit(ReviewDecision::Reject),
             DecisionKey::Confirm | DecisionKey::Correct | DecisionKey::Reject => {}
         });
@@ -248,13 +259,21 @@ pub fn DetectionReviewForm(
                         }
                     >
                         {TRAINING_CHOICES.map(|(training_use, value, text)| view! {
-                            <option value=value prop:selected=move || shown_training_use() == training_use>
+                            <option
+                                value=value
+                                disabled=move || training_use != TrainingUse::NotIncluded && has_no_clip.get()
+                                prop:selected=move || shown_training_use() == training_use
+                            >
                                 {text}
                             </option>
                         }).collect_view()}
                     </select>
                 </label>
                 {move || {
+                    if has_no_clip.get() {
+                        let text = missing_clip_text(shown_training_use()).to_string();
+                        return Some(view! { <p class="muted detection-review-explanation">{text}</p> });
+                    }
                     let has_stored_clip = saved.with(|saved| saved.as_ref().is_some_and(|saved| saved.promote_to_training));
                     training_choice_explanation(shown_training_use(), has_stored_clip)
                         .map(|text| view! { <p class="muted detection-review-explanation">{text}</p> })
@@ -280,7 +299,7 @@ pub fn DetectionReviewForm(
                     class="btn-sm"
                     title="Save the changed label as confirmed; goes to the label first when it is still the model's"
                     aria-keyshortcuts=is_hosted.then(|| DecisionKey::Correct.letter())
-                    disabled=move || cannot_send(ReviewDecision::Reject)
+                    disabled=cannot_correct
                     aria-disabled=move || is_saving().to_string()
                     on:click=move |_| correct()
                 >
@@ -347,7 +366,19 @@ pub fn DetectionReviewForm(
                     <div class="daily-error" role="alert">
                         {format!("Not saved: {reason}. What you entered is kept; try again.")}
                     </div>
-                }),
+                }.into_any()),
+                ReviewDraftStatus::SaveUnanswered { reason } => Some(view! {
+                    <div class="daily-error" role="alert">
+                        {format!(
+                            "Not known if saved: {reason}. What you entered is kept. Check what the server has, or \
+                             send it again; it is not stored twice."
+                        )}
+                        " "
+                        <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
+                            "Check"
+                        </button>
+                    </div>
+                }.into_any()),
                 _ => None,
             }}
         </aside>

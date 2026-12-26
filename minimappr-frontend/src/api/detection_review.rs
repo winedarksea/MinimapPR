@@ -1,37 +1,50 @@
-//! Saving a person's review of one detection.
+//! Reading one detection and saving a person's review of it. Both always end.
 
 use super::http_failure::failure_line;
+use super::limited_request::send_within;
 use crate::url_encoding::encode_uri_component_pure;
 use gloo_net::http::Request;
 
 const REVIEW_CHANGED_ELSEWHERE_CODE: &str = "review_changed_elsewhere";
+/// Long enough for a busy database and the copy of a training clip.
+const SAVE_TIMEOUT_MS: u32 = 20_000;
+const LOAD_TIMEOUT_MS: u32 = 20_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReviewNotSaved {
     /// The stored review is not the one the form was opened with. Holds the current record.
     ChangedElsewhere(serde_json::Value),
-    /// Refused, or no answer. Without an answer it may have been stored all the same.
+    /// The server answered with a failure.
     Failed(String),
+    /// No answer that can be read: it may have been stored all the same.
+    Unanswered(String),
 }
 
 pub async fn patch_detection_review(
     detection_id: &str,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, ReviewNotSaved> {
-    let failed = |error: gloo_net::Error| ReviewNotSaved::Failed(error.to_string());
-    let url = format!("/api/v1/detections/{}/review", encode_uri_component_pure(detection_id));
-    let response = Request::patch(&url)
-        .header("Content-Type", "application/json")
-        .body(payload.to_string())
-        .map_err(failed)?
-        .send()
-        .await
-        .map_err(failed)?;
-    if !response.ok() {
-        let status = response.status();
-        return Err(refusal(status, &response.text().await.unwrap_or_default()));
+    let request = Request::patch(&format!("{}/review", record_address(detection_id)));
+    let answer =
+        send_within(SAVE_TIMEOUT_MS, request, Some(payload.to_string())).await.map_err(ReviewNotSaved::Unanswered)?;
+    if !answer.is_ok() {
+        return Err(refusal(answer.status, &answer.body));
     }
-    response.json::<serde_json::Value>().await.map_err(failed)
+    serde_json::from_str(&answer.body)
+        .map_err(|error| ReviewNotSaved::Unanswered(format!("the answer could not be read: {error}")))
+}
+
+/// The detection with its stored review.
+pub async fn get_detection_record(detection_id: &str) -> Result<serde_json::Value, String> {
+    let answer = send_within(LOAD_TIMEOUT_MS, Request::get(&record_address(detection_id)), None).await?;
+    if !answer.is_ok() {
+        return Err(answer.failure_text());
+    }
+    serde_json::from_str(&answer.body).map_err(|error| format!("parse: {error}"))
+}
+
+fn record_address(detection_id: &str) -> String {
+    format!("/api/v1/detections/{}", encode_uri_component_pure(detection_id))
 }
 
 fn refusal(status: u16, body: &str) -> ReviewNotSaved {

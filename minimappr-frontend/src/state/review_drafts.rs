@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 const CHANGED_ELSEWHERE_REASON: &str =
     "the review was changed elsewhere since it was opened here. What you did not edit now shows the newer review";
+const NOT_STORED_REASON: &str = "the server does not have this review";
 const UNKNOWN_LABEL_CATEGORY: &str = "unknown";
 
 /// The review part of `GET /api/v1/detections/{id}` and of the answer to a save.
@@ -134,6 +135,8 @@ pub enum ReviewDraftStatus {
     Saving,
     /// The last save failed; the draft is unchanged and can be sent again.
     SaveFailed { reason: String },
+    /// Nobody knows whether the last save was stored. Loading the record again tells.
+    SaveUnanswered { reason: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +144,7 @@ enum SaveProgress {
     Idle,
     InFlight { sent: SentReview },
     Failed { reason: String },
+    Unanswered { reason: String },
 }
 
 /// Whose review a refused save found on the server.
@@ -184,7 +188,7 @@ impl DraftEntry {
     fn was_sent_from_here(&self, field: ReviewField, on_server: &ReviewDraft) -> bool {
         let in_flight = match &self.save {
             SaveProgress::InFlight { sent } => Some(sent),
-            SaveProgress::Idle | SaveProgress::Failed { .. } => None,
+            SaveProgress::Idle | SaveProgress::Failed { .. } | SaveProgress::Unanswered { .. } => None,
         };
         in_flight.into_iter().chain(&self.unanswered).any(|sent| !field.differs_between(&sent.draft, on_server))
     }
@@ -237,7 +241,12 @@ impl ReviewDrafts {
                 let is_saving = matches!(entry.save, SaveProgress::InFlight { .. });
                 match entry.unanswered.clone().filter(|sent| !is_saving && sent.is_stored_in(&saved)) {
                     Some(sent) => entry.accept(&sent, saved),
-                    None => entry.merge(saved),
+                    None => {
+                        if matches!(entry.save, SaveProgress::Unanswered { .. }) {
+                            entry.save = SaveProgress::Failed { reason: NOT_STORED_REASON.to_string() };
+                        }
+                        entry.merge(saved);
+                    }
                 }
             }
             None => {
@@ -272,9 +281,27 @@ impl ReviewDrafts {
         match &entry.save {
             SaveProgress::InFlight { .. } => ReviewDraftStatus::Saving,
             SaveProgress::Failed { reason } => ReviewDraftStatus::SaveFailed { reason: reason.clone() },
+            SaveProgress::Unanswered { reason } => ReviewDraftStatus::SaveUnanswered { reason: reason.clone() },
             SaveProgress::Idle if entry.is_unchanged() => ReviewDraftStatus::Loaded,
             SaveProgress::Idle => ReviewDraftStatus::Dirty,
         }
+    }
+
+    /// The label typed before a rejection is always left over: the server stores none with it.
+    pub fn has_changes_a_save_would_keep(&self, detection_id: &str) -> bool {
+        let is_rejected = self.saved(detection_id).is_some_and(|saved| saved.review_state == ReviewState::Rejected);
+        self.unsaved_fields(detection_id).iter().any(|field| !is_rejected || *field != ReviewField::Label)
+    }
+
+    /// Closing the browser page now would lose something a person entered.
+    pub fn would_lose_entries(&self) -> bool {
+        self.entries.keys().any(|id| match self.status(id) {
+            ReviewDraftStatus::Saving
+            | ReviewDraftStatus::SaveFailed { .. }
+            | ReviewDraftStatus::SaveUnanswered { .. } => true,
+            ReviewDraftStatus::Dirty => self.has_changes_a_save_would_keep(id),
+            ReviewDraftStatus::NotLoaded | ReviewDraftStatus::Loaded => false,
+        })
     }
 
     /// `None` when not loaded, which is not the same as an empty draft.
@@ -323,7 +350,7 @@ impl ReviewDrafts {
         };
         let sent = match &entry.save {
             SaveProgress::InFlight { sent } => sent.clone(),
-            SaveProgress::Idle | SaveProgress::Failed { .. } => {
+            SaveProgress::Idle | SaveProgress::Failed { .. } | SaveProgress::Unanswered { .. } => {
                 SentReview { draft: entry.draft.clone(), decision: saved.review_state }
             }
         };
@@ -331,8 +358,17 @@ impl ReviewDrafts {
     }
 
     pub fn save_failed(&mut self, detection_id: &str, reason: impl Into<String>) {
+        self.end_without_success(detection_id, SaveProgress::Failed { reason: reason.into() });
+    }
+
+    /// No answer came. The draft can be sent again: the server refuses it if the first was stored.
+    pub fn save_unanswered(&mut self, detection_id: &str, reason: impl Into<String>) {
+        self.end_without_success(detection_id, SaveProgress::Unanswered { reason: reason.into() });
+    }
+
+    fn end_without_success(&mut self, detection_id: &str, outcome: SaveProgress) {
         if let Some(entry) = self.entries.get_mut(detection_id) {
-            let progress = std::mem::replace(&mut entry.save, SaveProgress::Failed { reason: reason.into() });
+            let progress = std::mem::replace(&mut entry.save, outcome);
             if let SaveProgress::InFlight { sent } = progress {
                 entry.unanswered = Some(sent);
             }

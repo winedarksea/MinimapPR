@@ -14,8 +14,9 @@ from pydantic import BaseModel
 
 from minimappr.api.request_state import require_state
 from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
+from minimappr.storage.review_queue_limits import RECENT_DAYS
 from minimappr.storage.review_queue_queries import ReviewQueueCall
-from minimappr.storage.review_queue_scope import RECENT_DAYS, RECENT_PERIOD_NS, ReviewQueueScope
+from minimappr.storage.review_queue_scope import ReviewQueueScope
 
 DEFAULT_PAGE_SIZE = 50
 LARGEST_PAGE_SIZE = 200
@@ -45,7 +46,7 @@ class ReviewQueueCallAnswer(BaseModel):
     scope: ReviewQueueScopeAnswer
     # None for a voice.
     call: ReviewQueueCall | None
-    # Empty for a listed call; else of "decided", "not_recent", "voice", "uncertain", "not_a_bird".
+    # Empty for a listed call; else of "decided", "not_recent", "ahead_of_clock", "voice", "uncertain", "not_a_bird".
     not_listed_because: list[str]
 
 
@@ -54,11 +55,11 @@ def _scope_ending_now(
     include_uncertain: bool = Query(default=False, description="also calls below the normal ID score"),
     all_sounds: bool = Query(default=False, description="also sounds that are not animals; never people's voices"),
 ) -> ReviewQueueScope:
-    now_ns = time.time_ns()
-    return ReviewQueueScope(
-        start_ns=now_ns - RECENT_PERIOD_NS,
-        end_ns=now_ns,
-        normal_confidence=require_state(request).settings.detection_min_confidence,
+    settings = require_state(request).settings
+    return ReviewQueueScope.ending_at(
+        time.time_ns(),
+        settings.review_queue_clock_tolerance_seconds,
+        normal_confidence=settings.detection_min_confidence,
         include_uncertain=include_uncertain,
         all_sounds=all_sounds,
     )

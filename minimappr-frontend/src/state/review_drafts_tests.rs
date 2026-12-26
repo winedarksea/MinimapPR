@@ -236,3 +236,51 @@ fn a_saved_review_decodes_from_the_detection_record_and_fills_the_draft() {
     assert_eq!((draft.label.as_str(), draft.category.as_str()), ("Song Sparrow", "bird"));
     assert_eq!(draft.training_use, TrainingUse::NegativeExample);
 }
+
+/// Confirmed with a note, and no answer came.
+fn unanswered_confirmation() -> ReviewDrafts {
+    let mut drafts = ReviewDrafts::default();
+    drafts.load_succeeded("a", saved("American Robin", None));
+    drafts.edit("a", |draft| draft.notes = "mine".to_string());
+    drafts.begin_save("a", ReviewState::Confirmed);
+    drafts.save_unanswered("a", "no answer within 20 s");
+    drafts
+}
+
+#[test]
+fn loading_the_record_again_tells_whether_an_unanswered_save_was_stored() {
+    let mut drafts = unanswered_confirmation();
+    assert!(matches!(drafts.status("a"), ReviewDraftStatus::SaveUnanswered { .. }));
+    assert!(drafts.can_submit("a") && drafts.would_lose_entries());
+    drafts.load_succeeded("a", confirmed("American Robin", "unknown", Some("mine"), 5));
+    assert_eq!(drafts.status("a"), ReviewDraftStatus::Loaded);
+    assert!(!drafts.would_lose_entries());
+
+    let mut drafts = unanswered_confirmation();
+    drafts.load_succeeded("a", saved("American Robin", None));
+    assert_eq!(drafts.status("a"), ReviewDraftStatus::SaveFailed { reason: NOT_STORED_REASON.to_string() });
+    assert_eq!(drafts.draft("a").unwrap().notes, "mine");
+}
+
+#[test]
+fn an_unanswered_save_that_was_stored_after_all_is_recognised_when_sent_again() {
+    let mut drafts = unanswered_confirmation();
+    drafts.load_succeeded("a", saved("American Robin", None));
+    drafts.begin_save("a", ReviewState::Confirmed);
+    let stored_late = confirmed("American Robin", "unknown", Some("mine"), 5);
+    assert_eq!(drafts.save_met_other_review("a", stored_late), OtherReview::OwnEarlierSave);
+}
+
+#[test]
+fn only_a_label_left_over_from_a_rejection_is_no_loss() {
+    let mut drafts = ReviewDrafts::default();
+    drafts.load_succeeded("a", SavedReview { review_state: ReviewState::Rejected, ..saved("Robin", None) });
+    drafts.load_succeeded("b", SavedReview { review_state: ReviewState::Confirmed, ..saved("Robin", None) });
+    assert!(!drafts.would_lose_entries());
+    drafts.edit("a", |draft| draft.label = "Veery".to_string());
+    assert!(!drafts.would_lose_entries());
+    drafts.edit("a", |draft| draft.notes = "typed later".to_string());
+    assert!(drafts.has_changes_a_save_would_keep("a"));
+    drafts.edit("b", |draft| draft.label = "Veery".to_string());
+    assert!(drafts.has_changes_a_save_would_keep("b"));
+}

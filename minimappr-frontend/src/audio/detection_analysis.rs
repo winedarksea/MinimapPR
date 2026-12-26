@@ -18,6 +18,7 @@ mod waveform_player;
 use crate::audio::detection_actions::{
     audio_analysis_href, detection_audio_download_url, detection_audio_url,
 };
+use crate::audio::clip_failure::ClipFailure;
 use crate::state::AppState;
 use clip_load::{ClipAvailability, ClipLoad};
 use detection_record::{load_detection_record_on_mount, DetectionRecordLoad};
@@ -69,6 +70,11 @@ pub fn DetectionAudioAnalysisView(
     // The clip is asked for only when the record says there is one.
     let clip_availability = Memo::new(move |_| record_load.with(ClipAvailability::of));
     let clip_load = RwSignal::new(ClipLoad::Loading);
+    // The record keeps the name of a clip that was cleaned up since.
+    let has_no_clip = Memo::new(move |_| {
+        clip_availability.get() == ClipAvailability::NoClip
+            || clip_load.with(|load| matches!(load, ClipLoad::Failed(ClipFailure::Unavailable { .. })))
+    });
     let is_playing: RwSignal<bool> = RwSignal::new(false);
 
     view! {
@@ -99,6 +105,7 @@ pub fn DetectionAudioAnalysisView(
                         detection_id=detection_id.clone()
                         element_id_prefix=instance_prefix
                         record_load=review_record_load
+                        has_no_clip=has_no_clip
                         on_reload_requested=request_reload
                         on_outcome=on_review_outcome
                         queue_host=queue_host

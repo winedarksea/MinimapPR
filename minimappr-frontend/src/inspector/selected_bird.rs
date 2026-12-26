@@ -13,6 +13,7 @@ use crate::layers::cop_highlight::bird_map_anchor;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::CenterOnMapButton;
 use crate::state::{AppState, BirdEntity, LocationEvidence};
+use crate::voice_labels::is_voice;
 use leptos::prelude::*;
 
 const POSITION_NOT_RECORDED_TEXT: &str = "Position not recorded";
@@ -94,7 +95,10 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
                 <dd>{move || view! { <LinkedCallActions call_id=linked_call_id.get() now_ms /> }}</dd>
             </dl>
             <ActionRow>
-                <TrendsLink label=Signal::derive(move || Some(bird.with(|bird| bird.species_top_label.clone()))) />
+                <TrendsLink
+                    label=Signal::derive(move || Some(bird.with(|bird| bird.species_top_label.clone())))
+                    is_voice=Signal::derive(move || bird.with(|bird| is_voice(Some(&bird.species_top_label), None)))
+                />
                 <CenterOnMapButton map_anchor title="Center the map on where this bird was, or on what heard it" />
             </ActionRow>
         </section>

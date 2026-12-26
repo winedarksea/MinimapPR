@@ -9,10 +9,10 @@ use leptos::task::spawn_local;
 
 /// Told to whoever shows the form, such as a queue that moves on only after `Saved`.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // The fields are first read by the Review page (2A).
 pub enum ReviewSaveOutcome {
     Saved { detection_id: String, decision: ReviewDecision },
-    Failed { detection_id: String, reason: String },
+    /// Failed, or without an answer. The drafts store says why.
+    NotSaved,
 }
 
 /// Does nothing while the detection is not loaded or a save is running.
@@ -36,13 +36,12 @@ pub(super) fn save_review(
     };
     was_just_saved.set(false);
     spawn_local(async move {
-        let outcome = match send_until_answered(drafts, &detection_id, decision, &draft, reviewed_ns).await {
-            Ok(()) => {
-                // The form may be gone.
-                was_just_saved.try_set(true);
-                ReviewSaveOutcome::Saved { detection_id, decision }
-            }
-            Err(reason) => ReviewSaveOutcome::Failed { detection_id, reason },
+        let outcome = if send_until_answered(drafts, &detection_id, decision, &draft, reviewed_ns).await {
+            // The form may be gone.
+            was_just_saved.try_set(true);
+            ReviewSaveOutcome::Saved { detection_id, decision }
+        } else {
+            ReviewSaveOutcome::NotSaved
         };
         if let Some(on_outcome) = on_outcome {
             // The page that asked may be gone.
@@ -52,25 +51,29 @@ pub(super) fn save_review(
 }
 
 /// Sends the draft and stores what became of it. Sends a second time only when the first met the
-/// person's own earlier save, whose answer had been lost.
+/// person's own earlier save, whose answer had been lost. True when it was saved.
 async fn send_until_answered(
     drafts: RwSignal<ReviewDrafts>,
     detection_id: &str,
     decision: ReviewDecision,
     draft: &ReviewDraft,
     mut reviewed_ns: Option<i64>,
-) -> Result<(), String> {
+) -> bool {
     loop {
         let body = review_request_body(decision, draft, reviewed_ns);
         let reason = match crate::api::patch_detection_review(detection_id, body).await {
             Ok(answer) => match saved_review_in_answer(answer, decision) {
                 Ok(saved) => {
                     drafts.update(|drafts| drafts.save_succeeded(detection_id, saved));
-                    return Ok(());
+                    return true;
                 }
                 Err(reason) => reason,
             },
             Err(ReviewNotSaved::Failed(reason)) => reason,
+            Err(ReviewNotSaved::Unanswered(reason)) => {
+                drafts.update(|drafts| drafts.save_unanswered(detection_id, reason));
+                return false;
+            }
             Err(ReviewNotSaved::ChangedElsewhere(record)) => match decoded_review(record) {
                 Ok(current) => {
                     reviewed_ns = current.review_updated_ns;
@@ -78,13 +81,13 @@ async fn send_until_answered(
                     if found == Some(OtherReview::OwnEarlierSave) {
                         continue;
                     }
-                    return Err("the review was changed elsewhere".to_string());
+                    return false;
                 }
                 Err(reason) => reason,
             },
         };
-        drafts.update(|drafts| drafts.save_failed(detection_id, reason.clone()));
-        return Err(reason);
+        drafts.update(|drafts| drafts.save_failed(detection_id, reason));
+        return false;
     }
 }
 

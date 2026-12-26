@@ -108,6 +108,11 @@ VOICES = [
     ("Speech", "human"), ("speech", "unknown"), ("Conversation", "unknown"), ("Human vocal", "human"),
     ("Child speech, kid speaking", "wildlife"), ("Homo sapiens", "human"), ("Somebody new", "speech"),
     ("Hubbub, speech noise, speech babble", "unknown"), (" WHISPERING ", "unknown"),
+    # What the taxonomy says of these YAMNet classes is "unknown".
+    *((label, "unknown") for label in (
+        "Choir", "Yodeling", "Chant", "Mantra", "Rapping", "Humming", "Beatboxing", "Vocal music", "A capella", "Opera",
+        "Gospel music", "Lullaby", "Cheering",
+    )),
 ]
 
 
@@ -120,6 +125,40 @@ async def test_a_voice_is_in_no_scope_not_even_behind_an_alert(served, label, ca
     assert (page["total"], page["calls"]) == (0, [])
     answer = (await client.get(f"{QUEUE}/calls/{voice}", params={"include_uncertain": True, "all_sounds": True})).json()
     assert (answer["call"], answer["not_listed_because"]) == (None, ["voice"])
+
+
+async def test_an_animal_stays_listed_when_yamnet_also_heard_a_voice(served) -> None:
+    client, storage = served
+    heard_too = {"yamnet": {"Speech": 0.9, "Humming": 0.8, "Choir": 0.7}}
+    animals = [
+        await store_call(storage, label, category="wildlife", minutes_ago=index, classifier_scores=heard_too)
+        for index, label in enumerate(("Ruby-throated Hummingbird", "Coyote", "Whoop", "Laughter"), start=1)
+    ]
+    assert listed(await queue_pages(client)) == animals
+
+
+async def test_a_call_ahead_of_the_servers_clock(served, monkeypatch) -> None:
+    client, storage = served
+    from minimappr.main import app
+
+    monkeypatch.setattr(app.state.settings, "review_queue_clock_tolerance_seconds", 60.0, raising=False)
+    slightly_ahead = await store_call(storage, minutes_ago=-0.9)
+    far_ahead = await store_call(storage, minutes_ago=-1.1)
+    assert listed(await queue_pages(client)) == [slightly_ahead]
+    answer = (await client.get(f"{QUEUE}/calls/{far_ahead}")).json()
+    assert (answer["call"]["id"], answer["not_listed_because"]) == (far_ahead, ["ahead_of_clock"])
+
+
+async def test_the_queue_is_read_beside_the_connection_that_stores_calls(served, monkeypatch) -> None:
+    client, storage = served
+    call = await store_call(storage)
+
+    def refuse():
+        raise AssertionError("the queue was read on the connection that stores calls")
+
+    monkeypatch.setattr(storage, "_require_db", refuse)
+    assert listed(await queue_pages(client)) == [call]
+    assert (await client.get(f"{QUEUE}/calls/{call}")).json()["not_listed_because"] == []
 
 
 async def test_a_label_noted_without_a_decision_keeps_the_call_unless_it_is_a_voice(served) -> None:

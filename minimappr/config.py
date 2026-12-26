@@ -73,6 +73,7 @@ from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
 )
 from minimappr.storage import storage_limits as storage_limit_defaults
+from minimappr.storage.review_queue_limits import DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
 from minimappr.storage.storage_limits import StorageLimits
 from minimappr.utils.platform_compatibility import executable_file_name
 
@@ -2016,6 +2017,8 @@ class Settings:
     detection_list_changes_kept: int = storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
     # What the database's write-ahead log is cut back to after it had to grow; -1 never cuts it.
     sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
+    # How far ahead of the server's clock a node may stamp a call that the review queue still lists.
+    review_queue_clock_tolerance_seconds: float = DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
     # Analysis requests that read at the same time; long ones never use the last connection.
     analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
     retention_pings_seconds: int = 86_400
@@ -3149,6 +3152,8 @@ class Settings:
             raise ValueError("detection_list_changes_kept must be >= 1")
         if self.sqlite_journal_size_limit_bytes < -1:
             raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
+        if not 0.0 <= self.review_queue_clock_tolerance_seconds < math.inf:
+            raise ValueError("review_queue_clock_tolerance_seconds must be a finite number >= 0")
         if self.analytics_read_connections < 2:
             raise ValueError("analytics_read_connections must be >= 2")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
@@ -4175,6 +4180,9 @@ class Settings:
             sqlite_journal_size_limit_bytes=_env_int(
                 "MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES",
                 storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
+            ),
+            review_queue_clock_tolerance_seconds=_env_float(
+                "MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS", DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
             ),
             analytics_read_connections=_env_int(
                 "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS

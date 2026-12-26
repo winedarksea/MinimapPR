@@ -26,11 +26,14 @@ pub fn ReviewLink(call_id: String) -> impl IntoView {
     }
 }
 
-/// Opens the history of the label; nothing for an item without one.
+/// Opens the history of the label; nothing for an item without one, or for a person's voice.
 #[component]
-pub fn TrendsLink(#[prop(into)] label: Signal<Option<String>>) -> impl IntoView {
+pub fn TrendsLink(
+    #[prop(into)] label: Signal<Option<String>>,
+    #[prop(into)] is_voice: Signal<bool>,
+) -> impl IntoView {
     // Polls renew the record; the link must keep the focus.
-    let label = Memo::new(move |_| label.get().filter(|label| !label.is_empty()));
+    let label = Memo::new(move |_| label.get().filter(|label| !label.is_empty() && !is_voice.get()));
     move || {
         label.get().map(|label| view! {
             <EncodedLink class="btn-sm" href=trends_address(&label, browser_time_zone())>"View trends"</EncodedLink>

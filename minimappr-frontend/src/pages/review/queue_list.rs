@@ -117,6 +117,7 @@ fn row_state_text(progress: CallProgress, status: &ReviewDraftStatus, corrected_
     match (status, progress) {
         (ReviewDraftStatus::Saving, _) => Some("Saving…".to_string()),
         (ReviewDraftStatus::SaveFailed { .. }, _) => Some("Not saved".to_string()),
+        (ReviewDraftStatus::SaveUnanswered { .. }, _) => Some("Not known if saved".to_string()),
         (_, CallProgress::Decided(ReviewState::Confirmed)) => Some(match corrected_label {
             Some(label) => format!("Corrected to {label}"),
             None => "Confirmed".to_string(),
@@ -168,7 +169,7 @@ fn QueueRow(queue: ReviewQueue, call: ReviewQueueCall) -> impl IntoView {
                 class="review-queue-row"
                 class:is-decided=move || matches!(progress.get(), CallProgress::Decided(_))
                 aria-current=move || is_open.get().then_some("true")
-                on:click=move |_| queue.open(Some(call.with_value(|call| call.id.clone())))
+                on:click=move |_| queue.open(call.with_value(|call| call.id.clone()))
             >
                 <span class="review-queue-row-name">{label}</span>
                 <span class="review-queue-row-facts">
