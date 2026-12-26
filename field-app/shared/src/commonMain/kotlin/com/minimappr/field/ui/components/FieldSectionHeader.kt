@@ -55,7 +55,7 @@ fun FieldSectionHeader(
             }
         }
         action?.let {
-            TextButton(onClick = it.onClick, modifier = Modifier.testTag(it.testTag)) { Text(it.label) }
+            TextButton(onClick = it.onClick, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(it.testTag)) { Text(it.label) }
         }
     }
 }
