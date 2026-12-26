@@ -7,7 +7,8 @@ use super::capture_controller::device_sample_index_now;
 use super::field_configuration::JOIN_CODE_INPUT_MAXIMUM_LENGTH;
 use super::field_message_builders::build_heartbeat;
 use super::field_signals::FieldSignals;
-use super::relay_session_controller::{host_new_session, join_session_by_code, leave_session, local_peer_id, send_sealed_message};
+use super::join_code_state::JoinCodeState;
+use super::relay_session_controller::{host_new_session, join_session_by_code, renew_join_code, leave_session, local_peer_id, send_sealed_message};
 use super::session_phase::{SessionPhase, SessionRole};
 use crate::state::AppState;
 
@@ -57,6 +58,20 @@ pub fn SessionPanel() -> impl IntoView {
             }
         })
     };
+    let used_up_code = move || {
+        let code = signals.join_code.get();
+        let renewing = matches!(code, JoinCodeState::UsedUp { renewing: true, .. });
+        code.used_up_text().map(|text| {
+            view! {
+                <div class="field-problem" role="alert" data-testid="join-code-used-up">
+                    <p>{text}</p>
+                    <button data-testid="new-join-code" prop:disabled=renewing on:click=move |_| spawn_local(renew_join_code(signals))>
+                        "Make a new code"
+                    </button>
+                </div>
+            }
+        })
+    };
     let leave_running_session = move || {
         let label = match signals.session_phase.get() {
             SessionPhase::Entering { .. } => "Cancel",
@@ -86,7 +101,8 @@ pub fn SessionPanel() -> impl IntoView {
                 />
                 <button data-testid="join-session" prop:disabled=entry_closed on:click=move |_| enter(SessionRole::Joiner)>"Join"</button>
             </div>
-            <p prop:hidden=move || signals.join_code_display.get().is_none()>"Join code: " <strong data-testid="join-code">{move || signals.join_code_display.get().unwrap_or_default()}</strong></p>
+            <p prop:hidden=move || signals.join_code.with(|code| code.usable_code().is_none())>"Join code: " <strong data-testid="join-code">{move || signals.join_code.with(|code| code.usable_code().unwrap_or_default().to_string())}</strong></p>
+            {used_up_code}
             <p data-testid="relay-role">{move || signals.session_phase.get().role_text()}</p>
             <p data-testid="relay-status" aria-live="polite">{move || signals.session_phase.get().status_text()}</p>
             <div class="field-row">

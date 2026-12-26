@@ -4,12 +4,13 @@
 
 use std::collections::VecDeque;
 
-use leptos::prelude::{RwSignal, Update};
+use leptos::prelude::{RwSignal, Set, Update, WithUntracked};
 
 use super::browser_bindings::{BirdnetLoadReport, NegotiatedCaptureSettings};
 use super::field_configuration::RELAY_MESSAGE_LOG_CAPACITY;
 use super::field_results::FieldResultList;
 use super::group_coverage::GroupMembers;
+use super::join_code_state::JoinCodeState;
 use super::session_phase::SessionPhase;
 
 /// Why birds are not being identified now.
@@ -64,12 +65,13 @@ pub struct FieldSignals {
     pub birdnet_load_report: RwSignal<Option<BirdnetLoadReport>>,
     pub birdnet_label_count: RwSignal<Option<u32>>,
     pub identification_problem: RwSignal<Option<IdentificationProblem>>,
+    pub model_loading: RwSignal<bool>,
     pub latest_classification: RwSignal<Option<LatestClassification>>,
     pub classification_count: RwSignal<u64>,
     pub last_clip_bytes: RwSignal<Option<usize>>,
     pub session_phase: RwSignal<SessionPhase>,
     pub group_members: RwSignal<GroupMembers>,
-    pub join_code_display: RwSignal<Option<String>>,
+    pub join_code: RwSignal<JoinCodeState>,
     pub relay_message_log: RwSignal<VecDeque<String>>,
     pub relay_sealed_messages_received: RwSignal<u64>,
 }
@@ -94,14 +96,24 @@ impl FieldSignals {
             birdnet_load_report: RwSignal::new(None),
             birdnet_label_count: RwSignal::new(None),
             identification_problem: RwSignal::new(None),
+            model_loading: RwSignal::new(false),
             latest_classification: RwSignal::new(None),
             classification_count: RwSignal::new(0),
             last_clip_bytes: RwSignal::new(None),
             session_phase: RwSignal::new(SessionPhase::default()),
             group_members: RwSignal::new(GroupMembers::default()),
-            join_code_display: RwSignal::new(None),
+            join_code: RwSignal::new(JoinCodeState::default()),
             relay_message_log: RwSignal::new(VecDeque::new()),
             relay_sealed_messages_received: RwSignal::new(0),
+        }
+    }
+
+    /// Only for the listening run it happened in; a missing model stays.
+    pub fn clear_inference_problem(&self) {
+        let inference_failed =
+            self.identification_problem.with_untracked(|problem| matches!(problem, Some(IdentificationProblem::InferenceFailed(_))));
+        if inference_failed {
+            self.identification_problem.set(None);
         }
     }
 

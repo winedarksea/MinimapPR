@@ -15,32 +15,29 @@ const { test, expect } = require("@playwright/test");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildFakeCaptureFixture } = require("./field/build-fake-capture-fixture.cjs");
 const { startLocalFieldStack } = require("./field/local-field-stack.cjs");
+const {
+  CLASSIFICATION_TIMEOUT_MILLISECONDS,
+  MODEL_LOAD_TIMEOUT_MILLISECONDS,
+  RELAY_STEP_TIMEOUT_MILLISECONDS,
+  RESULTS_DIRECTORY,
+  STACK_STARTUP_TIMEOUT_MILLISECONDS,
+  answerEveryWindowWith,
+  fakeMicrophoneOptions,
+  hostSession,
+  labelName,
+  openLoadedPage,
+  typeCodeAndJoin,
+  waitForModelLoaded,
+  withWrongSecret,
+} = require("./field/field-page-steps.cjs");
 
-const RESULTS_DIRECTORY = path.resolve(__dirname, "../test-results");
-const FAKE_CAPTURE_PATH = buildFakeCaptureFixture(path.join(RESULTS_DIRECTORY, "field-fake-capture.wav"));
 const MEASUREMENTS_PATH = path.join(RESULTS_DIRECTORY, "field-pwa-measurements.json");
-const MODEL_LOAD_TIMEOUT_MILLISECONDS = 120_000;
-const CLASSIFICATION_TIMEOUT_MILLISECONDS = 90_000;
-const RELAY_STEP_TIMEOUT_MILLISECONDS = 30_000;
 const EXPECTED_FIXTURE_SPECIES = "American Robin";
 const KILOBYTES_PER_MEGABYTE = 1024;
-// Cold `wrangler dev` runs worker-build first (minutes on a busy machine).
-const STACK_STARTUP_TIMEOUT_MILLISECONDS = 600_000;
 
 test.setTimeout(300_000);
-test.use({
-  permissions: ["microphone"],
-  launchOptions: {
-    args: [
-      "--use-fake-ui-for-media-stream",
-      "--use-fake-device-for-media-stream",
-      `--use-file-for-fake-audio-capture=${FAKE_CAPTURE_PATH}`,
-      "--autoplay-policy=no-user-gesture-required",
-    ],
-  },
-});
+test.use(fakeMicrophoneOptions("field-fake-capture.wav"));
 
 let stack;
 const measurements = {};
@@ -56,11 +53,6 @@ test.afterAll(async () => {
   fs.writeFileSync(MEASUREMENTS_PATH, JSON.stringify(measurements, null, 2));
   console.log(`field PWA measurements: ${JSON.stringify(measurements, null, 2)}`);
 });
-
-async function waitForModelLoaded(page) {
-  await expect(page.getByTestId("birdnet-status")).toContainText("Loaded", { timeout: MODEL_LOAD_TIMEOUT_MILLISECONDS });
-  return page.evaluate(() => window.mmpFieldDiagnostics.birdnetLoad);
-}
 
 // Resident memory of every renderer process (macOS/Linux `ps`).
 async function rendererResidentMegabytes(browser) {
@@ -162,7 +154,7 @@ test("two tabs join one relay session by code and exchange sealed messages", asy
   // A wrong secret must fail the PAKE without the relay learning the code.
   const wrongCodePage = await context.newPage();
   await wrongCodePage.goto(`${stack.pageOrigin}/`);
-  const wrongSecret = joinCode.replace(/\d{6}$/, (secret) => String((Number(secret) + 1) % 1_000_000).padStart(6, "0"));
+  const wrongSecret = withWrongSecret(joinCode);
   await wrongCodePage.getByTestId("join-code-input").fill(wrongSecret);
   await wrongCodePage.getByTestId("join-session").click();
   await expect(wrongCodePage.getByTestId("relay-log")).toContainText("join failed", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
@@ -181,39 +173,6 @@ const RAW_GUESS_CLASS_INDEX = 200;
 const SESSION_ENTRY_FAILURE_TIMEOUT_MILLISECONDS = 60_000;
 const PHONE_VIEWPORT = { width: 390, height: 844 };
 
-async function answerEveryWindowWith(page, classIndex, score) {
-  await page.evaluate(
-    ([index, value]) => {
-      window.mmpFieldBirdnet.classify = async () => ({
-        inferenceMilliseconds: 1,
-        top: [{ classIndex: index, score: value, ...window.mmpFieldBirdnet.labelFor(index), taxonGroup: "Aves" }],
-      });
-    },
-    [classIndex, score],
-  );
-}
-
-const labelName = (page, classIndex) => page.evaluate((index) => window.mmpFieldBirdnet.labelFor(index).commonName, classIndex);
-
-async function openLoadedPage(context) {
-  const page = await context.newPage();
-  await page.goto(`${stack.pageOrigin}/`);
-  await waitForModelLoaded(page);
-  return page;
-}
-
-async function hostSession(page) {
-  await page.getByTestId("host-session").click();
-  await expect(page.getByTestId("join-code")).toHaveText(/^[A-Z0-9]{4}-\d{6}$/, { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  await expect(page.getByTestId("relay-status")).toContainText("Connected as peer 1", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  return page.getByTestId("join-code").textContent();
-}
-
-async function typeCodeAndJoin(page, code) {
-  await page.getByTestId("join-code-input").fill(code);
-  await page.getByTestId("join-session").click();
-}
-
 async function expectFailedJoin(page, reason) {
   const failure = page.getByTestId("session-failure");
   await expect(failure).toContainText(reason, { timeout: SESSION_ENTRY_FAILURE_TIMEOUT_MILLISECONDS });
@@ -226,7 +185,7 @@ async function expectFailedJoin(page, reason) {
 const pageTop = async (locator) => (await locator.boundingBox()).y;
 
 test("a 0.10 guess stays in Diagnostics; a 0.60 call leads the results with source and capture time", async ({ context }) => {
-  const page = await openLoadedPage(context);
+  const page = await openLoadedPage(context, stack.pageOrigin);
   await page.setViewportSize(PHONE_VIEWPORT);
   const guessName = await labelName(page, RAW_GUESS_CLASS_INDEX);
   const callName = await labelName(page, REPORTED_CLASS_INDEX);
@@ -254,7 +213,7 @@ test("a 0.10 guess stays in Diagnostics; a 0.60 call leads the results with sour
 });
 
 test("Stop then Start marks earlier results previous and starts a fresh newest result", async ({ context }) => {
-  const page = await openLoadedPage(context);
+  const page = await openLoadedPage(context, stack.pageOrigin);
   const callName = await labelName(page, REPORTED_CLASS_INDEX);
   await answerEveryWindowWith(page, REPORTED_CLASS_INDEX, 0.6);
   await page.getByTestId("mic-toggle").click();
@@ -272,7 +231,7 @@ test("Stop then Start marks earlier results previous and starts a fresh newest r
 });
 
 test("an answer that arrives after Stop and Start belongs to the previous run", async ({ context }) => {
-  const page = await openLoadedPage(context);
+  const page = await openLoadedPage(context, stack.pageOrigin);
   const callName = await labelName(page, REPORTED_CLASS_INDEX);
   await page.evaluate((index) => {
     window.mmpFieldBirdnet.classify = () =>
@@ -294,8 +253,8 @@ test("an answer that arrives after Stop and Start belongs to the previous run", 
 });
 
 test("a peer's call is listed as received; malformed ones are only logged", async ({ context }) => {
-  const hostPage = await openLoadedPage(context);
-  const joinerPage = await openLoadedPage(context);
+  const hostPage = await openLoadedPage(context, stack.pageOrigin);
+  const joinerPage = await openLoadedPage(context, stack.pageOrigin);
   const callName = await labelName(hostPage, REPORTED_CLASS_INDEX);
   const joinCode = await hostSession(hostPage);
   await expect(hostPage.getByTestId("group-coverage")).toContainText("0 peers");
@@ -330,10 +289,10 @@ test("a peer's call is listed as received; malformed ones are only logged", asyn
 });
 
 test("a refused code fails visibly; Retry with the corrected code joins; Leave returns to solo", async ({ context }) => {
-  const hostPage = await openLoadedPage(context);
-  const joinerPage = await openLoadedPage(context);
+  const hostPage = await openLoadedPage(context, stack.pageOrigin);
+  const joinerPage = await openLoadedPage(context, stack.pageOrigin);
   const joinCode = await hostSession(hostPage);
-  const wrongCode = joinCode.replace(/\d{6}$/, (secret) => String((Number(secret) + 1) % 1_000_000).padStart(6, "0"));
+  const wrongCode = withWrongSecret(joinCode);
   await typeCodeAndJoin(joinerPage, wrongCode);
   await expectFailedJoin(joinerPage, "refused");
   await expect(joinerPage.getByTestId("join-code-input")).toHaveValue(wrongCode);
@@ -377,7 +336,7 @@ test("malformed code, relay down and a silent relay each end in a failed join", 
 });
 
 test("a join whose host is gone never says joined and times out", async ({ context }) => {
-  const hostPage = await openLoadedPage(context);
+  const hostPage = await openLoadedPage(context, stack.pageOrigin);
   const joinCode = await hostSession(hostPage);
   await hostPage.close();
   const joinerPage = await context.newPage();
