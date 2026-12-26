@@ -4,14 +4,47 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 
 from minimappr.core.analytics_time_buckets import LAST_STORABLE_SECOND, NANOSECONDS_PER_SECOND, load_time_zone
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
+
+
+PeriodStart = Annotated[str | None, Query(description="ISO 8601 start, included; replaces `window`")]
+PeriodEnd = Annotated[str | None, Query(description="ISO 8601 end, not included; default now; needs `start`")]
+
+
+def period_ns(
+    window: str | None, start: str | None, end: str | None, tz: str, *, default_window: str, now_ns: int
+) -> tuple[int, int]:
+    """`[start, end)` where it is given, else the window up to now.
+
+    A bare date is midnight in the zone, so a local day is `start=<day>&end=<next day>`.
+    """
+    time_zone = require_time_zone(tz)
+    if start is None:
+        if end is not None:
+            raise HTTPException(status_code=400, detail="`end` needs a `start`")
+        return now_ns - parse_window_ns(default_window if window is None else window), now_ns
+    if window is not None:
+        raise HTTPException(status_code=400, detail="Give either `window` or `start`, not both")
+    start_ns = parse_instant_ns("start", start, time_zone)
+    end_ns = now_ns if end is None else parse_instant_ns("end", end, time_zone)
+    if end_ns <= start_ns:
+        raise HTTPException(status_code=400, detail="The period ends before it starts")
+    return start_ns, end_ns
+
+
+def window_answered(window: str | None, start: str | None, *, default_window: str) -> str | None:
+    """The `window` an answer names; none when `start` gave the period."""
+    if start is not None:
+        return None
+    return default_window if window is None else window
 
 
 def parse_window_ns(window: str) -> int:

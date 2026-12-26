@@ -7,8 +7,10 @@ import time
 from fastapi import APIRouter, Query, Request
 
 from minimappr.api.analytics_filter_parameters import AnalyticsFilters
-from minimappr.api.analytics_window import parse_window_ns
+from minimappr.api.analytics_window import PeriodEnd, PeriodStart, period_ns, window_answered
 from minimappr.api.request_state import require_state
+
+DEFAULT_WINDOW = "30d"
 
 analytics_label_router = APIRouter()
 
@@ -34,15 +36,18 @@ async def list_known_labels(request: Request) -> dict:
 async def get_analytics_labels(
     request: Request,
     filters: AnalyticsFilters,
-    window: str = Query(default="30d", description="Window: e.g. 1h, 24h, 7d, 30d, 365d"),
+    window: str | None = Query(default=None, description=f"period up to now, e.g. 24h or 7d; default {DEFAULT_WINDOW}"),
+    start: PeriodStart = None,
+    end: PeriodEnd = None,
+    tz: str = Query(default="UTC", description="IANA tz of a `start` or `end` without an offset"),
 ) -> dict:
-    """Every label heard within `window`, with counts and first/last heard; `total` is the calls of all labels."""
+    """Every label heard in the period, with counts and first/last heard; `total` is the calls of all labels."""
     state = require_state(request)
-    window_ns = parse_window_ns(window)
     now_ns = time.time_ns()
-    rows = await state.storage.label_summaries(filters.over_period(now_ns - window_ns, now_ns))
+    start_ns, end_ns = period_ns(window, start, end, tz, default_window=DEFAULT_WINDOW, now_ns=now_ns)
+    rows = await state.storage.label_summaries(filters.over_period(start_ns, end_ns))
     return {
-        "window": window,
+        "window": window_answered(window, start, default_window=DEFAULT_WINDOW),
         "basis": filters.basis.value,
         "now_ns": now_ns,
         "labels": rows,
