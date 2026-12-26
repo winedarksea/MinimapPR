@@ -85,6 +85,7 @@ class DetectionProgressTracker:
         self._last_detection_ns: int | None = None
         # The last sound that went through to a result, a detection or not.
         self._last_examined_ns: int | None = None
+        self._failed_sounds_since_last_examined = 0
 
     def detection_emitted(self, *, now_ns: int) -> None:
         """Also for detections that did not pass the stage workers."""
@@ -123,6 +124,10 @@ class DetectionProgressTracker:
             return
         if outcome is _Outcome.REJECTED or (outcome is None and stage_name == self._last_stage_name):
             self._last_examined_ns = now_ns
+            self._failed_sounds_since_last_examined = 0
+        elif outcome is _Outcome.FAILED:
+            # A sound that failed goes to no later stage, so none is counted twice.
+            self._failed_sounds_since_last_examined += 1
         stage.failures.item_finished(
             started_ns=started_ns, finished_ns=now_ns, has_failed=outcome is _Outcome.FAILED
         )
@@ -137,6 +142,8 @@ class DetectionProgressTracker:
             "detection_stop_reason": stop.reason.value if stop is not None else None,
             "seconds_since_stop_began": _seconds_since(stop.began_ns, now_ns) if stop is not None else None,
             "seconds_since_last_examined_sound": _seconds_since(self._last_examined_ns, now_ns),
+            # A fact, not a judgement: too few failures for a stop may still be all there was for hours.
+            "failed_sounds_since_last_examined": self._failed_sounds_since_last_examined,
             "sounds_heard_none_recognised": stop is None and self._only_rejects_sounds(),
         }
 

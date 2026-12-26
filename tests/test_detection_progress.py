@@ -67,16 +67,19 @@ def test_a_night_of_rejected_triggers_is_not_a_stop() -> None:
     ("stage", "drop"),
     [("localization", "buffer_lag_timeout"), ("localization", "no_window"), ("classification", "backend_failure")],
 )
-def test_triggers_that_are_never_examined_are_a_stop_until_the_work_succeeds(stage: str, drop: str) -> None:
+def test_triggers_that_are_never_examined_are_a_stop_until_the_work_goes_well(stage: str, drop: str) -> None:
     progress = DetectionProgressTracker(STAGES)
-    for second in range(0, 60, 4):
+    for second in range(0, 60, 3):
         _work(progress, second, stage=stage, drop=drop)
     assert _stop_reason(progress, 59) is None, "a hiccup"
     _work(progress, 61, stage=stage, drop=drop)
     assert _stop_reason(progress, 62) == "processing_fails"
     assert _health(progress, now_s=62)["sounds_heard_none_recognised"] is False
     _work(progress, 63, stage=stage)
-    assert _stop_reason(progress, 64) is None
+    assert _stop_reason(progress, 64) == "processing_mostly_fails", "one success proves no repair"
+    for second in range(66, 102, 3):
+        _work(progress, second, stage=stage)
+    assert _stop_reason(progress, 102) is None
 
 
 def test_a_failing_classifier_is_not_hidden_by_working_localization_or_skipped_chunks() -> None:
@@ -95,12 +98,12 @@ def test_a_mostly_failing_stage_is_reported_and_a_mostly_working_one_is_not() ->
         _work(mostly_failing, number * 5, drop="backend_failure" if fails else None)
         _work(mostly_working, number * 5, drop=None if fails else "backend_failure")
         mostly_failing.detection_emitted(now_ns=_at(number * 5))
-        if number >= 40:
+        if number >= 45:
             assert _stop_reason(mostly_failing, number * 5 + 1) == "processing_mostly_fails", number
         assert _stop_reason(mostly_working, number * 5 + 1) is None, number
 
 
-def test_a_fault_stays_in_silence_with_its_age_until_a_success() -> None:
+def test_a_fault_stays_in_silence_with_its_age() -> None:
     progress = DetectionProgressTracker(STAGES)
     _work(progress, 0)
     for second in range(30, 630, 30):
@@ -108,8 +111,19 @@ def test_a_fault_stays_in_silence_with_its_age_until_a_success() -> None:
     health = _health(progress, now_s=100_030)
     assert health["detection_stop_reason"] == "processing_fails"
     assert health["seconds_since_stop_began"] == 100_000
-    _work(progress, 100_040)
-    assert _stop_reason(progress, 100_041) is None
+
+
+def test_it_tells_how_many_sounds_failed_since_one_was_examined() -> None:
+    progress = DetectionProgressTracker(STAGES)
+    for hour in range(4):
+        _work(progress, hour * 3600, stage="localization", drop="no_window" if hour % 2 else None)
+        if hour % 2 == 0:
+            _work(progress, hour * 3600 + 1, drop="backend_failure")
+            _work(progress, hour * 3600 + 2, drop="chunk_suppressed")
+    health = _health(progress, now_s=4 * 3600)
+    assert (health["failed_sounds_since_last_examined"], health["detection_stop_reason"]) == (4, None)
+    _work(progress, 5 * 3600, drop="empty_classification")
+    assert _health(progress, now_s=5 * 3600)["failed_sounds_since_last_examined"] == 0
 
 
 def test_a_burst_of_failures_and_then_silence_is_not_a_stop() -> None:
@@ -126,7 +140,7 @@ def test_work_that_always_runs_into_the_timeout_is_reported_when_the_setting_say
         _work(progress, second, drop="backend_failure", takes_s=30)
         if reported_at is None and _stop_reason(progress, second) == "processing_fails":
             reported_at = second
-    assert reported_at is not None and 60 < reported_at <= 480
+    assert reported_at is not None and 60 < reported_at <= 510
 
 
 def test_it_tells_when_a_sound_was_last_examined_to_the_end() -> None:
@@ -187,10 +201,8 @@ def test_the_limits_come_from_the_settings_and_are_validated() -> None:
         with pytest.raises(ValueError, match="detection_health_"):
             Settings(**{spec.key: spec.value_type(0)})
     for wrong in (
-        {"detection_health_failure_min_items": 16},
-        {"detection_health_failure_window_max_items": 14},
-        {"detection_health_failure_window_max_items": 2001},
-        {"detection_health_failure_end_share": 0.6},
+        {"detection_health_failure_run_items": 4},
+        {"detection_health_failure_run_items": 31},
         {"detection_health_stall_seconds": -1.0},
         {"detection_health_stall_seconds": math.nan},
     ):
@@ -335,7 +347,7 @@ async def test_classification_that_fails_four_times_of_five_is_reported(fusion, 
         return []
 
     monkeypatch.setattr(fusion, "_classify_and_assemble", mostly_fail)
-    assert (await _health_after_triggers(fusion, count=40))["detection_stop_reason"] == "processing_mostly_fails"
+    assert (await _health_after_triggers(fusion, count=50))["detection_stop_reason"] == "processing_mostly_fails"
 
 
 @pytest.mark.asyncio
