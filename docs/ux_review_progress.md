@@ -9,6 +9,9 @@ Contents: [Status](#status) · [How to use the pass conditions](#how-to-use-the-
 
 ## Status
 
+Finished packages are stacked on `ux/w0base` (worktree `~/ux_review/wt/w0base`); checked work goes from there to `ux-review`.
+A fix round is work on the branch `ux/<package>` after its check.
+
 Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole-build checks.
 
 | Package | State | Notes |
@@ -18,24 +21,24 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | in check |  |
-| 1B | in work |  |
-| 1C | in check |  |
-| 1D | in work |  |
-| 1E | in work |  |
-| 1F | not started | |
-| 1G | in check |  |
-| 1H | in work |  |
-| 1I | in check |  |
-| 1J | in check |  |
-| 1K | in check |  |
-| 1L | in work |  |
-| 1M | in work |  |
-| 2A | not started | |
-| 2B | not started | |
-| 2C | not started | |
-| 2D | not started | |
-| 2E | not started | |
+| 1A | fix round 3 | open: label and category must merge as one; stale form can overwrite a newer edit |
+| 1B | fixed, stacked | condition 5 failed in the check, fixed in 85e24c5bf; fix not rechecked |
+| 1C | done | checked; small defects fixed |
+| 1D | done | checked; small defects fixed |
+| 1E | done | checked; small defects fixed |
+| 1F | fix round 2 | open: false "Detection has stopped" on a quiet site; failed-feed texts |
+| 1G | done | checked |
+| 1H | fix round 2 | open: heat weight; double count in paging; read-only analytics connection; also owns the flaky map specs 1C:38 and 1H:58 |
+| 1I | fixed, stacked | large integers were changed on save; fixed, not rechecked |
+| 1J | done | checked and rechecked; safety defects fixed |
+| 1K | fixed, stacked | condition 2 failed, fixed in a0aec274b; not rechecked; nothing run on the phone |
+| 1L | done | checked; nothing run on the phone |
+| 1M | fix round 2 | checked; four small defects open |
+| 2A | in work |  |
+| 2B | not started | worktree ready; starts when an implementer slot is free |
+| 2C | in check |  |
+| 2D | in check |  |
+| 2E | in work |  |
 | 2F | not started | |
 | 2G | not started | |
 | 3 | not started | |
