@@ -17,7 +17,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0B | not started | |
 | 0C | not started | |
 | 0D | not started | |
-| 0E | not started | |
+| 0E | ready for check | shared state modules, listed in its section |
 | 1A | not started | |
 | 1B | not started | |
 | 1C | not started | |
@@ -168,7 +168,26 @@ The dot rule is also in `minimappr-frontend/tests/ux/support/static-server.js`; 
 ### 0E · Shared frontend state
 
 Owns (after 0C): `src/state.rs`, `src/state/*`, `src/prefs.rs`, `src/workspace/layout.rs`, new shared modules.
-Suggested names, so later packages find them: `state/selection.rs`, `state/review_drafts.rs`, `state/feed_health.rs`, `event_text.rs`, `analysis_filters.rs`. Report the real names here.
+
+**What it provides** (paths under `src/`; `state` is the `AppState` from context):
+
+| Module | Use |
+|---|---|
+| `state/detection.rs`, `detection_wire.rs` | `Detection`: `sound_time_ns` (use for ages), `report_time_ns` (only for the delay), `label_confidence` = ID score, `confidence` = location, `review_state` (`Unknown` is not unreviewed), `review_label`, `corrected_label()`. `event_id` equals the server's `id`. Same for REST and websocket. |
+| `state/location_evidence.rs` | `x.location_evidence()` on a detection, track or bird: `Located`, `DirectionOnly`, `HeardOnly`, `Unknown`. The server's camera-aim rule: an assumed distance is `DirectionOnly`. Draw a point only for `Located`. `detection.position_measured_ns()`; for a bird `last_spatial_update_ns` and `last_heard_ns`. |
+| `state/entities.rs` | `BirdEntity.canonical_detection_id`: the one call to open for a bird, equal to a `Detection.event_id`. `None`: say so. |
+| `state/selection.rs` | `state.select_cop_item(CopItemKind::Bird, entity_id)`, `clear_cop_selection()`. Rows: `begin_cop_hover(kind, id)` on enter and focus, `end_cop_hover(kind, id)` on leave, blur **and in `on_cleanup`** (a removed row sends no leave event). |
+| | `state.selected_item.get()`: `{selection, record, is_in_feed}`. `record` is a `CopRecord` and stays after the record left the feeds; then `is_in_feed` is false. `highlighted_cop_item()` is what the map marks: hovered, else selected. |
+| `state/review_drafts.rs` | `state.review_drafts`: `load_succeeded(id, saved)` / `load_failed`, `edit(id, \|draft\| …)`, `status(id)`, `can_submit(id)`; `begin_save(id)` gives the draft to send or `None` (send nothing), then `save_succeeded(id, answer)` / `save_failed(id, reason)`. `SavedReview` decodes from the detail and PATCH answers. |
+| `state/feed_health.rs` | `state.feed_health.availability(PolledFeed::Alerts)`: `Loading`, `Failed`, `Current` (only here may an empty list read "none"), `Stale`. `.of(feed)` has `last_success_ms` and `data_age_seconds(now_ms)`. New polled feed: a variant plus `refresh_feed` in `api/polling.rs`. |
+| `state/feeds.rs` | `upsert_newest`, `replace_feed`: an id occurs once in `detections` and `alerts`, so rows can be keyed by it. |
+| `event_text.rs` | `age_text`, `age_class`, `report_delay_notice`, `id_score_text`, `location_confidence_text`, `detection_location_text`, `located_coordinates_text`, `bearing_text`, `location_evidence_text`, `signed_coordinates_text` (nodes). Pass `js_sys::Date::now()`. They replace `ui::classify_age_from_ns`, `format_age_seconds` and local `format_age_ns` as each view is converted. |
+| `analysis_filters.rs` | `AnalysisFilterValues::from_query_string(&use_location().search.get(), RollingWindow::ThirtyDays)` and `to_query_string()`: `window=7d` or `day=2026-11-01`, `classifier`, `tz`, `basis`, `label`. Not `use_query_map()`: it decodes twice. |
+| `browser_time_zone.rs`, `url_encoding.rs` | `browser_time_zone()` when the address has no `tz`; `encode_uri_component_pure(label)` for path parts. |
+| `workspace/layout.rs` | A new `WorkspaceLayout` field needs only a value in `Default`; stored layouts without it still load. |
+
+Not available from the server: when a **track's** position was measured (its last update also moves when a call only confirms it), and a track's
+capability tier in live events, so a new track is `Unknown` until the next poll. Say "not recorded" rather than using the last update.
 
 1. The detection wire type keeps sound time (`timestamp_ns`) and report time (`tor_ns`) as two fields; both the REST and the WebSocket shape decode. Sound 3 min ago, reported 2 s ago gives those two ages. (M3)
 2. Detections carry `review_state`, reviewed label and category; an unknown review state decodes as unknown, not "unreviewed". (R3, A2)
