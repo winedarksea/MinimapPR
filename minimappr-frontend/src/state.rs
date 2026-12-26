@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub mod alert_feed;
+pub mod alert_status_changes;
 mod detection;
 mod detection_wire;
 pub use detection_wire::SimilarDetectionMatch;
@@ -158,6 +159,8 @@ pub struct AppState {
     pub review_drafts: RwSignal<ReviewDrafts>,
     /// Loading, last error and last success of each polled feed.
     pub feed_health: FeedHealthSignals,
+    /// Alerts handled on this page, which running requests do not know of yet.
+    pub alert_status_changes: RwSignal<alert_status_changes::AlertStatusChanges>,
     pub map_context_menu: RwSignal<Option<MapContextMenuState>>,
     /// The zone being drawn or reshaped on the map.
     pub zone_draft: RwSignal<Option<ZoneDraft>>,
@@ -229,6 +232,7 @@ impl AppState {
             selected_item,
             review_drafts: RwSignal::new(ReviewDrafts::default()),
             feed_health: FeedHealthSignals::new(),
+            alert_status_changes: RwSignal::new(Default::default()),
             map_context_menu: RwSignal::new(None),
             zone_draft: RwSignal::new(None),
             hass_status: RwSignal::new(None),

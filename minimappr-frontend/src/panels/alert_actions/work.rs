@@ -7,6 +7,8 @@ use super::action_text::{
 use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
 use crate::api::{ActionAnswer, ActionOffer, AlertActions, RequestProblem};
 use crate::camera_movements::{use_camera_movements, CameraMovement, CameraMovements, MovementPhase};
+use crate::state::alert_feed::is_open_alert;
+use crate::state::feed_health::next_event_order;
 use crate::state::{Alert, AppState};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -336,10 +338,14 @@ impl AlertWorkBoard {
         if !may_start {
             return;
         }
-        let (alerts, alert_id) = (state.alerts, alert_id.to_string());
+        let (alerts, status_changes, alert_id) = (state.alerts, state.alert_status_changes, alert_id.to_string());
         spawn_local(async move {
             let answer = patch_alert_status(&alert_id, change.next_status(), change.note()).await;
             if answer.is_ok() {
+                let was_open = alerts.with_untracked(|alerts| {
+                    alerts.iter().any(|alert| alert.alert_id == alert_id && is_open_alert(alert))
+                });
+                status_changes.update(|changes| changes.record(&alert_id, was_open, next_event_order()));
                 alerts.update(|alerts| {
                     let shown: Option<&mut Alert> = alerts.iter_mut().find(|alert| alert.alert_id == alert_id);
                     if let Some(alert) = shown {
