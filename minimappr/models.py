@@ -983,6 +983,8 @@ class FederationAck(BaseModel):
 
 
 class FusionStatusResponse(BaseModel):
+    """``FusionNode.status()``. FastAPI drops every key that is not declared here."""
+
     started: bool
     queue: dict[str, int]
     workers: dict[str, int]
@@ -994,6 +996,15 @@ class FusionStatusResponse(BaseModel):
     offline_replay_mode: bool
     drop_on_backpressure: bool
     backpressure_drop_policy: str = "oldest"
+    # Required: a missing block must be an error, not "no drought".
+    health: dict[str, Any]
+    trigger_funnel: dict[str, Any]
+    buffer_state: list[dict[str, Any]]
+    omni_scanner: dict[str, Any]
+    alert_evidence: dict[str, Any]
+    coyote_candidates: dict[str, Any]
+    ingest_metadata_writer: dict[str, Any]
+    audio_outage_recorder: dict[str, Any]
 
 
 class FederationStatusResponse(BaseModel):

@@ -63,6 +63,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
+from minimappr.api.plain_json_values import plain_json_value
 from minimappr.api.process_memory_routes import collect_process_memory_by_role, process_memory_router
 from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
 from minimappr.api.config_patch_validation import (
@@ -3577,7 +3578,7 @@ async def fusion_status(request: Request) -> dict:
                 endpoint_path="/api/v1/fusion/status",
             )
         raise HTTPException(status_code=503, detail="Fusion pipeline runs in the ingest process")
-    return await state.fusion_node.status()
+    return plain_json_value(await state.fusion_node.status())
 
 
 @app.get("/api/v1/diagnostics/summary")
