@@ -81,7 +81,11 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
                     close();
                     show_saved_zone(&state, saved);
                 }
-                Err(ChangeProblem::NotSaved(reason)) => rename.fail(reason),
+                Err(
+                    ChangeProblem::NotSaved(reason)
+                    | ChangeProblem::NotAnswered(reason)
+                    | ChangeProblem::MayBeStored(reason),
+                ) => rename.fail(reason),
                 Err(ChangeProblem::ChangedElsewhere { reason, stored }) => {
                     rename.update(|draft| draft.known_name = stored.name.clone());
                     rename.fail(reason);

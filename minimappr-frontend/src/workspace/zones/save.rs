@@ -5,6 +5,7 @@ use super::usage::{check_usage, PlannedChange};
 use crate::api::{refresh_zones, save_zone_change, ChangeProblem, ZoneChange};
 use crate::state::{AppState, CopItemKind, ZoneSpec};
 use crate::ui::cop_sidebar_element_id;
+use crate::workspace::zones_pane::next_zone_id;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
@@ -46,6 +47,12 @@ fn update_draft(state: &AppState, update: impl FnOnce(&mut ZoneDraft)) {
     });
 }
 
+/// The explicit way to a second zone while the first attempt may be stored.
+pub fn save_draft_as_another_zone(state: &AppState) {
+    update_draft(state, |draft| draft.become_another_zone(next_zone_id()));
+    save_zone_draft(state);
+}
+
 /// Also the answer to the question of `SaveStep::NeedsConfirmation`.
 pub fn save_zone_draft(state: &AppState) {
     let Some(draft) = state.zone_draft.get_untracked().filter(|draft| !draft.is_saving()) else { return };
@@ -54,7 +61,7 @@ pub fn save_zone_draft(state: &AppState) {
         Ok(None) => return state.zone_draft.set(None),
         Err(problem) => return update_draft(state, |draft| draft.save_failed(format!("Not saved. {problem}"))),
     };
-    update_draft(state, |draft| draft.begin_save(&change));
+    update_draft(state, |draft| draft.begin_save());
     let state = state.clone();
     spawn_local(async move {
         if let ZoneChange::Reshape { zone_id, .. } = &change {
@@ -73,6 +80,10 @@ pub fn save_zone_draft(state: &AppState) {
                 focus_zones_pane(Some(zone_id));
             }
             Err(ChangeProblem::NotSaved(reason)) => update_draft(&state, |draft| draft.save_failed(reason)),
+            Err(ChangeProblem::NotAnswered(reason)) => {
+                update_draft(&state, |draft| draft.save_unanswered(change, reason));
+            }
+            Err(ChangeProblem::MayBeStored(reason)) => update_draft(&state, |draft| draft.zone_may_be_stored(reason)),
             Err(ChangeProblem::ChangedElsewhere { reason, stored }) => {
                 update_draft(&state, |draft| draft.outline_changed_elsewhere(&stored, reason));
             }

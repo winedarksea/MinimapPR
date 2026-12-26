@@ -55,7 +55,7 @@ pub use review_queue::{
 };
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
-pub use zone_change::{ChangeProblem, ZoneChange};
+pub use zone_change::{is_same_zone_id, ChangeProblem, ZoneChange};
 pub use zones::{delete_zone, get_zone_usage, save_zone_change, SoundsDiscarded, SpeechCaptureInZone, ZoneUsage};
 
 use crate::state::NodeStatus;

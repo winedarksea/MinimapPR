@@ -78,28 +78,40 @@ test("a new zone whose answer was lost is saved by trying again, not twice", asy
   await expect(zoneRow(page, "Barn 2")).toHaveCount(1);
 });
 
-test("a new zone stored without an answer and renamed by someone else is not created again", async ({
+test("a new zone stored without an answer and changed by someone else becomes two only on purpose", async ({
   page, open, api, scene,
 }) => {
   serveZones(api, scene);
   await open("/cop");
   await drawSquare(page, "Barn");
   const answer = api.override(PUT_ZONE, ({ body }) => {
-    scene.zones.push({ ...structuredClone(body), name: "Theirs", created_ns: 5 });
+    const reshaped = body.polygon_geo.slice(0, 3);
+    scene.zones.push({ ...structuredClone(body), name: "Theirs", polygon_geo: reshaped, created_ns: 5 });
     return { status: 504, json: { detail: "gateway timeout" } };
   });
   await button(editor(page), "Save zone").click();
   await expect(editor(page).getByRole("alert")).toContainText("gateway timeout");
+  const another = button(editor(page), "Save as another zone");
+  await expect(another).toHaveCount(0);
   answer();
-  const save = button(editor(page), "Save zone");
-  await save.click();
-  await expect(editor(page).getByRole("alert")).toContainText("stored already, now named “Theirs”");
+  const theirs = structuredClone(scene.zones[2]);
+  const expectNotSavedAgain = async () => {
+    await button(editor(page), "Save zone").click();
+    const problem = editor(page).getByRole("alert");
+    await expect(problem).toContainText(`A zone with the ID ${theirs.id} is stored now: “Theirs”. It may be the one you`);
+    await expect(problem).not.toContainText("Choose");
+    await expect(another).toBeVisible();
+  };
+  await expectNotSavedAgain();
+  // Another ID alone is no decision for a second zone.
   await editor(page).locator("summary").click();
-  await editor(page).getByLabel("ID, by which").fill("another-id");
-  await save.click();
-  await expect(editor(page).getByRole("alert")).toContainText("stored already, now named “Theirs”");
+  await editor(page).getByLabel("ID, by which").fill("second-barn");
+  await expectNotSavedAgain();
   expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
-  expect(scene.zones.map((zone) => zone.name)).toEqual(["Pond", "Road", "Theirs"]);
+  await another.click();
+  await expect(editor(page)).toHaveCount(0);
+  expect(scene.zones.map((zone) => [zone.id, zone.name]).slice(2)).toEqual([[theirs.id, "Theirs"], ["second-barn", "Barn"]]);
+  expect(scene.zones[2]).toEqual(theirs);
 });
 
 test("typing replaces the old name at once, by mouse and by keyboard", async ({ page, open, api, scene }) => {
