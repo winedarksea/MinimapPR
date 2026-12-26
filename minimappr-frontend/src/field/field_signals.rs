@@ -1,5 +1,6 @@
 //! Reactive state of the Field PWA page (capture, classifier, relay).
-//! Detections themselves go to the shared `AppState` feed via the local shim.
+//! Accepted calls are listed in `results` and mirrored to the shared
+//! `AppState` feed through the local shim.
 
 use std::collections::VecDeque;
 
@@ -7,7 +8,32 @@ use leptos::prelude::{RwSignal, Update};
 
 use super::browser_bindings::{BirdnetLoadReport, NegotiatedCaptureSettings};
 use super::field_configuration::RELAY_MESSAGE_LOG_CAPACITY;
+use super::field_results::FieldResultList;
+use super::group_coverage::GroupMembers;
+use super::session_phase::SessionPhase;
 
+/// Why birds are not being identified now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IdentificationProblem {
+    ModelUnavailable(String),
+    InferenceFailed(String),
+}
+
+impl IdentificationProblem {
+    pub fn text(&self) -> String {
+        match self {
+            Self::ModelUnavailable(error) => {
+                format!("Model unavailable: {error}. This phone cannot identify birds. Calls from peers are still listed.")
+            }
+            Self::InferenceFailed(error) => {
+                format!("Inference failed: {error}. The last sound was not identified. The next one is tried again.")
+            }
+        }
+    }
+}
+
+/// The classifier's best answer for the last window, whatever its score. Only
+/// for Diagnostics: it may be below the reporting threshold.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LatestClassification {
     pub common_name: String,
@@ -21,6 +47,11 @@ pub struct LatestClassification {
 pub struct FieldSignals {
     pub capture_status: RwSignal<String>,
     pub capture_running: RwSignal<bool>,
+    /// Between a tap on Start or Stop and its end.
+    pub capture_changing: RwSignal<bool>,
+    /// Counts up at each Start; 0 before the first.
+    pub listening_run: RwSignal<u32>,
+    pub results: RwSignal<FieldResultList>,
     pub capture_settings: RwSignal<Option<NegotiatedCaptureSettings>>,
     pub capture_route_change_count: RwSignal<u32>,
     pub stage1_trigger_count: RwSignal<u64>,
@@ -31,13 +62,14 @@ pub struct FieldSignals {
     pub windows_dropped_count: RwSignal<u64>,
     pub birdnet_status: RwSignal<String>,
     pub birdnet_load_report: RwSignal<Option<BirdnetLoadReport>>,
+    pub birdnet_label_count: RwSignal<Option<u32>>,
+    pub identification_problem: RwSignal<Option<IdentificationProblem>>,
     pub latest_classification: RwSignal<Option<LatestClassification>>,
     pub classification_count: RwSignal<u64>,
     pub last_clip_bytes: RwSignal<Option<usize>>,
-    pub relay_status: RwSignal<String>,
-    pub relay_role_description: RwSignal<Option<String>>,
+    pub session_phase: RwSignal<SessionPhase>,
+    pub group_members: RwSignal<GroupMembers>,
     pub join_code_display: RwSignal<Option<String>>,
-    pub relay_session_key_installed: RwSignal<bool>,
     pub relay_message_log: RwSignal<VecDeque<String>>,
     pub relay_sealed_messages_received: RwSignal<u64>,
 }
@@ -47,6 +79,9 @@ impl FieldSignals {
         Self {
             capture_status: RwSignal::new("Microphone off".to_string()),
             capture_running: RwSignal::new(false),
+            capture_changing: RwSignal::new(false),
+            listening_run: RwSignal::new(0),
+            results: RwSignal::new(FieldResultList::default()),
             capture_settings: RwSignal::new(None),
             capture_route_change_count: RwSignal::new(0),
             stage1_trigger_count: RwSignal::new(0),
@@ -57,13 +92,14 @@ impl FieldSignals {
             windows_dropped_count: RwSignal::new(0),
             birdnet_status: RwSignal::new("Model not loaded".to_string()),
             birdnet_load_report: RwSignal::new(None),
+            birdnet_label_count: RwSignal::new(None),
+            identification_problem: RwSignal::new(None),
             latest_classification: RwSignal::new(None),
             classification_count: RwSignal::new(0),
             last_clip_bytes: RwSignal::new(None),
-            relay_status: RwSignal::new("Not connected".to_string()),
-            relay_role_description: RwSignal::new(None),
+            session_phase: RwSignal::new(SessionPhase::default()),
+            group_members: RwSignal::new(GroupMembers::default()),
             join_code_display: RwSignal::new(None),
-            relay_session_key_installed: RwSignal::new(false),
             relay_message_log: RwSignal::new(VecDeque::new()),
             relay_sealed_messages_received: RwSignal::new(0),
         }

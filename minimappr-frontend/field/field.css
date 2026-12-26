@@ -44,7 +44,8 @@ body {
   font-size: 1rem;
 }
 
-.field-card button {
+.field-card button,
+.field-problem button {
   min-height: 44px;
   padding: 0 16px;
   border-radius: 22px;
@@ -84,4 +85,71 @@ body {
   max-height: 220px;
   overflow-y: auto;
   font-variant-numeric: tabular-nums;
+}
+
+.field-card button:disabled {
+  opacity: 0.45;
+}
+
+.field-card h3 {
+  font-size: 0.9rem;
+}
+
+/* A problem that stops identification or a join: it must stand out. */
+.field-problem {
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--md-sys-color-error-container, #93000a);
+  color: var(--md-sys-color-on-error-container, #ffdad6);
+  overflow-wrap: anywhere;
+}
+
+.field-newest-name {
+  font-size: 1.6rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.field-results {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-results li {
+  overflow-wrap: anywhere;
+}
+
+.field-result-details {
+  display: block;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.field-result-previous {
+  opacity: 0.75;
+}
+
+.field-previous-tag {
+  margin-left: 8px;
+  font-size: 0.75rem;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--md-sys-color-outline, #8d9199);
+}
+
+details.field-card {
+  display: block;
+}
+
+details.field-card > summary {
+  min-height: 44px;
+  line-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
 }
