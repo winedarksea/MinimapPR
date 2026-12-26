@@ -1,5 +1,7 @@
 package com.minimappr.field.ui.start
 
+import com.minimappr.field.ffi.FieldReportableSoundCategory
+
 /*
  * Every fixed piece of Start / Join / Host / session-entry copy in one file.
  * The project has no Compose resources dependency, so these objects stand
@@ -8,15 +10,30 @@ package com.minimappr.field.ui.start
  * (a `when` per enum, kept next to the mapping it documents).
  */
 
-/** Start-screen copy: one line of explanation per choice. */
+/** Start-screen copy. */
 object StartScreenCopy {
     const val TITLE = "MinimapPR Field"
     const val JOIN_TITLE = "Join a session"
-    const val JOIN_EXPLANATION = "Listen together with phones that are already in a session."
     const val HOST_TITLE = "Host a session"
-    const val HOST_EXPLANATION = "Start a session other phones can join, over Wi-Fi or cellular."
-    const val SOLO_TITLE = "Listen solo"
-    const val SOLO_EXPLANATION = "Name the birds this phone hears, no other phones needed."
+    const val TOGETHER_HEADER = "Listen with other phones"
+    const val TOGETHER_EXPLANATION = "Several phones can tell where a sound is."
+    const val LISTEN_EXPLANATION = "On this phone. Starts right away."
+    const val LISTEN_WITHOUT_NAMES_TITLE = "Listen without names"
+
+    /** A run looks for its models only when it starts. */
+    const val LISTEN_WITHOUT_NAMES_EXPLANATION = "Sounds are noticed but not named. Once a model is ready, start again to get names."
+
+    fun soundNoun(category: FieldReportableSoundCategory): String = when (category) {
+        FieldReportableSoundCategory.BIRDS -> "birds"
+        FieldReportableSoundCategory.DRONE -> "drones"
+        FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> "gunshots"
+    }
+
+    /** "Listen for birds, drones and gunshots". */
+    fun listenFor(soundNouns: List<String>): String {
+        val allButLast = soundNouns.dropLast(1)
+        return "Listen for " + if (allButLast.isEmpty()) soundNouns.last() else "${allButLast.joinToString()} and ${soundNouns.last()}"
+    }
     const val SETTINGS = "Settings"
 }
 

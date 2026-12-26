@@ -43,6 +43,8 @@ object FieldSpacing {
     val minimumTouchTarget = 48.dp
     /** Start-screen choice cards: tall enough for a title + one explanation line at 1.3x font scale. */
     val choiceCardMinimumHeight = 88.dp
+    /** The one main action of a screen (Start's Listen), found without looking for it. */
+    val primaryActionMinimumHeight = 120.dp
     /** Diameter of the per-phone sync dot. */
     val syncDotDiameter = 10.dp
     /** Diameter of the leading dot inside a status chip. */

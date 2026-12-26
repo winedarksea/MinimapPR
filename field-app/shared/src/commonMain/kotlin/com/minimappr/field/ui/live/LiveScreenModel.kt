@@ -7,7 +7,10 @@ import com.minimappr.field.node.FieldServiceStatus
 
 /** Everything the Live screen shows, derived purely from the service status. */
 data class LiveScreenModel(
-    val header: LiveHeaderModel,
+    /** The fixed bar: state and connected phones. */
+    val statusBar: LiveStatusBarModel,
+    /** Every phone the session ever had, for the details. */
+    val phones: List<LiveHeaderPhone>,
     val statusLine: String,
     /** Clock health, layout freshness and the last call's result, as separate rows under [statusLine]. */
     val statusDetails: List<LiveStatusDetail>,
@@ -17,6 +20,8 @@ data class LiveScreenModel(
     val sceneHints: List<String>,
     /** The newest named bird call, the same one the notification shows; null when none was heard. */
     val headlineCall: LiveHeadlineCall?,
+    /** Where [headlineCall] was, by its own evidence; null exactly when it is. */
+    val headlineWhere: LiveSoundWhere?,
     // The card lists below are complete; the screen cuts them to its row caps and offers the rest.
     /** Drone-category labels, newest first; listed above the birds. */
     val droneCards: List<LiveSpeciesCard>,
@@ -47,14 +52,17 @@ fun liveScreenModel(
     // An unlikely-here card keeps its place: moved down, the newest bird would fall past the row cap.
     val cards = picture?.liveSpeciesCards(rows, scene, liveViewConfiguration).orEmpty()
     val cardsByCategory = cards.groupBy { it.category }
+    val headline = serviceStatus.headlineCall(liveViewConfiguration)
     return LiveScreenModel(
-        header = LiveHeaderModel(liveHeaderTitle(session, solo), liveHeaderPhones(picture, scene, solo)),
+        statusBar = liveStatusBarModel(serviceStatus),
+        phones = liveHeaderPhones(picture, scene, solo),
         statusLine = liveStatusLine(session, scene, solo, statusConfiguration),
         statusDetails = liveStatusDetails(session, solo, statusConfiguration),
         problemChips = liveProblemChips(session, serviceStatus.classifier, solo),
         scene = scene,
         sceneHints = liveSceneHints(scene),
-        headlineCall = serviceStatus.headlineCall(liveViewConfiguration),
+        headlineCall = headline,
+        headlineWhere = headline?.let { picture?.headlineWhere(it, scene, screenConfiguration.headlinePositionMaximumLagSeconds) },
         droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty(),
         gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty(),
         birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN },
@@ -63,8 +71,7 @@ fun liveScreenModel(
 }
 
 internal fun liveSceneHints(scene: LiveSceneModel): List<String> = buildList {
-    if (scene.frameKind == LiveSceneFrameKind.SOLVED_LAYOUT) add(LiveUserFacingText.LAYOUT_NOT_COMPASS_ALIGNED_HINT)
     if (scene.layoutMayBeMirrored) add(LAYOUT_MAY_BE_MIRRORED_HINT)
     if (scene.directions.any { it.rayAnglesRad.size > 1 }) add(LiveUserFacingText.MIRRORED_DIRECTION_HINT)
-    if (scene.frameKind == LiveSceneFrameKind.SINGLE_PHONE) add(LiveUserFacingText.HEARD_NEARBY_HINT)
+    if (scene.heardNearby.isNotEmpty()) add(LiveUserFacingText.HEARD_NEARBY_HINT)
 }

@@ -1,10 +1,6 @@
 package com.minimappr.field.ui.start
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +32,6 @@ import com.minimappr.field.ui.live.LiveScreen
 import com.minimappr.field.ui.permissions.FieldEntryPermissionScreen
 import com.minimappr.field.ui.permissions.FieldNearbySessionsPermission
 import com.minimappr.field.ui.permissions.FieldOptionalPermissionOffer
-import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
 
 /** Everything the services-driven app needs besides [FieldAppServices]. */
@@ -187,6 +182,7 @@ private fun FieldStartDestination(
     }
     StartScreen(
         banner = selectStartBanner(chain, modelMembers, configuration),
+        listenChoice = startListenChoice(chain, modelMembers, categories),
         callbacks = StartScreenCallbacks(
             onOpenJoin = { push(FieldAppRoute.JOIN) },
             onOpenHost = { push(FieldAppRoute.HOST) },
@@ -219,28 +215,24 @@ private fun FieldServicesLive(
         }
     }
     Surface(modifier = Modifier.fillMaxSize().testTag(StartFlowTestTags.LIVE_CONTAINER)) {
-        Column(
-            modifier = Modifier.fieldScreenInsetsPadding().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
-        ) {
-            LiveScreen(
-                serviceStatus = inputs.serviceStatus,
-                configuration = inputs.liveViewConfiguration,
-                actions = liveActions,
-                inviteCard = inviteCard,
-                onRequestNewJoinCode = sessionEntry::reissueJoinCode,
-                onOpenSettings = onOpenSettings,
-                optionalPermissionOffer = {
-                    FieldOptionalPermissionOffer(
-                        services.permissions,
-                        FieldPermissionFeatureUse(
-                            listening = inputs.serviceStatus.serviceState == FieldCaptureServiceState.RUNNING,
-                            withOtherPhones = inputs.serviceStatus.mode == FieldServiceMode.SESSION,
-                            flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies,
-                        ),
-                    )
-                },
-            )
-        }
+        LiveScreen(
+            modifier = Modifier.fieldScreenInsetsPadding(),
+            serviceStatus = inputs.serviceStatus,
+            configuration = inputs.liveViewConfiguration,
+            actions = liveActions,
+            inviteCard = inviteCard,
+            onRequestNewJoinCode = sessionEntry::reissueJoinCode,
+            onOpenSettings = onOpenSettings,
+            optionalPermissionOffer = {
+                FieldOptionalPermissionOffer(
+                    services.permissions,
+                    FieldPermissionFeatureUse(
+                        listening = inputs.serviceStatus.serviceState == FieldCaptureServiceState.RUNNING,
+                        withOtherPhones = inputs.serviceStatus.mode == FieldServiceMode.SESSION,
+                        flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies,
+                    ),
+                )
+            },
+        )
     }
 }

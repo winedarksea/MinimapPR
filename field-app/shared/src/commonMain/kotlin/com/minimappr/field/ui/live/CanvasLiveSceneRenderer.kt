@@ -103,7 +103,7 @@ class CanvasLiveSceneRenderer(private val screenConfiguration: LiveScreenConfigu
 }
 
 private fun LiveSceneModel.spokenSummary(): String =
-    "Scene: ${phones.size} ${if (phones.size == 1) "phone" else "phones"}, ${positions.size} located, ${directions.size} directions"
+    "Scene relative to phones, not aligned to north: ${phones.size} ${if (phones.size == 1) "phone" else "phones"}, ${positions.size} located, ${directions.size} directions"
 
 /** One frame's drawing, in back-to-front order. */
 private class ScenePainter(

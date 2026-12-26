@@ -3,6 +3,8 @@ package com.minimappr.field.ui.start
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +34,9 @@ data class StartFlowTopBarAction(val label: String, val onClick: () -> Unit, val
  * Common frame of the Start-flow screens: surface, safe-drawing insets +
  * gutter, a top bar (optional back, title, optional trailing action) and a
  * scrolling column, so small screens (720p A03s) and large font scales fit.
+ * The top bar wraps instead of breaking the title inside a word.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StartFlowScaffold(
     title: String,
@@ -47,21 +51,24 @@ fun StartFlowScaffold(
             modifier = Modifier.fieldScreenInsetsPadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(FieldSpacing.sectionGap),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                backButton?.let {
-                    TextButton(
-                        onClick = it.onBack,
-                        modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(it.testTag),
-                    ) { Text(StartFlowCommonText.BACK) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    backButton?.let {
+                        TextButton(
+                            onClick = it.onBack,
+                            modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(it.testTag),
+                        ) { Text(StartFlowCommonText.BACK) }
+                    }
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
                 }
-                Text(
-                    title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
                 trailingAction?.let {
                     TextButton(
                         onClick = it.onClick,

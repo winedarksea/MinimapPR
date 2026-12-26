@@ -3,6 +3,7 @@ package com.minimappr.field.ui.live
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.minimappr.field.ui.components.FieldCard
+import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
 import com.minimappr.field.ui.theme.FieldTheme
 import kotlinx.coroutines.delay
@@ -45,6 +47,13 @@ sealed interface LiveInviteCardState {
         val maximumFailedAttempts: Int,
     ) : LiveInviteCardState
 }
+
+/**
+ * Whether the invitation shows before anyone asks for it. A join code never
+ * does: whoever sees the screen could use it. The Wi-Fi one holds no secret
+ * and is what a host needs first, so it stays until a phone is connected.
+ */
+internal fun LiveInviteCardState.opensByItself(connectedPeerCount: Int): Boolean = this is LiveInviteCardState.WifiSession && connectedPeerCount == 0
 
 /** "Expires in 4:07", or "Code expired" once past [expiresAtUnixMs]. */
 fun joinCodeCountdownText(expiresAtUnixMs: Long, nowUnixMs: Long): String {
@@ -130,7 +139,7 @@ private fun CellularJoinCodeBody(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
         )
-        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
+        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
     }
     joinCodeFailedAttemptsText(state.failedAttempts, state.maximumFailedAttempts)?.let { text ->
         Text(

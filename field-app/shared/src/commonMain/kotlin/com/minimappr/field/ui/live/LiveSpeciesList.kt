@@ -2,8 +2,7 @@ package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,10 +11,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldCardEmphasis
@@ -66,10 +66,10 @@ internal fun <Row> List<Row>.shownRows(maximumRowCount: Int, showAll: Boolean): 
 private fun CappedCardRows(cards: List<LiveSpeciesCard>, rows: LiveCappedRows) {
     var showAll by rememberSaveable(rows.showAllTestTag) { mutableStateOf(false) }
     cards.shownRows(rows.maximumRowCount, showAll).forEach { card ->
-        LiveSpeciesCardView(card, highlighted = card.soundKey == rows.highlightedSoundKey, onClick = { rows.onToggleHighlight(card.soundKey) })
+        LiveSpeciesCardView(card, selected = card.soundKey == rows.highlightedSoundKey, onClick = { rows.onToggleHighlight(card.soundKey) })
     }
     if (!cards.isCutAt(rows.maximumRowCount)) return
-    TextButton(onClick = { showAll = !showAll }, modifier = Modifier.testTag(rows.showAllTestTag)) {
+    TextButton(onClick = { showAll = !showAll }, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(rows.showAllTestTag)) {
         Text(if (showAll) LiveUserFacingText.SHOW_FEWER else LiveUserFacingText.showAllRecent(cards.size))
     }
 }
@@ -89,12 +89,12 @@ internal fun LiveSpeciesList(
         gunshotExplosionCards, LiveUserFacingText.GUNSHOTS_EXPLOSIONS_HEADER, LiveScreenTestTags.GUNSHOT_EXPLOSION_LIST,
         alertingOrOtherRows(LiveScreenTestTags.SHOW_ALL_GUNSHOTS_EXPLOSIONS),
     )
-    Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = LiveUserFacingText.BIRDS_HEADER, supportingText = if (birdCards.isEmpty()) null else LiveUserFacingText.BIRDS_SUPPORTING)
-        if (birdCards.isEmpty()) {
-            Text(LiveUserFacingText.NOTHING_HEARD_YET, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_EMPTY))
+    // Without any, the empty headline above already says so.
+    if (birdCards.isNotEmpty()) {
+        Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+            FieldSectionHeader(title = LiveUserFacingText.RECENT_CALLS_HEADER, supportingText = LiveUserFacingText.RECENT_CALLS_SUPPORTING)
+            CappedCardRows(birdCards, LiveCappedRows(configuration.speciesListMaximumRowCount, LiveScreenTestTags.SHOW_ALL_BIRDS, highlightedSoundKey, onToggleHighlight))
         }
-        CappedCardRows(birdCards, LiveCappedRows(configuration.speciesListMaximumRowCount, LiveScreenTestTags.SHOW_ALL_BIRDS, highlightedSoundKey, onToggleHighlight))
     }
     if (otherSoundCards.isEmpty()) return
     var otherSoundsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -114,28 +114,44 @@ internal fun LiveSpeciesList(
     }
 }
 
+/** Name, age and newest place; tapped, also the scores and every place, while the scene highlights them. */
 @Composable
-private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onClick: () -> Unit) {
+private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClick: () -> Unit) {
+    val spoken = card.spokenText(selected)
     FieldCard(
+        modifier = Modifier.semantics {
+            contentDescription = spoken
+            stateDescription = if (selected) LiveUserFacingText.DETAIL_SHOWN else LiveUserFacingText.DETAIL_HIDDEN
+        },
         emphasis = when {
-            highlighted -> FieldCardEmphasis.HIGHLIGHTED
+            selected -> FieldCardEmphasis.HIGHLIGHTED
             card.unlikelyHere -> FieldCardEmphasis.MUTED
             else -> FieldCardEmphasis.STANDARD
         },
         onClick = onClick,
         testTag = LiveScreenTestTags.speciesCard(card.soundKey),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(card.commonName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(card.confidenceText(), style = MaterialTheme.typography.labelLarge)
-        }
-        Text("${card.callCountText()} · ${card.lastHeardText()}", style = MaterialTheme.typography.bodyMedium)
-        // One line per drawn bird or call: two robins are two lines, each with its own time.
-        card.locations.forEach { location ->
-            Text(location.text(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(card.commonName, style = MaterialTheme.typography.titleMedium)
+        Text(card.lastHeardText(), style = MaterialTheme.typography.bodyMedium)
+        if (selected) {
+            card.detailLines().forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            Text(card.newestPlaceText(), style = MaterialTheme.typography.bodyMedium)
         }
         if (card.unlikelyHere) {
             Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.unusualHere(card.soundKey)))
         }
     }
 }
+
+private fun LiveSpeciesCard.newestPlaceText(): String {
+    val newest = locations.first().where.text()
+    val others = locations.size - 1
+    return if (others == 0) newest else "$newest, ${LiveUserFacingText.morePlaces(others)}"
+}
+
+/** One line per drawn bird or call: two robins are two lines, each with its own time. */
+private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.text() } + callCountText() + LiveUserFacingText.score(confidenceText())
+
+private fun LiveSpeciesCard.spokenText(withDetail: Boolean): String =
+    spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), unlikelyHere)

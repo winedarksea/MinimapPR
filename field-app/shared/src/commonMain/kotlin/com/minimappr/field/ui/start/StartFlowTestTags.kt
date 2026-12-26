@@ -9,6 +9,7 @@ object StartFlowTestTags {
     const val START_SOLO = "field-start-solo"
     const val START_BANNER = "field-start-banner"
     const val START_BANNER_ACTION = "field-start-banner-action"
+    const val START_BANNER_PROGRESS = "field-start-banner-progress"
 
     const val JOIN_SCREEN = "field-join"
     const val JOIN_BACK = "field-join-back"

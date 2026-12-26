@@ -31,6 +31,8 @@ data class LiveHeadlineCall(
     val heardBy: List<String>,
     /** This call's own pair bearing in words; null when it has none, even if an earlier call had one. */
     val bearingText: String?,
+    /** [bearingText] could be on either side of the two phones' line. */
+    val bearingFitsEitherSide: Boolean,
     /** The same bearing in a few words, for the notification. */
     val shortBearingText: String?,
     /** The range model says this species is unlikely here this week: a mark, never a reason to skip the call. */
@@ -65,6 +67,7 @@ fun FieldSessionPicture.headlineCall(
         heardByNodeIds = heardByNodeIds,
         heardBy = heardByNodeIds.map(::phoneName),
         bearingText = bearing?.let { coupleBearingText(it, configuration) },
+        bearingFitsEitherSide = bearing?.fitsEitherSideOfTheLine(configuration) == true,
         shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
         unusualHere = regional.likelihoodFor(labelId) == FieldRegionalLikelihood.UNLIKELY,
     )

@@ -9,14 +9,11 @@ import com.minimappr.field.ui.FieldChainMemberNouns
 import com.minimappr.field.ui.phoneName
 import com.minimappr.field.ui.theme.FieldStatusTone
 
-/** One phone in the Live header, with its sync dot. */
+/** One phone in the session details, with its sync dot. */
 data class LiveHeaderPhone(val nodeId: UInt, val displayName: String, val isSelf: Boolean, val isSynced: Boolean) {
     val syncTone: FieldStatusTone get() = if (isSynced) FieldStatusTone.OK else FieldStatusTone.WARNING
     val syncDescription: String get() = if (isSynced) LiveUserFacingText.phoneSynced(displayName) else LiveUserFacingText.phoneNotSynced(displayName)
 }
-
-/** "Hosting · Wi-Fi" and the phones of the session. */
-data class LiveHeaderModel(val title: String, val phones: List<LiveHeaderPhone>)
 
 enum class LiveProblemKind { PHONE_WARM, MODEL_MISSING, MODEL_FAILED, SPEAKER_MUTED, PARTNER_SPEAKER_MUTED, CONNECTION_LOST, SESSION_STOPPED }
 
@@ -31,8 +28,7 @@ data class LiveProblemChip(val kind: LiveProblemKind, val label: String, val ton
  * Role and transport. The transport comes from the sync status's
  * `transport_unsealed` (true only on the local-network transport).
  */
-internal fun liveHeaderTitle(session: FieldSessionStatus?, solo: Boolean): String {
-    if (solo) return LiveUserFacingText.LISTENING_SOLO_TITLE
+internal fun liveSessionTitle(session: FieldSessionStatus?): String {
     if (session == null) return LiveUserFacingText.STARTING_TITLE
     val picture = session.picture
     val hostNodeId = picture?.hostNodeId
@@ -67,7 +63,7 @@ internal fun liveHeaderPhones(picture: FieldSessionPicture?, scene: LiveSceneMod
 }
 
 /**
- * The one plain headline, by placed phone count: 1 "Listening" (plus what
+ * What this session can tell about where sounds are, by placed phone count: 1 "Listening" (plus what
  * it is waiting for), 2 directions, 3+ "ready to locate" only while every
  * clock is synced and the layout is fresh and not in a line. The reasons
  * are in [liveStatusDetails], never inferred from the phone count alone.
@@ -78,7 +74,7 @@ internal fun liveStatusLine(
     solo: Boolean,
     statusConfiguration: LiveStatusConfiguration = LiveStatusConfiguration(),
 ): String {
-    if (solo) return LiveUserFacingText.LISTENING
+    if (solo) return LiveUserFacingText.ONE_PHONE_CANNOT_LOCATE
     val picture = session?.picture ?: return LiveUserFacingText.STARTING_SESSION
     val placed = scene.syncedPhoneCount
     if (placed >= 3) {

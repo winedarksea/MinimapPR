@@ -79,7 +79,7 @@ class LiveSceneModelTest {
         val (branch, mirror) = direction.nearFieldCurves
         branch.zip(mirror).forEach { (point, reflected) -> assertPoint(LiveScenePoint(point.xM, -point.yM), reflected) }
         assertPoint(LiveScenePoint(-0.25, -1.0), branch.first(), "couple (1, 1) → scene")
-        assertTrue(liveSceneHints(scene).any { it.contains("drawn twice") })
+        assertTrue(liveSceneHints(scene).any { it.contains("drawn on both sides") })
     }
 
     @Test
@@ -109,7 +109,6 @@ class LiveSceneModelTest {
         val header = liveHeaderPhones(triangle(emptyList()), scene, solo = false)
         assertEquals(listOf(selfId, partnerId, thirdId, fourthId), header.map { it.nodeId })
         assertEquals(listOf(true, true, true, false), header.map { it.isSynced })
-        assertTrue(liveSceneHints(scene).any { it.contains("not aligned to north") }, "a layout solve's frame is never claimed as compass north")
     }
 
     @Test
@@ -164,7 +163,7 @@ class LiveSceneModelTest {
         assertEquals("0.82", robinCard.confidenceText())
         assertEquals("1 call", robinCard.callCountText())
         assertEquals("5 s ago", robinCard.lastHeardText())
-        assertEquals("40° off the line, SM-A037F's end (±3°) · 10 s ago", cards.last().locations.single().text())
+        assertEquals("40° off the line, SM-A037F's end (±3°), either side · 10 s ago", cards.last().locations.single().text())
         assertEquals("heard near SM-A037F, Pixel 3a", LiveSoundWhere.HeardNearby(listOf("SM-A037F", "Pixel 3a")).text())
     }
 

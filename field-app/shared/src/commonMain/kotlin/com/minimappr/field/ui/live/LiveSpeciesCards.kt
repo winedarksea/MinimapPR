@@ -19,7 +19,8 @@ private const val SUB_TEN_METRE_DECIMALS = 1
 sealed interface LiveSoundWhere {
     data class Position(val nearestPhoneName: String, val distanceMeters: Double, val uncertaintyMeters: Double) : LiveSoundWhere
 
-    data class Direction(val description: String) : LiveSoundWhere
+    /** [fitsEitherSide]: two phones cannot tell which side of their line it is on. */
+    data class Direction(val description: String, val fitsEitherSide: Boolean) : LiveSoundWhere
 
     data class HeardNearby(val phoneNames: List<String>) : LiveSoundWhere
 }
@@ -119,14 +120,11 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
 }
 
 private fun FieldSessionPicture.soundLocations(key: LiveSoundKey, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSoundLocation> {
-    // A position always comes with placed phones; none (malformed scene) means no nearest phone to word it from.
     val positioned = scene.positions.filter { it.soundKey == key }.mapNotNull { located ->
-        val nearest = scene.phones.minByOrNull { distanceM(it.position, located.position) } ?: return@mapNotNull null
-        val where = LiveSoundWhere.Position(nearest.displayName, distanceM(nearest.position, located.position), located.relativeHorizontalSigmaMeters)
-        LiveSoundLocation(located.shapeId, where, located.lastHeardAgeSeconds)
+        scene.wherePositioned(located)?.let { LiveSoundLocation(located.shapeId, it, located.lastHeardAgeSeconds) }
     }
     val directed = scene.directions.filter { it.soundKey == key }.map { direction ->
-        LiveSoundLocation(direction.shapeId, LiveSoundWhere.Direction(directionDescription(direction, configuration)), direction.lastHeardAgeSeconds)
+        LiveSoundLocation(direction.shapeId, directionWhere(direction, configuration), direction.lastHeardAgeSeconds)
     }
     val heardNearby = scene.heardNearby.filter { it.soundKey == key }.groupBy { it.shapeId }.map { (shapeId, rings) ->
         LiveSoundLocation(shapeId, LiveSoundWhere.HeardNearby(rings.map { phoneName(it.nodeId) }), rings.first().lastHeardAgeSeconds)
@@ -136,12 +134,20 @@ private fun FieldSessionPicture.soundLocations(key: LiveSoundKey, scene: LiveSce
 }
 
 /** A pair bearing in the couple wording ("40° off the line, …"); a one-phone fan as "direction from …". */
-private fun FieldSessionPicture.directionDescription(direction: LiveSceneDirection, configuration: FieldLiveViewConfiguration): String {
+private fun FieldSessionPicture.directionWhere(direction: LiveSceneDirection, configuration: FieldLiveViewConfiguration): LiveSoundWhere.Direction {
     val pairCallId = (direction.shapeId as? LiveShapeId.Call)?.callId
-    coupleBearings.firstOrNull { it.callId == pairCallId }?.let { return coupleBearingText(it, configuration) }
+    coupleBearings.firstOrNull { it.callId == pairCallId }?.let {
+        return LiveSoundWhere.Direction(coupleBearingText(it, configuration), it.fitsEitherSideOfTheLine(configuration))
+    }
     val from = phoneName(direction.measuredByNodeIds.first())
     val sigmaText = direction.sigmaRad?.radiansToRoundedDegrees()?.let { " (±$it°)" } ?: ""
-    return if (direction.isUnclear) "direction unclear from $from$sigmaText" else "direction from $from$sigmaText"
+    return LiveSoundWhere.Direction(if (direction.isUnclear) "direction unclear from $from$sigmaText" else "direction from $from$sigmaText", fitsEitherSide = false)
+}
+
+/** A drawn position from its nearest phone; null when no phone is placed (malformed scene), as there is nothing to word it from. */
+internal fun LiveSceneModel.wherePositioned(located: LiveScenePosition): LiveSoundWhere.Position? {
+    val nearest = phones.minByOrNull { distanceM(it.position, located.position) } ?: return null
+    return LiveSoundWhere.Position(nearest.displayName, distanceM(nearest.position, located.position), located.relativeHorizontalSigmaMeters)
 }
 
 private fun distanceM(first: LiveScenePoint, second: LiveScenePoint): Double = hypot(first.xM - second.xM, first.yM - second.yM)
@@ -149,10 +155,10 @@ private fun distanceM(first: LiveScenePoint, second: LiveScenePoint): Double = h
 private fun metresText(meters: Double): String =
     if (meters >= WHOLE_METRES_FROM_M) "${meters.roundToInt()} m" else "${meters.formatDecimals(SUB_TEN_METRE_DECIMALS)} m"
 
-/** "about 6.2 m from this phone (±1.5 m)", "40° off the line, …", "heard near this phone, Pixel 3a". */
+/** "about 6.2 m from this phone (±1.5 m)", "40° off the line, …, either side", "heard near this phone, Pixel 3a". */
 fun LiveSoundWhere.text(): String = when (this) {
     is LiveSoundWhere.Position -> "about ${metresText(distanceMeters)} from $nearestPhoneName (±${metresText(uncertaintyMeters)})"
-    is LiveSoundWhere.Direction -> description
+    is LiveSoundWhere.Direction -> if (fitsEitherSide) description + LiveUserFacingText.EITHER_SIDE_SUFFIX else description
     is LiveSoundWhere.HeardNearby -> if (phoneNames.isEmpty()) "heard nearby" else "heard near ${phoneNames.joinToString()}"
 }
 

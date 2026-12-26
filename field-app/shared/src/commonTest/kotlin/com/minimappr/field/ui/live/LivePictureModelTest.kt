@@ -247,8 +247,8 @@ class LivePictureModelTest {
         )
         val scene = sceneOf(p)
         assertEquals("2 phones placed — showing directions. Add a third to locate sounds.", liveStatusLine(connected, scene, solo = false))
-        assertEquals("Hosting · Wi-Fi", liveHeaderTitle(connected, solo = false))
-        assertEquals("Hosting · Cellular", liveHeaderTitle(connected.copy(sync = syncStatus(transportUnsealed = false)), solo = false))
+        assertEquals("Hosting · Wi-Fi", liveSessionTitle(connected))
+        assertEquals("Hosting · Cellular", liveSessionTitle(connected.copy(sync = syncStatus(transportUnsealed = false))))
         assertEquals(
             listOf(
                 LiveProblemChip(LiveProblemKind.MODEL_MISSING, "Drone detection model missing", FieldStatusTone.PROBLEM, "yamnet"),
@@ -263,8 +263,7 @@ class LivePictureModelTest {
         assertEquals("SM-A037F: speaker muted or too quiet", warmAndMuted.last().label)
         assertEquals(listOf(LiveProblemKind.SPEAKER_MUTED), liveProblemChips(connected.copy(sync = syncStatus(ownChirpInaudible = true)), null, solo = false).map { it.kind })
         val soloScene = thisPhoneOnlyLiveScene(configuration, LiveTestPictures.screenConfiguration)
-        assertEquals("Listening", liveStatusLine(null, soloScene, solo = true))
-        assertEquals("Listening solo", liveHeaderTitle(null, solo = true))
+        assertEquals(LiveUserFacingText.ONE_PHONE_CANNOT_LOCATE, liveStatusLine(null, soloScene, solo = true))
         assertEquals("Starting session…", liveStatusLine(null, soloScene, solo = false))
         assertTrue(liveProblemChips(null, classifier = null, solo = false).isEmpty(), "no model verdict before the worker is up")
     }

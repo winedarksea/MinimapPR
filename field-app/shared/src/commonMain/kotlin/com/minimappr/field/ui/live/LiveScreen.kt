@@ -1,36 +1,37 @@
 package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.min
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.theme.FieldSpacing
+import kotlinx.coroutines.launch
 
 /**
- * Running session or solo listening: header (role · transport, phones,
- * Stop), one status line and problem chips, the invite card while hosting,
- * the scene (height-capped so cards stay above the fold), then species
- * cards with "Other sounds" collapsed. Scrolls inside the caller's column.
+ * Running session or solo listening. A fixed bar (state, connected phones,
+ * Stop) over a scrolling column: the newest call, problems, the invitation
+ * while open, where sounds were, recent calls by species, session details.
+ * Fills the caller's space and scrolls by itself.
  *
  * [inviteCard] is filled by the Start flow (Wi-Fi session name or cellular
- * join code); null hides the card. [sceneRenderer] is the seam a map
- * renderer replaces.
+ * join code) and shown behind Invite; null means this phone does not host.
+ * [sceneRenderer] is the seam a map renderer replaces.
  */
 @Composable
 fun LiveScreen(
@@ -49,36 +50,48 @@ fun LiveScreen(
     optionalPermissionOffer: @Composable () -> Unit = {},
 ) {
     val model = liveScreenModel(serviceStatus, configuration, screenConfiguration, entityPositionUncertainty)
-    var highlightedSoundKey by remember { mutableStateOf<LiveSoundKey?>(null) }
+    var selectedSoundKey by remember { mutableStateOf<LiveSoundKey?>(null) }
     // A highlight for a species no longer listed would dim everything for nothing.
-    val visibleHighlight = highlightedSoundKey?.takeIf { key -> (model.droneCards + model.gunshotExplosionCards + model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
-    Column(modifier = modifier.testTag(LiveScreenTestTags.SCREEN), verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
-        LiveHeader(model.header, actions.onStopService, onOpenSettings, screenConfiguration.headerStackedLayoutMinimumFontScale)
-        LiveStatusAndProblems(model.statusLine, model.statusDetails, model.problemChips)
-        optionalPermissionOffer()
-        inviteCard?.let { state ->
-            LiveInviteCard(state, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
-        }
-        LiveSceneSection(model, visibleHighlight, sceneRenderer, configuration)
-        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.gunshotExplosionCards, model.birdCards, model.otherSoundCards), configuration, visibleHighlight) { key ->
-            highlightedSoundKey = if (highlightedSoundKey == key) null else key
-        }
-    }
-}
+    val visibleSelection = selectedSoundKey?.takeIf { key -> (model.droneCards + model.gunshotExplosionCards + model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
+    var inviteOpenedOrClosedByUser by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val inviteIsOpen = inviteCard != null &&
+        (inviteOpenedOrClosedByUser ?: inviteCard.opensByItself(connectedPeerCount = serviceStatus.session?.transport?.connectedPeerCount ?: 0))
+    val bodyScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
-@Composable
-private fun LiveSceneSection(model: LiveScreenModel, highlightedSoundKey: LiveSoundKey?, renderer: LiveSceneRenderer, configuration: FieldLiveViewConfiguration) {
-    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sceneHeight = min(maxWidth, windowHeight * configuration.plotMaximumHeightFractionOfWindow)
-        renderer.Scene(model.scene, highlightedSoundKey, Modifier.fillMaxWidth().height(sceneHeight))
-    }
-    if (model.sceneHints.isNotEmpty()) {
-        Text(
-            model.sceneHints.joinToString(" "),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag(LiveScreenTestTags.SCENE_HINTS),
+    Column(modifier = modifier.fillMaxSize().testTag(LiveScreenTestTags.SCREEN)) {
+        LiveStatusBar(
+            model.statusBar,
+            LiveStatusBarActions(
+                onStop = actions.onStopService,
+                onOpenSettings = onOpenSettings,
+                onToggleInvite = inviteCard?.let {
+                    {
+                        inviteOpenedOrClosedByUser = !inviteIsOpen
+                        // It opens near the top of the list, which may be scrolled away.
+                        if (!inviteIsOpen) scope.launch { bodyScroll.animateScrollTo(0) }
+                    }
+                },
+                inviteIsOpen = inviteIsOpen,
+            ),
+            screenConfiguration.statusBarMaximumHeightFractionOfWindow,
         )
+        HorizontalDivider()
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(bodyScroll).padding(vertical = FieldSpacing.medium),
+            verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
+        ) {
+            LiveHeadlineCard(model.headlineCall, model.headlineWhere)
+            LiveProblemChips(model.problemChips)
+            if (inviteCard != null && inviteIsOpen) {
+                LiveInviteCard(inviteCard, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
+            }
+            optionalPermissionOffer()
+            LiveLocationSection(model, visibleSelection, sceneRenderer, configuration.plotMaximumHeightFractionOfWindow)
+            LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.gunshotExplosionCards, model.birdCards, model.otherSoundCards), configuration, visibleSelection) { key ->
+                selectedSoundKey = if (selectedSoundKey == key) null else key
+            }
+            LiveSessionDetails(model.statusDetails, model.phones)
+        }
     }
 }

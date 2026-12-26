@@ -24,12 +24,14 @@ data class LiveScreenConfiguration(
     val sceneEntityExtentMarginFactor: Double = 1.1,
     /** Scene canvas inset as a fraction of its smaller side (keeps phones and the scale bar off the edge). */
     val sceneCanvasMarginFraction: Float = 0.08f,
+    /** The fixed bar never takes more of the window than this; past it (large text in landscape) the bar scrolls. */
+    val statusBarMaximumHeightFractionOfWindow: Float = 0.5f,
     /**
-     * Font scale from which the header's Settings / Stop buttons sit under
-     * the title instead of beside it (at 1.3x on a 360 dp phone the side
-     * buttons leave the title under ~100 dp).
+     * The headline takes its bird's position only when that position is at
+     * most this much older than the call: the two times come from different
+     * roundings, while a position from an earlier call is seconds older.
      */
-    val headerStackedLayoutMinimumFontScale: Float = 1.3f,
+    val headlinePositionMaximumLagSeconds: Double = 0.5,
     /** The cellular invite card's countdown re-renders this often. */
     val inviteCountdownRefreshMilliseconds: Long = 1_000,
 )
