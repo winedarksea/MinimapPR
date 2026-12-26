@@ -22,6 +22,9 @@ struct Transcript {
     #[serde(default)]
     detection_id: Option<String>,
     created_ns: i64,
+    /// `None` when only the text was kept, which is the default.
+    #[serde(default)]
+    audio_path: Option<String>,
 }
 
 fn transcript_detail_url(transcript_id: &str) -> String {
@@ -86,6 +89,7 @@ pub fn TranscriptAudioAnalysisView(transcript_id: String) -> impl IntoView {
                 (_, Some(message)) => view! { <div class="daily-error">{message}</div> }.into_any(),
                 (None, None) => view! { <div class="muted">"Loading transcript..."</div> }.into_any(),
                 (Some(record), None) => {
+                    let has_kept_clip = record.audio_path.as_deref().is_some_and(|path| !path.is_empty());
                     let detection_href = record.detection_id.as_ref()
                         .map(|id| format!("/audio/d/{}", js_sys::encode_uri_component(id)));
                     view! {
@@ -105,16 +109,22 @@ pub fn TranscriptAudioAnalysisView(transcript_id: String) -> impl IntoView {
                             </dl>
                             <p class="transcript-review-text">{record.text}</p>
                         </section>
-                        <DetectionAudioAnalysisView
-                            detection_id=transcript_id.clone()
-                            show_expand_link=false
-                            container_class="audio-page".to_string()
-                            instance_prefix="transcript-page".to_string()
-                            audio_url_override=audio_url.clone()
-                            download_url_override=audio_url.clone()
-                            load_detection_metadata=false
-                            analysis_title="Transcript audio".to_string()
-                        />
+                        {if has_kept_clip {
+                            view! {
+                                <DetectionAudioAnalysisView
+                                    detection_id=transcript_id.clone()
+                                    show_expand_link=false
+                                    container_class="audio-page".to_string()
+                                    instance_prefix="transcript-page".to_string()
+                                    audio_url_override=audio_url.clone()
+                                    download_url_override=audio_url.clone()
+                                    load_detection_metadata=false
+                                    analysis_title="Transcript audio".to_string()
+                                />
+                            }.into_any()
+                        } else {
+                            view! { <p class="muted">"No clip was kept for this transcript."</p> }.into_any()
+                        }}
                     }.into_any()
                 }
             }}

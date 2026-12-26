@@ -4,6 +4,7 @@
 //! `classifiers/chaining.py`): `label` for the first classifier, `member:label` for the others.
 //! The first one is named only in the feature summary.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -12,6 +13,9 @@ pub(super) type ScoresByKey = BTreeMap<String, Option<f64>>;
 
 const SCORE_AT_CALL_TIME_ORIGIN: &str = "highest score at the time of this call";
 const UNKNOWN_CLASSIFIER_ORIGIN: &str = "classifier not recorded";
+/// Stages that empty the score map when a clip may hold another caller, and keep the scores in
+/// their own record (`core/point_network_call_classification.py`, `core/onset_cluster_attribution_stage.py`).
+const SCORE_WITHHOLDING_STAGES: [&str; 2] = ["point_network_clip", "onset_attribution"];
 const ORIGIN_SEPARATOR: &str = " › ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +31,8 @@ pub(super) enum ClassifierScoreEvidence {
     /// The classification timed out or failed; the server then stores an empty map.
     ClassificationInterrupted { reason: String },
     KnownEmpty,
+    /// The clip was scored, but the server could not tell whether these belong to this call.
+    NotAttributed(Vec<ClassifierScore>),
     /// Highest first.
     Scored(Vec<ClassifierScore>),
 }
@@ -39,11 +45,26 @@ pub(super) fn classifier_score_evidence(
         return ClassifierScoreEvidence::NotRecorded;
     };
     if scores.is_empty() {
+        if let Some(withheld) = withheld_scores(feature_summary) {
+            return ClassifierScoreEvidence::NotAttributed(scores_with_origin(&withheld, feature_summary));
+        }
         return match interruption_reason(feature_summary) {
             Some(reason) => ClassifierScoreEvidence::ClassificationInterrupted { reason },
             None => ClassifierScoreEvidence::KnownEmpty,
         };
     }
+    ClassifierScoreEvidence::Scored(scores_with_origin(scores, feature_summary))
+}
+
+fn withheld_scores(feature_summary: Option<&Value>) -> Option<ScoresByKey> {
+    SCORE_WITHHOLDING_STAGES
+        .iter()
+        .filter_map(|stage| ScoresByKey::deserialize(feature_summary?.get(stage)?.get("unattributed_scores")?).ok())
+        .find(|scores| !scores.is_empty())
+}
+
+/// Highest first.
+fn scores_with_origin(scores: &ScoresByKey, feature_summary: Option<&Value>) -> Vec<ClassifierScore> {
     let first_classifier = first_classifier_name(scores, feature_summary);
     let mut scored: Vec<ClassifierScore> = scores
         .iter()
@@ -61,7 +82,7 @@ pub(super) fn classifier_score_evidence(
         .collect();
     let rank = |entry: &ClassifierScore| entry.score.unwrap_or(f64::NEG_INFINITY);
     scored.sort_by(|left, right| rank(right).total_cmp(&rank(left)));
-    ClassifierScoreEvidence::Scored(scored)
+    scored
 }
 
 /// `core/classification.py` writes these reasons when it gives up on a clip.
@@ -151,6 +172,19 @@ mod tests {
             ClassifierScoreEvidence::ClassificationInterrupted { reason: "it failed with OSError".to_string() }
         );
         assert_eq!(classifier_score_evidence(Some(&ScoresByKey::new()), None), ClassifierScoreEvidence::KnownEmpty);
+    }
+
+    #[test]
+    fn withheld_scores_are_neither_empty_nor_this_calls() {
+        for stage in SCORE_WITHHOLDING_STAGES {
+            let withheld = json!({stage: {"unattributed_scores": {"Robin": 0.9}}, "winner_member": "birdnet"});
+            let ClassifierScoreEvidence::NotAttributed(scores) = evidence(json!({}), withheld) else {
+                panic!("{stage} withheld its scores");
+            };
+            assert_eq!((scores[0].label.as_str(), scores[0].origin.as_str()), ("Robin", "birdnet"));
+            let nothing_withheld = json!({stage: {"unattributed_scores": {}}});
+            assert_eq!(evidence(json!({}), nothing_withheld), ClassifierScoreEvidence::KnownEmpty);
+        }
     }
 
     #[test]
