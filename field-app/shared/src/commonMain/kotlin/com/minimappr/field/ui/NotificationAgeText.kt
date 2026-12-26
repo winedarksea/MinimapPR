@@ -1,5 +1,7 @@
 package com.minimappr.field.ui
 
+import com.minimappr.field.ui.live.LiveUserFacingText
+
 private const val SECONDS_PER_MINUTE = 60.0
 private const val SECONDS_PER_HOUR = 3_600.0
 private const val NANOSECONDS_PER_SECOND = 1e9
@@ -17,9 +19,8 @@ fun notificationAgeText(ageSeconds: Double): String = when {
     else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
 }
 
-/** The summary with its age appended to the text, given the picture's session time; unchanged without both times. */
+/** The summary with its age appended to the text, or with "received, time unknown" when either time is missing. */
 fun NotificationSpeciesSummary.withAgeText(pictureSessionTimeNs: Long?): NotificationSpeciesSummary {
-    val detectedNs = newestCallSessionTimeNs ?: return this
-    val nowNs = pictureSessionTimeNs ?: return this
-    return copy(text = "$text · ${notificationAgeText((nowNs - detectedNs) / NANOSECONDS_PER_SECOND)}")
+    val ageSeconds = newestCallSessionTimeNs?.let { capturedNs -> pictureSessionTimeNs?.let { nowNs -> (nowNs - capturedNs) / NANOSECONDS_PER_SECOND } }
+    return copy(text = "$text · ${ageSeconds?.let(::notificationAgeText) ?: LiveUserFacingText.RECEIVED_TIME_UNKNOWN}")
 }

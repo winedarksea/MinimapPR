@@ -4,7 +4,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** The notification's coarse age buckets, and their wording on the summary. */
@@ -25,19 +24,19 @@ class NotificationAgeTextTest {
     }
 
     @Test
-    fun summaryTextGainsTheAgeOnlyWhenBothTimesAreKnown() {
-        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", newestCallSessionTimeNs = 100 * secondNs)
+    fun summaryTextGainsTheAgeOrSaysTheTimeIsUnknown() {
+        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
         assertEquals("40° toward SM-A037F (±3°) · just now", summary.withAgeText(130 * secondNs).text)
         assertEquals("40° toward SM-A037F (±3°) · 1 min ago", summary.withAgeText(175 * secondNs).text)
         assertEquals(summary.title, summary.withAgeText(175 * secondNs).title)
-        assertSame(summary, summary.withAgeText(null))
+        assertEquals("40° toward SM-A037F (±3°) · received, time unknown", summary.withAgeText(null).text)
         val untimed = summary.copy(newestCallSessionTimeNs = null)
-        assertSame(untimed, untimed.withAgeText(175 * secondNs))
+        assertEquals("40° toward SM-A037F (±3°) · received, time unknown", untimed.withAgeText(175 * secondNs).text)
     }
 
     @Test
     fun theWordingChangesOnlyAtBucketEdgesSoTheTickerRepostsRarely() {
-        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", newestCallSessionTimeNs = 0L)
+        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", callId = 1u, newestCallSessionTimeNs = 0L)
         val wordings = (0L..600L step 30L).map { seconds -> summary.withAgeText(seconds * secondNs).text }.distinct()
         assertEquals(11, wordings.size, "just now + 1..10 min over ten minutes of 30 s ticks: $wordings")
     }
@@ -45,7 +44,7 @@ class NotificationAgeTextTest {
     /** A clock refit moves the call time a little; the posted text must not re-post. */
     @Test
     fun aClockRefitThatKeepsTheWordingRendersTheSame() {
-        val beforeRefit = NotificationSpeciesSummary("Robin 0.82", "broadside (±18°)", newestCallSessionTimeNs = 100 * secondNs)
+        val beforeRefit = NotificationSpeciesSummary("Robin 0.82", "broadside (±18°)", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
         val afterRefit = beforeRefit.copy(newestCallSessionTimeNs = 100 * secondNs + 200_000_000L)
         val wordedBefore = beforeRefit.withAgeText(130 * secondNs)
         val wordedAfter = afterRefit.withAgeText(130 * secondNs)
@@ -53,5 +52,6 @@ class NotificationAgeTextTest {
         assertTrue(wordedBefore.rendersSameAs(wordedAfter))
         assertFalse(wordedBefore.rendersSameAs(beforeRefit.withAgeText(175 * secondNs)), "a new age bucket re-posts")
         assertFalse(wordedBefore.rendersSameAs(wordedBefore.copy(title = "Robin 0.91")), "a new score re-posts")
+        assertFalse(wordedBefore.rendersSameAs(null), "back to the idle text re-posts")
     }
 }

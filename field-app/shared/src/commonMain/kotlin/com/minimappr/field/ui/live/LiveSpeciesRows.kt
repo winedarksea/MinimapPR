@@ -12,7 +12,7 @@ import kotlin.math.abs
 
 private const val NANOSECONDS_PER_SECOND = 1e9
 
-/** One species heard in the session (the species cards and the notification's newest line build on it). */
+/** One species heard in the session (the species cards and the sound alerts build on it). */
 data class SpeciesRow(
     val labelId: UInt?,
     val commonName: String,
@@ -71,38 +71,37 @@ internal fun FieldSessionPicture.ageSecondsOf(eventSessionTimeNs: Long?): Double
 /**
  * Species rows (birds and other sounds alike), newest first, built from the
  * host's calls: a call counts once however many overlapping windows or
- * phones heard it. "Newest" is position in `calls`, the host's log order,
- * which every phone shares and which needs no clock. A row's bearing is
- * the couple bearing of its newest call that has one, joined by call id
- * (the host keeps at most one per call), unless that call is more than the
- * match window older than the row's newest call.
+ * phones heard it. "Newest" follows [order]. A row sums up several calls: its
+ * phones are everyone who heard the species, and its bearing is the couple
+ * bearing of its newest call that has one, joined by call id (the host
+ * keeps at most one per call), unless that call is more than the match
+ * window older than the row's newest call. For one call's own phones and
+ * bearing use [headlineCall].
  */
 fun FieldSessionPicture.speciesRows(
     names: FieldSpeciesNameLookup,
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+    order: LiveCallOrder = LiveCallOrder.CAPTURE_TIME,
 ): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
     val bearingsByCallId = coupleBearings.associateBy { it.callId }
-    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
-    return calls.withIndex()
-        .groupBy { it.value.labelId }
-        .map { (labelId, indexedCalls) ->
-            val newestIndexed = indexedCalls.last()
-            val newest = newestIndexed.value
-            val newestNs = newest.sessionTimeNs(earliestWindowStartNsByCallId)
-            val bearing = indexedCalls.asReversed().firstNotNullOfOrNull { (_, call) ->
-                call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf {
-                    withinWindow(call.sessionTimeNs(earliestWindowStartNsByCallId), newestNs, matchWindowNs)
-                }
+    // groupBy keeps first-seen order, so rows come out by their newest call.
+    return callsNewestFirst(order)
+        .groupBy { it.call.labelId }
+        .map { (labelId, callsOfLabel) ->
+            val newest = callsOfLabel.first().call
+            val newestNs = callsOfLabel.first().captureSessionTimeNs
+            val bearing = callsOfLabel.firstNotNullOfOrNull { (call, _, captureNs) ->
+                call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf { withinWindow(captureNs, newestNs, matchWindowNs) }
             }
-            val heardByNodeIds = indexedCalls.flatMap { it.value.heardByNodeIds }.distinct().sorted()
-            newestIndexed.index to SpeciesRow(
+            val heardByNodeIds = callsOfLabel.flatMap { it.call.heardByNodeIds }.distinct().sorted()
+            SpeciesRow(
                 labelId = labelId,
                 commonName = names.commonNameOrId(labelId),
                 latestScore = newest.bestScore,
-                bestScore = indexedCalls.mapNotNull { it.value.bestScore }.maxOrNull(),
-                callCount = indexedCalls.size,
+                bestScore = callsOfLabel.mapNotNull { it.call.bestScore }.maxOrNull(),
+                callCount = callsOfLabel.size,
                 heardByNodeIds = heardByNodeIds,
                 heardBy = heardByNodeIds.map(::phoneName),
                 newestCallHeardByNodeIds = newest.heardByNodeIds.distinct().sorted(),
@@ -115,8 +114,6 @@ fun FieldSessionPicture.speciesRows(
                 regionalLikelihood = regional.likelihoodFor(labelId),
             )
         }
-        .sortedByDescending { (newestCallIndex, _) -> newestCallIndex }
-        .map { (_, row) -> row }
 }
 
 private fun withinWindow(bearingCallNs: Long?, newestCallNs: Long?, windowNs: Long): Boolean =

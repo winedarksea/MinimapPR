@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** "Unusual here" flagging (muted, sorted below, notification) and the best · last score text. */
+/** "Unusual here" flagging (muted and marked in place, notification) and the best · last score text. */
 class LiveRegionalAndScoreTest {
     private val configuration = LiveTestPictures.liveViewConfiguration
 
@@ -43,7 +43,7 @@ class LiveRegionalAndScoreTest {
         ::birdnetRowOfSessionLabelId,
     )
 
-    // Wren is newest, so without flagging it would lead the list.
+    // Wren is newest, so it leads the list, flagged or not.
     private val robinThenWren = picture(
         emptyList(), emptyList(),
         listOf(call(1u, 80 * SECOND_NS, 0.7f, listOf(selfId), label = robin), call(2u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wren)),
@@ -55,35 +55,34 @@ class LiveRegionalAndScoreTest {
     )
 
     @Test
-    fun unlikelySpeciesAreMutedAndListedBelowLikelyOnes() {
+    fun unlikelySpeciesAreMarkedAndKeepTheirPlaceByTime() {
         val flagged = screen(robinThenWren, regional).birdCards
-        assertEquals(listOf("American Robin", "House Wren"), flagged.map { it.commonName })
-        assertEquals(listOf(false, true), flagged.map { it.unlikelyHere })
+        assertEquals(listOf("House Wren", "American Robin"), flagged.map { it.commonName })
+        assertEquals(listOf(true, false), flagged.map { it.unlikelyHere })
         val unflagged = screen(robinThenWren, FieldRegionalPicture.INACTIVE).birdCards
-        assertEquals(listOf("House Wren", "American Robin"), unflagged.map { it.commonName }, "inactive check: newest first, nothing muted")
+        assertEquals(flagged.map { it.commonName }, unflagged.map { it.commonName }, "flagging marks, it does not reorder")
         assertTrue(unflagged.none { it.unlikelyHere })
     }
 
     @Test
-    fun sortingKeepsNewestFirstWithinEachGroupAndTheCapAppliesAfter() {
+    fun theNewestUnlikelyBirdStaysInsideTheRowCapAndTheModelKeepsEveryCard() {
         val cap = configuration.speciesListMaximumRowCount
         // `cap` unnamed labels (UNKNOWN: listed with birds, never flagged), then the unlikely wren as the newest call.
         val unnamedCalls = (0 until cap).map { index -> call((index + 1).toULong(), (10L + index) * SECOND_NS, 0.5f, listOf(selfId), label = sessionLabelId(FieldClassifierModelIds.BIRDNET, (9_000 + index).toUInt())) }
         val calls = unnamedCalls + call(100u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wren)
         val rows = picture(emptyList(), emptyList(), calls).speciesRows(names, configuration, regional)
-        assertEquals(FieldRegionalLikelihood.UNLIKELY, rows.first().regionalLikelihood, "newest row before sorting")
+        assertEquals(FieldRegionalLikelihood.UNLIKELY, rows.first().regionalLikelihood)
         val cards = screen(picture(emptyList(), emptyList(), calls), regional).birdCards
-        assertEquals(cap, cards.size)
-        assertFalse(cards.any { it.unlikelyHere }, "sorted below, the wren falls past the cap")
-        assertEquals((cap - 1 downTo 0).map { "label ${sessionLabelId(FieldClassifierModelIds.BIRDNET, (9_000 + it).toUInt())}" }, cards.map { it.commonName }, "newest first within the likely group")
+        assertEquals("House Wren", cards.first().commonName)
+        assertTrue(cards.first().unlikelyHere)
+        assertEquals(cap + 1, cards.size, "the screen cuts the list and offers the rest")
+        assertTrue(cards.isCutAt(cap))
     }
 
     @Test
-    fun theNotificationPrefersALikelyBirdAndMarksAnUnusualOne() {
-        assertEquals("American Robin 0.7", robinThenWren.notificationSpecies(names, configuration, regional)?.title)
-        val onlyWren = picture(emptyList(), emptyList(), listOf(call(1u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wren)))
-        assertEquals("House Wren 0.6 (unusual here)", onlyWren.notificationSpecies(names, configuration, regional)?.title)
-        assertEquals("House Wren 0.6", onlyWren.notificationSpecies(names, configuration)?.title)
+    fun theNotificationShowsTheNewestBirdAndMarksAnUnusualOne() {
+        assertEquals("House Wren 0.6 (unusual here)", robinThenWren.notificationSpecies(names, configuration, regional)?.title)
+        assertEquals("House Wren 0.6", robinThenWren.notificationSpecies(names, configuration)?.title)
     }
 
     @Test

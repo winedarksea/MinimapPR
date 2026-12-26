@@ -15,6 +15,9 @@ data class LiveScreenModel(
     val scene: LiveSceneModel,
     /** Plain-words notes under the scene about what its frame can and cannot say. */
     val sceneHints: List<String>,
+    /** The newest named bird call, the same one the notification shows; null when none was heard. */
+    val headlineCall: LiveHeadlineCall?,
+    // The card lists below are complete; the screen cuts them to its row caps and offers the rest.
     /** Drone-category labels, newest first; listed above the birds. */
     val droneCards: List<LiveSpeciesCard>,
     /** Gunshot / explosion labels (experimental), newest first; listed above the birds. */
@@ -41,13 +44,9 @@ fun liveScreenModel(
     val scene = picture?.liveSceneModel(
         LiveSceneInputs(session.sync, names, liveViewConfiguration, screenConfiguration, entityPositionUncertainty),
     ) ?: thisPhoneOnlyLiveScene(liveViewConfiguration, screenConfiguration)
-    // Unlikely-here cards go below the rest, newest-first order kept within each part (stable sort), before the row caps.
-    val cards = picture?.liveSpeciesCards(rows, scene, liveViewConfiguration).orEmpty().sortedBy { it.unlikelyHere }
+    // An unlikely-here card keeps its place: moved down, the newest bird would fall past the row cap.
+    val cards = picture?.liveSpeciesCards(rows, scene, liveViewConfiguration).orEmpty()
     val cardsByCategory = cards.groupBy { it.category }
-    val otherSoundCards = cardsByCategory[FieldSoundCategory.OTHER_SOUND].orEmpty()
-    val droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty()
-    val gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty()
-    val birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN }
     return LiveScreenModel(
         header = LiveHeaderModel(liveHeaderTitle(session, solo), liveHeaderPhones(picture, scene, solo)),
         statusLine = liveStatusLine(session, scene, solo, statusConfiguration),
@@ -55,10 +54,11 @@ fun liveScreenModel(
         problemChips = liveProblemChips(session, serviceStatus.classifier, solo),
         scene = scene,
         sceneHints = liveSceneHints(scene),
-        droneCards = droneCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
-        gunshotExplosionCards = gunshotExplosionCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
-        birdCards = birdCards.take(liveViewConfiguration.speciesListMaximumRowCount),
-        otherSoundCards = otherSoundCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
+        headlineCall = picture?.headlineCall(names, liveViewConfiguration, serviceStatus.regional),
+        droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty(),
+        gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty(),
+        birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN },
+        otherSoundCards = cardsByCategory[FieldSoundCategory.OTHER_SOUND].orEmpty(),
     )
 }
 
