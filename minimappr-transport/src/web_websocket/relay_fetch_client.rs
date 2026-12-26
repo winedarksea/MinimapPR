@@ -5,7 +5,7 @@
 //! serves the PWA from the same Worker; local dev proxies `/v1/*`).
 
 use minimappr_relay_wire::relay_http_api::{
-    issue_join_code_path, CreateRelaySessionRequest, CreateRelaySessionResponse,
+    issue_join_code_path, revoke_join_code_path, CreateRelaySessionRequest, CreateRelaySessionResponse,
     IssuedJoinCodeLookup, ResolveJoinCodeRequest, ResolveJoinCodeResponse, CREATE_SESSION_PATH,
     HEALTH_PATH, RESOLVE_JOIN_CODE_PATH,
 };
@@ -55,6 +55,11 @@ impl RelayFetchClient {
     ) -> Result<IssuedJoinCodeLookup, WebRelayError> {
         let path = issue_join_code_path(relay_session_name);
         decode_json(&self.send("POST", &path, None, Some(host_token)).await?)
+    }
+
+    /// Host: the relay stops resolving this lookup code.
+    pub async fn revoke_join_code(&self, lookup_code: &str, host_token: &str) -> Result<(), WebRelayError> {
+        self.send("DELETE", &revoke_join_code_path(lookup_code), None, Some(host_token)).await.map(|_| ())
     }
 
     /// Joiner: trades the *lookup* half of a join code for a role token.
