@@ -6,11 +6,12 @@ import base64
 import json
 import random
 import time
+from dataclasses import replace
 
 import pytest
 
-from minimappr.storage import detection_paging
-from minimappr.storage.detection_paging import MOST_CALLS_NAMED_IN_A_CURSOR, DetectionPageCursor, UnusablePageCursor
+from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
+from minimappr.storage.storage_limits import StorageLimits
 from tests.analytics_route_test_helpers import (
     MINUTE_NS,
     NOW_NS,
@@ -174,8 +175,8 @@ async def test_a_cursor_older_than_the_kept_changes_is_refused_not_answered_wron
 
 
 async def test_a_list_that_too_many_calls_crossed_is_begun_again(served, monkeypatch) -> None:
-    monkeypatch.setattr(detection_paging, "MOST_CALLS_NAMED_IN_A_CURSOR", 1)
     client, storage = served
+    monkeypatch.setattr(storage, "_limits", StorageLimits(calls_named_in_a_page_cursor=1))
     stored = [await store_call(storage, minutes_ago=index) for index in range(1, 7)]
     cursor = (await answer_of(client, "detections", limit=2))["next_cursor"]
     await _move_call(storage, stored[0], minutes_ago=9)
@@ -183,6 +184,31 @@ async def test_a_list_that_too_many_calls_crossed_is_begun_again(served, monkeyp
     assert ids_of([second]) == stored[2:4]
     await _move_call(storage, stored[1], minutes_ago=9)
     answer = await client.get("/api/v1/analytics/detections", params={"limit": 2, "cursor": second["next_cursor"]})
+    assert answer.status_code == 400 and "start again" in answer.json()["detail"]
+
+
+async def test_a_cursor_forgets_a_moved_call_once_the_list_has_passed_it(served, monkeypatch) -> None:
+    client, storage = served
+    monkeypatch.setattr(storage, "_limits", StorageLimits(calls_named_in_a_page_cursor=1))
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 13)]
+    pages = [await answer_of(client, "detections", limit=2)]
+    # Each page a call already sent moves just past the place of the list: twelve in all, one named at a time.
+    while pages[-1]["next_cursor"] is not None:
+        sent = pages[-1]["detections"][0]["id"]
+        last_heard_minutes_ago = (NOW_NS - pages[-1]["detections"][-1]["timestamp_ns"]) / MINUTE_NS
+        await _move_call(storage, sent, minutes_ago=last_heard_minutes_ago + 0.5)
+        pages.append(await answer_of(client, "detections", limit=2, cursor=pages[-1]["next_cursor"]))
+    assert ids_of(pages) == stored
+    assert {page["total"] for page in pages} == {12}
+
+
+async def test_a_cursor_that_names_more_calls_than_allowed_is_refused(served) -> None:
+    client, storage = served
+    for minutes_ago in (1, 2):
+        await store_call(storage, minutes_ago=minutes_ago)
+    cursor = DetectionPageCursor.decode((await answer_of(client, "detections", limit=1))["next_cursor"])
+    forged = replace(cursor, sent_but_now_older=tuple(map(str, range(StorageLimits().calls_named_in_a_page_cursor + 1))))
+    answer = await client.get("/api/v1/analytics/detections", params={"limit": 1, "cursor": forged.encode()})
     assert answer.status_code == 400 and "start again" in answer.json()["detail"]
 
 
@@ -250,8 +276,7 @@ def test_a_cursor_survives_its_address_and_a_forged_one_is_refused() -> None:
     assert DetectionPageCursor.decode(cursor.encode()) == cursor
     good = [1, 2, 3, 4, 5, 6, "a", "b", [], []]
     forged = [
-        good[:-1], [True, *good[1:]], [-1, *good[1:]], [2**63, *good[1:]], [*good[:-1], [7]],
-        [*good[:-1], ["a"] * (MOST_CALLS_NAMED_IN_A_CURSOR + 1)], {}, 7,
+        good[:-1], [True, *good[1:]], [-1, *good[1:]], [2**63, *good[1:]], [*good[:-1], [7]], {}, 7,
     ]
     for values in forged:
         with pytest.raises(UnusablePageCursor):

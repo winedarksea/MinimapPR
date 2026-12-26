@@ -1,6 +1,7 @@
 //! Sends Stop, and keeps sending it.
 
 use super::board::{CameraLine, CameraMovement, MovementBoard, StopState};
+use super::known_cameras::{with_known_cameras, KnownCameras};
 use crate::api::stop_ptz_node;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -21,11 +22,16 @@ const LINGER_MS: u32 = 1_500;
 pub struct CameraMovements {
     board: RwSignal<MovementBoard>,
     press_count: StoredValue<u32>,
+    pub(super) known_cameras: KnownCameras,
 }
 
 /// Call once in the app; views get it with `use_camera_movements`.
 pub fn provide_camera_movements() {
-    provide_context(CameraMovements { board: RwSignal::new(MovementBoard::default()), press_count: StoredValue::new(0) });
+    provide_context(CameraMovements {
+        board: RwSignal::new(MovementBoard::default()),
+        press_count: StoredValue::new(0),
+        known_cameras: KnownCameras::load(),
+    });
 }
 
 pub fn use_camera_movements() -> CameraMovements {
@@ -37,8 +43,24 @@ impl CameraMovements {
         self.board.try_update(change).expect("the board lives as long as the page")
     }
 
-    pub(super) fn lines(self) -> Memo<Vec<CameraLine>> {
-        Memo::new(move |_| self.board.with(MovementBoard::lines))
+    /// While `is_state_unknown` also the cameras of which nothing is known but the name.
+    pub(super) fn lines(self, is_state_unknown: Memo<bool>) -> Memo<Vec<CameraLine>> {
+        Memo::new(move |_| {
+            let lines = self.board.with(MovementBoard::lines);
+            if !is_state_unknown.get() {
+                return lines;
+            }
+            let mut lines = with_known_cameras(lines, self.known_cameras.names());
+            for line in lines.iter_mut().filter(|line| line.stop.is_none()) {
+                line.stop = self.board.with(|board| board.stop_state(&line.camera_id));
+            }
+            lines
+        })
+    }
+
+    /// For its Stop while the list of devices is missing.
+    pub fn remember_camera(self, camera_id: &str, camera_name: &str) {
+        self.known_cameras.remember(camera_id, camera_name);
     }
 
     pub fn show(self, movement: CameraMovement) {

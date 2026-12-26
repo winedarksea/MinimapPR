@@ -20,7 +20,7 @@ NO_TRACK = "no_track"
 
 FOLLOW_ENDINGS_IN_WORDS = {
     STOPPED: "The camera was stopped.",
-    MANUAL_MOVE: "Someone moved the camera another way.",
+    MANUAL_MOVE: "Someone took the camera for another move.",
     CALIBRATION: "The camera was calibrated or checked.",
     DISARMED: "The camera was disarmed.",
     CAMERA_RECONNECTED: "The connection to the camera was made anew.",

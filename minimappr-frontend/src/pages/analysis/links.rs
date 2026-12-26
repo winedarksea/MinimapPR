@@ -5,14 +5,14 @@ use crate::pages::analysis::filter_address::{AnalysisFilters, CALLS_PATH, HEATMA
 use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
 
-/// The history of a label. The label is in the path, so not in the query.
+/// The history of a label over the period of `values`. The label is in the path, so not in the query.
 pub fn label_history_address(values: &AnalysisFilterValues, label: &str) -> String {
-    let values = AnalysisFilterValues { label: None, time_span: None, ..values.clone() };
+    let values = AnalysisFilterValues { label: None, ..values.clone() };
     format!("{LABEL_HISTORY_PATH}{}?{}", encode_uri_component_pure(label), values.to_query_string())
 }
 
 pub fn label_heatmap_address(values: &AnalysisFilterValues, label: &str) -> String {
-    let values = AnalysisFilterValues { label: Some(label.to_string()), time_span: None, ..values.clone() };
+    let values = AnalysisFilterValues { label: Some(label.to_string()), ..values.clone() };
     format!("{HEATMAP_PATH}?{}", values.to_query_string())
 }
 
@@ -34,7 +34,7 @@ pub fn AddressLink(
             && !(event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key());
         if is_plain_click {
             event.prevent_default();
-            filters.open(&address.get_untracked(), true);
+            filters.follow_link(&address.get_untracked());
         }
     };
     view! {
@@ -49,7 +49,7 @@ mod tests {
     use crate::analysis_filters::{CountBasis, RollingWindow};
 
     #[test]
-    fn links_keep_the_filters_and_drop_what_belongs_to_another_page() {
+    fn links_keep_the_filters_and_the_exact_period() {
         let mut values = AnalysisFilterValues::with_default_window(RollingWindow::SevenDays);
         values.classifier = Some("birdnet".to_string());
         values.basis = CountBasis::Model;
@@ -58,12 +58,13 @@ mod tests {
         let span = TimeSpan { start: "a+1".to_string(), end: "b".to_string() };
         values.time_span = Some(span.clone());
         let kept = "window=7d&classifier=birdnet&tz=Asia%2FKolkata&basis=model";
-        assert_eq!(label_history_address(&values, "AC/DC"), format!("/analysis/labels/AC%2FDC?{kept}"));
-        assert_eq!(label_heatmap_address(&values, "AC/DC"), format!("/analysis/heatmap?{kept}&label=AC%2FDC"));
+        let exactly = "start=a%2B1&end=b";
+        assert_eq!(label_history_address(&values, "AC/DC"), format!("/analysis/labels/AC%2FDC?{kept}&{exactly}"));
+        assert_eq!(label_heatmap_address(&values, "AC/DC"), format!("/analysis/heatmap?{kept}&label=AC%2FDC&{exactly}"));
         assert_eq!(calls_address(&values, "AC/DC", None), format!("/analysis/calls?{kept}&label=AC%2FDC"));
         assert_eq!(
             calls_address(&values, "AC/DC", Some(span)),
-            format!("/analysis/calls?{kept}&label=AC%2FDC&start=a%2B1&end=b")
+            format!("/analysis/calls?{kept}&label=AC%2FDC&{exactly}")
         );
     }
 }

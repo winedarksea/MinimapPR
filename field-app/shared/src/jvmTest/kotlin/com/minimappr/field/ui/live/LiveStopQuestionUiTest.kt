@@ -53,6 +53,27 @@ class LiveStopQuestionUiTest {
     }
 
     @Test
+    fun theOpenQuestionFollowsTheConnectedPhones() = runSmallPhoneUiTest {
+        fun hosting(connectedPeerCount: Int) = LiveScreenUiFixtures.session(LiveScreenUiFixtures.located, connectedPeerCount = connectedPeerCount)
+        val harness = pressStop(hosting(2))
+        onNodeWithText("the 2 other phones lose their connection", substring = true).assertIsDisplayed()
+        harness.serviceStatus = hosting(1)
+        waitForIdle()
+        onNodeWithText("the other phone loses its connection", substring = true).assertIsDisplayed()
+        harness.serviceStatus = hosting(0)
+        waitForIdle()
+        onNodeWithTag(LiveScreenTestTags.STOP_QUESTION).assertDoesNotExist()
+        assertEquals(0, coordinator.cancelCount, "nobody answered: it goes on listening")
+        harness.serviceStatus = hosting(1)
+        waitForIdle()
+        onNodeWithTag(LiveScreenTestTags.STOP_QUESTION).assertDoesNotExist()
+        harness.serviceStatus = hosting(0)
+        waitForIdle()
+        onNodeWithTag(LiveScreenTestTags.STOP).performClick()
+        assertEquals(1, coordinator.cancelCount)
+    }
+
+    @Test
     fun aJoinedPhoneIsNotAsked() = runSmallPhoneUiTest {
         pressStop(LiveScreenUiFixtures.session(LiveScreenUiFixtures.located, connectedPeerCount = 1, isHost = false))
         assertEquals(1, coordinator.cancelCount)

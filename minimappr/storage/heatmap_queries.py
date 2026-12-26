@@ -1,6 +1,6 @@
 """Density of located calls by position, for the heatmaps.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot_for_period``).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class HeatmapQueriesMixin:
         # Grouped by the evidence too, so one scan gives bins and excluded counts.
         # MATERIALIZED: merged into the outer query, the evidence would be worked
         # out several times per call, and it reads the call's JSON.
-        async with self._analytics_snapshot(reads_many_calls=True) as db:
+        async with self._analytics_snapshot_for_period(detection_filter.start_ns, detection_filter.end_ns) as db:
             rows = await db.execute_fetchall(
                 f"""
                 WITH heard AS MATERIALIZED (

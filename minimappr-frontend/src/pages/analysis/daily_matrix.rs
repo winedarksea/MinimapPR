@@ -1,6 +1,6 @@
 //! Calls per label and hour. Every count is a link to exactly its calls.
 
-use crate::analysis_filters::{AnalysisFilterValues, TimeSpan};
+use crate::analysis_filters::{AnalysisFilterValues, AnalysisPeriod, TimeSpan};
 use crate::pages::analysis::daily::DailyResponse;
 use crate::pages::analysis::filter_address::AnalysisFilters;
 use crate::pages::analysis::hour_headings::{date_spans, hour_headings, HourHeading};
@@ -35,6 +35,20 @@ fn span_of_bucket(data: &DailyResponse, index: usize) -> Option<TimeSpan> {
     })
 }
 
+/// The filters of links to the same calls as a row. The rolling 24 hours are whole
+/// clock hours, so `window=24h`, counted from this minute, would be another period.
+fn values_of_whole_rows(values: &AnalysisFilterValues, data: &DailyResponse) -> AnalysisFilterValues {
+    let time_span = match values.period {
+        AnalysisPeriod::Rolling(_) => Some(whole_period(data)),
+        AnalysisPeriod::Day(_) => None,
+    };
+    AnalysisFilterValues { time_span, ..values.clone() }
+}
+
+fn whole_period(data: &DailyResponse) -> TimeSpan {
+    TimeSpan { start: data.start.clone(), end: data.end.clone() }
+}
+
 #[component]
 pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data: DailyResponse) -> impl IntoView {
     let headings = hour_headings(&data.bucket_starts);
@@ -47,9 +61,12 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
     let highest_hour_total = data.bucket_totals.iter().copied().max().unwrap_or(0).max(1);
     let highest_count = data.counts.iter().flatten().copied().max().unwrap_or(0);
     let dates = date_spans(&data.bucket_starts);
+    let row_values = values_of_whole_rows(&values, &data);
+    let card = NodeRef::<leptos::html::Div>::new();
+    filters.focus_followed_link_when_shown(card);
 
     view! {
-        <div class="daily-card card">
+        <div class="daily-card card" node_ref=card>
             <div class="daily-grid-wrap">
                 <div class="daily-grid-row daily-histogram" style:grid-template-columns=columns.clone()>
                     <span></span>
@@ -92,7 +109,6 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
                 </div>
 
                 {data.labels.iter().zip(&data.counts).enumerate().map(|(row, (label, counts))| {
-                    let whole_period = TimeSpan { start: data.start.clone(), end: data.end.clone() };
                     let label_text = label.clone();
                     let total = data.label_totals.get(row).copied().unwrap_or(0);
                     view! {
@@ -100,19 +116,19 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
                             <div class="daily-label-cell">
                                 <AddressLink
                                     filters
-                                    address=label_history_address(&values, label)
+                                    address=label_history_address(&row_values, label)
                                     attr:class="daily-label"
                                     attr:title=format!("History of {label}")
                                 >{label_text}</AddressLink>
                                 <AddressLink
                                     filters
-                                    address=label_heatmap_address(&values, label)
+                                    address=label_heatmap_address(&row_values, label)
                                     attr:class="daily-label-map"
                                     attr:aria-label=format!("Heatmap of {label}")
                                 >"Map"</AddressLink>
                                 <AddressLink
                                     filters
-                                    address=calls_address(&values, label, Some(whole_period))
+                                    address=calls_address(&values, label, Some(whole_period(&data)))
                                     attr:class="daily-label-total mono"
                                     attr:aria-label=format!("{label}, whole period, {}", call_count_text(total))
                                 >{total}</AddressLink>

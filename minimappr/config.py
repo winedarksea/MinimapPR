@@ -1112,6 +1112,9 @@ class Settings:
     tcp_keepalive_idle_seconds: int = 30
     tcp_keepalive_probe_interval_seconds: int = 10
     tcp_keepalive_probe_count: int = 3
+    # At shutdown, open requests have this long to end before they are cancelled and the
+    # server's own shutdown begins. More than an ingest request may take.
+    shutdown_request_wait_seconds: int = 8
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -2022,6 +2025,10 @@ class Settings:
     review_queue_clock_tolerance_seconds: float = DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
     # Analysis requests that read at the same time; long ones never use the last connection.
     analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+    # A period with no more calls than this is read quickly and may use the last connection.
+    analytics_light_request_calls: int = storage_limit_defaults.DEFAULT_ANALYTICS_LIGHT_REQUEST_CALLS
+    # Calls whose time changed across the place where a paged list stands; more, and it is begun again.
+    calls_named_in_a_page_cursor: int = storage_limit_defaults.DEFAULT_CALLS_NAMED_IN_A_PAGE_CURSOR
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -2538,6 +2545,8 @@ class Settings:
         ):
             if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
                 raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
+        if self.shutdown_request_wait_seconds < 1:
+            raise ValueError("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS must be >= 1")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -3174,6 +3183,11 @@ class Settings:
             raise ValueError("review_queue_clock_tolerance_seconds must be a finite number >= 0")
         if self.analytics_read_connections < 2:
             raise ValueError("analytics_read_connections must be >= 2")
+        if self.analytics_light_request_calls < 0:
+            raise ValueError("analytics_light_request_calls must be >= 0")
+        # The cursor is part of an address, which servers and proxies limit.
+        if not 1 <= self.calls_named_in_a_page_cursor <= 500:
+            raise ValueError("calls_named_in_a_page_cursor must be in [1, 500]")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -3358,6 +3372,7 @@ class Settings:
             tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
             tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
             tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
+            shutdown_request_wait_seconds=_env_int("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS", 8),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
@@ -4204,6 +4219,12 @@ class Settings:
             ),
             analytics_read_connections=_env_int(
                 "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+            ),
+            analytics_light_request_calls=_env_int(
+                "MINIMAPPR_ANALYTICS_LIGHT_REQUEST_CALLS", storage_limit_defaults.DEFAULT_ANALYTICS_LIGHT_REQUEST_CALLS
+            ),
+            calls_named_in_a_page_cursor=_env_int(
+                "MINIMAPPR_CALLS_NAMED_IN_A_PAGE_CURSOR", storage_limit_defaults.DEFAULT_CALLS_NAMED_IN_A_PAGE_CURSOR
             ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
@@ -5052,6 +5073,8 @@ class Settings:
             detection_list_changes_kept=self.detection_list_changes_kept,
             sqlite_journal_size_limit_bytes=self.sqlite_journal_size_limit_bytes,
             analytics_read_connections=self.analytics_read_connections,
+            analytics_light_request_calls=self.analytics_light_request_calls,
+            calls_named_in_a_page_cursor=self.calls_named_in_a_page_cursor,
         )
 
     # --- Field Mode W3-entity ---

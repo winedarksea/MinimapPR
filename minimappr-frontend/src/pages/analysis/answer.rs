@@ -1,8 +1,9 @@
 //! Loads the answer to the filters now in the address.
 
-use gloo_net::http::{Request, Response};
+use crate::api::{send_within, Answer, ANALYSIS_REQUEST_TIMEOUT_MS};
+use crate::pages::analysis::current_request::CurrentRequest;
+use gloo_net::http::Request;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
@@ -35,17 +36,18 @@ struct Refusal {
 }
 
 /// Asks again whenever `request_address` changes (`None`: nothing to ask). The
-/// old answer goes at once, and a late one is dropped: either would stand under
-/// filters it does not answer.
+/// old answer goes at once, and a request still running is aborted: either would
+/// stand under filters it does not answer.
 pub fn load_analysis_answer<T>(request_address: Memo<Option<String>>) -> RwSignal<AnalysisAnswer<T>>
 where
     T: DeserializeOwned + Clone + Send + Sync + 'static,
 {
     let answer = RwSignal::new(AnalysisAnswer::Loading);
+    let request = CurrentRequest::new();
     Effect::new(move |_| {
-        let Some(address) = request_address.get() else { return };
+        let Some(address) = request_address.get() else { return request.abort() };
         answer.set(AnalysisAnswer::Loading);
-        spawn_local(async move {
+        request.replace_with(async move {
             let loaded = match fetch_analysis_answer::<T>(&address).await {
                 Ok(value) => AnalysisAnswer::Loaded(value),
                 Err(failure) => AnalysisAnswer::Failed(failure.reason),
@@ -60,23 +62,20 @@ where
 }
 
 pub async fn fetch_analysis_answer<T: DeserializeOwned>(address: &str) -> Result<T, LoadFailure> {
-    let response = Request::get(address)
-        .send()
+    let answer = send_within(ANALYSIS_REQUEST_TIMEOUT_MS, Request::get(address), None)
         .await
-        .map_err(|error| LoadFailure { status: None, reason: format!("Could not load: {error}") })?;
-    let status = Some(response.status());
-    if !response.ok() {
-        return Err(LoadFailure { status, reason: refusal_text(&response).await });
+        .map_err(|reason| LoadFailure { status: None, reason: format!("Could not load: {reason}") })?;
+    let status = Some(answer.status);
+    if !answer.is_ok() {
+        return Err(LoadFailure { status, reason: refusal_text(&answer) });
     }
-    response
-        .json::<T>()
-        .await
+    serde_json::from_str(&answer.body)
         .map_err(|error| LoadFailure { status, reason: format!("Unreadable answer: {error}") })
 }
 
-async fn refusal_text(response: &Response) -> String {
-    let status = response.status();
-    match response.json::<Refusal>().await {
+fn refusal_text(answer: &Answer) -> String {
+    let status = answer.status;
+    match serde_json::from_str::<Refusal>(&answer.body) {
         Ok(refusal) => format!("{} (HTTP {status})", refusal.detail),
         Err(_) => format!("Could not load (HTTP {status})"),
     }

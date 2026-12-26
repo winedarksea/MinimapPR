@@ -90,6 +90,13 @@ def test_accepted_sockets_use_the_configured_keepalive(monkeypatch, run_mode: st
         assert _keepalive_state(server.accepted_sockets()[0]) == (1, 31, 11, 4)
 
 
+@pytest.mark.parametrize("run_mode", ["combined", "supervised", "api", "ingest"])
+def test_every_server_waits_for_requests_only_up_to_the_configured_limit_at_shutdown(monkeypatch, run_mode: str) -> None:
+    assert _uvicorn_kwargs_for_run_mode(monkeypatch, run_mode)["timeout_graceful_shutdown"] == 8
+    monkeypatch.setenv("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS", "3")
+    assert _uvicorn_kwargs_for_run_mode(monkeypatch, run_mode)["timeout_graceful_shutdown"] == 3
+
+
 def test_default_settings_close_a_dead_peer_within_about_a_minute() -> None:
     assert TcpKeepaliveOptions.from_settings(Settings()).dead_peer_timeout_seconds == 60
 

@@ -2,7 +2,7 @@
 
 use super::queue_order::CallProgress;
 use super::queue_state::{QueueLoad, ReviewQueue};
-use super::queue_text::{finished_text, has_decision_text, not_listed_text, VOICE_TEXT};
+use super::queue_text::{finished_text, not_listed_text, VOICE_TEXT};
 use crate::api::{get_review_queue_call, ReviewQueueCallAnswer};
 use crate::audio::detection_analysis::{DetectionAudioAnalysisView, ReviewQueueHost, ReviewSaveOutcome};
 use leptos::prelude::*;
@@ -91,7 +91,6 @@ pub fn OpenCall(
     queue: ReviewQueue,
     queue_host: ReviewQueueHost,
     on_review_outcome: Callback<ReviewSaveOutcome>,
-    on_next_call: Callback<()>,
 ) -> impl IntoView {
     let attempt = RwSignal::new(0_u32);
     let lookup = look_up_unlisted_call(queue, attempt);
@@ -108,20 +107,7 @@ pub fn OpenCall(
     };
 
     view! {
-        {move || {
-            let decision = queue.decision_of_open_call();
-            place_notice().or_else(|| decision.map(has_decision_text)).map(|text| view! {
-                <div class="review-place-notice" role="note">
-                    {text}
-                    " "
-                    {decision.is_some().then(|| view! {
-                        <button type="button" class="btn-sm" on:click=move |_| on_next_call.run(())>
-                            "Next call"
-                        </button>
-                    })}
-                </div>
-            })
-        }}
+        {move || place_notice().map(|text| view! { <p class="review-place-notice" role="note">{text}</p> })}
         {move || match shown.get() {
             Shown::Call { id, label } => view! {
                 <DetectionAudioAnalysisView

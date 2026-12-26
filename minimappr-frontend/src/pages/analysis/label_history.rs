@@ -6,6 +6,7 @@ use crate::pages::analysis::call_table::CallTable;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters};
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons, LABEL_WINDOWS};
 use crate::pages::analysis::links::{calls_address, label_heatmap_address, AddressLink};
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use crate::pages::analysis::period::period_request_parameters;
 use crate::state::Detection;
 use crate::url_encoding::encode_uri_component_pure;
@@ -49,6 +50,8 @@ pub fn LabelDetailView() -> impl IntoView {
     let heatmap_address = Signal::derive(move || {
         label.get().map(|label| label_heatmap_address(&filters.values(), &label)).unwrap_or_default()
     });
+    let heading = NodeRef::<leptos::html::H2>::new();
+    filters.focus_heading_when_shown(heading);
 
     view! {
         <div class="labels-view">
@@ -56,9 +59,9 @@ pub fn LabelDetailView() -> impl IntoView {
                 <A href=move || filters.address_with_filters("/analysis/labels")>
                     <span class="btn-sm">"← All labels"</span>
                 </A>
-                <span class="daily-window-label label-detail-name">
+                <h2 class="daily-window-label label-detail-name" tabindex="-1" node_ref=heading>
                     {move || label.get().unwrap_or_else(|| "The address names no label".into())}
-                </span>
+                </h2>
                 <Show when=move || label.with(Option::is_some)>
                     <AddressLink
                         filters
@@ -72,7 +75,7 @@ pub fn LabelDetailView() -> impl IntoView {
             </div>
             {move || match answer.get() {
                 _ if label.get().is_none() => ().into_any(),
-                AnalysisAnswer::Loading => view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                AnalysisAnswer::Loading => view! { <div class="empty-state"><LoadingNotice /></div> }.into_any(),
                 AnalysisAnswer::Failed(_) => ().into_any(),
                 AnalysisAnswer::Loaded(detail) if detail.total == 0 => {
                     view! { <div class="empty-state">"No detections of this label with these filters"</div> }.into_any()

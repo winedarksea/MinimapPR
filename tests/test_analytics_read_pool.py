@@ -13,9 +13,12 @@ import pytest
 from minimappr.storage import label_summary_queries
 from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter
 from minimappr.storage.db import Storage
+from minimappr.storage.review_queue_scope import ReviewQueueScope
 from minimappr.storage.storage_limits import StorageLimits
-from tests.analytics_route_test_helpers import NOW_NS, store_call
+from tests.analytics_route_test_helpers import MINUTE_NS, NOW_NS, store_call
 
+# Every period counts as one with many calls.
+MANY_CALLS_FROM_THE_FIRST = {"analytics_light_request_calls": 0}
 EVERY_CALL = AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS + 1)
 KILLDEER = AnalyticsDetectionFilter(start_ns=0, end_ns=NOW_NS + 1, label="Killdeer")
 ENDLESS_SQL = "(WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n)"
@@ -42,7 +45,7 @@ HEAVY_QUERIES = {
 
 @pytest.fixture
 async def storage(tmp_path) -> AsyncIterator[Storage]:
-    opened = Storage(tmp_path / "pool.db")
+    opened = Storage(tmp_path / "pool.db", limits=StorageLimits(**MANY_CALLS_FROM_THE_FIRST))
     await opened.initialize()
     await store_call(opened, "Killdeer")
     yield opened
@@ -73,7 +76,7 @@ async def test_a_light_request_is_answered_beside_any_number_of_heavy_ones(
     tmp_path, monkeypatch, heavy_query, connections
 ) -> None:
     monkeypatch.setattr(label_summary_queries, "CLASSIFIER_SQL", ENDLESS_SQL)
-    storage = Storage(tmp_path / "heavy.db", limits=StorageLimits(analytics_read_connections=connections))
+    storage = Storage(tmp_path / "heavy.db", limits=StorageLimits(analytics_read_connections=connections, **MANY_CALLS_FROM_THE_FIRST))
     await storage.initialize()
     try:
         await store_call(storage, "Killdeer")
@@ -82,6 +85,34 @@ async def test_a_light_request_is_answered_beside_any_number_of_heavy_ones(
                 await store_call(storage, "Killdeer")
                 assert await _killdeer_calls(storage) == expected
             assert not any(request.done() for request in heavy_requests)
+    finally:
+        await storage.close()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        lambda storage, calls: storage.analytics_detection_page(calls, limit=1),
+        lambda storage, calls: storage.label_summaries(calls),
+        lambda storage, calls: storage.heatmap_bins(calls, bin_deg=0.1, max_bins=9),
+        lambda storage, calls: storage.detection_matrix(calls, bucket_edges_ns=[calls.start_ns, calls.end_ns], max_labels=9),
+        lambda storage, calls: storage.review_queue_page(ReviewQueueScope(calls.start_ns, calls.end_ns, 0.1), limit=1),
+    ],
+)
+async def test_a_period_with_few_calls_does_not_wait_behind_heavy_requests(tmp_path, monkeypatch, query) -> None:
+    monkeypatch.setattr(label_summary_queries, "CLASSIFIER_SQL", ENDLESS_SQL)
+    storage = Storage(tmp_path / "periods.db", limits=StorageLimits(analytics_light_request_calls=2))
+    await storage.initialize()
+    try:
+        for minutes_ago in (1, 2, 60):
+            await store_call(storage, minutes_ago=minutes_ago)
+        two_calls = AnalyticsDetectionFilter(start_ns=NOW_NS - 10 * MINUTE_NS, end_ns=NOW_NS)
+        async with _running(storage, HEAVY_QUERIES["classifiers"], MORE_REQUESTS_THAN_CONNECTIONS):
+            await asyncio.wait_for(query(storage, two_calls), ANSWER_DEADLINE_S)
+            three_calls = asyncio.create_task(query(storage, EVERY_CALL))
+            await asyncio.sleep(0.3)
+            assert not three_calls.done()
+        await asyncio.wait_for(three_calls, ANSWER_DEADLINE_S)
     finally:
         await storage.close()
 

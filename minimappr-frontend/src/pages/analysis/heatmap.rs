@@ -5,7 +5,9 @@ use crate::map::bindings as lfi;
 use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons};
+use crate::pages::analysis::keyboard_place::wait_until_in_document;
 use crate::pages::analysis::links::{calls_address, label_history_address, AddressLink};
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use crate::pages::analysis::period::period_request_parameters;
 use crate::url_encoding::encode_uri_component_pure;
 use gloo_timers::future::TimeoutFuture;
@@ -14,7 +16,6 @@ use leptos::task::spawn_local;
 
 const BIN_DEGREES: &str = "0.0001";
 const MOST_BINS_DRAWN: u32 = 5_000;
-const CONTAINER_CHECK_INTERVAL_MS: u32 = 16;
 /// Until the flex layout has given the map its size.
 const LAYOUT_SETTLE_MS: u32 = 250;
 
@@ -83,11 +84,8 @@ pub fn GeoHeatmapView() -> impl IntoView {
     Effect::new(move |_| {
         let Some(container) = map_container.get() else { return };
         spawn_local(async move {
-            while !container.is_connected() {
-                TimeoutFuture::new(CONTAINER_CHECK_INTERVAL_MS).await;
-                if map_exists.try_get_untracked().is_none() {
-                    return; // The page was left first.
-                }
+            if !wait_until_in_document(&container, || map_exists.try_get_untracked().is_none()).await {
+                return;
             }
             lfi::init(44.987, -93.258, 13);
             map_exists.set(true);
@@ -114,9 +112,11 @@ pub fn GeoHeatmapView() -> impl IntoView {
     let label = Memo::new(move |_| filters.values().label);
     let map_message = move || {
         answer.with(|answer| match answer {
-            AnalysisAnswer::Loading => Some("Loading…"),
-            AnalysisAnswer::Failed(_) => Some("The heatmap could not be loaded"),
-            AnalysisAnswer::Loaded(heatmap) => heatmap.bins.is_empty().then_some("No located calls in this period"),
+            AnalysisAnswer::Loading => Some(view! { <LoadingNotice /> }.into_any()),
+            AnalysisAnswer::Failed(_) => Some("The heatmap could not be loaded".into_any()),
+            AnalysisAnswer::Loaded(heatmap) => {
+                heatmap.bins.is_empty().then(|| "No located calls in this period".into_any())
+            },
         })
     };
 

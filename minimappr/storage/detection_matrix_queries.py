@@ -1,6 +1,6 @@
 """Detection counts per label and time bucket, for the daily view.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot_for_period``).
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ class DetectionMatrixQueriesMixin:
             int(value) for index, (start_ns, end_ns) in enumerate(buckets) for value in (index, start_ns, end_ns)
         ]
         # CROSS JOIN: one range of the time index per bucket.
-        async with self._analytics_snapshot(reads_many_calls=True) as db:
+        async with self._analytics_snapshot_for_period(detection_filter.start_ns, detection_filter.end_ns) as db:
             rows = await db.execute_fetchall(
                 f"""
                 WITH bucket(bucket_index, bucket_start_ns, bucket_end_ns) AS (VALUES {bucket_rows})

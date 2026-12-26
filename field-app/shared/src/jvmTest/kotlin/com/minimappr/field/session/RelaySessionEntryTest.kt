@@ -126,10 +126,11 @@ class RelaySessionEntryTest {
             }
             val line = hostEntry().toSessionEntryDumpsysLine()
             assertTrue(line.contains(""""join_code":"$code"""") && line.contains(""""member_count":2""") && line.contains(""""relay_connected":true"""), line)
-            val joinerEntry = runningSessionEntryState(
+            fun joinerEntry() = runningSessionEntryState(
                 SessionLaunchRole.JOIN, SessionTransportKind.CLOUD_RELAY, joinerController.status.value, emptyList(), null,
             )
-            assertIs<SessionEntryState.Joined>(joinerEntry)
+            // The status is refreshed on a timer, so it follows the device's own answer above.
+            awaitCondition("joiner status says joined", joinTimeoutMilliseconds) { joinerEntry() is SessionEntryState.Joined }
         } finally {
             joinerController.close()
             hostController.close()

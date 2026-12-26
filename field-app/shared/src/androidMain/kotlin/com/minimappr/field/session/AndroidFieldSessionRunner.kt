@@ -283,7 +283,7 @@ class AndroidFieldSessionRunner(
         return FieldSessionRegionLink(
             publishesRegion = parameters.role != SessionLaunchRole.JOIN,
             publishSessionRegion = { hostFix -> controllers.first().publishSessionRegion(hostFix) },
-            applyUnlikelySpeciesOnHost = { regional -> controllers.first().applyRegionallyUnlikelySpecies(regional) },
+            applyUnlikelySpecies = { regional -> controllers.first().applyRegionallyUnlikelySpecies(regional) },
             sessionRegions = controllers.flatMapLatest { controller -> controller.status.map { it.sessionSettings?.sessionRegion } },
         )
     }

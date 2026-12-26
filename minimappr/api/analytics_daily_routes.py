@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from minimappr.api.analytics_filter_parameters import AnalyticsFilters
 from minimappr.api.analytics_window import require_time_zone
+from minimappr.api.client_disconnect import EndsWithItsClientRoute
 from minimappr.api.request_state import require_state
 from minimappr.core.analytics_time_buckets import (
     NANOSECONDS_PER_SECOND,
@@ -19,7 +20,7 @@ from minimappr.core.analytics_time_buckets import (
     rolling_hour_edges,
 )
 
-analytics_daily_router = APIRouter()
+analytics_daily_router = APIRouter(route_class=EndsWithItsClientRoute)
 
 
 @analytics_daily_router.get("/api/v1/analytics/daily")

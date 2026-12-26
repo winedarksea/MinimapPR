@@ -23,25 +23,25 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0E | done | checked |
 | 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
-| 1C | fix round 3 | `1C.spec.js:220` (dock scroll position after rows move) fails on the stack, not on the branch |
-| 1D | done | checked; small defects fixed |
-| 1E | done | checked; small defects fixed |
-| 1F | in recheck | round 2 stacked; new `core/detection_progress.py` |
+| 1C | fixes in recheck | checked; its later fixes (a7bea54f3, 7a5902b9d, f008998e0) were not. The scroll fault was fixed in 1H's work and rechecked there |
+| 1D | fixes in recheck | checked; later fixes aa9b29127, b5b28e0f5 were not |
+| 1E | fixes in recheck | checked; later fixes 692671c9c, 199c0c785, c933354b4, b302731d0 were not |
+| 1F | fixes in recheck | rounds 4 and 5 (2dd370ce2..3160ef61b) |
 | 1G | done | checked |
-| 1H | in recheck | round 2 stacked; read-only analytics connection; both flaky map specs were app faults, fixed |
+| 1H | fix round 6 | round 5 checked. Open: shutdown must not cut a write; trigger race at start-up. Known limit: a call relabelled into the filter while its time moves can be left out of the list being paged |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | done | checked; nothing run on the phone |
-| 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Open for the user: relay tokens in a header are probably readable in `wrangler tail` |
-| 2A | in work | toggle is named "Include uncertain": it selects by ID score, not loudness |
-| 2B | in work |  |
-| 2C | fix round 2 | open: Stop must stay reachable whatever the list shows; Stop without an answer; missing-clip text in the review player |
-| 2D | fix round 2 | open: condition 6, outline can be lost during a slow save |
+| 1L | fixes in recheck | checked; 51450919b was not |
+| 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
+| 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
+| 2B | done | checked at c339fedd8, rounds 2 and 3 reviewed at 57b22485f; small round 4: focus after Back in the other lists |
+| 2C | fix round 3 | open: a hold press must not cancel an unconfirmed Stop; the browser must not hold a Stop back |
+| 2D | fixes in recheck | rechecked at a281bec00, all pass; d9ff7f124 was not. The lost tap after a fast drag also happens on a blank page in Chromium; not tried on a real phone |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
-| 2F | in work | built; now: unusual species from the 0.25 floor, marked uncertain below 0.7 |
-| 2G | in work | server part first; page part uses 2C's Stop strip |
-| 3 | not started | |
+| 2F | fix round 6 | rechecked at 53d9511d7 with 18 device tests. Open: a phone without the model must keep uncertain calls apart. Not verified: two phones, no doubles on the phone with real calls |
+| 2G | in recheck | round 2 stacked: the newest request of a person wins |
+| 3 | in work | branch `ux/3` |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
@@ -422,7 +422,8 @@ each request, so a list opened later than its count can differ by the calls of t
 
 A call whose time changes while the list is read is listed once, where it was first sent; one not yet sent stays to come, unless it is now
 newer than the last call sent. The cursor needs the changes since the first page (`detection_list_changes`: a day and 50,000 entries, settings
-`retention_detection_list_changes_seconds` and `detection_list_changes_kept`) and names at most 100 calls that crossed its place. Beyond that the
+`retention_detection_list_changes_seconds` and `detection_list_changes_kept`) and names at most `calls_named_in_a_page_cursor` (100) calls that
+crossed its place and that the list has not passed since. Beyond that the
 answer is 400 and the list has to be begun again; the page says so and offers it.
 
 Known limit: a call that is relabelled or reviewed into the filter while the list is read, and whose time also moves from among the sent
@@ -432,13 +433,23 @@ Analytics queries run on read-only connections of their own (`analytics_read_con
 request gets one with `async with self._analytics_snapshot() as db`: all its statements see the database at one moment, with everything
 committed before. Use it for any new query that can read many calls, with `execute_fetchall`, and do work on the rows after it.
 
-- `_analytics_snapshot(reads_many_calls=True)` when the time grows with all the calls stored in the period: the label counts, the Daily grid,
-  the heatmap, the classifier list and a call list without a label. Such requests never hold the last connection. Without it for one label,
-  one page of a short period, or one call: these wait only for each other. A query marked wrongly holds up everybody else.
+- `_analytics_snapshot_for_period(start_ns, end_ns)` for a query that reads every call of a period: the label counts, the Daily grid, the
+  heatmap, the review queue and a call list without a label. It counts first: up to `analytics_light_request_calls` (20,000: 0.27 s for the
+  heatmap, 0.1 s for the others on the development machine) the request is a short one, with more it is a long one.
+- `_analytics_snapshot(reads_many_calls=True)` for what always reads everything, as the classifier list. Long requests never hold the last
+  connection.
+- `_analytics_snapshot()` for one label or one call. Short requests wait only for each other. A long query marked as short holds up everybody.
+- Put the routes of such queries on `APIRouter(route_class=EndsWithItsClientRoute)` (`minimappr/api/client_disconnect.py`): when the client goes
+  away, the read is stopped and its connection is free again. Only for a GET that has nothing to finish.
 - The log of the database (`-wal`) is copied back up to the oldest request that still reads, and starts over at the first write when nobody
   does. Under heavy requests without any pause it grows by all that is stored (about 90 kB a call, as with one connection); afterwards it is
   cut back to `sqlite_journal_size_limit_bytes`.
 - The first start with `idx_detections_classifier_heard` reads every stored call once (8 s for 300,000 calls on the development machine).
+
+Shutdown: open requests have `shutdown_request_wait_seconds` (8, more than an ingest request may take) to end, then they are cancelled; the
+server's own shutdown (ingest, cameras, Follow endings, live connections, storage) follows without that limit. A camera command cut off this way
+is ended by that shutdown, which lets every camera go. An alert action runs in a task of its own and is waited for there. A recording is not
+finished at shutdown, with or without the limit.
 
 - 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it such a snapshot.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.

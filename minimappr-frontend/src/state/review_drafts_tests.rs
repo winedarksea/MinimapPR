@@ -175,7 +175,7 @@ fn an_edit_after_a_lost_answer_is_sent_again_over_the_own_save_only() {
     let draft = drafts.draft("a").unwrap();
     assert_eq!((draft.label.as_str(), draft.notes.as_str()), ("Veery", "mine and more"));
     assert_eq!(drafts.fields_changed_elsewhere("a"), [ReviewField::Notes]);
-    assert!(matches!(drafts.status("a"), ReviewDraftStatus::SaveFailed { .. }));
+    assert!(drafts.status("a") == ReviewDraftStatus::SaveRefused);
     assert!(drafts.can_submit("a"));
 }
 
@@ -283,4 +283,46 @@ fn only_a_label_left_over_from_a_rejection_is_no_loss() {
     assert!(drafts.has_changes_a_save_would_keep("a"));
     drafts.edit("b", |draft| draft.label = "Veery".to_string());
     assert!(drafts.has_changes_a_save_would_keep("b"));
+}
+
+fn rejected_elsewhere() -> SavedReview {
+    SavedReview {
+        review_state: ReviewState::Rejected,
+        review_updated_ns: Some(5),
+        ..saved("American Robin", None)
+    }
+}
+
+#[test]
+fn a_check_that_finds_another_review_is_a_refusal() {
+    let mut drafts = unanswered_confirmation();
+    let theirs = rejected_elsewhere();
+    drafts.load_succeeded("a", theirs.clone());
+    assert_eq!(drafts.status("a"), ReviewDraftStatus::SaveRefused);
+    assert_eq!(drafts.draft("a").unwrap().notes, "mine");
+    drafts.load_succeeded("a", theirs);
+    assert_eq!(drafts.status("a"), ReviewDraftStatus::SaveRefused);
+}
+
+#[test]
+fn leaving_a_refused_decision_keeps_only_what_was_typed() {
+    let refused = |notes: Option<&str>| {
+        let mut drafts = ReviewDrafts::default();
+        drafts.load_succeeded("a", saved("American Robin", None));
+        drafts.edit("a", |draft| draft.notes = notes.unwrap_or_default().to_string());
+        drafts.begin_save("a", ReviewState::Confirmed);
+        drafts.save_met_other_review("a", rejected_elsewhere());
+        drafts
+    };
+    let mut drafts = refused(None);
+    assert!(!drafts.would_lose_entries());
+    drafts.leave_refused_decision("a");
+    assert_eq!((drafts.status("a"), drafts.unfinished()), (ReviewDraftStatus::Loaded, Vec::new()));
+
+    let mut drafts = refused(Some("mine"));
+    drafts.leave_refused_decision("a");
+    assert!(drafts.would_lose_entries());
+    assert_eq!(drafts.unfinished()[0].label, "American Robin");
+    drafts.discard("a");
+    assert!(!drafts.would_lose_entries() && drafts.unfinished().is_empty());
 }

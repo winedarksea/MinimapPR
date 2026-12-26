@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use minimappr_core::mesh::clock_mapping::NodeClockMapping;
 use minimappr_core::mesh::event_log::decode_entry;
+use minimappr_core::mesh::regionally_uncertain_labels::RegionallyUncertainLabels;
 use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CoupleBearingRecord, DetectionEvent, SessionLabelName};
 use minimappr_core::protocol::mesh_messages::{EventLogEntry, SessionMemberRecord};
 use minimappr_core::protocol::session_messages::{ClockModel, LayoutModel};
@@ -36,6 +37,7 @@ impl PictureNodeClock {
 #[derive(Debug, Default)]
 pub(crate) struct SessionPictureBuilder {
     pub(super) limits: SessionPictureLimits,
+    pub(super) regionally_uncertain_labels: RegionallyUncertainLabels,
     consumed_entries: usize,
     last_consumed: Option<(u64, u32)>,
     pub(super) members: BTreeMap<NodeId, SessionMemberRecord>,
@@ -67,14 +69,33 @@ pub(super) fn push_capped<T>(queue: &mut VecDeque<T>, item: T, capacity: usize) 
     }
 }
 
+/// Drops the oldest items of one kind until at most `capacity` are left.
+pub(super) fn drop_oldest_above<T>(queue: &mut VecDeque<T>, capacity: usize, is_of_kind: impl Fn(&T) -> bool) {
+    let mut excess = queue.iter().filter(|item| is_of_kind(item)).count().saturating_sub(capacity);
+    queue.retain(|item| {
+        let drops = excess > 0 && is_of_kind(item);
+        excess -= usize::from(drops);
+        !drops
+    });
+}
+
 impl SessionPictureBuilder {
+    /// Folds the log again when the labels change: what was dropped before
+    /// they were known comes back, so a phone that learned them late shows
+    /// the same calls as the others.
+    pub fn set_regionally_uncertain_labels(&mut self, labels: RegionallyUncertainLabels) {
+        if labels != self.regionally_uncertain_labels {
+            *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: labels, ..Self::default() };
+        }
+    }
+
     pub fn absorb(&mut self, entries: &[EventLogEntry]) {
         let tail_rewritten = self.consumed_entries > entries.len()
             || self.last_consumed.is_some_and(|(sequence, term)| {
                 entries.get(self.consumed_entries - 1).is_none_or(|entry| entry.sequence != sequence || entry.host_term != term)
             });
         if tail_rewritten {
-            *self = Self { limits: self.limits.clone(), ..Self::default() };
+            *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: self.regionally_uncertain_labels.clone(), ..Self::default() };
         }
         for entry in &entries[self.consumed_entries..] {
             if let Some(message) = decode_entry(entry) {
@@ -126,7 +147,10 @@ impl SessionPictureBuilder {
 
     fn push_detection(&mut self, event_log_sequence: u64, detection: DetectionEvent) {
         let entry = PictureDetectionEntry { event_log_sequence, detection, call_id: None };
-        push_capped(&mut self.detections, entry, self.limits.recent_detection_capacity);
+        self.detections.push_back(entry);
+        let is_uncertain = |entry: &PictureDetectionEntry| self.regionally_uncertain_labels.is_uncertain(&entry.detection.species_scores);
+        drop_oldest_above(&mut self.detections, self.limits.recent_uncertain_detection_capacity, is_uncertain);
+        drop_oldest_above(&mut self.detections, self.limits.recent_detection_capacity, |entry| !is_uncertain(entry));
     }
 
     fn apply_clock_model(&mut self, model: ClockModel) {

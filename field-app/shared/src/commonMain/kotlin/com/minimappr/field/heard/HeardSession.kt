@@ -25,9 +25,12 @@ data class HeardSessionConfiguration(
     /** Calls kept per run, the latest ones: several hours of a busy dawn chorus, about 200 kB of text. */
     val maximumCallCount: Int = 2_000,
     /**
-     * After the host's log was rewritten, a call with fewer windows is still
-     * the same one when its species is the same and its capture time moved at
-     * most this much (a clock refit); otherwise its id was reused.
+     * A call that comes back with less detail is the same one when its capture
+     * time moved at most this much: one window's length, as a late report may
+     * time it by its own window. Beyond it the id is another call's: a new
+     * host numbers from its own term, but two phones that take over at the
+     * same moment claim one term, and the loser's calls lose their ids to the
+     * winner's.
      */
-    val rewrittenCallMaximumTimeShiftSeconds: Double = 0.5,
+    val sameCallMaximumTimeShiftSeconds: Double = 3.0,
 )

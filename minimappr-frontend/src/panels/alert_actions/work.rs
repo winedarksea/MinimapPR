@@ -4,12 +4,13 @@
 use super::action_text::{
     answer_text, offer_movement_text, offer_name, record_action_words, record_target_name, OutcomeTone, CAMERA_DESTINATION,
 };
+use super::lost_answers::{ending_by_camera_status, look_up_in_history, FollowBefore, KnownBefore, LostRequest};
 use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
-use crate::api::{ActionAnswer, ActionOffer, AlertActions, RequestProblem};
+use crate::api::{ActionAnswer, ActionOffer, ActionRecord, AlertActions, RequestProblem};
 use crate::camera_movements::{use_camera_movements, CameraMovement, CameraMovements, MovementPhase};
 use crate::state::alert_feed::is_open_alert;
 use crate::state::feed_health::next_event_order;
-use crate::state::{Alert, AppState};
+use crate::state::{Alert, AppState, NodeStatus, PtzStatusData};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -50,14 +51,22 @@ impl StatusChange {
 }
 
 /// The request as it was shown when it was pressed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct RequestedAction {
-    number: u32,
-    action: String,
+    pub number: u32,
+    pub action: String,
     pub name: String,
     pub requested_ms: f64,
     pub is_camera: bool,
     pub camera_id: Option<String>,
+    pub known_before: KnownBefore,
+}
+
+impl RequestedAction {
+    /// Its key in the camera strip, until its row is known.
+    fn movement_key(&self) -> String {
+        format!("request-{}", self.number)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,6 +99,30 @@ impl AlertWork {
             }
         }
     }
+
+    /// Also when another browser asked. False while the history cannot be loaded: then only the
+    /// server knows, and it refuses a second start.
+    pub fn runs_already(&self, offer: &ActionOffer) -> bool {
+        self.load_problem.is_none()
+            && self.offered.as_ref().is_some_and(|offered| {
+                offered.history.iter().any(|row| row.running && row.action == offer.action && row.target_id == offer.target_id)
+            })
+    }
+
+    fn answered_row_ids(&self) -> Vec<String> {
+        self.outcomes
+            .iter()
+            .filter_map(|(_, answer)| match answer {
+                ActionAnswer::Recorded(record) => Some(record.id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn known_row_ids(&self) -> Vec<String> {
+        let history = self.offered.iter().flat_map(|offered| offered.history.iter().map(|row| row.id.clone()));
+        history.chain(self.answered_row_ids()).collect()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +130,7 @@ pub struct AlertWorkBoard {
     by_alert_id: RwSignal<HashMap<String, AlertWork>>,
     request_count: StoredValue<u32>,
     cameras: CameraMovements,
+    ptz_nodes: Memo<Vec<NodeStatus>>,
 }
 
 fn is_unknown(request: &RequestedAction, answer: &ActionAnswer) -> bool {
@@ -120,12 +154,23 @@ fn row_key(record_id: &str) -> String {
     format!("row-{record_id}")
 }
 
-/// Call once in the app, after `provide_camera_movements`; views get it with `use_alert_work`.
+fn movement_of_row(record: &ActionRecord, offers: &[ActionOffer]) -> Option<CameraMovement> {
+    Some(CameraMovement {
+        key: row_key(&record.id),
+        camera_id: record.target_id.clone()?,
+        camera_name: record_target_name(record, offers)?,
+        text: record_action_words(record),
+        phase: MovementPhase::Running,
+    })
+}
+
+/// Call once in the app, after `AppState` and `provide_camera_movements`; views get it with `use_alert_work`.
 pub fn provide_alert_work() {
     provide_context(AlertWorkBoard {
         by_alert_id: RwSignal::new(HashMap::new()),
         request_count: StoredValue::new(0),
         cameras: use_camera_movements(),
+        ptz_nodes: use_context::<AppState>().expect("AppState").ptz_nodes,
     });
 }
 
@@ -188,6 +233,8 @@ impl AlertWorkBoard {
             if !is_newest {
                 return;
             }
+            self.remember_cameras(answer.as_ref().ok());
+            self.look_up_lost_answers(&alert_id, answer.as_ref().ok());
             self.follow_cameras_moved_elsewhere(&alert_id, answer.as_ref().ok());
             let is_watched = self.change(&alert_id, |work| {
                 work.is_loading = false;
@@ -199,7 +246,7 @@ impl AlertWorkBoard {
                     }
                     Err(problem) => work.load_problem = Some(problem),
                 }
-                !work.moved_elsewhere.is_empty()
+                !work.moved_elsewhere.is_empty() || self.awaits_lost_answer(work)
             });
             if !is_watched {
                 return;
@@ -209,6 +256,67 @@ impl AlertWorkBoard {
                 self.load_quietly(&alert_id);
             }
         });
+    }
+
+    fn remember_cameras(self, actions: Option<&AlertActions>) {
+        for offer in actions.iter().flat_map(|actions| &actions.actions) {
+            if let Some(camera_id) = offer.target_id.as_ref().filter(|_| offer.destination == CAMERA_DESTINATION) {
+                self.cameras.remember_camera(camera_id, offer.target_name.as_ref().unwrap_or(camera_id));
+            }
+        }
+    }
+
+    fn camera_status(self, camera_id: Option<&String>) -> Option<PtzStatusData> {
+        self.ptz_nodes.with_untracked(|nodes| nodes.iter().find(|node| Some(&node.node_id) == camera_id)?.ptz_status.clone())
+    }
+
+    /// Only while the strip shows it: a confirmed Stop settles it for the camera as well.
+    fn awaits_lost_answer(self, work: &AlertWork) -> bool {
+        work.outcomes.iter().any(|(request, answer)| {
+            matches!(answer, ActionAnswer::Unknown(_)) && self.cameras.is_shown(&request.movement_key())
+        })
+    }
+
+    /// `actions`: none when the history could not be loaded.
+    fn look_up_lost_answers(self, alert_id: &str, actions: Option<&AlertActions>) {
+        let found = self.change(alert_id, |work| {
+            let mut taken_row_ids = work.answered_row_ids();
+            let mut found = Vec::new();
+            for (request, answer) in work.outcomes.iter_mut().filter(|(_, answer)| matches!(answer, ActionAnswer::Unknown(_))) {
+                let by_history = actions.map_or(LostRequest::StillUnknown, |actions| {
+                    look_up_in_history(request, &actions.history, &taken_row_ids)
+                });
+                let result = match by_history {
+                    LostRequest::StillUnknown => {
+                        let follow = self.camera_status(request.camera_id.as_ref()).and_then(|status| status.follow);
+                        ending_by_camera_status(request, alert_id, follow.as_ref())
+                            .map_or(LostRequest::StillUnknown, LostRequest::Found)
+                    }
+                    known => known,
+                };
+                if let LostRequest::Found(record) = &result {
+                    taken_row_ids.push(record.id.clone());
+                    *answer = ActionAnswer::Recorded(record.clone());
+                }
+                found.push((request.clone(), answer.clone(), result));
+            }
+            found
+        });
+        let offers = actions.map(|actions| actions.actions.as_slice()).unwrap_or_default();
+        for (request, answer, result) in found {
+            let key = request.movement_key();
+            match result {
+                LostRequest::StillUnknown => {}
+                LostRequest::Found(record) if record.running => {
+                    if let Some(movement) = movement_of_row(&record, offers).filter(|_| self.cameras.is_shown(&key)) {
+                        self.cameras.take_over(&key, movement);
+                    }
+                }
+                // The server ended before it stored how it went.
+                LostRequest::Found(_) if is_unknown(&request, &answer) => {}
+                LostRequest::Found(_) | LostRequest::EndedSomehow => self.cameras.end(&key),
+            }
+        }
     }
 
     /// Shows the camera movements that another page asked for, or this one before it was
@@ -236,15 +344,7 @@ impl AlertWorkBoard {
             .iter()
             .filter(|record| record.running && record.destination == CAMERA_DESTINATION)
             .filter(|record| Some((record.action.clone(), record.target_id.clone())) != own_request)
-            .filter_map(|record| {
-                Some(CameraMovement {
-                    key: row_key(&record.id),
-                    camera_id: record.target_id.clone()?,
-                    camera_name: record_target_name(record, &actions.actions)?,
-                    text: record_action_words(record),
-                    phase: MovementPhase::Running,
-                })
-            })
+            .filter_map(|record| movement_of_row(record, &actions.actions))
             .collect();
         for ended in known.iter().filter(|movement| !running.iter().any(|other| other.key == movement.key)) {
             self.cameras.end(&ended.key);
@@ -256,7 +356,7 @@ impl AlertWorkBoard {
     }
 
     /// Sends one request. Nothing happens while another one for this alert runs or has just
-    /// ended, or while the camera is being stopped.
+    /// ended, while the same action still goes on for this camera, or while the camera is being stopped.
     pub(super) fn run(self, alert_id: &str, offer: &ActionOffer) {
         let is_camera = offer.destination == CAMERA_DESTINATION;
         let camera_id = offer.target_id.clone().filter(|_| is_camera);
@@ -264,6 +364,13 @@ impl AlertWorkBoard {
             return;
         }
         self.request_count.update_value(|count| *count = count.wrapping_add(1));
+        let known_before = KnownBefore {
+            row_ids: self.change(alert_id, |work| work.known_row_ids()),
+            follow: match self.camera_status(camera_id.as_ref()) {
+                None => FollowBefore::NotKnown,
+                Some(status) => status.follow.map_or(FollowBefore::None, |follow| FollowBefore::StartedAt(follow.started_ns)),
+            },
+        };
         let request = RequestedAction {
             number: self.request_count.get_value(),
             action: offer.action.clone(),
@@ -271,9 +378,10 @@ impl AlertWorkBoard {
             requested_ms: js_sys::Date::now(),
             is_camera,
             camera_id,
+            known_before,
         };
         let has_started = self.change(alert_id, |work| {
-            if work.running.is_some() || work.is_settling || !offer.available {
+            if work.running.is_some() || work.is_settling || work.runs_already(offer) || !offer.available {
                 return false;
             }
             work.running = Some(request.clone());
@@ -285,7 +393,7 @@ impl AlertWorkBoard {
             return;
         }
         let movement = request.camera_id.clone().map(|camera_id| CameraMovement {
-            key: format!("request-{}", request.number),
+            key: request.movement_key(),
             camera_name: offer.target_name.clone().unwrap_or_else(|| camera_id.clone()),
             camera_id,
             text: offer_movement_text(offer),
@@ -315,7 +423,7 @@ impl AlertWorkBoard {
                 work.is_settling = true;
                 work.outcomes.push((request, answer));
                 work.moved_elsewhere.extend(going_on);
-                work.is_menu_open || !work.moved_elsewhere.is_empty()
+                work.is_menu_open || !work.moved_elsewhere.is_empty() || self.awaits_lost_answer(work)
             });
             if must_load {
                 self.load(&alert_id);

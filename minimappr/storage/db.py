@@ -21,6 +21,7 @@ from minimappr.storage.alert_status_schema import ensure_alert_status_index, ret
 from minimappr.storage.alert_store import AlertStoreMixin
 from minimappr.storage.analytics_detection_indexes import ensure_analytics_detection_indexes
 from minimappr.storage.analytics_detection_list_queries import AnalyticsDetectionListQueriesMixin
+from minimappr.storage.analytics_period_reads import snapshot_for_period
 from minimappr.storage.analytics_read_pool import AnalyticsReadPool
 from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
@@ -665,9 +666,9 @@ class Storage(
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
         await self._ensure_evidence_clip_schema()
         await ensure_detection_foreign_key_indexes(db)
+        await ensure_detection_list_changes(db, entries_kept=self._limits.detection_list_changes_kept)
         await ensure_housekeeping_indexes(db)
         await ensure_analytics_detection_indexes(db)
-        await ensure_detection_list_changes(db, entries_kept=self._limits.detection_list_changes_kept)
         await ensure_alert_status_index(db)
         await ensure_alert_action_table(db)
         await ensure_audio_outage_tables(db)
@@ -3761,3 +3762,10 @@ class Storage(
         self, *, reads_many_calls: bool = False
     ) -> AbstractAsyncContextManager[aiosqlite.Connection]:
         return self._analytics_reads.snapshot(reads_many_calls=reads_many_calls)
+
+    def _analytics_snapshot_for_period(
+        self, start_ns: int, end_ns: int
+    ) -> AbstractAsyncContextManager[aiosqlite.Connection]:
+        return snapshot_for_period(
+            self._analytics_reads, start_ns, end_ns, light_request_calls=self._limits.analytics_light_request_calls
+        )

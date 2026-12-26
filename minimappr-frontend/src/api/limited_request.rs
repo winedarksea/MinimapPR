@@ -7,7 +7,7 @@ use gloo_timers::future::TimeoutFuture;
 
 const MILLISECONDS_PER_SECOND: u32 = 1_000;
 
-pub(super) struct Answer {
+pub struct Answer {
     pub status: u16,
     pub body: String,
 }
@@ -22,14 +22,24 @@ impl Answer {
     }
 }
 
-/// `Err`: no answer. The server may have carried the request out all the same.
-pub(super) async fn send_within(
+/// Dropping a request only stops us from listening; the server would work on.
+struct AbortOnDrop(web_sys::AbortController);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        // Without effect once the answer is complete.
+        self.0.abort();
+    }
+}
+
+/// Also ends the request when it is dropped before its answer. `Err`: no answer. The server may have carried the request out all the same.
+pub async fn send_within(
     limit_ms: u32,
     request: RequestBuilder,
     json_body: Option<String>,
 ) -> Result<Answer, String> {
-    let abort = web_sys::AbortController::new().map_err(|error| format!("{error:?}"))?;
-    let request = request.abort_signal(Some(&abort.signal()));
+    let abort = AbortOnDrop(web_sys::AbortController::new().map_err(|error| format!("{error:?}"))?);
+    let request = request.abort_signal(Some(&abort.0.signal()));
     let request = match json_body {
         Some(body) => request.header("Content-Type", "application/json").body(body),
         None => request.build(),
@@ -46,9 +56,6 @@ pub(super) async fn send_within(
     });
     match select(answer, TimeoutFuture::new(limit_ms)).await {
         Either::Left((outcome, _)) => outcome,
-        Either::Right(((), _)) => {
-            abort.abort();
-            Err(format!("no answer within {} s", limit_ms / MILLISECONDS_PER_SECOND))
-        }
+        Either::Right(((), _)) => Err(format!("no answer within {} s", limit_ms / MILLISECONDS_PER_SECOND)),
     }
 }

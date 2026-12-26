@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from minimappr.api.client_disconnect import EndsWithItsClientRoute
 from minimappr.api.request_state import require_state
 from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
 from minimappr.storage.review_queue_limits import RECENT_DAYS
@@ -21,7 +22,7 @@ from minimappr.storage.review_queue_scope import ReviewQueueScope
 DEFAULT_PAGE_SIZE = 50
 LARGEST_PAGE_SIZE = 200
 
-review_queue_router = APIRouter()
+review_queue_router = APIRouter(route_class=EndsWithItsClientRoute)
 
 
 class ReviewQueueScopeAnswer(BaseModel):

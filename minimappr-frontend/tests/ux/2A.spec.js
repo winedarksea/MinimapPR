@@ -205,8 +205,11 @@ test("with 409 the draft, the focus and the place stay, and the newer review is 
   await expect(rows(page).first().locator('[aria-current="true"]')).toHaveCount(1);
   await expect(button(panelOf(page), "Confirm")).toBeFocused();
   await expect(notesField(page)).toHaveValue("falling song");
-  expect(api.requestsTo(REVIEW)).toHaveLength(1);
   await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  expect(api.requestsTo(REVIEW)).toHaveLength(1);
+  await button(panelOf(page), "Change decision").click();
+  await page.keyboard.press("c");
   await expect(openCall(page)).toHaveText("call-1");
   await expect(rows(page).first()).toContainText("Confirmed");
   expect(api.requestsTo(REVIEW)).toHaveLength(2);
@@ -392,7 +395,8 @@ test("a selected bird, track and alert lead to the call and the label they are a
 });
 
 test("a call opened by its address is shown even when the queue leaves it out", async ({ page, open }) => {
-  await openReview(page, open, "/review?call=past-robin-1");
+  await open("/review?call=past-robin-1");
+  await expect(button(panelOf(page), "Change decision")).toBeEnabled();
   await expect(openCall(page)).toHaveText("past-robin-1");
   await expect(panelOf(page)).toContainText("not in the list: it already has a decision");
 });

@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,28 +56,28 @@ fun LiveScreen(
     val inviteIsOpen = inviteCard != null &&
         (inviteOpenedOrClosedByUser ?: inviteCard.opensByItself(connectedPeerCount = serviceStatus.session?.transport?.connectedPeerCount ?: 0))
     // Saveable: a rotation must neither answer the question nor lose it.
-    var stopQuestionPhoneCount by rememberSaveable { mutableStateOf<Int?>(null) }
+    var stopQuestionIsOpen by rememberSaveable { mutableStateOf(false) }
     // Not saveable: a rotation must not scroll back to an invitation opened long ago.
     var inviteWasTappedOpen by remember { mutableStateOf(false) }
 
-    stopQuestionPhoneCount?.let { phoneCount ->
+    val phonesCutOffByStop = serviceStatus.phonesCutOffByStop()
+    // Closed for good, not hidden: a phone coming back must not bring up a question asked before. Listening goes on.
+    LaunchedEffect(phonesCutOffByStop == 0) { if (phonesCutOffByStop == 0) stopQuestionIsOpen = false }
+    if (stopQuestionIsOpen && phonesCutOffByStop > 0) {
         LiveStopQuestion(
-            phoneCount,
+            phonesCutOffByStop,
             onStop = {
-                stopQuestionPhoneCount = null
+                stopQuestionIsOpen = false
                 actions.onStopService()
             },
-            onKeepListening = { stopQuestionPhoneCount = null },
+            onKeepListening = { stopQuestionIsOpen = false },
         )
     }
     Column(modifier = modifier.fillMaxSize().testTag(LiveScreenTestTags.SCREEN)) {
         LiveStatusBar(
             model.statusBar,
             LiveStatusBarActions(
-                onStop = {
-                    val phoneCount = serviceStatus.phonesCutOffByStop()
-                    if (phoneCount > 0) stopQuestionPhoneCount = phoneCount else actions.onStopService()
-                },
+                onStop = { if (phonesCutOffByStop > 0) stopQuestionIsOpen = true else actions.onStopService() },
                 onOpenSettings = onOpenSettings,
                 onToggleInvite = inviteCard?.let {
                     {

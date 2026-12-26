@@ -42,8 +42,18 @@ class HeardSessionCollector(
 
     /** In the order the host logged them. */
     private val collected = ArrayDeque<CollectedCall>()
-    private var stillInPicture = emptyMap<ULong, CollectedCall>()
-    private var leftOutStillInPicture = emptySet<ULong>()
+
+    /**
+     * Ids are kept for the whole run: a call that left the picture comes back
+     * when the host's log is folded again. [collectedByCallId] is no longer
+     * than [collected]; the other two grow by an id (about 80 bytes) per call,
+     * so about 1 MB in a night of 12,000 calls.
+     */
+    private val collectedByCallId = HashMap<ULong, CollectedCall>()
+    private val leftOutCallIds = HashSet<ULong>()
+
+    /** Voices, unnamed sounds and everything else not listed, with the windows they had. */
+    private val unlistedWindowCounts = HashMap<ULong, UInt>()
     private var leftOutCallCount = 0
     private var lastFolded: FoldedInputs? = null
     private var finished = false
@@ -70,37 +80,73 @@ class HeardSessionCollector(
         if (inputs.isSameAs(lastFolded)) return
         lastFolded = inputs
         val names = status.sessionSpeciesNames()
-        val listed = mutableMapOf<ULong, CollectedCall>()
-        for (call in picture.calls) {
-            if (call.callId in leftOutStillInPicture) continue
+        for ((index, call) in picture.calls.withIndex()) {
+            if (call.callId in leftOutCallIds) continue
             val named = picture.namedBirdCall(call, session.callCaptureTimesNs[call.callId], names, liveViewConfiguration, status.regional)
-            val known = stillInPicture[call.callId]?.takeIf { it.isStill(call, named) }
-            when {
-                // A better window can turn a bird into a voice while the call is listed.
-                named == null -> known?.let(collected::remove)
-                known != null -> listed[call.callId] = known.apply { update(call, named, nowUnixMs) }
-                else -> listed[call.callId] = CollectedCall(named, call.detectionCount, named.capturedAtUnixMs(nowUnixMs)).also(collected::addLast)
+            if (named == null) takeOff(call) else list(call, named, picture.calls.drop(index + 1), nowUnixMs)
+        }
+        leaveOutOldest()
+    }
+
+    /** A better window can turn a bird into a voice at any time; a thinner record of the call can not. */
+    private fun takeOff(call: FieldPictureCall) {
+        if (collectedByCallId[call.callId]?.hasLostDetail(call) == true) return
+        collectedByCallId.remove(call.callId)?.let(collected::remove)
+        unlistedWindowCounts[call.callId] = maxOf(call.detectionCount, unlistedWindowCounts[call.callId] ?: 0u)
+    }
+
+    private fun list(call: FieldPictureCall, named: LiveHeadlineCall, laterInPicture: List<FieldPictureCall>, nowUnixMs: Long) {
+        val known = collectedByCallId[call.callId]
+        when {
+            known != null && !known.hasLostDetail(call) -> known.update(call, named, nowUnixMs)
+            known != null && known.isSameSound(named) -> known.addFromPoorerRecord(named)
+            // Known as a voice or unnamed from more windows than these.
+            known == null && call.detectionCount < (unlistedWindowCounts[call.callId] ?: 0u) -> Unit
+            else -> {
+                unlistedWindowCounts.remove(call.callId)
+                val fresh = CollectedCall(named, call.detectionCount, named.capturedAtUnixMs(nowUnixMs))
+                collectedByCallId[call.callId] = fresh
+                insertInLoggedOrder(fresh, laterInPicture)
             }
         }
-        val pictureCallIds = picture.calls.mapTo(HashSet()) { it.callId }
-        val leftOut = leaveOutOldest()
-        leftOutStillInPicture = leftOutStillInPicture.filterTo(HashSet()) { it in pictureCallIds } + listed.filterValues { it in leftOut }.keys
-        stillInPicture = listed - leftOutStillInPicture
     }
 
-    private fun leaveOutOldest(): Set<CollectedCall> {
-        val leftOut = HashSet<CollectedCall>()
-        while (collected.size > configuration.maximumCallCount) leftOut += collected.removeFirst()
-        leftOutCallCount += leftOut.size
-        return leftOut
+    /**
+     * Before the calls logged after it, which a call that comes back may find
+     * already listed. The host numbers calls in the order it opens them.
+     */
+    private fun insertInLoggedOrder(fresh: CollectedCall, laterInPicture: List<FieldPictureCall>) {
+        val successor = laterInPicture.firstNotNullOfOrNull { later -> collectedByCallId[later.callId].takeIf { later.callId > fresh.named.callId } }
+        if (successor == null) collected.addLast(fresh) else collected.add(collected.indexOf(successor), fresh)
     }
 
-    /** Windows are only ever added to a call, so fewer means the log was rewritten and the id may be another call's now. */
-    private fun CollectedCall.isStill(call: FieldPictureCall, now: LiveHeadlineCall?): Boolean {
-        if (call.detectionCount >= windowCount) return true
-        val before = named.captureSessionTimeNs ?: return false
-        val after = now?.captureSessionTimeNs ?: return false
-        return now.labelId == named.labelId && abs(after - before) / NANOSECONDS_PER_SECOND <= configuration.rewrittenCallMaximumTimeShiftSeconds
+    private fun leaveOutOldest() {
+        while (collected.size > configuration.maximumCallCount) {
+            val oldest = collected.removeFirst()
+            leftOutCallCount += 1
+            // An id two hosts gave out belongs to the later call.
+            if (collectedByCallId[oldest.named.callId] === oldest) {
+                collectedByCallId.remove(oldest.named.callId)
+                leftOutCallIds += oldest.named.callId
+            }
+        }
+    }
+
+    /**
+     * Within one log a call only ever gains windows, phones and score. Less
+     * means the picture had dropped the call and a late report made it anew
+     * from that report alone, or two hosts gave the id to two calls
+     * ([isSameSound]).
+     */
+    private fun CollectedCall.hasLostDetail(call: FieldPictureCall): Boolean =
+        call.detectionCount < windowCount ||
+            !call.heardByNodeIds.containsAll(named.heardByNodeIds) ||
+            (call.labelId == named.labelId && (call.bestScore ?: 0f) < (named.score ?: 0f))
+
+    private fun CollectedCall.isSameSound(now: LiveHeadlineCall): Boolean {
+        val before = named.captureSessionTimeNs ?: return true
+        val after = now.captureSessionTimeNs ?: return true
+        return abs(after - before) / NANOSECONDS_PER_SECOND <= configuration.sameCallMaximumTimeShiftSeconds
     }
 
     /** A bearing or time the picture no longer carries stays: it was this call's. */
@@ -113,6 +159,17 @@ class HeardSessionCollector(
         )
         windowCount = call.detectionCount
         capturedAtUnixMs = now.capturedAtUnixMs(nowUnixMs) ?: capturedAtUnixMs
+    }
+
+    /** Only what the fuller record cannot know: another phone that heard the call, and a direction it had none of. */
+    private fun CollectedCall.addFromPoorerRecord(now: LiveHeadlineCall) {
+        val heardBy = (named.heardByNodeIds.zip(named.heardBy) + now.heardByNodeIds.zip(now.heardBy)).distinctBy { it.first }.sortedBy { it.first }
+        named = named.copy(
+            heardByNodeIds = heardBy.map { it.first },
+            heardBy = heardBy.map { it.second },
+            bearingText = named.bearingText ?: now.bearingText,
+            bearingFitsEitherSide = if (named.bearingText != null) named.bearingFitsEitherSide else now.bearingFitsEitherSide,
+        )
     }
 
     private fun LiveHeadlineCall.capturedAtUnixMs(nowUnixMs: Long): Long? = ageSeconds?.let { nowUnixMs - (it * MILLISECONDS_PER_SECOND).toLong() }
