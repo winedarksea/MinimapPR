@@ -6,6 +6,16 @@
 use super::draft::NumberDraft;
 use super::number_rules::NumberRules;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+
+/// Not a button: an error appearing between press and release would move "Save" away
+/// from the pointer and lose the click. Safari gives no target for a pressed button.
+fn moves_to_another_field(event: &web_sys::FocusEvent) -> bool {
+    event
+        .related_target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|element| matches!(element.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"))
+}
 
 /// For forms that keep their texts themselves.
 #[component]
@@ -15,12 +25,18 @@ pub fn NumberInput(
     #[prop(into)] text: Signal<String>,
     on_text: Callback<String>,
     #[prop(into)] error: Signal<Option<String>>,
-    /// The field was left with a changed text.
+    /// The focus went from this field, after typing in it, to another one.
     #[prop(optional)]
     on_left: Option<Callback<()>>,
     #[prop(optional)] class: &'static str,
     #[prop(optional)] placeholder: &'static str,
 ) -> impl IntoView {
+    let was_typed_in = StoredValue::new(false);
+    let left_after_typing = move |event: web_sys::FocusEvent| {
+        if let Some(on_left) = on_left.filter(|_| was_typed_in.get_value() && moves_to_another_field(&event)) {
+            on_left.run(());
+        }
+    };
     view! {
         <span class="number-field">
             <input
@@ -32,8 +48,11 @@ pub fn NumberInput(
                 aria-label=label
                 aria-invalid=move || if error.with(Option::is_some) { "true" } else { "false" }
                 prop:value=move || text.get()
-                on:input=move |event| on_text.run(event_target_value(&event))
-                on:change=move |_| if let Some(on_left) = on_left { on_left.run(()) }
+                on:input=move |event| {
+                    was_typed_in.set_value(true);
+                    on_text.run(event_target_value(&event));
+                }
+                on:focusout=left_after_typing
             />
             {move || error.get().map(|problem| view! {
                 <small class="number-field-error" role="alert">{problem}</small>

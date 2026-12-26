@@ -129,7 +129,7 @@ pub fn AudioOverrideForm(node_id: String, feed: PipelineNodeFeed, draft: Draft<A
     let save_error: RwSignal<Option<String>> = RwSignal::new(None);
     let is_saving = RwSignal::new(false);
     let was_saved = RwSignal::new(false);
-    // Errors show once a field was left or a save tried, not while "-3" is being typed.
+    // Errors show once another field was entered or a save tried, not while "-3" is being typed.
     let show_errors = RwSignal::new(false);
     let is_rust = feed.is_rust;
 

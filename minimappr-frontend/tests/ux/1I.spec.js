@@ -160,11 +160,13 @@ async function openForm(page, open, scene, form) {
   await expect(form.input(page)).toBeVisible();
 }
 
-/** Typed, not filled: a browser drops letters typed into a number input, which is the fault. */
+/**
+ * Typed, not filled: a browser drops letters typed into a number input, which is the fault.
+ * The field keeps the focus: an error that appears on leaving it must not move Save away from the click.
+ */
 async function type(input, text) {
   await input.fill("");
   await input.pressSequentially(text);
-  await input.blur();
 }
 
 const isLater = async (page) => page.waitForTimeout(300);

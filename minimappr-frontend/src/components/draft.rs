@@ -53,7 +53,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Draft<T> {
     }
 }
 
-/// A number being typed. Errors appear once the field is left or a save was
+/// A number being typed. Errors appear once another field is entered or a save was
 /// tried, not while a "-" is on its way to "-0.5".
 #[derive(Clone, Copy)]
 pub struct NumberDraft {
