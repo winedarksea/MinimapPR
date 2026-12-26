@@ -17,7 +17,10 @@ def _at(pan: float, tilt: float = 120) -> ReolinkPosition:
     return ReolinkPosition(round(pan) % 1600, round(tilt), 26)
 
 
-@pytest.mark.parametrize(("speed", "counts_per_second"), [(1, 13), (6, 49), (20, 165), (32, 262), (64, 525)])
+_MEASURED_PAN_RATES = [(1, 13), (6, 49), (20, 175), (32, 306), (48, 501), (64, 704)]
+
+
+@pytest.mark.parametrize(("speed", "counts_per_second"), _MEASURED_PAN_RATES)
 def test_ordinary_turns_are_plausible(speed: int, counts_per_second: float) -> None:
     monitor = MotorCountMonitor()
     now, pan = 100.0, 1500.0
@@ -33,7 +36,16 @@ def test_ordinary_turns_are_plausible(speed: int, counts_per_second: float) -> N
     assert not monitor.jumped
 
 
-@pytest.mark.parametrize("speed", [20, 32])
+@pytest.mark.parametrize(("speed", "counts_per_second"), _MEASURED_PAN_RATES)
+def test_a_late_answer_right_before_a_prompt_one_is_no_jump(speed: int, counts_per_second: float) -> None:
+    """Stopped a real move at speed 48: two counts 0.3 s apart, answered almost together."""
+    monitor = MotorCountMonitor()
+    monitor.movement_started(speed)
+    monitor.observe(_at(700), 10.0)
+    assert not monitor.observe(_at(700 + counts_per_second * 0.35), 10.05)
+
+
+@pytest.mark.parametrize("speed", [20, 32, 48])
 def test_the_jump_seen_on_the_camera_is_noticed_during_a_turn(speed: int) -> None:
     monitor = MotorCountMonitor()
     monitor.observe(_at(990), 10.0)

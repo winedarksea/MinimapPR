@@ -17,8 +17,11 @@ from minimappr.core.effectors.reolink_http import ReolinkPosition
 
 @dataclass(frozen=True, slots=True)
 class MotorCountMonitorConfig:
-    # Motor speeds are known to about a tenth; requests take 0.3 s or so either way.
-    speed_margin: float = 1.3
+    # Measured motor speeds repeat to within a few percent.
+    speed_margin: float = 1.15
+    # A count can be this much older or newer than the time between two answers suggests:
+    # requests take 0.2 to 0.45 s, and a status poll can overlap with the aiming loop's reads.
+    answer_age_spread_seconds: float = 0.35
     # The camera may still act on a command, or coast, this long after it was answered.
     command_tail_seconds: float = 0.8
     moving_slack_counts: int = 40
@@ -69,4 +72,5 @@ class MotorCountMonitor:
     def _largest_change(self, axis: PtzAxis, active: bool, speed: int, seconds: float) -> float:
         if not active:
             return self._config.resting_slack_counts
-        return self._config.moving_slack_counts + self._config.speed_margin * axis.rate(speed) * seconds
+        turning_seconds = seconds + self._config.answer_age_spread_seconds
+        return self._config.moving_slack_counts + self._config.speed_margin * axis.rate(speed) * turning_seconds
