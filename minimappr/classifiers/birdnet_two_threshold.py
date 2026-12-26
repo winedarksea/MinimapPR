@@ -26,6 +26,10 @@ class DisplayThresholdAnnotatingClassifier(AudioClassifier):
     classifier: AudioClassifier
     display_min_confidence: float
 
+    @property
+    def gives_coyote_score(self) -> bool:
+        return self.classifier.gives_coyote_score
+
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         result = self.classifier.classify(samples, sample_rate_hz)
         if result.label == "unknown":
