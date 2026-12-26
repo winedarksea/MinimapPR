@@ -49,7 +49,7 @@ pub struct CallPipeline {
     attributing: BTreeMap<u64, attribution::AttributingCall>,
     /// Rescore requests not yet sent (drained by `tick_with_solver` and the host).
     planned_rescore_requests: Vec<OutboundMessage>,
-    /// Set by the hosting shell; empty while the session has no region.
+    /// Set by the shell; empty while the session has no region.
     pub regionally_uncertain_labels: RegionallyUncertainLabels,
 }
 

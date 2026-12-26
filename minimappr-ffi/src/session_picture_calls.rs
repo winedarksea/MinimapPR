@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use minimappr_core::classifier_chain::{decode_session_label_id, FieldPhoneClassifierBackend};
 use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CallMembership, DetectionEvent};
 
-use super::{push_capped, species_list, PictureClocks, SessionPictureBuilder, NANOSECONDS_PER_SECOND};
+use super::{drop_oldest_above, species_list, PictureClocks, SessionPictureBuilder, NANOSECONDS_PER_SECOND};
 
 /// Specialised models before the generic one: a species or drone label
 /// says more than YAMNet's general class for the same sound.
@@ -170,7 +170,7 @@ impl SessionPictureBuilder {
                 localizable: false,
                 entity_by_source: BTreeMap::new(),
             };
-            push_capped(&mut self.calls, fresh, self.limits.recent_call_capacity);
+            self.calls.push_back(fresh);
         }
         let Some(call) = self.calls.iter_mut().find(|call| call.call_id == membership.call_id) else { return };
         call.island_id = call.island_id.or(membership.island_id);
@@ -183,6 +183,12 @@ impl SessionPictureBuilder {
             call.onset_logged_epoch = logged_epoch;
         }
         call.fold_member_label(membership.top_label_id, member_score);
+        // After the fold: the call's label and score say which limit it counts against.
+        let is_uncertain = |call: &PictureCallAggregate| {
+            call.headline_label().is_some_and(|top| top.best_score.is_some_and(|score| self.regionally_uncertain_labels.is_uncertain_label(top.label_id, score)))
+        };
+        drop_oldest_above(&mut self.calls, self.limits.recent_uncertain_call_capacity, is_uncertain);
+        drop_oldest_above(&mut self.calls, self.limits.recent_call_capacity, |call| !is_uncertain(call));
     }
 }
 

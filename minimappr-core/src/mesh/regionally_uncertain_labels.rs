@@ -4,8 +4,9 @@
 //! detection: it never joins, names or localizes another call, asks for a
 //! clip, feeds a bird entity or brings a chirp round forward.
 //!
-//! The hosting shell sets the labels from the region every phone shares, so
-//! no wire field carries the verdict.
+//! Every phone's shell sets the labels from the region the session shares,
+//! so no wire field carries the verdict: the host sorts calls with them, and
+//! each phone's session picture counts the uncertain calls apart.
 
 use std::collections::HashSet;
 
@@ -27,6 +28,10 @@ impl RegionallyUncertainLabels {
 
     /// Probability and place decide, never the detection's level or contrast.
     pub fn is_uncertain(&self, species_scores: &[SpeciesScore]) -> bool {
-        top_score(species_scores) < self.unusual_species_report_score && top_label_id(species_scores).is_some_and(|label| self.unlikely_label_ids.contains(&label))
+        top_label_id(species_scores).is_some_and(|label| self.is_uncertain_label(label, top_score(species_scores)))
+    }
+
+    pub fn is_uncertain_label(&self, label_id: u32, score: f32) -> bool {
+        score < self.unusual_species_report_score && self.unlikely_label_ids.contains(&label_id)
     }
 }
