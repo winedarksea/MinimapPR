@@ -38,13 +38,14 @@ test("COP workspace renders full-bleed map chrome", async ({ page }) => {
     await expect(page.locator(`[data-layer-id="${layerId}"]`)).toBeVisible();
   }
 
+  const primaryNavigation = page.getByRole("navigation", { name: "Primary" });
   for (let routeCycle = 0; routeCycle < 2; routeCycle += 1) {
-    await page.getByRole("link", { name: "Analysis" }).click();
+    await primaryNavigation.getByRole("link", { name: "Analysis" }).click();
     await expect(page).toHaveURL(/\/analysis$/);
     await expect(page.locator(".subnav")).toBeVisible();
     await expect(page.locator("#mmp-map-parking-lot > [data-mmp-original-map-id]")).toHaveCount(1);
 
-    await page.getByRole("link", { name: "COP" }).click();
+    await primaryNavigation.getByRole("link", { name: "Live map" }).click();
     await expect(page).toHaveURL(/\/cop$/);
     await expect(page.locator("#mmp-map")).toBeVisible();
     await expect(page.locator("#mmp-map canvas")).toHaveCount(1);
@@ -96,7 +97,8 @@ test("transcript review displays the complete persisted text", async ({ page }) 
 
   await expect(page.locator(".transcript-review-card")).toBeVisible();
   await expect(page.locator(".transcript-review-text")).toHaveText(fullTranscript);
-  await expect(page.getByRole("link", { name: "Analysis" })).toHaveClass(/active/);
+  const audioSections = page.getByRole("navigation", { name: "Audio sections" });
+  await expect(audioSections.getByRole("link", { name: "Clip analysis" })).toHaveClass(/active/);
 });
 
 test("camera live view keeps refreshing, saves stills, and stops when closed", async ({ page }) => {

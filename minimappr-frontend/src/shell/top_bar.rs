@@ -63,10 +63,11 @@ pub fn TopBar() -> impl IntoView {
             </span>
 
             <nav class="topbar-nav" aria-label="Primary">
-                <NavLink href="/cop"      label="COP"      icon="radar" />
-                <NavLink href="/analysis" label="Analysis" icon="analytics" />
-                <NavLink href="/audio"    label="Audio"    icon="graphic_eq" />
-                <NavLink href="/settings" label="Settings" icon="settings" />
+                <NavLink href="/cop"      label="Live map"   icon="radar" />
+                <NavLink href="/review"   label="Review"     icon="rate_review" />
+                <NavLink href="/analysis" label="Analysis"   icon="analytics" />
+                <NavLink href="/audio"    label="Recordings" icon="graphic_eq" />
+                <NavLink href="/settings" label="Settings"   icon="settings" />
             </nav>
 
             <span class="topbar-spacer"></span>

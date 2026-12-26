@@ -82,7 +82,7 @@ pub fn TranscriptAudioAnalysisView(transcript_id: String) -> impl IntoView {
     view! {
         <div style="display:flex;flex-direction:column;gap:8px;height:100%">
             <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-                <A href="/cop"><span class="btn-sm">"← COP"</span></A>
+                <A href="/cop"><span class="btn-sm">"← Live map"</span></A>
                 <A href="/audio/analysis"><span class="btn-sm">"← Audio analysis"</span></A>
             </div>
             {move || match (transcript.get(), error.get()) {

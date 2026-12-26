@@ -35,7 +35,7 @@ pub fn AudioLayout() -> impl IntoView {
                     href="/audio/analysis"
                     attr:class=move || if is_analysis_active() { "active" } else { "" }
                 >
-                    "Analysis"
+                    "Clip analysis"
                 </A>
             </nav>
             <div class="page-content">
@@ -79,7 +79,7 @@ pub fn AudioAnalysisPage() -> impl IntoView {
                             "Select a detection to inspect waveform, spectrogram, and classifier context."
                         </p>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-                            <A href="/cop"><span class="btn-sm">"Open COP detections"</span></A>
+                            <A href="/cop"><span class="btn-sm">"Open the live map"</span></A>
                             <A href="/analysis/labels">
                                 <span class="btn-sm">"Open Analysis labels"</span>
                             </A>
@@ -90,7 +90,7 @@ pub fn AudioAnalysisPage() -> impl IntoView {
                     <div style="display:flex;flex-direction:column;gap:8px;height:100%">
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
                             <A href="/cop">
-                                <span class="btn-sm">"← COP detections"</span>
+                                <span class="btn-sm">"← Live map"</span>
                             </A>
                             <A href="/audio/record">
                                 <span class="btn-sm">"← Recording"</span>
