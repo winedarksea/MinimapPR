@@ -79,7 +79,6 @@ class EvidenceClipRequest:
     label_confidence: float | None = None
     detection_id: str | None = None
     source_node_id: str | None = None
-    contains_speech: bool = False
     details: dict[str, Any] = field(default_factory=dict)
     # Alerts this clip explains; it is linked from them and, for ``owned_by_alerts``, lives with them.
     alert_ids: tuple[str, ...] = ()
@@ -228,7 +227,6 @@ class EvidenceClipStore:
             source_node_id=request.source_node_id,
             file_name=clip_path.name,
             clip_ns=int(request.audio.duration_seconds * NANOSECONDS_PER_SECOND),
-            contains_speech=request.contains_speech,
             details=request.details,
         )
         try:

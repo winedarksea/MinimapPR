@@ -34,7 +34,6 @@ CREATE TABLE IF NOT EXISTS evidence_clips (
     source_node_id TEXT,
     file_name TEXT NOT NULL,
     clip_ns INTEGER NOT NULL DEFAULT 0,
-    contains_speech INTEGER NOT NULL DEFAULT 0,
     details_json TEXT NOT NULL DEFAULT '{}'
 )
 """
@@ -49,7 +48,6 @@ _CLIP_COLUMNS = {"clip_ns": "INTEGER NOT NULL DEFAULT 0"}
 _INDEXES_DDL = (
     "CREATE INDEX IF NOT EXISTS idx_evidence_clips_quota ON evidence_clips(category, quota_period, score)",
     "CREATE INDEX IF NOT EXISTS idx_evidence_clips_age ON evidence_clips(category, created_ns)",
-    "CREATE INDEX IF NOT EXISTS idx_evidence_clips_speech_age ON evidence_clips(created_ns) WHERE contains_speech = 1",
     "CREATE INDEX IF NOT EXISTS idx_evidence_clips_file_name ON evidence_clips(file_name)",
     "CREATE INDEX IF NOT EXISTS idx_alerts_evidence_clip_id ON alerts(evidence_clip_id)",
 )
@@ -89,7 +87,6 @@ class EvidenceClipRow:
     file_name: str
     # The clip's length. Where in it the event lies is not known.
     clip_ns: int = 0
-    contains_speech: bool = False
     # Free-form, for example the scores a category ranks by.
     details: dict[str, Any] = field(default_factory=dict)
 
@@ -184,7 +181,6 @@ class EvidenceClipStoreMixin:
                     )
                 )
             values = asdict(clip)
-            values["contains_speech"] = int(clip.contains_speech)
             values["details_json"] = json.dumps(values.pop("details"), separators=(",", ":"))
             await db.execute(
                 f"INSERT INTO evidence_clips ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",

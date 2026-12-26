@@ -115,9 +115,10 @@ already runs on localized renders and the omni path, so this costs no extra infe
   not rewritten. An explicit `null` turns it off.
 - **Clips for review.** From `coyote_candidate_min_score` (0.05) on, the audio goes to the
   evidence store as `coyote_candidate`, whatever the label: the best 40 per night, noon to
-  noon, for 180 days. Five random others are kept as `coyote_random_sample`. YAMNet's
-  speech label does not bar a candidate. Exclusion zones, speech barred by the speech
-  pipeline, retention rules for coyotes and the global audio opt-out do.
+  noon, for 180 days. Five random others are kept as `coyote_random_sample`. Exclusion
+  zones, speech barred by the speech pipeline, retention rules for coyotes and the global
+  audio opt-out bar a candidate. A classifier's speech label bars no evidence clip, for
+  alerts or for review.
 
 The bars come from 70 labelled clips with only three real bouts. BirdNET 3 uses another
 scale: check the bars again before switching.

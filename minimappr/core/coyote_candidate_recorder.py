@@ -5,9 +5,7 @@ earlier report counts like any other. The audio stays in memory; only the eviden
 store's background writer touches the disk (``evidence_clip_store.py``).
 
 A candidate is judged as a coyote, not by the label that won: a label whose audio is
-never stored must not cost a faint howl. YAMNet's idea of speech does not
-count either (owner's decision: not accurate enough to drop recordings). What still bars
-a candidate: the global audio opt-out, retention rules for coyotes, exclusion zones, and
+never stored must not cost a faint howl. What still bars a candidate: the global audio opt-out, retention rules for coyotes, exclusion zones, and
 speech the speech pipeline itself found where it may not be kept.
 
 A random clip replaces nothing, so it has to pass every rule of alert evidence.
@@ -113,7 +111,6 @@ class CoyoteCandidateRecorder:
             retention_context={**heard.retention_context, "classifier": _CANDIDATE_RETENTION_CLASSIFIER},
             audio=audio,
             audio_withheld_reason=None,
-            contains_speech=False,
         )
         recorder.clips.submit(recorder.request_for(candidate, category=COYOTE_CANDIDATE_CATEGORY, score=score))
 

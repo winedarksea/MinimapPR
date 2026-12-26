@@ -1,10 +1,9 @@
 """Housekeeping for evidence clips (called from ``CleanupService``).
 
-Every cycle: clips past their category's age limit go, and clips with speech in them also
-once speech audio may not be kept (any more), as utterance audio does. The operator's
-retention policy is asked again for the next ``rows_per_cycle`` clips, as for detection
-audio; clips it now excludes go. On the slower
-orphan-sweep interval: clips whose alert is gone, and files no row references.
+Every cycle: clips past their category's age limit go. The operator's retention policy is
+asked again for the next ``rows_per_cycle`` clips, as for detection audio; clips it now
+excludes go. On the slower orphan-sweep interval: clips whose alert is gone, and files no
+row references.
 
 A detection's own retention does not touch evidence: the clip belongs to the alert.
 Rows go first, in small batches; their files are deleted off the event loop after the
@@ -51,7 +50,7 @@ class EvidencePolicyScan:
     last_clip_id: str = ""
 
 
-def _expiry_conditions(settings, config: EvidenceClipConfig, now_ns: int) -> list[tuple[str, tuple[Any, ...]]]:
+def _expiry_conditions(config: EvidenceClipConfig, now_ns: int) -> list[tuple[str, tuple[Any, ...]]]:
     def cutoff_ns(max_age_seconds: float) -> int:
         # Clamped: a huge limit must not leave SQLite's integer range.
         return max(0, now_ns - int(max_age_seconds * NANOSECONDS_PER_SECOND))
@@ -64,10 +63,6 @@ def _expiry_conditions(settings, config: EvidenceClipConfig, now_ns: int) -> lis
     marks = ",".join("?" * len(config.categories))
     default_cutoff_ns = cutoff_ns(config.policy_for(ALERT_EVIDENCE_CATEGORY).max_age_seconds)
     conditions.append((f"category NOT IN ({marks}) AND created_ns <= ?", (*config.categories, default_cutoff_ns)))
-    speech = settings.speech_config()
-    speech_may_be_kept = speech.enabled and speech.audio_retention_enabled
-    speech_cutoff_ns = cutoff_ns(speech.audio_retention_seconds) if speech_may_be_kept else now_ns
-    conditions.append(("contains_speech = 1 AND created_ns <= ?", (speech_cutoff_ns,)))
     return conditions
 
 
@@ -120,7 +115,7 @@ async def run_evidence_clip_retention(
     """Without ``policy_scan`` the policy is asked for every clip."""
     config = settings.evidence_clip_config()
     clips_deleted = delete_errors = 0
-    for where_sql, params in _expiry_conditions(settings, config, now_ns):
+    for where_sql, params in _expiry_conditions(config, now_ns):
         if dry_run:
             clips_deleted += await storage.count_evidence_clips(where_sql, params)
             continue

@@ -359,23 +359,6 @@ async def test_files_without_a_row_are_swept_after_the_grace_period(settings, st
     assert files(settings) == sorted(["evd-new.wav", "notes.wav", kept])
 
 
-async def test_speech_in_evidence_goes_when_speech_audio_may_no_longer_be_kept(settings, storage, store) -> None:
-    settings.stt_enabled = settings.speech_audio_retention_enabled = True
-    settings.speech_audio_retention_seconds = 600.0
-    speech_alert, other_alert = await raise_alert(storage), await raise_alert(storage)
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True), request(alert_ids=(other_alert,)))
-    await housekeeping(settings, storage)
-    assert len(files(settings)) == 2
-    settings.speech_audio_retention_enabled = False
-    await housekeeping(settings, storage)
-    assert await stored(storage, "contains_speech") == [0]
-    settings.speech_audio_retention_enabled = True
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True))
-    await housekeeping(settings, storage, after_seconds=601.0)  # past the speech limit, not past the alert limit
-    assert await stored(storage, "contains_speech") == [0]
-    assert files(settings) == await stored(storage)
-
-
 def write_policy(settings: Settings, *rules: dict) -> None:
     settings.retention_policy_path.write_text(json.dumps({"rules": list(rules)}), encoding="utf-8")
 
