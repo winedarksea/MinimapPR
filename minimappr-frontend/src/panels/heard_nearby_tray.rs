@@ -11,6 +11,8 @@ use crate::panels::live_row::{end_cop_hover_with_the_row, row_record_memo};
 use crate::state::entities::BirdEntity;
 use crate::state::feed_health::FeedAvailability;
 use crate::state::{AppState, CopItemKind, PolledFeed};
+use crate::workspace::dock_section::{section_status_memo, FeedNotice, UnreadableRecordsNotice};
+use crate::workspace::section_status::SectionStatus;
 use crate::ui::{cop_sidebar_element_id, is_cop_item_selected};
 use leptos::prelude::*;
 
@@ -125,13 +127,29 @@ pub fn HeardNearbyTray() -> impl IntoView {
     let unplaced_birds = Memo::new(move |_| {
         birds.with(|birds| birds.iter().filter(|bird| !bird_can_be_drawn(bird)).cloned().collect::<Vec<_>>())
     });
+    let unplaced_count = Signal::derive(move || unplaced_birds.with(Vec::len));
+    let status = section_status_memo(Some(PolledFeed::BirdEntities), unplaced_count);
+    let is_known_empty = move || status.with(|status| *status == SectionStatus::Empty);
+    let badge = move || {
+        let count = unplaced_count.get();
+        match status.with(|status| status.heading_text(count)) {
+            Some(text) if !is_known_empty() => text.to_string(),
+            _ => count.to_string(),
+        }
+    };
+    // The answer says whether Field Mode is on. Without any answer that is not known, and
+    // an absent tray would read as "no birds".
+    let is_shown = Memo::new(move |_| {
+        enabled.get() || matches!(availability.get(), FeedAvailability::Failed { .. })
+    });
     let on_map = move || {
         let drawable_count = birds.with(|birds| birds.iter().filter(|bird| bird_can_be_drawn(bird)).count());
-        on_map_text(drawn.with(|drawn| drawn.count()), drawable_count)
+        let is_known = drawable_count > 0 || !matches!(availability.get(), FeedAvailability::Failed { .. } | FeedAvailability::Loading);
+        is_known.then(|| on_map_text(drawn.with(|drawn| drawn.count()), drawable_count))
     };
 
     view! {
-        <Show when=move || enabled.get()>
+        <Show when=move || is_shown.get()>
             <aside class="heard-nearby-tray" aria-label="Heard nearby">
                 <button
                     type="button"
@@ -141,20 +159,20 @@ pub fn HeardNearbyTray() -> impl IntoView {
                 >
                     <span class="material-symbols-rounded" aria-hidden="true">"hearing"</span>
                     <span class="heard-nearby-title">"Heard nearby"</span>
-                    <span class="heard-nearby-badge">{move || unplaced_birds.with(Vec::len)}</span>
+                    <span class="heard-nearby-badge">{badge}</span>
                     <span class="heard-nearby-spatial">{on_map}</span>
                     <span class="material-symbols-rounded" aria-hidden="true">
                         {move || if open.get() { "expand_less" } else { "expand_more" }}
                     </span>
                 </button>
+                // Also while the list is closed: the count above it is then old.
+                <FeedNotice feed=PolledFeed::BirdEntities status />
+                <UnreadableRecordsNotice feed=PolledFeed::BirdEntities />
                 <Show when=move || open.get()>
-                    {move || matches!(availability.get(), FeedAvailability::Stale { .. }).then(|| view! {
-                        <p class="heard-nearby-empty">"The list could not be refreshed; it may be out of date."</p>
+                    {move || is_known_empty().then(|| view! {
+                        <p class="heard-nearby-empty">"No unlocalized birds right now."</p>
                     })}
-                    <Show
-                        when=move || unplaced_birds.with(|birds| !birds.is_empty())
-                        fallback=|| view! { <p class="heard-nearby-empty">"No unlocalized birds right now."</p> }
-                    >
+                    <Show when=move || { unplaced_count.get() > 0 }>
                         <ul class="heard-nearby-list">
                             <For
                                 each=move || unplaced_birds.get()
