@@ -1,6 +1,6 @@
 """Totals, time histograms and recent detections of one label.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db`` and
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_analytics_snapshot`` and
 ``_row_to_detection``).
 """
 
@@ -21,15 +21,14 @@ class LabelDetailQueriesMixin:
         recent_limit: int = 50,
     ) -> dict:
         """Totals, recent rows, and hour, weekday (0 = Sunday) and month histograms on the zone's clock."""
-        db = self._require_analytics_read_db()
         where, parameters = detection_filter.where()
 
         # SQLite knows no time zones, so each stretch of constant UTC offset is
         # shifted by its own offset before `strftime` reads the clock.
         periods = list(utc_offset_periods(detection_filter.start_ns, detection_filter.end_ns, time_zone))
         period_rows = ",".join("(?,?,?)" for _ in periods)
-        clock_rows = await (
-            await db.execute(
+        async with self._analytics_snapshot() as db:
+            clock_rows = await db.execute_fetchall(
                 f"""
                 WITH period(period_start_ns, period_end_ns, offset_seconds) AS (VALUES {period_rows}),
                 heard AS (
@@ -48,20 +47,17 @@ class LabelDetailQueriesMixin:
                 """,
                 (*(value for period in periods for value in period), *parameters),
             )
-        ).fetchall()
+            recent = await db.execute_fetchall(
+                f"SELECT * FROM detections WHERE {where} ORDER BY timestamp_ns DESC LIMIT ?",
+                (*parameters, int(recent_limit)),
+            )
+
         hours, weekdays, months = [0] * 24, [0] * 7, [0] * 12
         for row in clock_rows:
             count = int(row["c"])
             hours[row["local_hour"]] += count
             weekdays[row["local_weekday"]] += count
             months[row["local_month"] - 1] += count
-
-        recent = await (
-            await db.execute(
-                f"SELECT * FROM detections WHERE {where} ORDER BY timestamp_ns DESC LIMIT ?",
-                (*parameters, int(recent_limit)),
-            )
-        ).fetchall()
 
         return {
             "label": detection_filter.label,

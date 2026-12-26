@@ -22,6 +22,13 @@ impl<T> AnalysisAnswer<T> {
     }
 }
 
+/// Why there is no answer. `status` is absent when the server did not reply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadFailure {
+    pub status: Option<u16>,
+    pub reason: String,
+}
+
 #[derive(Deserialize)]
 struct Refusal {
     detail: String,
@@ -41,7 +48,7 @@ where
         spawn_local(async move {
             let loaded = match fetch_analysis_answer::<T>(&address).await {
                 Ok(value) => AnalysisAnswer::Loaded(value),
-                Err(reason) => AnalysisAnswer::Failed(reason),
+                Err(failure) => AnalysisAnswer::Failed(failure.reason),
             };
             // `None` as well when the page was left meanwhile.
             if request_address.try_get_untracked().flatten().as_deref() == Some(address.as_str()) {
@@ -52,12 +59,19 @@ where
     answer
 }
 
-pub async fn fetch_analysis_answer<T: DeserializeOwned>(address: &str) -> Result<T, String> {
-    let response = Request::get(address).send().await.map_err(|error| format!("Could not load: {error}"))?;
+pub async fn fetch_analysis_answer<T: DeserializeOwned>(address: &str) -> Result<T, LoadFailure> {
+    let response = Request::get(address)
+        .send()
+        .await
+        .map_err(|error| LoadFailure { status: None, reason: format!("Could not load: {error}") })?;
+    let status = Some(response.status());
     if !response.ok() {
-        return Err(refusal_text(&response).await);
+        return Err(LoadFailure { status, reason: refusal_text(&response).await });
     }
-    response.json::<T>().await.map_err(|error| format!("Unreadable answer: {error}"))
+    response
+        .json::<T>()
+        .await
+        .map_err(|error| LoadFailure { status, reason: format!("Unreadable answer: {error}") })
 }
 
 async fn refusal_text(response: &Response) -> String {

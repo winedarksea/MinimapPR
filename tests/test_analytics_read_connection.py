@@ -26,10 +26,13 @@ async def storage(tmp_path):
 
 
 async def _start_endless_read(storage: Storage) -> asyncio.Task:
-    connection = storage._require_analytics_read_db()
-    read = asyncio.create_task(connection.execute(ENDLESS_READ_SQL))
-    # A second statement on the same connection waits for the first: proof that it runs.
-    waiting = asyncio.create_task(connection.execute("SELECT 1"))
+    async def read_for_ever() -> None:
+        async with storage._analytics_snapshot() as connection:
+            await connection.execute_fetchall(ENDLESS_READ_SQL)
+
+    read = asyncio.create_task(read_for_ever())
+    # A second request waits for the first: proof that it runs.
+    waiting = asyncio.create_task(storage.list_classifiers())
     await asyncio.wait({waiting}, timeout=0.2)
     assert not read.done() and not waiting.done()
     waiting.cancel()
@@ -42,7 +45,7 @@ async def test_a_write_finishes_while_a_long_analytics_read_runs(storage) -> Non
     finished_beside_the_read, _ = await asyncio.wait({write}, timeout=WRITE_DEADLINE_S)
     read_still_ran = not read.done()
     # Before the assertions: a write that waits for the read would hold up the whole run.
-    await storage._require_analytics_read_db().interrupt()
+    await storage._analytics_reads._connection.interrupt()
     await write
     assert finished_beside_the_read and read_still_ran
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
@@ -87,21 +90,34 @@ async def test_analytics_queries_never_use_the_connection_that_writes(storage, m
 
 
 async def test_the_analytics_connection_cannot_write(storage) -> None:
-    connection = storage._require_analytics_read_db()
-    with pytest.raises(sqlite3.OperationalError, match="readonly"):
-        await connection.execute("DELETE FROM detections")
+    async with storage._analytics_snapshot() as connection:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            await connection.execute_fetchall("DELETE FROM detections")
+
+
+async def test_a_cancelled_or_failed_request_leaves_the_connection_usable(storage) -> None:
+    read = await _start_endless_read(storage)
+    read.cancel()
+    await asyncio.sleep(0.05)
+    await storage._analytics_reads._connection.interrupt()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    with pytest.raises(sqlite3.OperationalError):
+        async with storage._analytics_snapshot() as connection:
+            await connection.execute_fetchall("SELECT nothing FROM nowhere")
+    await store_call(storage)
+    assert len(await storage.label_summaries(EVERY_CALL)) == 1
 
 
 async def test_closing_ends_a_running_read_and_a_later_start_reads_again(storage) -> None:
     await store_call(storage)
     read = await _start_endless_read(storage)
-    connection = storage._require_analytics_read_db()
+    waiting = asyncio.create_task(storage.label_summaries(EVERY_CALL))
+    await asyncio.sleep(0)
     await asyncio.wait_for(storage.close(), WRITE_DEADLINE_S)
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         await read
-    with pytest.raises(ValueError, match="no active connection"):
-        await connection.execute("SELECT 1")
     with pytest.raises(RuntimeError, match="not initialized"):
-        await storage.label_summaries(EVERY_CALL)
+        await waiting
     await storage.initialize()
     assert len(await storage.label_summaries(EVERY_CALL)) == 1
