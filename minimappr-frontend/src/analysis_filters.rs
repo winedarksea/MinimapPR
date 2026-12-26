@@ -179,17 +179,11 @@ impl AnalysisFilterValues {
     }
 
     /// Unknown parameters are ignored; a missing or unusable value gives the
-    /// default. A valid `day` wins over `window`.
+    /// default (`unreadable_address_parts` names the unusable). A valid `day` wins over `window`.
     pub fn from_query_string(query: &str, default_window: RollingWindow) -> Self {
         let mut filters = Self::with_default_window(default_window);
         let value_of = |name: &str| {
-            query
-                .trim_start_matches('?')
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .find(|(key, _)| *key == name)
-                .and_then(|(_, value)| decode_query_component(value))
-                .filter(|value| !value.trim().is_empty())
+            raw_value_of(query, name).and_then(decode_query_component).filter(|value| !value.trim().is_empty())
         };
         let day = value_of(DAY_PARAMETER).and_then(|value| CalendarDay::from_iso(&value));
         let window = value_of(WINDOW_PARAMETER).and_then(|value| RollingWindow::from_parameter(&value));
@@ -230,6 +224,41 @@ impl AnalysisFilterValues {
             .collect::<Vec<_>>()
             .join("&")
     }
+}
+
+fn raw_value_of<'query>(query: &'query str, name: &str) -> Option<&'query str> {
+    query
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+/// The filters in the address that `from_query_string` cannot use, as written:
+/// `label=%zz`, `window=9y`, a `start` without an `end`. An empty value asks for nothing.
+pub fn unreadable_address_parts(query: &str) -> Vec<String> {
+    let value_of = |name| raw_value_of(query, name).map(decode_query_component);
+    let is_usable = |name: &str, value: &str| match name {
+        WINDOW_PARAMETER => RollingWindow::from_parameter(value).is_some(),
+        DAY_PARAMETER => CalendarDay::from_iso(value).is_some(),
+        BASIS_PARAMETER => CountBasis::from_parameter(value).is_some(),
+        START_PARAMETER | END_PARAMETER => [START_PARAMETER, END_PARAMETER]
+            .into_iter()
+            .all(|name| value_of(name).flatten().is_some_and(|value| !value.trim().is_empty())),
+        _ => true,
+    };
+    [
+        WINDOW_PARAMETER, DAY_PARAMETER, CLASSIFIER_PARAMETER, TIME_ZONE_PARAMETER, BASIS_PARAMETER, LABEL_PARAMETER,
+        START_PARAMETER, END_PARAMETER,
+    ]
+    .into_iter()
+    .filter(|name| match value_of(name) {
+        None => false,
+        Some(None) => true,
+        Some(Some(value)) => !value.trim().is_empty() && !is_usable(name, &value),
+    })
+    .filter_map(|name| raw_value_of(query, name).map(|value| format!("{name}={value}")))
+    .collect()
 }
 
 #[cfg(test)]
@@ -293,6 +322,22 @@ mod tests {
         }
         assert_eq!(parse("day=2026-13-01&window=7d").period, AnalysisPeriod::Rolling(RollingWindow::SevenDays));
         assert_eq!(parse("label=Song+Sparrow").label.as_deref(), Some("Song Sparrow"));
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_named_as_written() {
+        for (query, parts) in [
+            ("?label=%zz&window=7d", vec!["label=%zz"]),
+            ("window=9y&basis=guess&tz=%zz", vec!["window=9y", "tz=%zz", "basis=guess"]),
+            ("day=2026-02-30&classifier=%", vec!["day=2026-02-30", "classifier=%"]),
+            ("start=2026-11-01", vec!["start=2026-11-01"]),
+            ("start=&end=2026-11-02", vec!["end=2026-11-02"]),
+            ("start=%zz&end=2026-11-02", vec!["start=%zz", "end=2026-11-02"]),
+            ("start=a%2B1&end=b&label=100%25&window=30d&basis=model&day=2026-11-01", vec![]),
+            ("label=&start=&end=&tz=%20&extra=%zz&window", vec![]),
+        ] {
+            assert_eq!(unreadable_address_parts(query), parts, "{query}");
+        }
     }
 
     #[test]

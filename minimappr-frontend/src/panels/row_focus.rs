@@ -4,7 +4,8 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{FocusOptions, HtmlElement};
 
-fn focused_element() -> Option<HtmlElement> {
+/// `None` when the focus is on the page itself, so on nothing.
+pub fn focused_element() -> Option<HtmlElement> {
     let document = web_sys::window()?.document()?;
     let focused = document.active_element()?.dyn_into::<HtmlElement>().ok()?;
     let is_page_itself = document.body().is_some_and(|body| body == focused);
