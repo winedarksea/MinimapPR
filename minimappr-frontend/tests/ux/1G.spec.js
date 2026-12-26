@@ -134,7 +134,7 @@ test("recent calls offer Analyze without audio and show when the sound was heard
   await open("/analysis/labels/American%20Robin");
   const row = page.locator(".label-recent-table tbody tr");
   await expect(row).toContainText("3 min ago");
-  await expect(row).toContainText("No audio");
+  await expect(row).toContainText("Clip unavailable");
   await expect(row.getByTitle("Play detection audio")).toHaveCount(0);
   await row.getByRole("button", { name: "Analyze" }).click();
   await expect(page.locator(".audio-drawer-panel")).toBeVisible();
