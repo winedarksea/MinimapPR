@@ -10,11 +10,11 @@ fn covariance_to_js_value(covariance: &[Vec<f64>]) -> JsValue {
 }
 
 pub fn mount(state: &AppState) {
-    let selected_cop_item = state.selected_cop_item;
+    let highlight_state = state.clone();
     let tracks = state.tracks;
     let detections = state.detections;
 
-    Effect::new(move |_| match selected_cop_item.get() {
+    Effect::new(move |_| match highlight_state.highlighted_cop_item() {
         Some(selection) => {
             highlight_cop_item(selection.kind.as_js_kind(), &selection.id);
             clear_all_cop_uncertainty();
@@ -61,7 +61,7 @@ pub fn mount(state: &AppState) {
                         }
                     });
                 }
-                CopItemKind::Alert | CopItemKind::Node | CopItemKind::Zone => {}
+                CopItemKind::Alert | CopItemKind::Node | CopItemKind::Zone | CopItemKind::Bird => {}
             }
         }
         None => {

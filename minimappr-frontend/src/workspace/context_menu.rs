@@ -285,7 +285,7 @@ pub fn ZoneDraftDialog() -> impl IntoView {
                                                         current.push(zone.clone());
                                                     }
                                                 });
-                                                selected_cop_item.set(Some(crate::state::CopSelection::pinned(
+                                                selected_cop_item.set(Some(crate::state::CopSelection::new(
                                                     crate::state::CopItemKind::Zone,
                                                     zone.id.clone(),
                                                 )));

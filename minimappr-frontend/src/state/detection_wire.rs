@@ -8,7 +8,8 @@
 //! keys left label/confidence/position/track_id `None` for every live detection,
 //! so the shape is normalised to flat before the typed decode.
 
-use super::models::{ContributorSummary, Detection, GeoPoint};
+use super::detection::{Detection, ReviewState};
+use super::models::{ContributorSummary, GeoPoint};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -26,7 +27,7 @@ const LIVE_ENVELOPE_KEYS: [&str; 6] = [
 /// `(canonical, alias)` pairs declared on `DetectionWire`. serde rejects an
 /// object carrying both, which the merge below can produce (the envelope has
 /// `node_id`, the nested record `source_node_id`), so the alias is dropped.
-const ALIASED_FIELD_PAIRS: [(&str, &str); 2] = [("node_id", "source_node_id"), ("received_ns", "tor_ns")];
+const ALIASED_FIELD_PAIRS: [(&str, &str); 1] = [("node_id", "source_node_id")];
 
 #[derive(Deserialize)]
 struct DetectionWire {
@@ -40,8 +41,11 @@ struct DetectionWire {
     label: Option<String>,
     confidence: Option<f64>,
     label_confidence: Option<f64>,
-    #[serde(alias = "tor_ns")]
-    received_ns: Option<i64>,
+    label_category: Option<String>,
+    timestamp_ns: Option<i64>,
+    /// Same instant as `timestamp_ns`; all a sparse live envelope has.
+    toa_ns: Option<i64>,
+    tor_ns: Option<i64>,
     position_m: Option<Vec<f64>>,
     position_geo: Option<GeoPoint>,
     position_covariance_m2: Option<Vec<Vec<f64>>>,
@@ -50,6 +54,10 @@ struct DetectionWire {
     track_id: Option<String>,
     #[serde(default)]
     contributors: Vec<ContributorSummary>,
+    #[serde(default)]
+    review_state: ReviewState,
+    review_label: Option<String>,
+    review_label_category: Option<String>,
 }
 
 fn insert_when_missing(flat: &mut Map<String, Value>, key: &str, value: Value) {
@@ -136,10 +144,18 @@ impl<'de> Deserialize<'de> for Detection {
             solve_bearing: feature_summary
                 .and_then(|features| features.get("localization_solve_bearing"))
                 .and_then(|value| serde_json::from_value(value.clone()).ok()),
+            // Set by `core/assembly.py` when a direction-only call joined a track and
+            // the row stores that track's position.
+            position_is_carried_over_from_track: feature_summary
+                .and_then(|features| features.get("partial_constraint_bound"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             label: wire.label,
+            label_category: wire.label_category,
             confidence: wire.confidence,
             label_confidence: wire.label_confidence,
-            received_ns: wire.received_ns,
+            sound_time_ns: wire.timestamp_ns.or(wire.toa_ns),
+            report_time_ns: wire.tor_ns,
             position_m: wire.position_m,
             position_geo: wire.position_geo,
             position_covariance_m2: wire.position_covariance_m2,
@@ -147,6 +163,9 @@ impl<'de> Deserialize<'de> for Detection {
             snippet_path: wire.snippet_path,
             track_id: wire.track_id,
             contributors: wire.contributors,
+            review_state: wire.review_state,
+            review_label: wire.review_label,
+            review_label_category: wire.review_label_category,
         })
     }
 }
@@ -256,7 +275,10 @@ mod tests {
         assert_eq!(detection.label.as_deref(), Some("Drone"));
         assert_eq!(detection.confidence, Some(0.71));
         assert_eq!(detection.label_confidence, Some(0.83));
-        assert_eq!(detection.received_ns, Some(1_700_000_000_100_000_000));
+        assert_eq!(detection.sound_time_ns, Some(1_700_000_000_000_000_000));
+        assert_eq!(detection.report_time_ns, Some(1_700_000_000_100_000_000));
+        assert_eq!(detection.review_state, ReviewState::Unreviewed);
+        assert_eq!(detection.label_category.as_deref(), Some("aerial"));
         assert_eq!(detection.position_m.as_deref(), Some(&[12.5, -3.0, 40.0][..]));
         assert_eq!(detection.position_geo.as_ref().map(|geo| geo.lat), Some(44.98));
         assert!(detection.position_covariance_m2.is_some());
@@ -309,6 +331,74 @@ mod tests {
         assert_eq!(detection.label.as_deref(), Some("Crow"));
         assert_eq!(detection.position_m.as_deref(), Some(&[1.0, 2.0, 3.0][..]));
         assert_eq!(detection.track_id.as_deref(), Some("trk-2"));
+    }
+
+    /// `record` as REST serves it and as each live emitter nests it.
+    fn decode_every_shape(record: &Value) -> Vec<Detection> {
+        let mut shapes = vec![serde_json::from_value::<Detection>(record.clone()).unwrap()];
+        for mut envelope in [fusion_node_live_payload(), api_db_poll_live_payload()] {
+            if envelope.get("tor_ns").is_some() {
+                envelope["toa_ns"] = record["toa_ns"].clone();
+                envelope["tor_ns"] = record["tor_ns"].clone();
+            }
+            envelope["detection"] = record.clone();
+            let LiveEvent::Detection(detection) = serde_json::from_value(envelope).unwrap() else {
+                panic!("expected a detection event");
+            };
+            shapes.push(detection);
+        }
+        shapes
+    }
+
+    #[test]
+    fn a_late_report_gives_two_ages_in_every_shape() {
+        const NOW_NS: i64 = 1_700_000_000_000_000_000;
+        let now_ms = NOW_NS as f64 / 1e6;
+        let mut record = nested_detection_event_record();
+        record["timestamp_ns"] = (NOW_NS - 180_000_000_000).into();
+        record["toa_ns"] = record["timestamp_ns"].clone();
+        record["tor_ns"] = (NOW_NS - 2_000_000_000).into();
+        for detection in decode_every_shape(&record) {
+            assert_eq!(crate::event_text::age_text(detection.sound_time_ns, now_ms), "3 min ago");
+            assert_eq!(crate::event_text::age_text(detection.report_time_ns, now_ms), "2 s ago");
+        }
+    }
+
+    #[test]
+    fn a_review_decodes_in_every_shape_and_only_a_confirmed_other_label_is_a_correction() {
+        let mut record = nested_detection_event_record();
+        record["review_state"] = "confirmed".into();
+        record["review_label"] = "Helicopter".into();
+        record["review_label_category"] = "vehicle".into();
+        for detection in decode_every_shape(&record) {
+            assert_eq!(detection.review_state, ReviewState::Confirmed);
+            assert_eq!(detection.corrected_label(), Some("Helicopter"));
+            assert_eq!(detection.review_label_category.as_deref(), Some("vehicle"));
+        }
+        record["review_state"] = "unreviewed".into();
+        assert!(decode_every_shape(&record).iter().all(|d| d.corrected_label().is_none()));
+        record["review_state"] = "confirmed".into();
+        record["review_label"] = "Drone".into();
+        assert!(decode_every_shape(&record).iter().all(|d| d.corrected_label().is_none()));
+    }
+
+    #[test]
+    fn a_missing_or_new_review_state_is_unknown_not_unreviewed() {
+        for state in [serde_json::json!("escalated"), Value::Null, serde_json::json!(3)] {
+            let mut record = nested_detection_event_record();
+            record["review_state"] = state;
+            assert!(decode_every_shape(&record).iter().all(|d| d.review_state == ReviewState::Unknown));
+        }
+        let sparse: Detection = serde_json::from_value(serde_json::json!({"id": "a"})).unwrap();
+        assert_eq!(sparse.review_state, ReviewState::Unknown);
+    }
+
+    #[test]
+    fn a_direction_only_call_shown_at_its_tracks_position_says_so() {
+        let mut record = nested_detection_event_record();
+        assert!(decode_every_shape(&record).iter().all(|d| d.position_measured_ns() == d.sound_time_ns));
+        record["feature_summary"]["partial_constraint_bound"] = true.into();
+        assert!(decode_every_shape(&record).iter().all(|d| d.position_measured_ns().is_none()));
     }
 
     #[test]

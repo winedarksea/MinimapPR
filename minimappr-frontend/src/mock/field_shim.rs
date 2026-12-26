@@ -49,23 +49,13 @@ pub fn publish_detection(state: &AppState, report: FieldDetectionReport, feed_ca
         event_id: report.event_id,
         node_id: Some(report.reporting_node_label),
         reporting_modality: Some(LOCAL_REPORTING_MODALITY.to_string()),
-        spatial_display_mode: None,
-        localization_range_projection_mode: None,
-        localization_range_observability: None,
         localization_method: Some(LOCAL_LOCALIZATION_METHOD.to_string()),
-        capability_tier: None,
-        solve_bearing: None,
         label: Some(report.label),
         confidence: Some(report.confidence),
         label_confidence: Some(report.confidence),
-        received_ns: Some((js_sys::Date::now() * NANOSECONDS_PER_MILLISECOND) as i64),
-        position_m: None,
-        position_geo: None,
-        position_covariance_m2: None,
+        report_time_ns: Some((js_sys::Date::now() * NANOSECONDS_PER_MILLISECOND) as i64),
         has_audio: Some(report.has_clip),
-        snippet_path: None,
-        track_id: None,
-        contributors: Vec::new(),
+        ..Detection::default()
     };
     state.detections.update(|feed| {
         feed.push_front(detection);

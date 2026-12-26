@@ -174,7 +174,7 @@ pub fn mount(state: &AppState) {
                                 "id": &d.event_id,
                                 "label": base_label,
                                 "confidence": d.confidence.or(d.label_confidence).unwrap_or(0.5),
-                                "received_ns": d.received_ns.unwrap_or(i64::MIN),
+                                "received_ns": d.report_time_ns.unwrap_or(i64::MIN),
                                 "display_mode": display_mode,
                                 "reporting_modality": d.reporting_modality.as_deref(),
                                 "node_id": d.node_id.as_deref(),

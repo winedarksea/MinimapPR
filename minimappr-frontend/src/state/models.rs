@@ -117,6 +117,9 @@ pub struct Track {
     /// REST tracks never carry it.
     #[serde(default)]
     pub provisional: bool,
+    /// Says whether the position is measured (see `location_evidence`). Only REST
+    /// sends it.
+    pub capability_tier: Option<String>,
 }
 
 const UNCLASSIFIED_LABEL_CATEGORY: &str = "unknown";
@@ -147,66 +150,6 @@ pub struct GeoPoint {
     pub lat: f64,
     pub lon: f64,
     pub alt_m: Option<f64>,
-}
-
-/// Solve-time bearing (`feature_summary.localization_solve_bearing`, backend
-/// `DetectionSolveBearing`): the ray from the contributing-sensor centroid, so
-/// every reporter of one solve draws the same wedge. Compass degrees.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-pub struct DetectionSolveBearing {
-    pub origin_node_id: String,
-    pub origin_geo: Option<GeoPoint>,
-    pub bearing_deg: f64,
-    pub half_width_deg: f64,
-    pub elevation_deg: f64,
-    pub range_min_m: Option<f64>,
-    pub range_max_m: Option<f64>,
-    pub range_projection_mode: Option<String>,
-    pub range_observable: bool,
-}
-
-/// Decoded by `detection_wire` (accepts flat REST and nested live shapes).
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct Detection {
-    pub event_id: String,
-    pub node_id: Option<String>,
-    pub reporting_modality: Option<String>,
-    pub spatial_display_mode: Option<String>,
-    pub localization_range_projection_mode: Option<String>,
-    pub localization_range_observability: Option<f64>,
-    pub localization_method: Option<String>,
-    pub capability_tier: Option<String>,
-    pub solve_bearing: Option<DetectionSolveBearing>,
-    pub label: Option<String>,
-    pub confidence: Option<f64>,
-    pub label_confidence: Option<f64>,
-    pub received_ns: Option<i64>,
-    pub position_m: Option<Vec<f64>>,
-    pub position_geo: Option<GeoPoint>,
-    pub position_covariance_m2: Option<Vec<Vec<f64>>>,
-    pub has_audio: Option<bool>,
-    pub snippet_path: Option<String>,
-    pub track_id: Option<String>,
-    pub contributors: Vec<ContributorSummary>,
-}
-
-impl Detection {
-    pub fn spatial_display_mode(&self) -> &str {
-        self.spatial_display_mode
-            .as_deref()
-            .unwrap_or(match self.reporting_modality.as_deref() {
-                Some("omni") => "node_only",
-                _ => "localized",
-            })
-    }
-
-    pub fn uncertainty_summary(&self) -> &'static str {
-        match self.spatial_display_mode() {
-            "node_only" => "Node heard this; no bearing/range localization.",
-            "bearing_only" => "Bearing/elevation estimate; range weak.",
-            _ => "Localized estimate; ellipse shows selected covariance.",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

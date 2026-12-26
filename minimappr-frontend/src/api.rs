@@ -16,7 +16,7 @@ pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
 };
-pub use polling::start_polling;
+pub use polling::{refresh_nodes, refresh_overlays, start_polling};
 pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node,
@@ -44,13 +44,14 @@ pub struct HeatmapResponse {
     pub bins: Vec<HeatmapBin>,
 }
 
-async fn fetch_json<T: DeserializeOwned>(url: &str) -> Option<T> {
-    let resp = Request::get(url).send().await.ok()?;
-    if resp.ok() {
-        resp.json().await.ok()
-    } else {
-        None
+async fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T, String> {
+    let resp = Request::get(url).send().await.map_err(|error| error.to_string())?;
+    if !resp.ok() {
+        return Err(format!("HTTP {}", resp.status()));
     }
+    resp.json()
+        .await
+        .map_err(|error| format!("unreadable answer: {error}"))
 }
 
 pub async fn register_node(payload: serde_json::Value) -> Result<NodeStatus, String> {

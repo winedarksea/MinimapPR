@@ -202,6 +202,8 @@ fn AlertCard(alert: Alert) -> impl IntoView {
     let card_severity_class = alert_card_severity_class(&severity);
     let alert_id = alert.alert_id.clone();
     let hover_id = alert_id.clone();
+    let hover_state = state.clone();
+    let leave_state = state.clone();
     let leave_id = alert_id.clone();
     let click_id = alert_id.clone();
     let row_id = alert_id.clone();
@@ -259,32 +261,16 @@ fn AlertCard(alert: Alert) -> impl IntoView {
                 },
             )
             on:mouseenter=move |_| {
-                selected_cop_item.set(Some(CopSelection::hovered(
-                    CopItemKind::Alert,
-                    hover_id.clone(),
-                )));
+                hover_state.begin_cop_hover(CopItemKind::Alert, hover_id.clone());
             }
             on:click=move |_| {
-                selected_cop_item.set(Some(CopSelection::pinned(
+                selected_cop_item.set(Some(CopSelection::new(
                     CopItemKind::Alert,
                     click_id.clone(),
                 )));
             }
-            on:mouseleave={
-                let leave_id = leave_id.clone();
-                move |_| {
-                    let should_clear = selected_cop_item
-                        .get_untracked()
-                        .as_ref()
-                        .is_some_and(|selected| {
-                            selected.kind == CopItemKind::Alert
-                                && selected.id == leave_id
-                                && !selected.pinned
-                        });
-                    if should_clear {
-                        selected_cop_item.set(None);
-                    }
-                }
+            on:mouseleave=move |_| {
+                leave_state.end_cop_hover(CopItemKind::Alert, leave_id.clone());
             }
         >
             <header class="alert-card-head">
@@ -363,7 +349,7 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
                 class="alert-evidence-chip"
                 on:click=move |event| {
                     event.stop_propagation();
-                    selected_cop_item.set(Some(CopSelection::pinned(
+                    selected_cop_item.set(Some(CopSelection::new(
                         CopItemKind::Detection,
                         select_id.clone(),
                     )));
@@ -383,7 +369,7 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
                 class="alert-evidence-chip"
                 on:click=move |event| {
                     event.stop_propagation();
-                    selected_cop_item.set(Some(CopSelection::pinned(
+                    selected_cop_item.set(Some(CopSelection::new(
                         CopItemKind::Track,
                         select_id.clone(),
                     )));

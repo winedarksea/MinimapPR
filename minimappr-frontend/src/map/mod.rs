@@ -25,7 +25,7 @@ pub fn MapPanel() -> impl IntoView {
     let nodes = state.nodes;
     let tracks = state.tracks;
     let detections = state.detections;
-    let selected_cop_item = state.selected_cop_item;
+    let selection_state = state.clone();
     let config = state.config;
     let legend_open = RwSignal::new(false);
     let location = use_location();
@@ -40,7 +40,7 @@ pub fn MapPanel() -> impl IntoView {
                 return;
             };
             if let Some(kind) = crate::state::CopItemKind::from_js_kind(&kind) {
-                selected_cop_item.set(Some(crate::state::CopSelection::pinned(kind, id)));
+                selection_state.select_cop_item(kind, id);
             }
         });
     let selection_callback = StoredValue::new_local(selection_callback);
@@ -126,9 +126,9 @@ pub fn MapPanel() -> impl IntoView {
                     .filter_map(|d| {
                         d.position_geo
                             .as_ref()
-                            .map(|g| (d.received_ns.unwrap_or(i64::MIN), g.lat, g.lon))
+                            .map(|g| (d.report_time_ns.unwrap_or(i64::MIN), g.lat, g.lon))
                     })
-                    .max_by_key(|(received_ns, _, _)| *received_ns)
+                    .max_by_key(|(report_time_ns, _, _)| *report_time_ns)
             });
 
             // Prefer whichever of track/detection is the more recent observation.

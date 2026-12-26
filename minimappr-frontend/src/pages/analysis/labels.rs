@@ -297,7 +297,7 @@ fn RecentDetList(detections: Vec<crate::state::Detection>) -> impl IntoView {
             </thead>
             <tbody>
                 {detections.into_iter().map(|d| {
-                    let age = d.received_ns.map(format_age_ns).unwrap_or_else(|| "—".into());
+                    let age = d.report_time_ns.map(format_age_ns).unwrap_or_else(|| "—".into());
                     let node = d.node_id.clone().unwrap_or_else(|| "—".into());
                     let conf = d.label_confidence.or(d.confidence)
                         .map(|c| format!("{:.0}%", c * 100.0))

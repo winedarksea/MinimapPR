@@ -49,7 +49,7 @@ pub fn ZonesPane() -> impl IntoView {
                                         type="button"
                                         class=row_class
                                         on:click=move |_| {
-                                            selected_cop_item.set(Some(CopSelection::pinned(
+                                            selected_cop_item.set(Some(CopSelection::new(
                                                 CopItemKind::Zone,
                                                 click_id.clone(),
                                             )));
