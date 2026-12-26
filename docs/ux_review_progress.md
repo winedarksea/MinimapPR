@@ -550,6 +550,18 @@ Owns: `src/pages/analysis/`, `styles/page-analysis.css`.
 
 Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_actions.rs`, new shared player and alert-action modules, `src/api/alert_actions.rs`, `styles/page-alerts.css`.
 
+**What it provides** (`src/`):
+
+| Module | Use |
+|---|---|
+| `audio/shared_player.rs` | `<PlayClipButton url name title>`: plays, or stops while it plays. `use_shared_player()` in a component body, then `.play(url, name)`. Any `<audio>` that starts pauses the one before it, so a view with a player of its own needs nothing. |
+| `audio/clip_name.rs` | `call_clip_name`, `clip_name_of_call`: "American Robin, 9:59:50 AM". |
+| `panels/alert_actions/` | `<AlertActionMenu alert_id now_ms>`. Actions, targets and reasons come from the server; a new action (Follow) needs its words in `action_text.rs` only. A history row that is `running` has Stop. `work.rs` keeps requests and results for the whole page. |
+| `panels/alert_text.rs` | `alert_message`, `rule_outcome_text`: what the alert itself says, for the card and the selected item. |
+| `api/alert_actions.rs` | GET and POST `/actions`, the status change; each with a time limit, and "no answer" apart from "refused". |
+
+`PATCH /api/v1/alerts/{id}` refuses `action_failed` (422): only the server knows what became of a rule's action.
+
 1. Each alert has an action menu filled from `GET …/actions`; unavailable actions are shown with their reason. No "Escalate" text remains.
 2. Point camera sends one POST; the result (moved, refused with reason, failed) shows on that alert and survives two polls.
 3. The alert's own failure reason (`action_failed`) is shown separately from the outcome of a person's action.

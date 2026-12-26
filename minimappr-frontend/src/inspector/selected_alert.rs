@@ -3,18 +3,11 @@
 use super::parts::{or_not_recorded, words_of, ActionRow, NameAndFacts, TechnicalDetails};
 use super::place::{place_of_call, place_of_track, PlaceBlock};
 use crate::event_text::age_text;
+use crate::panels::alert_text::{alert_destination, alert_message, rule_outcome_text};
 use crate::panels::live_clock::ticking_now_ms;
-use crate::ptz_messages::describe_camera_alert;
 use crate::state::{Alert, AppState, CopItemKind};
 use crate::ui::{alert_status_badge_class, severity_badge_class};
 use leptos::prelude::*;
-
-/// Alerts of the live map page itself carry no destination.
-const DEFAULT_ALERT_DESTINATION: &str = "cop";
-
-fn alert_destination(alert: &Alert) -> &str {
-    alert.destination.as_deref().unwrap_or(DEFAULT_ALERT_DESTINATION)
-}
 
 fn technical_rows(alert: &Alert) -> Vec<(&'static str, String)> {
     vec![
@@ -34,9 +27,8 @@ pub fn SelectedAlert(alert: Memo<Alert>) -> impl IntoView {
 
     let status = move || alert.with(|alert| alert.status.clone()).unwrap_or_default();
     let severity = move || alert.with(|alert| alert.severity.clone()).unwrap_or_default();
-    let message = move || alert.with(|alert| alert.message.clone());
-    let camera_outcome =
-        move || alert.with(|alert| describe_camera_alert(alert_destination(alert), &alert.payload));
+    let message = move || alert.with(alert_message);
+    let rule_outcome = move || alert.with(rule_outcome_text);
     // The alert's own payload does not say what its position rests on; its call does.
     let place = Memo::new(move |_| {
         let (detection_id, track_id) = linked.get();
@@ -74,7 +66,7 @@ pub fn SelectedAlert(alert: Memo<Alert>) -> impl IntoView {
             <span class=move || severity_badge_class(&severity())>{move || words_of(&severity())}</span>
         </NameAndFacts>
         {move || message().map(|text| view! { <p class="selected-item-message">{text}</p> })}
-        {move || camera_outcome().map(|text| view! { <p class="selected-item-message">{text}</p> })}
+        {move || rule_outcome().map(|text| view! { <p class="selected-item-message">{text}</p> })}
         {move || place.get().map(|place| view! { <PlaceBlock place /> })}
         <ActionRow>{link_buttons}</ActionRow>
         <TechnicalDetails rows=Signal::derive(move || alert.with(technical_rows)) />

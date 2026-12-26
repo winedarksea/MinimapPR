@@ -238,3 +238,29 @@ a.btn-sm {
   color: var(--md-sys-color-on-surface-variant);
   border-color: var(--md-sys-color-outline-variant);
 }
+
+/* The one player of the page (`audio/shared_player.rs`), over the middle of its lower edge. */
+.shared-player-place {
+  position: fixed;
+  /* Above the analysis drawer (1000): Stop must stay in reach. */
+  z-index: 1010;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(520px, calc(100vw - 24px));
+}
+.shared-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-md);
+  background: var(--md-sys-color-surface-container-high);
+  box-shadow: var(--md-sys-elevation-2);
+  color: var(--md-sys-color-on-surface);
+}
+.shared-player-text { min-width: 0; overflow-wrap: anywhere; }
+.shared-player-failed { border-color: var(--mmp-sys-color-danger); }
+.shared-player .btn-sm { flex: none; }

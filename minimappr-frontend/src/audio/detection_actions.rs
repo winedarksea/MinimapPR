@@ -1,27 +1,14 @@
+use crate::audio::clip_name::clip_name_of_call;
+use crate::audio::shared_player::PlayClipButton;
 use crate::state::AppState;
 use leptos::prelude::*;
 use leptos_router::components::A;
-use wasm_bindgen::JsCast;
 
 pub fn detection_audio_url(event_id: &str) -> String {
     format!(
         "/api/v1/detections/{}/audio",
         js_sys::encode_uri_component(event_id)
     )
-}
-
-pub fn play_audio_url(url: &str) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Some(doc) = window.document() else { return };
-    let Some(el) = doc.get_element_by_id("audio-player") else {
-        return;
-    };
-    if let Ok(audio) = el.dyn_into::<web_sys::HtmlAudioElement>() {
-        audio.set_src(url);
-        let _ = audio.play();
-    }
 }
 
 pub fn detection_audio_download_url(event_id: &str) -> String {
@@ -47,27 +34,26 @@ pub fn download_detection(event_id: &str) {
 
 /// Without audio there is nothing to play, but the call can still be reviewed.
 #[component]
-pub fn DetectionAudioActions(event_id: String, #[prop(default = true)] has_audio: bool) -> impl IntoView {
+pub fn DetectionAudioActions(
+    event_id: String,
+    #[prop(default = true)] has_audio: bool,
+    /// What the player calls the clip when the call is not in the live list.
+    #[prop(optional_no_strip)]
+    name_elsewhere: Option<String>,
+) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let drawer_open = state.audio_drawer_open;
     let drawer_detection_id = state.audio_drawer_detection_id;
     let drawer_track_id = state.audio_drawer_track_id;
 
-    let play_eid = event_id.clone();
+    let play_url = detection_audio_url(&event_id);
+    let name = clip_name_of_call(&state, &event_id, name_elsewhere);
     let download_eid = event_id.clone();
     let analysis_href = audio_analysis_href(&event_id);
     let inspect_eid = event_id.clone();
 
     let sound_buttons = has_audio.then(|| view! {
-        <button
-            class="play-btn"
-            title="Play detection audio"
-            on:click=move |_| {
-                play_audio_url(&detection_audio_url(&play_eid));
-            }
-        >
-            "▶"
-        </button>
+        <PlayClipButton url=play_url name title="Play detection audio" />
         <button class="btn-sm" on:click=move |_| download_detection(&download_eid)>
             "Download"
         </button>
@@ -82,9 +68,9 @@ pub fn DetectionAudioActions(event_id: String, #[prop(default = true)] has_audio
         }>
             "Analyze"
         </button>
-        <A href=analysis_href>
-            <span class="btn-sm">"⤢"</span>
+        <A href=analysis_href attr:title="Open the analysis page" attr:aria-label="Open the analysis page">
+            <span class="btn-sm" aria-hidden="true">"⤢"</span>
         </A>
-        {(!has_audio).then(|| view! { <span class="age-unknown">"No audio available"</span> })}
+        {(!has_audio).then(|| view! { <span class="age-unknown">"Clip unavailable"</span> })}
     }
 }

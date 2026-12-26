@@ -1,12 +1,13 @@
 use crate::api::HANDLED_ALERT_LIST_LIMIT;
 use crate::event_text::{age_class, age_text};
 use crate::live_status::open_alerts::open_alert_count_memo;
+use crate::panels::alert_actions::{use_alert_work, AlertActionMenu, StatusChange};
 use crate::panels::alert_audio::AlertAudio;
 pub use crate::panels::alert_filter::AlertFilter;
+use crate::panels::alert_text::{alert_destination, alert_message, rule_outcome_text};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
 use crate::panels::row_focus::keep_focus_while_rows_move;
-use crate::ptz_messages::describe_camera_alert;
 use crate::state::alert_feed::{alert_status, is_open_alert};
 use crate::state::{Alert, AppState, CopItemKind, PolledFeed};
 use crate::ui::{
@@ -16,7 +17,6 @@ use crate::workspace::dock_section::{section_status_memo, FeedNotice, Unreadable
 use crate::workspace::section_status::SectionStatus;
 use leptos::prelude::*;
 use std::collections::{HashMap, VecDeque};
-use wasm_bindgen_futures::spawn_local;
 
 const STALE_AFTER_SECONDS: f64 = 60.0;
 const LOST_AFTER_SECONDS: f64 = 300.0;
@@ -77,14 +77,6 @@ fn alert_rows(alerts: &VecDeque<Alert>, filter: AlertFilter) -> Vec<(String, Ale
             (format!("unsaved:{occurrence}:{content}"), alert)
         })
         .collect()
-}
-
-fn update_alert_status_signal(state: &AppState, alert_id: &str, next_status: String) {
-    state.alerts.update(|alerts| {
-        if let Some(existing) = alerts.iter_mut().find(|item| item.alert_id == alert_id) {
-            existing.status = Some(next_status);
-        }
-    });
 }
 
 #[component]
@@ -189,8 +181,8 @@ fn AlertFilterButton(filter: AlertFilter, active_filter: RwSignal<AlertFilter>) 
     }
 }
 
-/// The card stays while polls renew its alert, so a pending action, its error and the
-/// keyboard focus survive them; only the text is rebuilt when the alert changed.
+/// The card stays while polls renew its alert, so the keyboard focus survives them;
+/// only the text is rebuilt when the alert changed.
 #[component]
 fn AlertCard(
     row_key: String,
@@ -200,8 +192,6 @@ fn AlertCard(
 ) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let selected_cop_item = state.selected_cop_item;
-    let is_pending = RwSignal::new(false);
-    let error_message = RwSignal::new(None::<String>);
 
     let alert_id = alert.alert_id.clone();
     // Without a row id there is nothing to select or to send a status for.
@@ -253,33 +243,20 @@ fn AlertCard(
         }
     };
 
-    let patch_status = move |next_status: &'static str, reason: Option<&'static str>| {
-        if !is_actionable.get_untracked() || is_pending.get_untracked() {
-            return;
+    let work = use_alert_work();
+    let is_pending = work.is_status_change_pending(&alert_id);
+    let status_change_problem = work.status_change_problem(&alert_id);
+    let menu_alert_id = alert_id.clone();
+    let change_status = move |change: StatusChange| {
+        if is_actionable.get_untracked() {
+            work.change_status(&state, &alert_id, change);
         }
-
-        let state = state.clone();
-        let alert_id = alert_id.clone();
-        is_pending.set(true);
-        error_message.set(None);
-
-        spawn_local(async move {
-            // The card may be gone when the answer comes; then its own signals are too.
-            match crate::api::patch_alert_status(&alert_id, next_status, reason).await {
-                Ok(next_status) => update_alert_status_signal(&state, &alert_id, next_status),
-                Err(error) => {
-                    let _ = error_message.try_set(Some(error));
-                }
-            }
-            let _ = is_pending.try_set(false);
-        });
     };
-
     let acknowledge = {
-        let patch_status = patch_status.clone();
-        move |_| patch_status("acknowledged", None)
+        let change_status = change_status.clone();
+        move |_| change_status(StatusChange::Acknowledge)
     };
-    let dismiss = move |_| patch_status("dismissed", Some("dismissed from COP triage"));
+    let dismiss = move |_| change_status(StatusChange::Dismiss);
 
     view! {
         <article
@@ -312,7 +289,7 @@ fn AlertCard(
                         )>
                             {move || age_text(record.with(|alert| alert.triggered_ns), now_ms.get())}
                         </span>
-                        <span class="alert-card-destination">{move || record.with(alert_destination)}</span>
+                        <span class="alert-card-destination">{move || record.with(|alert| alert_destination(alert).to_string())}</span>
                     </div>
                 </div>
                 <div class="alert-card-badges">
@@ -342,21 +319,21 @@ fn AlertCard(
                 >
                     "Dismiss"
                 </button>
+                <AlertActionMenu alert_id=menu_alert_id now_ms />
             </div>
 
-            {move || error_message.get().map(|error| view! { <div class="alert-card-error">{error}</div> })}
+            // Of no use once the alert was handled, here or elsewhere.
+            {move || status_change_problem.get().filter(|_| is_actionable.get()).map(|problem| view! {
+                <div class="alert-card-error" role="alert">{problem}</div>
+            })}
         </article>
     }
 }
 
-fn alert_destination(alert: &Alert) -> String {
-    alert.destination.clone().unwrap_or_else(|| "cop".to_string())
-}
-
 /// What the alert says and what it can play. Rebuilt only when the alert changed.
 fn alert_card_text(alert: &Alert) -> impl IntoView + use<> {
-    let message = alert.message.clone().unwrap_or_else(|| "No operator detail".to_string());
-    let camera_outcome = describe_camera_alert(&alert_destination(alert), &alert.payload);
+    let message = alert_message(alert).unwrap_or_else(|| "No operator detail".to_string());
+    let rule_outcome = rule_outcome_text(alert);
     let payload_text = alert
         .payload
         .as_object()
@@ -365,7 +342,7 @@ fn alert_card_text(alert: &Alert) -> impl IntoView + use<> {
 
     view! {
         <p class="alert-card-message">{message}</p>
-        {camera_outcome.map(|outcome| view! { <p class="alert-card-message">{outcome}</p> })}
+        {rule_outcome.map(|outcome| view! { <p class="alert-card-message alert-rule-outcome">{outcome}</p> })}
 
         <div class="alert-evidence-grid">
             <EvidencePivots detection_id=alert.detection_id.clone() track_id=alert.track_id.clone() />

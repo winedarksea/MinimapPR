@@ -11,6 +11,10 @@ from minimappr.models import AlertStatus
 
 alert_router = APIRouter()
 
+# ``action_failed`` is the outcome of the rule's own action, which only the server knows. What a
+# person's action did is kept in ``alert_actions``.
+_STATUSES_SET_BY_PEOPLE = (AlertStatus.SENT, AlertStatus.ACKNOWLEDGED, AlertStatus.DISMISSED)
+
 
 @alert_router.get("/api/v1/alerts")
 async def list_alerts(
@@ -31,6 +35,9 @@ async def update_alert_status(
     request: Request,
     reason: str | None = Query(default=None),
 ) -> dict:
+    if status not in _STATUSES_SET_BY_PEOPLE:
+        allowed = ", ".join(allowed_status.value for allowed_status in _STATUSES_SET_BY_PEOPLE)
+        raise HTTPException(status_code=422, detail=f"Only the server sets {status.value}; use one of {allowed}")
     state = require_state(request)
     ok = await state.storage.update_alert_status(
         alert_id=alert_id,

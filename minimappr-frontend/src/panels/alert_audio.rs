@@ -1,6 +1,8 @@
 //! What an alert offers to play: the sound of the call that raised it, or why there is none.
 
-use crate::audio::detection_actions::{open_audio_download, play_audio_url, DetectionAudioActions};
+use crate::audio::clip_name::local_time_text;
+use crate::audio::detection_actions::{open_audio_download, DetectionAudioActions};
+use crate::audio::shared_player::PlayClipButton;
 use crate::state::Alert;
 use leptos::prelude::*;
 
@@ -14,7 +16,7 @@ fn alert_audio_url(alert_id: &str) -> String {
 /// Reasons are `core/alert_evidence.py`'s and the store's; an unlisted one is shown as it is.
 fn unavailable_text(reason: Option<&str>) -> String {
     let text = match reason {
-        None => return "No audio".to_string(),
+        None => return "Clip unavailable".to_string(),
         Some("speech_audio_not_kept") => "speech audio is not kept",
         Some("audio_not_kept_for_this_label") => "audio of this label is not kept",
         Some("below_display_threshold") => "the label was too uncertain",
@@ -29,7 +31,15 @@ fn unavailable_text(reason: Option<&str>) -> String {
         Some(privacy) if privacy.starts_with("skip_") => "a no-recording zone applies",
         Some(other) => other,
     };
-    format!("No audio: {text}")
+    format!("Clip unavailable: {text}")
+}
+
+/// What the player calls the alert's own clip.
+fn alert_clip_name(alert: &Alert) -> String {
+    match alert.payload.pointer("/evidence/label").and_then(|value| value.as_str()) {
+        Some(label) => format!("{label}, call of an alert"),
+        None => "the call of an alert".to_string(),
+    }
 }
 
 /// "coyote 80% · bearing 26° · call at 10:21:07", from the alert's own snapshot.
@@ -60,12 +70,6 @@ fn call_summary(alert: &Alert) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn local_time_text(time_ns: i64) -> String {
-    let milliseconds = (time_ns / 1_000_000) as f64;
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(milliseconds));
-    date.to_locale_time_string("default").into()
-}
-
 #[component]
 pub fn AlertAudio(alert: Alert) -> impl IntoView {
     let summary = call_summary(&alert)
@@ -84,13 +88,7 @@ pub fn AlertAudio(alert: Alert) -> impl IntoView {
             let play_url = alert_audio_url(&alert.alert_id);
             let download_url = format!("{play_url}?download=true");
             view! {
-                <button
-                    class="play-btn"
-                    title="Play the call that raised this alert"
-                    on:click=move |_| play_audio_url(&play_url)
-                >
-                    "▶"
-                </button>
+                <PlayClipButton url=play_url name=alert_clip_name(&alert) title="Play the call that raised this alert" />
                 <button class="btn-sm" on:click=move |_| open_audio_download(&download_url)>
                     "Download"
                 </button>
@@ -102,7 +100,7 @@ pub fn AlertAudio(alert: Alert) -> impl IntoView {
                 .into_any()
         }
         ("detection", Some(detection_id)) => view! {
-            <DetectionAudioActions event_id=detection_id />
+            <DetectionAudioActions event_id=detection_id name_elsewhere=Some(alert_clip_name(&alert)) />
             <span class="alert-evidence-missing">
                 "Older alert: the detection's audio, maybe of a later call"
             </span>
@@ -129,9 +127,9 @@ mod tests {
     fn every_zone_rule_reads_the_same_and_unknown_reasons_are_shown() {
         assert_eq!(
             unavailable_text(Some("skip_unknown_direction_near_deny_zone")),
-            "No audio: a no-recording zone applies"
+            "Clip unavailable: a no-recording zone applies"
         );
-        assert_eq!(unavailable_text(Some("new_reason")), "No audio: new_reason");
-        assert_eq!(unavailable_text(None), "No audio");
+        assert_eq!(unavailable_text(Some("new_reason")), "Clip unavailable: new_reason");
+        assert_eq!(unavailable_text(None), "Clip unavailable");
     }
 }

@@ -11,7 +11,7 @@ pub async fn http_failure_text(response: Response) -> String {
     failure_line(status, &response.text().await.unwrap_or_default())
 }
 
-fn failure_line(status: u16, body: &str) -> String {
+pub(super) fn failure_line(status: u16, body: &str) -> String {
     let detail = match serde_json::from_str::<Value>(body) {
         Ok(json) => match json.get("detail") {
             Some(Value::String(text)) => text.clone(),

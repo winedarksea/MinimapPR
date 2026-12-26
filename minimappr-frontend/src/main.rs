@@ -45,6 +45,8 @@ fn main() {
 fn App() -> impl IntoView {
     let state = AppState::new();
     provide_context(state.clone());
+    audio::shared_player::provide_shared_player();
+    panels::alert_actions::provide_alert_work();
 
     // Bootstrap WS + polling — live data flows regardless of which page is active.
     ws::start_ws(state.clone());
@@ -93,7 +95,7 @@ fn App() -> impl IntoView {
                 </Routes>
                 <audio::drawer::AudioAnalysisDrawer />
             </div>
-            <audio id="audio-player" />
+            <audio::shared_player::SharedPlayerBar />
         </Router>
     }
 }
