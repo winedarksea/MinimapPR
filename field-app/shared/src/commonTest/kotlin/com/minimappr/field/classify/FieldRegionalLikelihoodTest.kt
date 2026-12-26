@@ -88,7 +88,9 @@ class FieldRegionalLikelihoodTest {
         assertEquals(FieldRegionalCheckState.NO_MODEL, noModel.update(minneapolis, enabled = true).state)
         for (picture in listOf(estimator.update(null, true), estimator.update(minneapolis, false), noModel.update(minneapolis, true))) {
             assertEquals(FieldRegionalLikelihood.UNKNOWN, picture.likelihoodFor(birdnet(1)))
-            assertTrue(picture.birdnetRowAdmission(unusualReportScore).admits(1, 0.3f), "an inactive check holds nothing back")
+            assertTrue(picture.birdnetRowAdmission().admits(1, 0.3f), "an inactive check ranks nothing apart")
+            assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(1), 0.3f))
+            assertTrue(picture.unlikelySpeciesLabelIds().isEmpty())
         }
         assertEquals(0, geomodel.calls.size, "an inactive check never runs the model")
     }
@@ -116,26 +118,40 @@ class FieldRegionalLikelihoodTest {
         assertEquals(FieldRegionalCheckState.ACTIVE, joiner.state)
         for (row in 0 until labels.size) {
             assertEquals(host.likelihoodFor(birdnet(row)), joiner.likelihoodFor(birdnet(row)), "row $row")
-            assertEquals(host.birdnetRowAdmission(unusualReportScore).admits(row, 0.4f), joiner.birdnetRowAdmission(unusualReportScore).admits(row, 0.4f))
+            assertEquals(host.birdnetRowAdmission().admits(row, 0.4f), joiner.birdnetRowAdmission().admits(row, 0.4f))
+            for (score in listOf(0.25f, 0.69f, 0.7f, null)) assertEquals(host.markFor(birdnet(row), score), joiner.markFor(birdnet(row), score), "row $row at $score")
         }
     }
 
     @Test
-    fun unlikelySpeciesReportOnlyAboveTheUnusualScoreAndExemptOnesAlways() {
-        val admission = estimator.update(minneapolis, enabled = true).birdnetRowAdmission(unusualReportScore)
+    fun unlikelySpeciesRankWithTheOthersOnlyFromTheUnusualScoreAndExemptOnesAlways() {
+        val admission = estimator.update(minneapolis, enabled = true).birdnetRowAdmission()
         assertTrue(admission.admits(0, 0.26f), "a likely species reports at any score")
-        assertFalse(admission.admits(1, unusualReportScore - 0.01f), "an unlikely species below the unusual score is held back")
+        assertFalse(admission.admits(1, unusualReportScore - 0.01f), "an unlikely species below the unusual score is ranked apart")
         assertTrue(admission.admits(1, unusualReportScore), "a sure unlikely species still reports (flagged unusual)")
         for (row in listOf(2, 3, 4, 5)) assertTrue(admission.admits(row, 0.26f), "exempt or no geo entry: row $row")
     }
 
-    /** The list cuts before the top-N: a held-back species frees its ranked place. */
+    @Test
+    fun anUnlikelySpeciesIsUncertainBelowTheUnusualScoreAndUnusualFromIt() {
+        val picture = estimator.update(minneapolis, enabled = true)
+        assertEquals(FieldRegionalMark.UNCERTAIN, picture.markFor(birdnet(1), unusualReportScore - 0.01f))
+        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), unusualReportScore))
+        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), null), "no score is not a low score")
+        assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(0), 0.26f), "a likely species is never uncertain")
+        for (row in listOf(2, 3, 4, 5)) assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(row), 0.26f), "exempt or no geo entry: row $row")
+        assertEquals(listOf(birdnet(1)), picture.unlikelySpeciesLabelIds())
+    }
+
+    /** The two kinds are cut to the top-N apart: an uncertain species takes no likely one's place. */
     @Test
     fun admissionAppliesBeforeTheRankedCut() {
-        val admission = estimator.update(minneapolis, enabled = true).birdnetRowAdmission(unusualReportScore)
+        val admission = estimator.update(minneapolis, enabled = true).birdnetRowAdmission()
         val scores = floatArrayOf(0.5f, 0.6f, 0.4f, 0.1f, 0.1f, 0.1f)
-        assertEquals(listOf(1, 0), labels.scoredSpecies(scores, count = 2).map { it.labelId })
-        assertEquals(listOf(0, 2), labels.scoredSpecies(scores, count = 2, admission).map { it.labelId })
+        assertEquals(listOf(1, 0), labels.scoredSpecies(scores, count = 2).admitted.map { it.labelId })
+        val ranking = labels.scoredSpecies(scores, count = 2, admission)
+        assertEquals(listOf(0, 2), ranking.admitted.map { it.labelId })
+        assertEquals(listOf(1), ranking.uncertain.map { it.labelId })
     }
 
     @Test

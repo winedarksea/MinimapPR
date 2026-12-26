@@ -1,10 +1,7 @@
 package com.minimappr.field.ui.live
 
-import com.minimappr.field.classify.FieldRegionalCheckState
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
-import com.minimappr.field.classify.birdnetRowOfSessionLabelId
-import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
@@ -33,20 +30,13 @@ class LiveRegionalAndScoreTest {
     private val wren = sessionLabelId(FieldClassifierModelIds.BIRDNET, wrenId)
     private val names = FieldSessionLabelNameLookup(LiveTestPictures.names, yamnetClassMap = null, droneHeadLabels = null)
 
-    /** Robin likely, wren unlikely (BirdNET label space: session id == row). */
-    private val regional = FieldRegionalPicture(
-        FieldRegionalCheckState.ACTIVE, 48, 0.03f, FieldSessionRegion(45.0, -93.3, 48u),
-        FloatArray(wrenId.toInt() + 1) { Float.NaN }.also {
-            it[robinId.toInt()] = 0.99f
-            it[wrenId.toInt()] = 0.001f
-        },
-        ::birdnetRowOfSessionLabelId,
-    )
+    /** BirdNET label space: session id == row. */
+    private val regional = LiveTestPictures.regionWhereWrensAreRare
 
     // Wren is newest, so it leads the list, flagged or not.
     private val robinThenWren = picture(
         emptyList(), emptyList(),
-        listOf(call(1u, 80 * SECOND_NS, 0.7f, listOf(selfId), label = robin), call(2u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wren)),
+        listOf(call(1u, 80 * SECOND_NS, 0.7f, listOf(selfId), label = robin), call(2u, 90 * SECOND_NS, 0.8f, listOf(selfId), label = wren)),
     )
 
     private fun screen(picture: com.minimappr.field.ffi.FieldSessionPicture, regionalPicture: FieldRegionalPicture) = liveScreenModel(
@@ -58,10 +48,10 @@ class LiveRegionalAndScoreTest {
     fun unlikelySpeciesAreMarkedAndKeepTheirPlaceByTime() {
         val flagged = screen(robinThenWren, regional).birdCards
         assertEquals(listOf("House Wren", "American Robin"), flagged.map { it.commonName })
-        assertEquals(listOf(true, false), flagged.map { it.unlikelyHere })
+        assertEquals(listOf(FieldRegionalMark.UNUSUAL, FieldRegionalMark.NONE), flagged.map { it.regionalMark })
         val unflagged = screen(robinThenWren, FieldRegionalPicture.INACTIVE).birdCards
         assertEquals(flagged.map { it.commonName }, unflagged.map { it.commonName }, "flagging marks, it does not reorder")
-        assertTrue(unflagged.none { it.unlikelyHere })
+        assertTrue(unflagged.all { it.regionalMark == FieldRegionalMark.NONE })
     }
 
     @Test
@@ -71,18 +61,27 @@ class LiveRegionalAndScoreTest {
         val unnamedCalls = (0 until cap).map { index -> call((index + 1).toULong(), (10L + index) * SECOND_NS, 0.5f, listOf(selfId), label = sessionLabelId(FieldClassifierModelIds.BIRDNET, (9_000 + index).toUInt())) }
         val calls = unnamedCalls + call(100u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wren)
         val rows = picture(emptyList(), emptyList(), calls).speciesRows(names, configuration, regional)
-        assertEquals(FieldRegionalLikelihood.UNLIKELY, rows.first().regionalLikelihood)
+        assertEquals(FieldRegionalMark.UNCERTAIN, rows.first().regionalMark)
         val cards = screen(picture(emptyList(), emptyList(), calls), regional).birdCards
         assertEquals("House Wren", cards.first().commonName)
-        assertTrue(cards.first().unlikelyHere)
+        assertEquals(FieldRegionalMark.UNCERTAIN, cards.first().regionalMark)
         assertEquals(cap + 1, cards.size, "the screen cuts the list and offers the rest")
         assertTrue(cards.isCutAt(cap))
     }
 
     @Test
     fun theNotificationShowsTheNewestBirdAndMarksAnUnusualOne() {
-        assertEquals("House Wren 0.6 (unusual here)", robinThenWren.notificationSpecies(names, configuration, regional)?.title)
-        assertEquals("House Wren 0.6", robinThenWren.notificationSpecies(names, configuration)?.title)
+        assertEquals("House Wren 0.8 (unusual here)", robinThenWren.notificationSpecies(names, configuration, regional)?.title)
+        assertEquals("House Wren 0.8", robinThenWren.notificationSpecies(names, configuration)?.title)
+    }
+
+    @Test
+    fun oneSureCallKeepsASpeciesFromBeingUncertain() {
+        fun wrenCard(vararg scores: Float) = screen(
+            picture(emptyList(), emptyList(), scores.mapIndexed { index, score -> call((index + 1).toULong(), (80L + index) * SECOND_NS, score, listOf(selfId), label = wren) }), regional,
+        ).birdCards.single()
+        assertEquals(FieldRegionalMark.UNCERTAIN, wrenCard(0.3f, 0.69f).regionalMark)
+        assertEquals(FieldRegionalMark.UNUSUAL, wrenCard(0.75f, 0.3f).regionalMark)
     }
 
     @Test

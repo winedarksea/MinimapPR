@@ -1,6 +1,7 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.ui.live.LiveHeadlineCall
 import com.minimappr.field.ui.live.LiveUserFacingText
@@ -30,18 +31,24 @@ fun NotificationSpeciesSummary?.rendersSameAs(other: NotificationSpeciesSummary?
 /**
  * Live's headline call ([headlineCall]) worded for the notification, or null
  * to keep the idle text. The filter that keeps voices and unnamed sounds off
- * the lock screen is the headline's own, so the two cannot disagree. A bird
- * the range model calls unlikely here is suffixed "(unusual here)".
+ * the lock screen is the headline's own, so the two cannot disagree, and
+ * neither can their marks.
  */
 fun FieldServiceStatus.notificationSpecies(configuration: FieldLiveViewConfiguration): NotificationSpeciesSummary? =
     headlineCall(configuration)?.let(::notificationSpeciesOf)
 
 internal fun notificationSpeciesOf(headline: LiveHeadlineCall): NotificationSpeciesSummary {
     val score = headline.score?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
-    val unusualSuffix = if (headline.unusualHere) LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX else ""
+    val markSuffix = when (headline.regionalMark) {
+        FieldRegionalMark.NONE -> ""
+        FieldRegionalMark.UNUSUAL -> LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX
+        FieldRegionalMark.UNCERTAIN -> LiveUserFacingText.UNCERTAIN_NOTIFICATION_SUFFIX
+    }
+    val reasons = LiveUserFacingText.UNCERTAIN_NOTIFICATION_REASONS.takeIf { headline.regionalMark == FieldRegionalMark.UNCERTAIN }
+    val where = headline.shortBearingText ?: "heard by ${headline.heardBy.joinToString()}"
     return NotificationSpeciesSummary(
-        title = headline.commonName + (score?.let { " $it" } ?: "") + unusualSuffix,
-        text = headline.shortBearingText ?: "heard by ${headline.heardBy.joinToString()}",
+        title = headline.commonName + (score?.let { " $it" } ?: "") + markSuffix,
+        text = listOfNotNull(reasons, where).joinToString(" · "),
         callId = headline.callId,
         newestCallSessionTimeNs = headline.captureSessionTimeNs,
     )

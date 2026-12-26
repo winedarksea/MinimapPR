@@ -50,6 +50,10 @@ internal object LiveScreenUiFixtures {
     /** Two phones, a wren heard after a robin; nothing has a direction. */
     val heardOnly = picture(emptyList(), emptyList(), listOf(robinCall, wrenCall))
 
+    /** [heardOnly] where wrens are rare: its 0.61 is uncertain. */
+    val uncertainWrenAfterARobin get() = session(heardOnly).copy(regional = LiveTestPictures.regionWhereWrensAreRare)
+    val uncertainWrenOnly get() = session(heardOnly.copy(calls = listOf(wrenCall))).copy(regional = LiveTestPictures.regionWhereWrensAreRare)
+
     /** The newest call, a robin's, has a bearing from the pair: either side of their line. */
     val pairBearing = picture(
         listOf(bearing(40 * PI / 180, partnerId, 97 * SECOND_NS, callId = 3u, birdEntityId = null)),

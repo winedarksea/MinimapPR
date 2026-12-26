@@ -1,11 +1,12 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
 import com.minimappr.field.classify.sessionSpeciesNames
+import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.callCaptureTimesNs
@@ -35,12 +36,12 @@ data class LiveHeadlineCall(
     val bearingFitsEitherSide: Boolean,
     /** The same bearing in a few words, for the notification. */
     val shortBearingText: String?,
-    /** The range model says this species is unlikely here this week: a mark, never a reason to skip the call. */
-    val unusualHere: Boolean,
+    val regionalMark: FieldRegionalMark,
 )
 
 /**
  * The newest eligible bird call by capture time, or null when there is none.
+ * An uncertain call is taken only when there is no other.
  * Eligible: named, and a bird. Voices and unnamed sounds (which could be a
  * voice) are left out because this reaches the lock screen; drones and
  * gunshots have their own alerts.
@@ -51,10 +52,21 @@ fun FieldSessionPicture.headlineCall(
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
     captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
 ): LiveHeadlineCall? {
-    val newest = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs).firstOrNull { names.isHeadlineEligible(it.call.labelId) } ?: return null
-    val call = newest.call
-    val labelId = call.labelId ?: return null
-    val captureNs = newest.captureSessionTimeNs?.takeIf { sessionTimeNs != null }
+    val namedNewestFirst = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs)
+        .mapNotNull { namedBirdCall(it.call, it.captureSessionTimeNs, names, configuration, regional) }
+    return namedNewestFirst.firstOrNull { it.regionalMark != FieldRegionalMark.UNCERTAIN } ?: namedNewestFirst.firstOrNull()
+}
+
+/** [call] as the headline would show it, or null when it is not eligible for that. */
+internal fun FieldSessionPicture.namedBirdCall(
+    call: FieldPictureCall,
+    capturedSessionTimeNs: Long?,
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture,
+): LiveHeadlineCall? {
+    val labelId = call.labelId?.takeIf(names::isHeadlineEligible) ?: return null
+    val captureNs = capturedSessionTimeNs?.takeIf { sessionTimeNs != null }
     val heardByNodeIds = call.heardByNodeIds.distinct().sorted()
     val bearing = coupleBearings.firstOrNull { it.callId == call.callId }
     return LiveHeadlineCall(
@@ -69,7 +81,7 @@ fun FieldSessionPicture.headlineCall(
         bearingText = bearing?.let { coupleBearingText(it, configuration) },
         bearingFitsEitherSide = bearing?.fitsEitherSideOfTheLine(configuration) == true,
         shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
-        unusualHere = regional.likelihoodFor(labelId) == FieldRegionalLikelihood.UNLIKELY,
+        regionalMark = regional.markFor(labelId, call.bestScore),
     )
 }
 

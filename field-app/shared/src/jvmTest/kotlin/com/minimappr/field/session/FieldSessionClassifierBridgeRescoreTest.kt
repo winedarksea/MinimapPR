@@ -5,6 +5,7 @@ import com.minimappr.field.classify.FieldClassifierChainPlan
 import com.minimappr.field.classify.FieldClassifierChainPlanSource
 import com.minimappr.field.classify.FieldClassifierChainStage
 import com.minimappr.field.classify.FieldClassifierModelIds
+import com.minimappr.field.classify.FieldSpeciesRowAdmission
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
 import com.minimappr.field.ffi.FieldRescoreFailure
@@ -44,13 +45,14 @@ class FieldSessionClassifierBridgeRescoreTest {
     /** The mixture with one half noise-filled near the floor, as the FFI's masked copy. */
     private fun masked(range: IntRange) = mixture.copyOf().also { samples -> for (index in range) samples[index] = NOISE_FLOOR_SAMPLE }
 
-    private fun bridge(beforeClassify: () -> Unit = {}): FieldSessionClassifierBridge {
+    private fun bridge(admission: FieldSpeciesRowAdmission = FieldSpeciesRowAdmission.ALL, beforeClassify: () -> Unit = {}): FieldSessionClassifierBridge {
         val classifier = FakeFieldSpeciesClassifier(windowSampleCount = windowSampleCount, beforeClassify = beforeClassify, scoreWindow = ::mixtureScores)
         val configuration = FieldClassifierConfiguration(windowSampleCount = windowSampleCount)
         return FieldSessionClassifierBridge(
             FieldClassifierChainPlanSource.fixed(FieldClassifierChainPlan.birdnetOnly(configuration.reportScoreThreshold.toDouble())),
             { FieldClassifierChainStage.Species(classifier) },
             configuration,
+            birdnetRowAdmission = { admission },
         ) { _, _ -> }
     }
 
@@ -75,6 +77,20 @@ class FieldSessionClassifierBridgeRescoreTest {
             assertEquals(listOf(speciesA), sourceA.masked, "B masked: A alone")
             assertEquals(listOf(speciesB), sourceB.masked, "A masked: B alone, never A")
             assertEquals(0.5f, sourceB.maskedFraction)
+        } finally {
+            bridge.stop()
+        }
+    }
+
+    @Test
+    fun aSpeciesUncertainHereTakesNoPartInNamingASource() {
+        val bridge = bridge(admission = { row, _ -> row != speciesB.labelId })
+        val results = LinkedBlockingQueue<FieldSourceRescoreResult>()
+        bridge.start()
+        try {
+            bridge.offerRescore(request(1u, 0 until half), results::put)
+            val scored = assertIs<FieldSourceRescoreResult.Scored>(assertNotNull(results.poll(awaitSeconds, TimeUnit.SECONDS)))
+            assertEquals(listOf(speciesA) to emptyList(), scored.unmasked to scored.masked)
         } finally {
             bridge.stop()
         }

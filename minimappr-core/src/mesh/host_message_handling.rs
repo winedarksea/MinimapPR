@@ -16,7 +16,9 @@ impl FieldHostStateMachine {
         if !self.event_log.append_detection_if_new(self.host_term, detection) {
             return Vec::new();
         }
-        self.sync.note_detection(detection.node_id, now_ms, &self.config);
+        if !self.calls.regionally_uncertain_labels.is_uncertain(&detection.species_scores) {
+            self.sync.note_detection(detection.node_id, now_ms, &self.config);
+        }
         let present = self.present_nodes(now_ms);
         let mut calls = std::mem::take(&mut self.calls);
         let intake = calls.on_detection(detection, &self.call_context(&present), now_ms);

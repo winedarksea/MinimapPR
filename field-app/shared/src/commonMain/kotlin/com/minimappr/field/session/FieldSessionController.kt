@@ -5,6 +5,7 @@ import com.minimappr.field.capture.CaptureBlock
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.float32LittleEndianToFloatArray
 import com.minimappr.field.capture.toPcm16LittleEndianBytes
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
 import com.minimappr.field.ffi.FieldDeviceAction
@@ -180,6 +181,11 @@ class FieldSessionController(
     /** Host and solo: the session region every phone reads back; ignored once closed. */
     fun publishSessionRegion(hostFix: FieldSessionRegion?) {
         whileOpen { device.publishSessionRegion(hostFix) }
+    }
+
+    /** Host and solo: the species whose low-score calls the host lists apart ([FieldRegionalPicture]); ignored once closed. */
+    fun applyRegionallyUnlikelySpecies(regional: FieldRegionalPicture) {
+        whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore) }
     }
 
     /** `block` on the open device, or null once closed (never on a destroyed one). Reentrant. */

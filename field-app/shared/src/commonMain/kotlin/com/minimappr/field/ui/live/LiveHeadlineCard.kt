@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ui.components.FieldCard
 
@@ -34,8 +35,8 @@ private fun FieldSessionPicture.positionOfItsOneBird(headline: LiveHeadlineCall,
 }
 
 /** Name, age and location in one sentence for a screen reader. */
-internal fun spokenCall(name: String, age: String, where: String, unusualHere: Boolean): String =
-    listOfNotNull(name, age, where, if (unusualHere) LiveUserFacingText.UNUSUAL_HERE else null).joinToString()
+internal fun spokenCall(name: String, age: String, where: String, mark: FieldRegionalMark): String =
+    listOfNotNull(name, age, where, mark.text()).joinToString()
 
 /** The newest named bird call, or that there is none yet. No score: that is in the species' detail. */
 @Composable
@@ -44,7 +45,7 @@ internal fun LiveHeadlineCard(headline: LiveHeadlineCall?, where: LiveSoundWhere
         FieldCard(modifier = modifier, testTag = LiveScreenTestTags.HEADLINE_EMPTY) { Text(LiveUserFacingText.NO_BIRD_NAMED_YET, style = MaterialTheme.typography.bodyLarge) }
         return
     }
-    val spoken = spokenCall(headline.commonName, headline.timeText(), listOfNotNull(where.text(), lastPlaced?.text()).joinToString(), headline.unusualHere)
+    val spoken = spokenCall(headline.commonName, headline.timeText(), listOfNotNull(where.text(), lastPlaced?.text()).joinToString(), headline.regionalMark)
     FieldCard(
         modifier = modifier.semantics(mergeDescendants = true) { contentDescription = spoken },
         testTag = LiveScreenTestTags.HEADLINE,
@@ -53,6 +54,6 @@ internal fun LiveHeadlineCard(headline: LiveHeadlineCall?, where: LiveSoundWhere
         Text(headline.timeText(), style = MaterialTheme.typography.bodyLarge)
         Text(where.text(), style = MaterialTheme.typography.bodyLarge)
         lastPlaced?.let { Text(it.text(), style = MaterialTheme.typography.bodyMedium) }
-        if (headline.unusualHere) Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodyMedium)
+        headline.regionalMark.text()?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

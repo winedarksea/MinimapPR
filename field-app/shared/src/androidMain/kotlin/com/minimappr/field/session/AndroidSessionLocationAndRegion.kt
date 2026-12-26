@@ -59,6 +59,8 @@ class FieldSessionRegionLink(
     val publishesRegion: Boolean,
     /** May suspend until the run's device exists. */
     val publishSessionRegion: suspend (FieldSessionRegion?) -> Unit,
+    /** Called only where [publishesRegion]: that phone's device sorts the session's detections into calls. */
+    val applyUnlikelySpeciesOnHost: suspend (FieldRegionalPicture) -> Unit,
     val sessionRegions: Flow<FieldSessionRegion?>,
 )
 
@@ -144,7 +146,11 @@ class AndroidSessionLocationAndRegion(
         val estimateJob = scope.launch(Dispatchers.Default) {
             combine(sessionLink.sessionRegions.distinctUntilChanged(), enabledHere) { region, enabled ->
                 estimator.update(region, enabled)
-            }.collect { mutableRegional.value = it }
+            }.collect { regional ->
+                // Before this phone classifies with the list, so its own uncertain calls are already known to the host.
+                if (sessionLink.publishesRegion) sessionLink.applyUnlikelySpeciesOnHost(regional)
+                mutableRegional.value = regional
+            }
         }
         regionalJobs = listOfNotNull(publishJob, estimateJob)
     }

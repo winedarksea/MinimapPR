@@ -34,8 +34,8 @@ internal class FieldChainWindowContext(
  * Runs one ready member on one window: fetches the PCM its model takes,
  * runs inference and applies the member's gate. A BirdNET member first
  * applies the session's regional list ([birdnetRowAdmission], read per
- * window), so an unlikely species never takes a ranked place or reaches
- * the gate unless it scores as unusual-but-sure. Session label ids come from
+ * window), so an unlikely, low-score species never takes a ranked place; it
+ * goes through the same gate apart from the others. Session label ids come from
  * Rust (`session_label_id`) and the drone head's clip decision from Rust
  * (`embedding_head_clip_decision`), so phone and server share one rule.
  */
@@ -62,7 +62,7 @@ internal class FieldClassifierChainMemberRunner(
     private fun runAudioMember(
         member: FieldClassifierChainMemberPlan,
         window: FieldChainWindowContext,
-        rankWindow: (FloatArray) -> List<ScoredSpecies>,
+        rankWindow: (FloatArray) -> FieldWindowSpeciesRanking,
     ): FieldChainMemberWindowOutcome {
         val samples = try {
             window.pcmFor(member.classifierModelId)
@@ -70,15 +70,23 @@ internal class FieldClassifierChainMemberRunner(
             return FieldChainMemberWindowOutcome.PcmUnavailable(providerFailure)
         }
         return timedInference(member, window) {
-            val ranked = rankWindow(samples)
-            ranked to ranked.filter { it.score.toDouble() >= member.minConfidence }
+            val ranking = rankWindow(samples)
+            fun passingGate(ranked: List<ScoredSpecies>) = ranked.filter { it.score.toDouble() >= member.minConfidence }
+            val reported = passingGate(ranking.admitted)
+            MemberDetections(ranking.admitted, reported, passingGate(ranking.uncertain).takeIf { it.outscores(reported) }.orEmpty())
         }
     }
 
-    private fun rankedSoundEvents(member: FieldClassifierChainMemberPlan, output: FieldSoundEventWindowOutput, classMap: YamnetClassMap): List<ScoredSpecies> {
+    /** A call shows one species. Like any runner-up, an uncertain one below the best other is not shown. */
+    private fun List<ScoredSpecies>.outscores(others: List<ScoredSpecies>): Boolean {
+        val best = firstOrNull()?.score ?: return false
+        return others.all { it.score < best }
+    }
+
+    private fun rankedSoundEvents(member: FieldClassifierChainMemberPlan, output: FieldSoundEventWindowOutput, classMap: YamnetClassMap): FieldWindowSpeciesRanking {
         val scores = output.meanClassScores
         check(scores.size == classMap.size) { "YAMNet produced ${scores.size} classes, class map has ${classMap.size}" }
-        return scores.indices.sortedByDescending { scores[it] }.take(chainConfiguration.rankedSoundEventCount).map { row ->
+        val ranked = scores.indices.sortedByDescending { scores[it] }.take(chainConfiguration.rankedSoundEventCount).map { row ->
             val yamnetClass = classMap[row]
             ScoredSpecies(
                 labelId = sessionLabelId(member.classifierModelId, row.toUInt()).toInt(),
@@ -88,6 +96,7 @@ internal class FieldClassifierChainMemberRunner(
                 classifierModelId = member.classifierModelId,
             )
         }
+        return FieldWindowSpeciesRanking(ranked)
     }
 
     private fun runEmbeddingHead(
@@ -115,17 +124,17 @@ internal class FieldClassifierChainMemberRunner(
                 .map { scored(it, decision.clipMean[it]) }
             // The Rust decision already applied every gate; "unknown" means nothing qualified.
             val reported = decision.winnerLabelIndex?.let { listOf(scored(it.toInt(), decision.confidence.toFloat())) } ?: emptyList()
-            ranked to reported
+            MemberDetections(ranked, reported)
         }
     }
 
     private fun timedInference(
         member: FieldClassifierChainMemberPlan,
         window: FieldChainWindowContext,
-        infer: () -> Pair<List<ScoredSpecies>, List<ScoredSpecies>>,
+        infer: () -> MemberDetections,
     ): FieldChainMemberWindowOutcome {
         val inferenceStartNanoTime = monotonicNanoTime()
-        val (ranked, reported) = try {
+        val detections = try {
             infer()
         } catch (inferenceFailure: Exception) {
             return FieldChainMemberWindowOutcome.Failed(inferenceFailure)
@@ -134,8 +143,9 @@ internal class FieldClassifierChainMemberRunner(
         return FieldChainMemberWindowOutcome.Classified(
             FieldWindowClassificationReport(
                 windowKey = window.windowKey,
-                rankedSpecies = ranked,
-                reportedSpecies = reported,
+                rankedSpecies = detections.ranked,
+                reportedSpecies = detections.reported,
+                uncertainSpecies = detections.uncertain,
                 inferenceMilliseconds = (inferenceEndNanoTime - inferenceStartNanoTime) / NANOSECONDS_PER_MILLISECOND,
                 queueWaitMilliseconds = (inferenceStartNanoTime - window.offeredAtNanoTime) / NANOSECONDS_PER_MILLISECOND,
                 memberId = member.memberId,
@@ -143,6 +153,8 @@ internal class FieldClassifierChainMemberRunner(
             ),
         )
     }
+
+    private class MemberDetections(val ranked: List<ScoredSpecies>, val reported: List<ScoredSpecies>, val uncertain: List<ScoredSpecies> = emptyList())
 
     companion object {
         const val PARENT_OUTPUT_UNAVAILABLE_REASON = "parent_output_unavailable"

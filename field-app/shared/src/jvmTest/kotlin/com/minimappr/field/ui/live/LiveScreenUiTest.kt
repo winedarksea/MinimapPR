@@ -48,7 +48,7 @@ class LiveScreenUiTest {
 
     @Test
     fun theBarStaysWhileTheListScrolls() = runSmallPhoneUiTest {
-        showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.longList))
+        showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.longList, connectedPeerCount = 0))
         onNodeWithTag(LiveScreenTestTags.speciesCard(LiveSoundKey.Species(LiveScreenUiFixtures.OLDEST_LABEL_ID))).performScrollTo()
         onNodeWithTag(LiveScreenTestTags.HEADLINE).assertIsNotDisplayed()
         for (tag in listOf(LiveScreenTestTags.HEADER_TITLE, LiveScreenTestTags.PHONE_COUNT, LiveScreenTestTags.STOP)) onNodeWithTag(tag).assertIsDisplayed()
@@ -88,6 +88,24 @@ class LiveScreenUiTest {
         onNodeWithText("0.61", substring = true, useUnmergedTree = true).assertDoesNotExist()
         onNodeWithTag(robinRow).performScrollTo().performClick()
         onNodeWithText("0.92", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anUncertainBirdIsMarkedInWordsAndIsNotTheHeadlineBesideASurerOne() = runSmallPhoneUiTest {
+        val uncertain = "Uncertain: low score, and rare here at this time of year"
+        val harness = showLive(LiveScreenUiFixtures.uncertainWrenAfterARobin)
+        assertTrue(spoken(LiveScreenTestTags.HEADLINE).startsWith("American Robin"), spoken(LiveScreenTestTags.HEADLINE))
+        assertEquals("House Wren, 5 s ago, heard near SM-A037F, $uncertain", spoken(wrenRow))
+        val mark = LiveScreenTestTags.regionalMark(LiveSoundKey.Species(wrenId))
+        onNodeWithTag(mark, useUnmergedTree = true).assertTextEquals(uncertain)
+        onNodeWithTag(wrenRow).performScrollTo().performClick()
+        onNodeWithTag(mark, useUnmergedTree = true).assertTextEquals(uncertain)
+        assertTrue(spoken(wrenRow).endsWith("Score 0.61, $uncertain"), spoken(wrenRow))
+        assertNothingCutOffAndEveryTargetLargeEnough()
+
+        harness.serviceStatus = LiveScreenUiFixtures.uncertainWrenOnly
+        waitForIdle()
+        assertEquals("House Wren, 5 s ago, heard near SM-A037F, $uncertain", spoken(LiveScreenTestTags.HEADLINE))
     }
 
     @Test

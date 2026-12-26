@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabController
 import com.minimappr.field.classify.sessionSpeciesNames
+import com.minimappr.field.heard.HeardSessionCollector
 import com.minimappr.field.location.FieldLocationPermission
 import com.minimappr.field.location.fieldLocationPermission
 import com.minimappr.field.node.FieldCaptureServiceState
@@ -84,6 +85,7 @@ class FieldCaptureForegroundService : Service() {
     private var soundAlertJob: Job? = null
     private var activeRun: FieldServiceRun? = null
     private var activeMode: FieldServiceMode? = null
+    private var heardSessionCollector: HeardSessionCollector? = null
     private var promotedTypes: Set<FieldForegroundServiceType> = emptySet()
     private var notificationsWereShown = false
     /** What the notification says, for posts that must not change it. */
@@ -196,6 +198,7 @@ class FieldCaptureForegroundService : Service() {
         }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + failureHandler)
         serviceScope = scope
+        FieldHeardSessionHolder.keeper(this).onRunStarted()
         val run = try {
             createRun(request)
         } catch (setupFailure: RuntimeException) {
@@ -205,6 +208,11 @@ class FieldCaptureForegroundService : Service() {
         activeRun = run
         activeMode = request.mode
         acquireLocks(request.mode)
+        if (request !is FieldLaunchRequest.ChirpLab) {
+            val collector = HeardSessionCollector(appConfiguration.heardSession, appConfiguration.liveView, startedAtUnixMs = System.currentTimeMillis())
+            heardSessionCollector = collector
+            scope.launch { collectHeardCalls(collector) }
+        }
         scope.launch { postNewestSpeciesToNotification() }
         soundAlertPolicy.start()
         soundAlertJob = scope.launch { postSoundAlertsToNotifications() }
@@ -213,6 +221,18 @@ class FieldCaptureForegroundService : Service() {
             Log.i(LOG_TAG, "${request.mode.wireName} running")
             FieldServiceStatusBoard.update { it.copy(serviceState = FieldCaptureServiceState.RUNNING) }
         }
+    }
+
+    /** For the list shown after Stop. Here rather than in the screen, so that it goes on while the phone is locked. */
+    private suspend fun collectHeardCalls(collector: HeardSessionCollector) {
+        FieldServiceStatusBoard.status.collect { collector.absorb(it, System.currentTimeMillis()) }
+    }
+
+    /** Before the service reports STOPPED, so that the app goes from Live to the list and not past Start. */
+    private fun publishHeardSession() {
+        val collector = heardSessionCollector ?: return
+        heardSessionCollector = null
+        collector.finish(FieldServiceStatusBoard.status.value, System.currentTimeMillis())?.let(FieldHeardSessionHolder.keeper(this)::onRunEnded)
     }
 
     /**
@@ -305,6 +325,7 @@ class FieldCaptureForegroundService : Service() {
         activeRun?.stop()
         activeRun = null
         activeMode = null
+        publishHeardSession()
         // Collector first, then its notifications; the policy lock orders a post already in flight before the cancel.
         soundAlertJob?.cancel()
         soundAlertJob = null

@@ -6,6 +6,7 @@
 //! host) mirrors it like any setting, without rebuilding its chirp runtime.
 
 use minimappr_core::field_classification::{next_session_region, SessionRegionConfig, SessionRegionFix};
+use minimappr_core::mesh::regionally_uncertain_labels::RegionallyUncertainLabels;
 use minimappr_core::protocol::session_settings_messages::{SessionRegion, SessionSettings};
 
 use crate::error::FieldFfiError;
@@ -65,6 +66,20 @@ impl FieldMeshDevice {
         // Same chirp and trigger: the running chirp runtime stays as it is.
         state.session_settings.adopted = Some(published);
         Ok(region.as_ref().map(FieldSessionRegion::from))
+    }
+
+    /// Host only: the session label ids the range model calls unlikely in
+    /// the region every phone shares (empty withdraws them). A detection led
+    /// by one of them below `unusual_species_report_score` is listed as a
+    /// call of its own and changes no other call, clip, chirp round or bird.
+    pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32) -> Result<(), FieldFfiError> {
+        let mut state = self.lock();
+        let host = state
+            .host
+            .as_mut()
+            .ok_or_else(|| FieldFfiError::InvalidArgument { detail: "only the hosting phone sorts detections into calls".into() })?;
+        host.calls.regionally_uncertain_labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score);
+        Ok(())
     }
 }
 
@@ -129,5 +144,6 @@ mod tests {
         assert!(host.publish_session_region(fix(91.0, 0.0, 45)).is_err(), "not a coordinate");
         let joiner = device(FieldDeviceRole::Joiner);
         assert!(joiner.publish_session_region(fix(44.987, -93.258, 45)).is_err());
+        assert!(joiner.set_regionally_unlikely_labels(vec![1], 0.7).is_err());
     }
 }

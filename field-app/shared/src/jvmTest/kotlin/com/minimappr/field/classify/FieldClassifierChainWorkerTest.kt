@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 
 class FieldClassifierChainWorkerTest {
     private val awaitSeconds = 5L
+    private val owlRow = 4_242
     private val birdnetWindow = 32
     private val yamnetWindow = 16
     private val configuration = FieldClassifierConfiguration(windowSampleCount = birdnetWindow, rankedSpeciesCount = 3)
@@ -106,7 +107,7 @@ class FieldClassifierChainWorkerTest {
 
     /** The session's regional list reaches BirdNET before its ranked cut and threshold; YAMNet ignores it. */
     @Test
-    fun theRegionalListHoldsBackBirdnetRowsBeforeRankingAndLeavesYamnetAlone() {
+    fun theRegionalListRanksUncertainBirdnetRowsApartAndLeavesYamnetAlone() {
         val vagrant = ScoredSpecies(4_242, "Tawny Owl", "Strix aluco", 0.9f)
         val wren = ScoredSpecies(9_001, "Carolina Wren", "Thryothorus ludovicianus", 0.3f)
         val regionalBirdnet = FakeFieldSpeciesClassifier(windowSampleCount = birdnetWindow, scoreWindow = { listOf(vagrant, robin, wren) })
@@ -124,9 +125,53 @@ class FieldClassifierChainWorkerTest {
         assertTrue(worker.offerWindow(windowKey(0), pcmProvider()))
         val byMember = List(2) { assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS)) }.associateBy { it.memberId }
         val birdnetReport = byMember.getValue(FieldModelMemberIds.BIRDNET)
-        assertEquals(listOf(robin, wren), birdnetReport.rankedSpecies, "the held-back owl frees a ranked place")
+        assertEquals(listOf(robin, wren), birdnetReport.rankedSpecies, "the owl takes no ranked place")
         assertEquals(listOf(robin, wren), birdnetReport.reportedSpecies)
+        assertEquals(listOf(vagrant), birdnetReport.uncertainSpecies, "and is a detection of its own")
         assertEquals(listOf("Bird", "Engine"), byMember.getValue(FieldModelMemberIds.YAMNET).rankedSpecies.map { it.commonName }, "row 1 of YAMNet is not a BirdNET row")
+    }
+
+    /** What one window reports when row [owlRow] is unlikely here, at each owl score. */
+    private fun reportWithAnUnlikelyOwl(owlScore: Float, likely: ScoredSpecies?): FieldWindowClassificationReport {
+        val owl = ScoredSpecies(owlRow, "Tawny Owl", "Strix aluco", owlScore)
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = birdnetWindow, scoreWindow = { listOfNotNull(owl, likely) })
+        val worker = FieldClassificationWorker(
+            FieldClassifierChainPlanSource.fixed(FieldClassifierChainPlan(listOf(birdnetPlan))),
+            { FieldClassifierChainStage.Species(classifier) }, configuration, chainConfiguration, onWindowClassified = { reports.put(it) },
+            birdnetRowAdmission = { FieldSpeciesRowAdmission { row, score -> row != owlRow || score >= 0.7f } },
+        )
+        worker.start()
+        try {
+            assertTrue(worker.offerWindow(windowKey(0), pcmProvider()))
+            return assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        } finally {
+            worker.stop()
+        }
+    }
+
+    @Test
+    fun anUnlikelySpeciesIsReportedFromTheMembersThresholdAndDroppedJustUnderIt() {
+        assertEquals(0.25, birdnetPlan.minConfidence)
+        assertEquals(listOf(0.25f), reportWithAnUnlikelyOwl(0.25f, likely = null).uncertainSpecies.map { it.score })
+        val under = reportWithAnUnlikelyOwl(0.249f, likely = null)
+        assertTrue(under.uncertainSpecies.isEmpty() && under.reportedSpecies.isEmpty())
+        val sure = reportWithAnUnlikelyOwl(0.7f, likely = null)
+        assertEquals(listOf(owlRow), sure.reportedSpecies.map { it.labelId }, "from the unusual score it is an ordinary detection")
+        assertTrue(sure.uncertainSpecies.isEmpty())
+    }
+
+    /** One species names a call, and a runner-up is not shown: the rule likely species have among themselves. */
+    @Test
+    fun anUnlikelySpeciesBesideALikelyOneIsReportedApartAndOnlyWhenItScoresHigher() {
+        val lowScoreRobin = robin.copy(score = 0.4f)
+        val above = reportWithAnUnlikelyOwl(0.6f, lowScoreRobin)
+        assertEquals(listOf(lowScoreRobin), above.reportedSpecies)
+        assertEquals(listOf(owlRow), above.uncertainSpecies.map { it.labelId })
+        for (owlScore in listOf(0.4f, 0.3f)) {
+            val below = reportWithAnUnlikelyOwl(owlScore, lowScoreRobin)
+            assertEquals(listOf(lowScoreRobin), below.reportedSpecies)
+            assertTrue(below.uncertainSpecies.isEmpty(), "owl at $owlScore")
+        }
     }
 
     @Test

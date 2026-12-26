@@ -30,9 +30,12 @@ internal data class LiveOrderedCall(
 internal fun FieldSessionPicture.callsNewestFirst(order: LiveCallOrder, captureTimesNs: Map<ULong, Long>): List<LiveOrderedCall> {
     val received = calls.mapIndexed { index, call -> LiveOrderedCall(call, index, captureTimesNs[call.callId]) }
     if (order == LiveCallOrder.RECEIVED || sessionTimeNs == null) return received.asReversed()
+    return received.newestFirstByCaptureTime { it.captureSessionTimeNs }
+}
+
+/** The capture-time order above, for any calls listed as received. */
+internal fun <T> List<T>.newestFirstByCaptureTime(captureTimeNs: (T) -> Long?): List<T> {
     var latestCaptureNs = Long.MIN_VALUE
-    val rankTimesNs = received.map { ordered ->
-        ordered.captureSessionTimeNs?.also { latestCaptureNs = maxOf(latestCaptureNs, it) } ?: latestCaptureNs
-    }
-    return received.sortedWith(compareByDescending<LiveOrderedCall> { rankTimesNs[it.receivedIndex] }.thenByDescending { it.receivedIndex })
+    val rankTimesNs = map { call -> captureTimeNs(call)?.also { latestCaptureNs = maxOf(latestCaptureNs, it) } ?: latestCaptureNs }
+    return indices.sortedWith(compareByDescending<Int> { rankTimesNs[it] }.thenByDescending { it }).map(::get)
 }

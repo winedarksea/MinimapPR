@@ -176,6 +176,8 @@ class FieldMainActivity : ComponentActivity() {
         settingsValidator = stores.settingsValidator,
         classifierChainEditor = RustClassifierChainEditor,
         permissions = permissionFlow,
+        heardSessions = FieldHeardSessionHolder.keeper(this),
+        clockText = AndroidClockText(this),
         appVersionText = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     )
 
