@@ -125,11 +125,16 @@ test("nothing reads as none or zero when nothing ever loaded", async ({ page, op
 });
 
 test("while loading nothing reads as none", async ({ page, open, api }) => {
-  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 6000 });
+  // Shorter than the time limit of a request, after which a feed counts as failing.
+  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 9000 });
   await open("/cop");
-  for (const label of ["Online", "Open alerts", "Tracks", "Detection"]) await expect(valueOf(chip(page, label))).toHaveText("Loading…");
-  await expect(headingButton(page, "Alerts")).toContainText("Loading…");
-  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+  await expect(valueOf(chip(page, "Online"))).toHaveText("Loading…");
+  // At once: one after the other they outlast the delay on a busy machine.
+  await Promise.all([
+    ...["Open alerts", "Tracks", "Detection"].map((label) => expect(valueOf(chip(page, label))).toHaveText("Loading…")),
+    expect(headingButton(page, "Alerts")).toContainText("Loading…"),
+    expect(warnings(page).locator(".map-warning")).toHaveCount(0),
+  ]);
 });
 
 test("a server that does not report the detection state is not called fine", async ({ page, open, scene }) => {
