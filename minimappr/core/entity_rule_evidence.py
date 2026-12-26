@@ -19,6 +19,7 @@ _CALL_FIELDS = (
     "label_category",
     "iff_category",
     "label_confidence",
+    "candidate_score",
 )
 
 

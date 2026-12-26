@@ -313,7 +313,10 @@ async def test_old_evidence_is_deleted_with_its_file_and_new_is_kept(settings, s
 
 
 async def test_a_category_this_revision_does_not_know_still_ages_out(settings, storage) -> None:
-    await save(candidate_store(settings, storage, max_clips=5), request(category=CANDIDATE))
+    unknown = "from_a_newer_version"
+    policy = EvidenceCategoryPolicy(unknown, 5, max_age_seconds=86_400.0)
+    config = EvidenceClipConfig(settings.evidence_clip_dir, 32, 10**9, 0, {unknown: policy})
+    await save(EvidenceClipStore(storage=storage, config_provider=lambda: config), request(category=unknown))
     await housekeeping(settings, storage)
     assert len(files(settings)) == 1
     await housekeeping(settings, storage, after_seconds=2 * RETENTION_SECONDS)

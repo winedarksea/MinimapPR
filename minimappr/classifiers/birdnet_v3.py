@@ -41,6 +41,7 @@ from minimappr.classifiers.birdnet_v3_labels import (
     load_regional_species_names,
     resolve_allowed_label_indices,
 )
+from minimappr.classifiers.coyote_score import COYOTE_SCIENTIFIC_NAME, coyote_score_features
 from minimappr.models import ClassificationResult
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,9 @@ class BirdNETV3Classifier(AudioClassifier):
             load_regional_species_names(species_list_path) if species_list_path else None
         )
         self._allowed_indices = resolve_allowed_label_indices(self._labels, allowed_names)
+        self._coyote_index = next(
+            (index for index, label in enumerate(self._labels) if label.scientific_name == COYOTE_SCIENTIFIC_NAME), None
+        )
         self._model_precision = _precision_from_filename(model_path)
         self._session = session_factory(str(model_path), int(num_threads))
         self._input_name = self._session.get_inputs()[0].name
@@ -129,7 +133,12 @@ class BirdNETV3Classifier(AudioClassifier):
         # Max over windows: a call scored strongly in one window should not be
         # averaged away by the quiet windows around it (same as the v2.4 path).
         clip_probabilities = np.max(probabilities[finite_rows], axis=0)
-        return self._build_result(clip_probabilities, window_count=int(np.count_nonzero(finite_rows)))
+        result = self._build_result(clip_probabilities, window_count=int(np.count_nonzero(finite_rows)))
+        if self._coyote_index is not None:
+            # Before the regional species list. V3 scores are on another scale than v2.4's,
+            # which the default bars were chosen on.
+            result.features.update(coyote_score_features(clip_probabilities[self._coyote_index]))
+        return result
 
     def predict_window_probabilities(self, window_audio: list[np.ndarray]) -> np.ndarray:
         """``[n_windows, n_labels]`` probabilities; equal-length windows share one run."""

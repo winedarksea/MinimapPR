@@ -177,6 +177,7 @@ from minimappr.core.time_bound_label_fanout import python_direct_time_bound_clas
 from minimappr.core.detector_family_settings import python_direct_score_pooling_request
 from minimappr.core.absorbed_call_rules import AbsorbedCallRuleQueue
 from minimappr.core.alert_evidence import EVIDENCE_PAYLOAD_KEY, AlertEvidenceRecorder
+from minimappr.core.coyote_candidate_recorder import CoyoteCandidateRecorder
 from minimappr.core.heard_call_evidence import HeardCallEvidence
 from minimappr.core.entity_reporting_coordinator import build_entity_reporting_coordinator  # Field Mode W3-entity
 from minimappr.core.retention import RetentionPolicy
@@ -592,6 +593,7 @@ class FusionNode:
         )
         # --- end Field Mode W3-entity ---
         self.alert_evidence = AlertEvidenceRecorder(self)
+        self.coyote_candidates = CoyoteCandidateRecorder(self)
         self._action_handlers = action_handlers or {
             "cop": WebsocketRuleActionHandler(live_callback),
             "log": LoggingRuleActionHandler(),
@@ -1359,6 +1361,7 @@ class FusionNode:
                 "absorbed_call_rules_max": absorbed_call_rules_max,
             },
             "alert_evidence": self.alert_evidence.snapshot(),
+            "coyote_candidates": self.coyote_candidates.snapshot(),
             "workers": {
                 "configured": max(1, self.fusion_config.worker_count),
                 "localization_running": sum(1 for task in self._localization_workers if not task.done()),
@@ -3184,6 +3187,16 @@ class FusionNode:
                 "localization_range_projection_mode": localization_range_projection_mode,
                 "localization_range_observability": localization_range_observability,
             },
+        )
+        # Before reporting decides: a merged or suppressed clip can hold a call as well.
+        self.coyote_candidates.consider(
+            product=product,
+            classified=classified,
+            reporting_modality=reporting_modality,
+            spatial_display_mode=spatial_display_mode,
+            position_m=localization_position_m,
+            source_node_id=source_node_id,
+            audio_quality=audio_quality,
         )
         if decision_is_entity_routed:
             decision = await self.entity_reporting.decide(

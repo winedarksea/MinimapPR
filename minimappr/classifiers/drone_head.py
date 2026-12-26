@@ -42,6 +42,9 @@ from minimappr.models import ClassificationResult
 
 logger = logging.getLogger(__name__)
 
+# Clip mean of each class that passed every gate, only when several did.
+QUALIFIED_LABELS_FEATURE = "qualified_labels"
+
 _DEFAULT_LABELS = ("no_drone", "drone")
 # Labels treated as the negative / non-detection class when metadata does not
 # name one explicitly. Lowercased comparison.
@@ -195,6 +198,11 @@ class DroneHeadClassifier(EmbeddingClassifier):
         else:
             label = "unknown"
             best_score = 0.0
+        qualified_means = {
+            str(self._labels[i]): float(clip_mean[i])
+            for i in qualified
+            if float(clip_mean[i]) >= self._min_mean_confidence
+        }
 
         # scores = per-class clip maxes for every label (drop the 1-p construction).
         scores = {str(self._labels[i]): float(clip_max[i]) for i in range(len(self._labels))}
@@ -219,6 +227,9 @@ class DroneHeadClassifier(EmbeddingClassifier):
             features[f"{name}_prob_max"] = float(clip_max[i])
             features[f"{name}_prob_mean"] = float(clip_mean[i])
             features[f"{name}_frame_fraction"] = frame_fractions[i]
+        if len(qualified_means) > 1:
+            # The next label, should the winner be rejected (``coyote_score.py``).
+            features[QUALIFIED_LABELS_FEATURE] = qualified_means
 
         return ClassificationResult(
             label=label,
@@ -228,4 +239,4 @@ class DroneHeadClassifier(EmbeddingClassifier):
         )
 
 
-__all__ = ["DroneHeadClassifier", "PreprocessingProfileMismatchError"]
+__all__ = ["QUALIFIED_LABELS_FEATURE", "DroneHeadClassifier", "PreprocessingProfileMismatchError"]

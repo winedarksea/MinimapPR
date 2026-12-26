@@ -1,6 +1,6 @@
 """Evidence clips: settings, and the limits each category of clip lives under.
 
-A category is one reason to keep a call's audio (``alert`` today). Each has its own
+A category is one reason to keep a call's audio (an alert, a coyote candidate). Each has its own
 quota per period and its own age limit, so one busy category cannot push out another.
 To add one, add an ``EvidenceCategoryPolicy`` to ``evidence_clip_config_from_settings``;
 storage, replacement of weaker clips and cleanup need nothing else.
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from minimappr.core.coyote_candidate_config import COYOTE_CANDIDATE_CATEGORY, COYOTE_RANDOM_SAMPLE_CATEGORY
 from minimappr.core.setting_spec import SettingSpec
 
 ALERT_EVIDENCE_CATEGORY = "alert"
@@ -88,6 +89,18 @@ def evidence_clip_config_from_settings(settings) -> EvidenceClipConfig:
             max_clips_per_period=int(settings.alert_evidence_clips_per_day),
             max_age_seconds=float(settings.alert_evidence_retention_seconds),
             owned_by_alerts=True,
+        ),
+        *(
+            EvidenceCategoryPolicy(
+                category=category,
+                max_clips_per_period=int(clips_per_night),
+                max_age_seconds=float(settings.coyote_candidate_retention_seconds),
+                period_start_hour=int(settings.coyote_candidate_day_start_hour),
+            )
+            for category, clips_per_night in (
+                (COYOTE_CANDIDATE_CATEGORY, settings.coyote_candidate_clips_per_night),
+                (COYOTE_RANDOM_SAMPLE_CATEGORY, settings.coyote_random_clips_per_night),
+            )
         ),
     )
     return EvidenceClipConfig(

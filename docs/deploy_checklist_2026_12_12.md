@@ -47,6 +47,7 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
 | No-recording zones (2026-12-24) | speech is blocked along its bearing (10 m, ±20°), and when its direction is unknown near a deny zone | Expect less stored speech near such zones, mostly in noise. [Contract](recording_objects_contracts.md). |
 | Skipped talker (2026-12-24) | must be nulled in every output frame, and be at least 20° from the target | Otherwise the clip is dropped. |
 | Sound categories (2026-12-24) | whole-word matching of label names | "Carnatic music" and "Shuffling cards" are no longer vehicles; "Machine gun" is security. Old rows are corrected at startup, except operator edits. |
+| Coyotes (2026-12-25) | label and `coyote_alert` need BirdNET's coyote score, 0.2 or more | A saved `coyote_alert` gets the minimum when it is read. Possible coyotes are kept 180 days, so remove the retention rule `temporary-coyote-review-180d` once this runs. [Details](classifier_routing.md#coyote-score). |
 
 ## New flags shipped off (decide later)
 

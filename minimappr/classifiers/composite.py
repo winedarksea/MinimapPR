@@ -12,7 +12,7 @@ confidence and its id is recorded as ``features["winner_member"]``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -81,6 +81,12 @@ def _recover_abstained_label(
     return best
 
 
+# Sees every member's result before a winner is chosen, and may change them.
+MemberResultsReview = Callable[
+    [Sequence[tuple[str, ClassificationResult]]], list[tuple[str, ClassificationResult]]
+]
+
+
 @dataclass(slots=True)
 class CompositeMember:
     member_id: str
@@ -94,6 +100,7 @@ class CompositeClassifier(AudioClassifier):
         members: list[CompositeMember],
         *,
         priority_labels: frozenset[str] = frozenset(),
+        review_results: MemberResultsReview | None = None,
     ) -> None:
         if not members:
             raise ValueError("CompositeClassifier requires at least one member")
@@ -105,6 +112,7 @@ class CompositeClassifier(AudioClassifier):
         # member emitting one of these labels is promoted to winner (highest
         # confidence among them if several); empty set = pure winner-take-all.
         self._priority_labels = priority_labels
+        self._review_results = review_results
 
     @property
     def members(self) -> list[CompositeMember]:
@@ -142,12 +150,18 @@ class CompositeClassifier(AudioClassifier):
         abstained: list[tuple[str, ClassificationResult]] = []
         segment_rows_per_member: list[list[dict[str, object]]] = []
 
+        member_results: list[tuple[str, ClassificationResult]] = []
         for member in self._members:
             try:
-                result = classify_with(member.classifier)
+                member_results.append((member.member_id, classify_with(member.classifier)))
             except Exception:  # noqa: BLE001 - one broken member must not sink the rest
                 logger.exception("Composite member %s failed; skipping", member.member_id)
-                continue
+        if self._review_results is not None:
+            member_results = self._review_results(member_results)
+        members_by_id = {member.member_id: member for member in self._members}
+
+        for member_id, result in member_results:
+            member = members_by_id[member_id]
             prefix = "" if member.member_id == primary_id else f"{member.member_id}:"
             for key, value in result.scores.items():
                 combined_scores[f"{prefix}{key}"] = float(value)

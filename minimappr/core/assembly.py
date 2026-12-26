@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
+from minimappr.classifiers.coyote_score import coyote_score_from_features, without_coyote_scores
 from minimappr.classifiers.embedding_codec import QuantizedEmbedding, pop_compact_embedding
 from minimappr.core.amplitude_range import received_level_db_from_rms
 from minimappr.core.assembly_track_resolution import resolve_detection_track
@@ -51,12 +52,13 @@ def carried_over_feature_summary(existing_detection: dict[str, Any] | None) -> d
 
     The merged row takes the new solve's position, so the earlier solve's bearing
     (origin + direction) would draw its ray against the wrong point; it is dropped
-    and only the new solve's own bearing, if any, arrives via its features.
+    and only the new solve's own bearing, if any, arrives via its features. Likewise
+    the coyote score is one call's: a new call without one must not borrow it.
     """
 
     if existing_detection is None or not isinstance(existing_detection.get("feature_summary"), dict):
         return {}
-    carried = dict(existing_detection["feature_summary"])
+    carried = without_coyote_scores(existing_detection["feature_summary"])
     carried.pop(LOCALIZATION_SOLVE_BEARING_FEATURE_KEY, None)
     return carried
 
@@ -509,6 +511,7 @@ class DetectionAssembler:
             label_category=label_category,
             iff_category=iff_category,
             label_confidence=classification_confidence,
+            candidate_score=coyote_score_from_features(classification_features),
             received_level_db=received_level_db,
             track_id=track.id if track is not None and not suppressed_by_zone else None,
             source_sensors=sorted(selected_sensor_ids),
