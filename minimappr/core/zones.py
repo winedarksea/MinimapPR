@@ -167,10 +167,10 @@ class ZoneMatcher:
             zid = zone.zone_id.strip().lower()
             matched = zid in zone_set
 
-            suppress_labels = _normalize(props.get("suppress_labels"))
-            suppress_categories = _normalize(props.get("suppress_label_categories"))
-            only_labels = _normalize(props.get("only_in_zone_labels"))
-            only_categories = _normalize(props.get("only_in_zone_label_categories"))
+            suppress_labels = normalized_names(props.get("suppress_labels"))
+            suppress_categories = normalized_names(props.get("suppress_label_categories"))
+            only_labels = normalized_names(props.get("only_in_zone_labels"))
+            only_categories = normalized_names(props.get("only_in_zone_label_categories"))
 
             if matched:
                 if zone.zone_type == "exclusion_zone":
@@ -191,7 +191,7 @@ class ZoneMatcher:
         return suppress, sorted(set(reasons))
 
 
-def _normalize(value: Any) -> set[str]:
+def normalized_names(value: Any) -> set[str]:
     if isinstance(value, str):
         text = value.strip().lower()
         return {text} if text else set()

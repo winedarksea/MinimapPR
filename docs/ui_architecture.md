@@ -89,7 +89,8 @@ Generic layer functions:
 
 - `ensureLayer(layerId, specJson)`, `setLayerData(layerId, dataJson)`, `setLayerVisible(layerId, visible)`, `removeLayer(layerId)`.
 - `setImageOverlay(id, url, corners, opacity)`.
-- `startZoneDraw(callback)`, `startZoneEdit(zoneId, latlngs, callback)`, `cancelZoneDraw()`.
+- `beginZoneDraft(callback)`, `showZoneDraft(draftJson)`, `endZoneDraft()`: the outline being drawn. The callback gets what was done (`add`, `insert`, `move`, `select`, `remove`); `workspace/zones/draft.rs` keeps the points.
+- `fitMapToZoneDraft()`, `freeMapCenter()`: the part of the map that no panel covers.
 
 ## Extension Contracts
 

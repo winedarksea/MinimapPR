@@ -86,6 +86,7 @@ from minimappr.api.effector_calibration_routes import effector_calibration_route
 from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.audio_outage_routes import audio_outage_router
+from minimappr.api.zone_usage_routes import zone_usage_router
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -1699,6 +1700,7 @@ app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/c
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(audio_outage_router)  # GET /api/v1/audio-outages
+app.include_router(zone_usage_router)  # GET /api/v1/zones/{id}/usage
 app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*
 app.include_router(process_memory_router)  # /api/v1/diagnostics/process-memory
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)

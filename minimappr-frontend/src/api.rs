@@ -18,6 +18,8 @@ mod config_save;
 mod refusal_text;
 mod rules;
 mod transcript_feed;
+mod zone_change;
+mod zones;
 
 pub use alert_actions::{
     get_alert_actions, patch_alert_status, run_alert_action, ActionAnswer, ActionOffer, ActionRecord, AimedAt,
@@ -35,7 +37,7 @@ pub use linked_call::{get_linked_call, LinkedCallAnswer};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
 };
-pub use polling::{refresh_nodes, refresh_overlays, start_polling};
+pub use polling::{refresh_nodes, refresh_overlays, refresh_zones, start_polling};
 pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node,
@@ -44,8 +46,10 @@ pub use config_save::{patch_config, ConfigSaveProblem};
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
+pub use zone_change::{ChangeProblem, ZoneChange};
+pub use zones::{delete_zone, get_zone_usage, save_zone_change, SoundsDiscarded, SpeechCaptureInZone, ZoneUsage};
 
-use crate::state::{NodeStatus, ZoneSpec};
+use crate::state::NodeStatus;
 use gloo_net::http::Request;
 
 pub async fn register_node(payload: serde_json::Value) -> Result<NodeStatus, String> {
@@ -84,25 +88,5 @@ pub async fn delete_node(node_id: &str) -> Result<(), String> {
         } else {
             body
         })
-    }
-}
-
-pub async fn upsert_zone(zone: ZoneSpec) -> Result<(), String> {
-    let encoded = js_sys::encode_uri_component(&zone.id)
-        .as_string()
-        .unwrap_or_default();
-    let url = format!("/api/v1/zones/{encoded}");
-    let resp = Request::put(&url)
-        .header("Content-Type", "application/json")
-        .body(serde_json::to_string(&zone).unwrap_or_default())
-        .map_err(|error| error.to_string())?
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-
-    if resp.ok() {
-        Ok(())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
     }
 }

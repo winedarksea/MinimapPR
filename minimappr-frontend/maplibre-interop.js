@@ -14,7 +14,8 @@
   let _highlightedCopItem = null;
   let _copHighlightData = { type: "FeatureCollection", features: [] };
   let _activeTheme = "dark";
-  let _zoneDrawSession = null;
+  let _zoneDraft = null;
+  let _zoneDraftData = { type: "FeatureCollection", features: [] };
 
   const _markers = {};
   const _vectors = {};
@@ -53,6 +54,16 @@
   const BIRD_PULSE_RING_RADIUS_PX = 16;
   const DIRECTION_EDGE_DASHARRAY = [3, 2];
   const HEARD_ONLY_CHIP_OFFSET_PX = 22;
+  const ZONE_DRAFT_SOURCE_ID = "zone-draft";
+  // A shorter side has no "+": it would cover the two points.
+  const ZONE_SIDE_MIN_LENGTH_PX = 72;
+  const ZONE_FIT_MARGIN_PX = 56;
+  const ZONE_FIT_MAX_ZOOM = 20;
+  const ZONE_POINT_KEY_STEP_PX = 8;
+  const ZONE_POINT_KEY_STEPS_PX = {
+    ArrowLeft: [-ZONE_POINT_KEY_STEP_PX, 0], ArrowRight: [ZONE_POINT_KEY_STEP_PX, 0],
+    ArrowUp: [0, -ZONE_POINT_KEY_STEP_PX], ArrowDown: [0, ZONE_POINT_KEY_STEP_PX],
+  };
   const COP_HIGHLIGHT_SOURCE_ID = "cop-highlight";
   const COP_HIGHLIGHT_OUTLINE_LAYER_ID = "cop-highlight-outline";
   const COP_HIGHLIGHT_RING_LAYER_ID = "cop-highlight-ring";
@@ -74,6 +85,9 @@
   const MAX_DISPLAY_UNCERTAINTY_RADIUS_M = 500;
   const MARKER_STACK_STEP = 8;
   const MARKER_SELECTED_Z_INDEX_OFFSET = 1_000_000;
+  // Above everything else on the map while an outline is drawn.
+  const ZONE_SIDE_Z_INDEX = 3_000_000;
+  const ZONE_POINT_Z_INDEX = 3_000_001;
 
   function readCssColor(name, fallback) {
     if (typeof document === "undefined") return fallback;
@@ -200,6 +214,7 @@
           attribution: "© OpenStreetMap contributors",
         },
         ...callAndBirdSources(),
+        [ZONE_DRAFT_SOURCE_ID]: { type: "geojson", data: _zoneDraftData },
         [COP_HIGHLIGHT_SOURCE_ID]: { type: "geojson", data: _copHighlightData },
       },
       layers: [{
@@ -207,7 +222,7 @@
         type: "raster",
         source: "osm",
         paint,
-      }, ...callAndBirdLayers(), ...copHighlightLayers()],
+      }, ...callAndBirdLayers(), ...zoneDraftLayers(), ...copHighlightLayers()],
     };
   }
 
@@ -319,7 +334,6 @@
       return;
     }
     disconnectResizeObserver();
-    if (_zoneDrawSession) cancelZoneDraw();
 
     const map = ensureMap();
     const container = map && typeof map.getContainer === "function" ? map.getContainer() : null;
@@ -410,7 +424,6 @@
 
   function disposeExistingMap(clearCallbacks) {
     disconnectResizeObserver();
-    if (_zoneDrawSession) cancelZoneDraw();
     if (_map) {
       try { _map.remove(); } catch (_) {}
     }
@@ -461,9 +474,10 @@
     _map.on("load", applyBasemapTheme);
     _map.on("style.load", showCallsAndBirds);
     _map.on("style.load", showCopHighlight);
+    _map.on("style.load", showZoneDraftOnMap);
     installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", function (event) {
-      if (_contextMenuCallback) {
+      if (_contextMenuCallback && !_zoneDraft) {
         _contextMenuCallback(event.lngLat.lat, event.lngLat.lng, event.point.x, event.point.y, []);
       }
     });
@@ -543,7 +557,8 @@
   }
 
   function emitSelection(kind, id) {
-    if (_selectionCallback) _selectionCallback(kind, id);
+    // While an outline is drawn, a click on the map places a point and nothing else.
+    if (_selectionCallback && !_zoneDraft) _selectionCallback(kind, id);
   }
 
   function setMarker(key, marker, kind, id, timestampNs, status) {
@@ -763,7 +778,7 @@
   function recolorCallsAndBirds() {
     const map = ensureMap();
     if (!map || !styleTakesChanges(map)) return;
-    callAndBirdLayers().forEach(function (layer) {
+    callAndBirdLayers().concat(zoneDraftLayers()).forEach(function (layer) {
       Object.entries(layer.paint).forEach(function ([property, value]) {
         if (property.endsWith("-color")) map.setPaintProperty(layer.id, property, value);
       });
@@ -800,7 +815,7 @@
   }
 
   function callOrBirdAt(map, point) {
-    if (_zoneDrawSession || !styleTakesChanges(map)) return null;
+    if (_zoneDraft || !styleTakesChanges(map)) return null;
     const layers = callAndBirdLayers()
       .filter(function (layer) { return COP_KIND_BY_SOURCE_ID[layer.source]; })
       .map(function (layer) { return layer.id; });
@@ -820,7 +835,7 @@
     });
     let pointerIsOverItem = false;
     map.on("mousemove", function (event) {
-      if (_zoneDrawSession) return;
+      if (_zoneDraft) return;
       const isOverItem = Boolean(callOrBirdAt(map, event.point));
       if (isOverItem === pointerIsOverItem) return;
       pointerIsOverItem = isOverItem;
@@ -1206,181 +1221,271 @@
     }
   }
 
-  function latLngsToClosedCoordinates(latlngs) {
-    const coordinates = Array.isArray(latlngs)
-      ? latlngs
-        .filter(function (point) { return Array.isArray(point) && point.length >= 2; })
-        .map(function (point) { return [Number(point[1]), Number(point[0])]; })
-        .filter(function (point) { return Number.isFinite(point[0]) && Number.isFinite(point[1]); })
-      : [];
-    if (coordinates.length >= 3) {
-      const first = coordinates[0];
-      const last = coordinates[coordinates.length - 1];
-      if (first[0] !== last[0] || first[1] !== last[1]) coordinates.push(first);
-    }
-    return coordinates;
-  }
+  // ---- Drawing a zone's outline ----------------------------------------------
+  // The page owns the points; the map shows them and reports what is done to them:
+  // onEvent(kind, index, lat, lon), kind = add, insert, move, select or remove.
+  // Each point is a button that can be dragged; "+" buttons on the sides add points.
 
-  function coordinatesToLatLngs(coordinates) {
-    if (!Array.isArray(coordinates)) return [];
-    const result = coordinates
-      .map(function (point) { return [Number(point[1]), Number(point[0])]; })
-      .filter(function (point) { return Number.isFinite(point[0]) && Number.isFinite(point[1]); });
-    if (result.length > 1) {
-      const first = result[0];
-      const last = result[result.length - 1];
-      if (first[0] === last[0] && first[1] === last[1]) result.pop();
-    }
-    return result;
-  }
-
-  function updateZoneDraftLayer(latlngs) {
-    const coordinates = latLngsToClosedCoordinates(latlngs);
-    if (coordinates.length < 2) {
-      removeLayer("zone-draft");
-      removeLayer("zone-draft-line");
-      return;
-    }
-    const lineCoordinates = coordinates.length >= 3 ? coordinates : coordinates.slice();
-    if (coordinates.length >= 3) {
-      upsertGeojsonLayer("zone-draft", "zone-draft", {
-        type: "FeatureCollection",
-        features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [coordinates] }, properties: {} }],
-      }, {
-        type: "fill",
-        paint: {
-          "fill-color": palette().warn,
-          "fill-opacity": 0.13,
-        },
-      });
-    } else {
-      removeLayer("zone-draft");
-    }
-    upsertGeojsonLayer("zone-draft-line", "zone-draft-line", {
-      type: "FeatureCollection",
-      features: [{ type: "Feature", geometry: { type: "LineString", coordinates: lineCoordinates }, properties: {} }],
-    }, {
-      type: "line",
-      paint: {
-        "line-color": palette().warn,
-        "line-opacity": 0.9,
-        "line-width": 2,
-        "line-dasharray": [2, 1],
+  function zoneDraftLayers() {
+    const color = palette().highlight;
+    return [
+      {
+        id: "zone-draft-area", source: ZONE_DRAFT_SOURCE_ID, type: "fill",
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": color, "fill-opacity": 0.16 },
       },
-    });
+      {
+        id: "zone-draft-line", source: ZONE_DRAFT_SOURCE_ID, type: "line",
+        paint: { "line-color": color, "line-opacity": 0.95, "line-width": 2.5, "line-dasharray": [2, 1] },
+      },
+    ];
   }
 
-  function finishZoneSession() {
-    if (!_zoneDrawSession) return;
-    const session = _zoneDrawSession;
-    if (session.latlngs.length >= 3 && typeof session.callback === "function") {
-      session.callback(session.latlngs);
-    }
-    cancelZoneDraw();
+  /** Two points are a line, more an area; one is only its button. */
+  function zoneDraftCollection(points) {
+    const coordinates = points.map(function (point) { return [point[1], point[0]]; });
+    if (coordinates.length < 2) return emptyCollection();
+    const geometry = coordinates.length === 2
+      ? { type: "LineString", coordinates }
+      : { type: "Polygon", coordinates: [coordinates.concat([coordinates[0]])] };
+    return { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry }] };
   }
 
-  function startZoneDraw(callback) {
+  // In the base style, as the calls and birds are, so it never waits for another source.
+  function drawZoneDraft(points) {
+    _zoneDraftData = zoneDraftCollection(points);
     const map = ensureMap();
-    if (!map) return;
-    cancelZoneDraw();
-    const session = {
-      mode: "draw",
-      callback,
-      latlngs: [],
-      markers: [],
-      handlers: {},
-    };
-    session.handlers.click = function (event) {
-      session.latlngs.push([event.lngLat.lat, event.lngLat.lng]);
-      updateZoneDraftLayer(session.latlngs);
-    };
-    session.handlers.dblclick = function (event) {
-      event.preventDefault();
-      finishZoneSession();
-    };
-    session.handlers.keydown = function (event) {
-      if (event.key === "Enter") finishZoneSession();
-      if (event.key === "Escape") cancelZoneDraw();
-    };
-    _zoneDrawSession = session;
-    try { map.doubleClickZoom.disable(); } catch (_) {}
-    map.getCanvas().style.cursor = "crosshair";
-    map.on("click", session.handlers.click);
-    map.on("dblclick", session.handlers.dblclick);
-    document.addEventListener("keydown", session.handlers.keydown);
+    const source = map && map.getSource(ZONE_DRAFT_SOURCE_ID);
+    if (source) source.setData(_zoneDraftData);
   }
 
-  function startZoneEdit(zoneId, latlngs, callback) {
-    const map = ensureMap();
-    if (!map) return;
-    cancelZoneDraw();
-    const session = {
-      mode: "edit",
-      zoneId,
-      callback,
-      latlngs: Array.isArray(latlngs) ? latlngs.map(function (point) { return [Number(point[0]), Number(point[1])]; }) : [],
-      markers: [],
-      handlers: {},
+  function beginZoneDraft(onEvent) {
+    endZoneDraft();
+    _zoneDraft = {
+      onEvent, points: [], selected: null, clicksAddPoints: false, isLocked: false,
+      pointHandles: [], sideHandles: [], keepsFocusOnPoint: false, detachFromMap: null, map: null,
     };
-    function emitEdit() {
-      updateZoneDraftLayer(session.latlngs);
-      if (typeof session.callback === "function") session.callback(session.latlngs);
-    }
-    session.latlngs.forEach(function (point, index) {
-      if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return;
-      const marker = new maplibregl.Marker({ draggable: true })
-        .setLngLat([point[1], point[0]])
-        .addTo(map);
-      marker.on("dragend", function () {
-        const lngLat = marker.getLngLat();
-        session.latlngs[index] = [lngLat.lat, lngLat.lng];
-        emitEdit();
-      });
-      session.markers.push(marker);
-    });
-    session.handlers.click = function (event) {
-      const nextIndex = session.latlngs.length;
-      session.latlngs.push([event.lngLat.lat, event.lngLat.lng]);
-      const marker = new maplibregl.Marker({ draggable: true })
-        .setLngLat([event.lngLat.lng, event.lngLat.lat])
-        .addTo(map);
-      marker.on("dragend", function () {
-        const lngLat = marker.getLngLat();
-        session.latlngs[nextIndex] = [lngLat.lat, lngLat.lng];
-        emitEdit();
-      });
-      session.markers.push(marker);
-      emitEdit();
-    };
-    session.handlers.keydown = function (event) {
-      if (event.key === "Escape") cancelZoneDraw();
-      if (event.key === "Enter") finishZoneSession();
-    };
-    _zoneDrawSession = session;
-    map.getCanvas().style.cursor = "crosshair";
-    map.on("click", session.handlers.click);
-    document.addEventListener("keydown", session.handlers.keydown);
-    emitEdit();
+    attachZoneDraft();
   }
 
-  function cancelZoneDraw() {
+  function attachZoneDraft() {
     const map = ensureMap();
-    const session = _zoneDrawSession;
-    if (session && map) {
-      if (session.handlers.click) map.off("click", session.handlers.click);
-      if (session.handlers.dblclick) map.off("dblclick", session.handlers.dblclick);
-      try { map.doubleClickZoom.enable(); } catch (_) {}
+    const draft = _zoneDraft;
+    if (!map || !draft || draft.map === map) return;
+    if (draft.detachFromMap) draft.detachFromMap();
+    const addPoint = function (event) {
+      if (!draft.clicksAddPoints || draft.isLocked) return;
+      const place = event.lngLat.wrap();
+      draft.onEvent("add", 0, place.lat, place.lng);
+    };
+    const container = map.getContainer();
+    map.on("click", addPoint);
+    map.on("zoom", placeZoneSideHandles);
+    // Two quick points are two points.
+    map.doubleClickZoom.disable();
+    container.classList.add("zone-draft-open");
+    draft.map = map;
+    draft.detachFromMap = function () {
+      draft.pointHandles.concat(draft.sideHandles).forEach(function (handle) { handle.marker.remove(); });
+      draft.pointHandles = [];
+      draft.sideHandles = [];
+      map.off("click", addPoint);
+      map.off("zoom", placeZoneSideHandles);
+      map.doubleClickZoom.enable();
+      container.classList.remove("zone-draft-open");
       map.getCanvas().style.cursor = "";
-    }
-    if (session && session.handlers.keydown) {
-      document.removeEventListener("keydown", session.handlers.keydown);
-    }
-    if (session) {
-      session.markers.forEach(function (marker) { try { marker.remove(); } catch (_) {} });
-    }
-    _zoneDrawSession = null;
-    removeLayer("zone-draft");
-    removeLayer("zone-draft-line");
+    };
+  }
+
+  function endZoneDraft() {
+    if (!_zoneDraft) return;
+    if (_zoneDraft.detachFromMap) _zoneDraft.detachFromMap();
+    _zoneDraft = null;
+    drawZoneDraft([]);
+  }
+
+  // MapLibre ends a drag only when the button is released over the map.
+  function endDragAnywhere(map) {
+    const endings = ["mouseup", "touchcancel"];
+    const release = function (event) {
+      endings.forEach(function (name) { document.removeEventListener(name, release, true); });
+      if (event.type === "touchcancel" || !map.getCanvasContainer().contains(event.target)) map.fire("mouseup");
+    };
+    endings.forEach(function (name) { document.addEventListener(name, release, true); });
+  }
+
+  /** `pointsWhileDragged(place)`: the outline to show with the handle at `place`. */
+  function createZoneHandle(className, zIndex, onPlaced, pointsWhileDragged) {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.className = className;
+    element.append(document.createElement("span"));
+    element.style.zIndex = String(zIndex);
+    const marker = new maplibregl.Marker({ element, draggable: true });
+    const handle = { element, marker, index: 0 };
+    const place = function () {
+      const lngLat = marker.getLngLat().wrap();
+      return [lngLat.lat, lngLat.lng];
+    };
+    marker.on("dragstart", function () { endDragAnywhere(_zoneDraft.map); });
+    marker.on("drag", function () { drawZoneDraft(pointsWhileDragged(handle, place())); });
+    marker.on("dragend", function () { onPlaced(handle, place()); });
+    return handle;
+  }
+
+  function createZonePointHandle() {
+    const draft = _zoneDraft;
+    const handle = createZoneHandle(
+      "zone-point", ZONE_POINT_Z_INDEX,
+      function (moved, place) { draft.onEvent("move", moved.index, place[0], place[1]); },
+      function (moved, place) { return draft.points.with(moved.index, place); },
+    );
+    handle.element.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (!draft.isLocked) draft.onEvent("select", handle.index, 0, 0);
+    });
+    handle.element.addEventListener("keydown", function (event) {
+      const step = ZONE_POINT_KEY_STEPS_PX[event.key];
+      const removes = event.key === "Delete" || event.key === "Backspace";
+      if (!step && !removes) return;
+      // Else the arrow keys also move the map.
+      event.preventDefault();
+      event.stopPropagation();
+      if (draft.isLocked) return;
+      if (removes) {
+        draft.keepsFocusOnPoint = true;
+        draft.onEvent("remove", handle.index, 0, 0);
+        return;
+      }
+      const from = draft.map.project(handle.marker.getLngLat());
+      const to = draft.map.unproject([from.x + step[0], from.y + step[1]]).wrap();
+      draft.onEvent("move", handle.index, to.lat, to.lng);
+    });
+    return handle;
+  }
+
+  function createZoneSideHandle() {
+    const draft = _zoneDraft;
+    const insert = function (handle, place) {
+      draft.keepsFocusOnPoint = document.activeElement === handle.element;
+      draft.onEvent("insert", handle.index + 1, place[0], place[1]);
+    };
+    const handle = createZoneHandle(
+      "zone-side", ZONE_SIDE_Z_INDEX, insert,
+      function (moved, place) { return draft.points.toSpliced(moved.index + 1, 0, place); },
+    );
+    handle.element.firstChild.textContent = "+";
+    handle.element.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (!draft.isLocked) insert(handle, zoneSideMiddle(draft.points, handle.index));
+    });
+    return handle;
+  }
+
+  function zoneSideMiddle(points, index) {
+    const from = points[index];
+    const to = points[(index + 1) % points.length];
+    return [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+  }
+
+  /** Exactly `count` handles; the ones that stay keep their element and so the focus. */
+  function resizeZoneHandles(handles, count, create) {
+    while (handles.length > count) handles.pop().marker.remove();
+    while (handles.length < count) handles.push(create());
+  }
+
+  function placeZoneSideHandles() {
+    const draft = _zoneDraft;
+    if (!draft || !draft.map) return;
+    const points = draft.points;
+    // Two points have one side, not a way there and one back.
+    resizeZoneHandles(draft.sideHandles, points.length > 2 ? points.length : Math.max(0, points.length - 1), createZoneSideHandle);
+    draft.sideHandles.forEach(function (handle, index) {
+      const next = (index + 1) % points.length;
+      const middle = zoneSideMiddle(points, index);
+      const from = draft.map.project([points[index][1], points[index][0]]);
+      const to = draft.map.project([points[next][1], points[next][0]]);
+      handle.index = index;
+      handle.element.setAttribute("aria-label", "Add a point between point " + (index + 1) + " and point " + (next + 1));
+      // On a short side it would cover the points themselves.
+      handle.element.hidden = from.dist(to) < ZONE_SIDE_MIN_LENGTH_PX;
+      showZoneHandle(handle, middle);
+    });
+  }
+
+  function showZoneHandle(handle, point) {
+    handle.marker.setLngLat([point[1], point[0]]);
+    if (!handle.isOnMap) handle.marker.addTo(_zoneDraft.map);
+    handle.isOnMap = true;
+    handle.marker.setDraggable(!_zoneDraft.isLocked);
+  }
+
+  /** `stateJson`: `{points: [[lat, lon]], selected, clicks_add_points, is_locked}`. */
+  function showZoneDraft(stateJson) {
+    const draft = _zoneDraft;
+    if (!draft) return;
+    const state = JSON.parse(stateJson);
+    draft.points = state.points;
+    draft.selected = state.selected;
+    draft.clicksAddPoints = state.clicks_add_points;
+    draft.isLocked = state.is_locked;
+    showZoneDraftOnMap();
+  }
+
+  // Also runs on every "style.load": a new map knows nothing of the draft.
+  function showZoneDraftOnMap() {
+    const draft = _zoneDraft;
+    if (!draft) return;
+    attachZoneDraft();
+    drawZoneDraft(draft.points);
+    if (!draft.map) return;
+    draft.map.getCanvas().style.cursor = draft.clicksAddPoints ? "crosshair" : "";
+    resizeZoneHandles(draft.pointHandles, draft.points.length, createZonePointHandle);
+    draft.pointHandles.forEach(function (handle, index) {
+      handle.index = index;
+      handle.element.setAttribute("aria-label", "Point " + (index + 1) + " of " + draft.points.length);
+      handle.element.setAttribute("aria-pressed", String(index === draft.selected));
+      showZoneHandle(handle, draft.points[index]);
+    });
+    placeZoneSideHandles();
+    const selectedHandle = draft.pointHandles[draft.selected];
+    if (draft.keepsFocusOnPoint && selectedHandle) selectedHandle.element.focus({ preventScroll: true });
+    draft.keepsFocusOnPoint = false;
+  }
+
+  /** The part of the map that no dock and no panel covers, in pixels of the map. */
+  function freeMapBox(map) {
+    const box = map.getContainer().getBoundingClientRect();
+    const center = document.querySelector(".workspace-center");
+    const editor = document.querySelector(".zone-editor");
+    const between = center ? center.getBoundingClientRect() : box;
+    return {
+      left: between.left - box.left, right: between.right - box.left,
+      top: editor ? editor.getBoundingClientRect().bottom - box.top : 0, bottom: box.height, width: box.width,
+    };
+  }
+
+  function freeMapCenter() {
+    const map = ensureMap();
+    if (!map) return undefined;
+    const free = freeMapBox(map);
+    const place = map.unproject([(free.left + free.right) / 2, (free.top + free.bottom) / 2]).wrap();
+    return [place.lat, place.lng];
+  }
+
+  function fitMapToZoneDraft() {
+    if (!_zoneDraft || !_zoneDraft.map || _zoneDraft.points.length === 0) return;
+    const map = _zoneDraft.map;
+    const bounds = new maplibregl.LngLatBounds();
+    _zoneDraft.points.forEach(function (point) { bounds.extend([point[1], point[0]]); });
+    const free = freeMapBox(map);
+    map.fitBounds(bounds, {
+      padding: {
+        left: free.left + ZONE_FIT_MARGIN_PX, right: free.width - free.right + ZONE_FIT_MARGIN_PX,
+        top: free.top + ZONE_FIT_MARGIN_PX, bottom: ZONE_FIT_MARGIN_PX,
+      },
+      maxZoom: ZONE_FIT_MAX_ZOOM, duration: 500,
+    });
   }
 
   function setTheme(theme) {
@@ -1401,15 +1506,14 @@
     highlightCopItem, setCopHighlight, clearCopHighlight, setCopUncertainty, clearCopUncertainty,
     setHeatmapPoints, clearHeatmap,
     ensureLayer, setLayerData, setLayerVisible, removeLayer, setImageOverlay, setGeoJsonOverlay, removeMapOverlay,
-    startZoneDraw, startZoneEdit, cancelZoneDraw,
+    beginZoneDraft, showZoneDraft, endZoneDraft, fitMapToZoneDraft, freeMapCenter,
     _test: {
       fallbackTileDataUrl,
       covarianceEllipseCoordinates,
       readCssColor,
       trackMarkerStyle,
       makeTrackElement,
-      latLngsToClosedCoordinates,
-      coordinatesToLatLngs,
+      zoneDraftCollection,
       basemapPaintForTheme,
       canReuseExistingMap,
       canReattachParkedMap,
