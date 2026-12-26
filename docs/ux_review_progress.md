@@ -265,6 +265,20 @@ of the hovered, else selected item, birds included; `detection_map_anchor`), `<D
 
 Owns: `src/inspector/`, `src/workspace/dock.rs`, `src/workspace/registry.rs`, `src/workspace/mod.rs` layout, `src/panels/node_status.rs` except the delete block, `styles/workspace-docks.css`, `styles/workspace-inspector.css`.
 
+**What it provides** (`src/`):
+
+| Module | Use |
+|---|---|
+| `workspace/dock_section.rs` | `<DockSection title icon open feed=PolledFeed::X item_count heading summary>`: heading with "Loading…", "Not loaded", "None" or the count; the panel's body is hidden until "none" is known to be true. `SectionHeading {text, tone, starts_closed}` replaces the count. `<FeedNotice feed status>` alone, with `section_status_memo`, for any other view of a feed. |
+| `workspace/section_status.rs` | The words and rules behind it, without a browser. |
+| `workspace/mod.rs` | `.workspace-center` lies between the docks at any width: mount a map banner there, below `StatusRibbon`. |
+| `panels/node_status/health_summary.rs` | `nodes_by_health(&nodes)`: worst first; an unknown health is never online. |
+| `inspector/mod.rs` | `SelectedItemSection`; one component per kind, given a `Memo` of its record that polls renew. A bird goes in at the line marked 1E. |
+| `inspector/parts.rs`, `place.rs`, `uncertainty_text.rs` | `NameAndFacts`, `ActionRow` (buttons for other pages), `TechnicalDetails`, `PlaceBlock` with its three signs, `position_uncertainty_text`. |
+| `audio/track_actions.rs` | `<TrackAudioActions track_id>`, used by the track row too. |
+
+Default dock widths are 300 px (left) and 380 px (right). Saved widths stay: two docks saved at the old 360 px leave 696 px of map at 1440.
+
 1. The selected item is a section in the right dock. At 1440 × 900 with both docks at default width at least 700 px of map is free, and nothing overlaps the status ribbon; same at 1920 × 1080. (M4)
 2. It starts with name, age, review status, location and actions, visible without scrolling at 1440 × 900. IDs, covariance and diagnostics are collapsed below. (M4)
 3. The bearing-only Blue Jay shows the origin node, the angle and "Distance unknown", and no projected coordinate anywhere in the section. (M3)

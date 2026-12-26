@@ -9,6 +9,14 @@ const summaryOf = (locator) => locator.locator("summary").first();
 const inspectorOf = (page) => page.getByLabel("Selected entity inspector");
 const openRows = (page) => page.locator("details.compact-row[open]");
 
+/** A list that fills later moves the rows below it, away from the pointer. */
+async function openWithAllLists(page, open) {
+  await open("/cop");
+  for (const [kind, id] of [["alert", "alert-open"], ["track", "track-goose"], ["detection", "call-5"]]) {
+    await expect(row(page, kind, id)).toBeAttached();
+  }
+}
+
 /** To the middle of the top bar. */
 const leaveAllRows = (page) => page.mouse.move(720, 24);
 
@@ -28,7 +36,7 @@ async function nextPoll(page, api, path) {
 }
 
 test("hovering a call highlights it on the map and never touches the selection", async ({ page, open, map }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(call(page, "call-0")).click();
   await expect(inspectorOf(page)).toContainText("American Robin");
   await expect.poll(() => highlightedOnScreen(page)).toEqual(["call-0"]);
@@ -45,7 +53,7 @@ test("hovering a call highlights it on the map and never touches the selection",
 test("leaving a row without a selection clears the highlight; so does losing the row", async ({
   page, open, map, scene,
 }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(call(page, "call-2")).hover();
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-2"]);
   await leaveAllRows(page);
@@ -59,7 +67,7 @@ test("leaving a row without a selection clears the highlight; so does losing the
 });
 
 test("tracks and alerts highlight too, a bearing without its assumed point", async ({ page, open, map, scene }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(row(page, "track", "track-goose")).hover();
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["track-goose"]);
   await row(page, "alert", "alert-open").hover();
@@ -77,7 +85,7 @@ test("tracks and alerts highlight too, a bearing without its assumed point", asy
 });
 
 test("an open row stays the same row when calls arrive above it or leave", async ({ page, open, scene, api }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(call(page, "call-2")).click();
   await call(page, "call-2").evaluate((element) => { element.dataset.mark = "same element"; });
   const analyze = call(page, "call-2").getByRole("button", { name: "Analyze" });
@@ -96,7 +104,7 @@ test("an open row stays the same row when calls arrive above it or leave", async
 });
 
 test("a row tells the sound's age, a late report, and which score is which", async ({ page, open, clock }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   const late = summaryOf(call(page, "call-5"));
   await expect(late).toContainText("3 min ago");
   await expect(late).toContainText("Reported 2 min after it was heard");
@@ -114,13 +122,13 @@ test("a row tells the sound's age, a late report, and which score is which", asy
 
 test("a call without a species score does not borrow the location's", async ({ page, open, scene }) => {
   scene.detections.find((detection) => detection.id === "call-0").label_confidence = null;
-  await open("/cop");
+  await openWithAllLists(page, open);
   await expect(summaryOf(call(page, "call-0"))).toContainText("No ID score");
   await expect(summaryOf(call(page, "call-0"))).not.toContainText("%");
 });
 
 test("a bearing shows no coordinates and nothing shows a hemisphere letter", async ({ page, open }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   const jay = call(page, "call-3");
   await summaryOf(jay).click();
   await expect(jay).toContainText("060° ± 12° from orchard · Distance unknown");
@@ -133,7 +141,7 @@ test("a bearing shows no coordinates and nothing shows a hemisphere letter", asy
 });
 
 test("a call without audio can be reviewed but not played", async ({ page, open }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   const cardinal = call(page, "call-4");
   await summaryOf(cardinal).click();
   await expect(cardinal.getByRole("button", { name: "Analyze" })).toBeVisible();
@@ -145,7 +153,7 @@ test("a call without audio can be reviewed but not played", async ({ page, open 
 });
 
 test("rows work from the keyboard", async ({ page, open, map }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(call(page, "call-2")).focus();
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-2"]);
   await expect(inspectorOf(page)).toHaveCount(0);
@@ -161,7 +169,7 @@ test("rows work from the keyboard", async ({ page, open, map }) => {
 });
 
 test("the open row is the selected item", async ({ page, open }) => {
-  await open("/cop");
+  await openWithAllLists(page, open);
   await summaryOf(call(page, "call-0")).click();
   await summaryOf(call(page, "call-2")).click();
   await expect(openRows(page)).toHaveCount(1);
@@ -180,7 +188,7 @@ test("the open row is the selected item", async ({ page, open }) => {
 
 test("the list says which calls it leaves out", async ({ page, open, scene }) => {
   scene.config.detection_min_confidence = 0.55;
-  await open("/cop");
+  await openWithAllLists(page, open);
   const scope = page.getByRole("note", { name: "What this list shows" });
   await expect(scope).toContainText("ID score below 55%");
   await expect(scope).toContainText("reviewed or not");
@@ -188,7 +196,7 @@ test("the list says which calls it leaves out", async ({ page, open, scene }) =>
 
 test("a failed acknowledgement stays readable on its card through polls", async ({ page, open, api, scene }) => {
   api.override("PATCH /api/v1/alerts/:id", { status: 503, json: { detail: "database busy" } });
-  await open("/cop");
+  await openWithAllLists(page, open);
   const card = row(page, "alert", "alert-open");
   await card.getByRole("button", { name: "Ack" }).click();
   await expect(card.locator(".alert-card-error")).toBeVisible();
