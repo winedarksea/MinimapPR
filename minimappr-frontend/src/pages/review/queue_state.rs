@@ -4,9 +4,11 @@
 //! that was saved, by Skip or by a click. Arriving calls change neither.
 
 use super::queue_order::{call_progress, next_step, CallProgress, NextStep};
-use crate::api::{get_review_queue_page, ReviewQueueCall, ReviewQueuePage, ReviewQueueScope, ReviewQueueToggles};
+use crate::api::{
+    get_detection_record, get_review_queue_page, ReviewQueueCall, ReviewQueuePage, ReviewQueueScope, ReviewQueueToggles,
+};
 use crate::audio::detection_analysis::{ReviewDecision, ReviewSaveOutcome};
-use crate::state::review_drafts::ReviewDraftStatus;
+use crate::state::review_drafts::{ReviewDraftStatus, SavedReview, UnfinishedReview};
 use crate::state::{ReviewDrafts, ReviewState};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -85,6 +87,7 @@ impl ReviewQueue {
         self.is_waiting_to_move_on.set(false);
         self.passed_over.set(Vec::new());
         self.fetch(None);
+        self.read_unfinished_again();
     }
 
     pub fn change_toggles(self, change: impl FnOnce(&mut ReviewQueueToggles)) {
@@ -227,7 +230,7 @@ impl ReviewQueue {
     /// Moves on after a saved decision on the open call, unless something was typed since it was
     /// sent. True when it did.
     pub fn take_save_outcome(self, outcome: &ReviewSaveOutcome) -> bool {
-        // A failure stays with its draft; the form and `calls_not_saved` tell it.
+        // A failure stays with its draft; the form and `unfinished_elsewhere` tell it.
         let ReviewSaveOutcome::Saved { detection_id, decision } = outcome else { return false };
         if *decision == ReviewDecision::LeaveUnreviewed {
             self.skipped_ids.update(|skipped| {
@@ -260,35 +263,40 @@ impl ReviewQueue {
         });
     }
 
-    /// The decision that is stored for the open call.
-    pub fn decision_of_open_call(self) -> Option<ReviewState> {
-        let call = self.known_call(&self.open_call_id.get()?)?;
-        match self.progress(&call) {
-            CallProgress::Decided(decision) => Some(decision),
-            CallProgress::Waiting | CallProgress::Skipped => None,
-        }
+    /// Reviews other than the open one that are not saved. Changes not sent yet are told by the
+    /// row of their call, when it has one.
+    pub fn unfinished_elsewhere(self) -> Vec<UnfinishedReview> {
+        let open_id = self.open_call_id.get();
+        let is_list_loaded = self.first_page.get() == QueueLoad::Loaded;
+        let mut unfinished = self.drafts.with(ReviewDrafts::unfinished);
+        self.calls.with(|calls| {
+            unfinished.retain(|review| {
+                let has_row = || calls.iter().any(|call| call.id == review.detection_id);
+                Some(&review.detection_id) != open_id.as_ref()
+                    && (review.status != ReviewDraftStatus::Dirty || (is_list_loaded && !has_row()))
+            });
+        });
+        unfinished
     }
 
-    /// Calls other than the open one whose review did not reach the server, or perhaps did not.
-    pub fn calls_not_saved(self) -> Vec<(ReviewQueueCall, ReviewDraftStatus)> {
-        let open_id = self.open_call_id.get();
-        let mut not_saved: Vec<(ReviewQueueCall, ReviewDraftStatus)> = self.known_calls.with(|known| {
-            self.drafts.with(|drafts| {
-                known
-                    .values()
-                    .filter(|call| Some(&call.id) != open_id.as_ref())
-                    .map(|call| (call.clone(), drafts.status(&call.id)))
-                    .filter(|(_, status)| match status {
-                        ReviewDraftStatus::SaveFailed { .. } | ReviewDraftStatus::SaveUnanswered { .. } => true,
-                        ReviewDraftStatus::NotLoaded
-                        | ReviewDraftStatus::Loaded
-                        | ReviewDraftStatus::Dirty
-                        | ReviewDraftStatus::Saving => false,
-                    })
-                    .collect()
-            })
-        });
-        not_saved.sort_by_key(|(call, _)| std::cmp::Reverse(call.timestamp_ns));
-        not_saved
+    /// Asks once what became of saves that failed: one may have been stored after all.
+    fn read_unfinished_again(self) {
+        let open_id = self.open_call_id.get_untracked();
+        for review in self.drafts.with_untracked(ReviewDrafts::unfinished) {
+            // The open call's form reads its own record; changes not sent yet are not on the server.
+            if Some(&review.detection_id) == open_id.as_ref() || review.status == ReviewDraftStatus::Dirty {
+                continue;
+            }
+            spawn_local(async move {
+                let answer = get_detection_record(&review.detection_id).await.and_then(|record| {
+                    serde_json::from_value::<SavedReview>(record).map_err(|error| format!("parse: {error}"))
+                });
+                match answer {
+                    Ok(saved) => self.drafts.update(|drafts| drafts.load_succeeded(&review.detection_id, saved)),
+                    // Its message stays, with the way back to it.
+                    Err(reason) => log::warn!("{}: {reason}", review.detection_id),
+                }
+            });
+        }
     }
 }

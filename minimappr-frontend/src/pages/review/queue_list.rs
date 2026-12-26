@@ -116,7 +116,7 @@ fn FurtherPage(queue: ReviewQueue) -> impl IntoView {
 fn row_state_text(progress: CallProgress, status: &ReviewDraftStatus, corrected_label: Option<&str>) -> Option<String> {
     match (status, progress) {
         (ReviewDraftStatus::Saving, _) => Some("Saving…".to_string()),
-        (ReviewDraftStatus::SaveFailed { .. }, _) => Some("Not saved".to_string()),
+        (ReviewDraftStatus::SaveFailed { .. } | ReviewDraftStatus::SaveRefused, _) => Some("Not saved".to_string()),
         (ReviewDraftStatus::SaveUnanswered { .. }, _) => Some("Not known if saved".to_string()),
         (_, CallProgress::Decided(ReviewState::Confirmed)) => Some(match corrected_label {
             Some(label) => format!("Corrected to {label}"),

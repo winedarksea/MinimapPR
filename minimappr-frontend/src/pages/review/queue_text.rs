@@ -64,16 +64,13 @@ pub fn passed_over_text(calls: &[(String, ReviewState)]) -> Option<String> {
     }
 }
 
-pub fn has_decision_text(decision: ReviewState) -> String {
-    format!("This call has a decision: {}.", decision.as_text().to_lowercase())
-}
-
-/// About a call that is no longer open.
-pub fn not_saved_text(label: &str, status: &ReviewDraftStatus) -> String {
+/// About a call that is not open.
+pub fn unfinished_text(label: &str, status: &ReviewDraftStatus) -> String {
     match status {
         ReviewDraftStatus::SaveUnanswered { .. } => {
             format!("It is not known whether the review of {label} was saved. What you entered is kept.")
         }
+        ReviewDraftStatus::Dirty => format!("What you entered for {label} is not saved yet."),
         _ => format!("The review of {label} was not saved. What you entered is kept."),
     }
 }
