@@ -20,45 +20,62 @@ DEFAULT_DETECTION_HEALTH_QUIET_SECONDS = 60.0
 # Twice the classifier_stage_timeout_seconds default: work that only runs into that
 # timeout is a failure, not a stuck worker.
 DEFAULT_DETECTION_HEALTH_STALL_SECONDS = 60.0
-# A quiet site with a broken classifier may have one trigger in a few minutes.
-DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_SECONDS = 600.0
-# Few enough that a repaired pipeline is soon called healthy.
-DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS = 20
-DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS = 4
+# At 150 results a stage that fails at 40 % is 5 standard errors below the 60 % at which
+# a fault begins, and one that fails at 70 % is 6 above the 45 % at which it ends.
+DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS = 150
+# Bounds the memory, and how long an old fault is remembered.
+MAX_DETECTION_HEALTH_FAILURE_WINDOW_ITEMS = 2_000
 DEFAULT_DETECTION_HEALTH_FAILURE_SHARE = 0.6
+DEFAULT_DETECTION_HEALTH_FAILURE_END_SHARE = 0.45
+# A stage that fails at 40 % has 15 failures in a row once in 1.5 million sounds.
+DEFAULT_DETECTION_HEALTH_FAILURE_RUN_ITEMS = 15
+DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS = 4
+DEFAULT_DETECTION_HEALTH_FAILURE_SPARSE_SECONDS = 900.0
 
 _NOTE = " Changes only what the status says, not what is detected. Read when the fusion node is built (restart required)."
 DETECTION_PROGRESS_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         "detection_health_quiet_seconds", float, DEFAULT_DETECTION_HEALTH_QUIET_SECONDS, True,
-        "Triggers this long after the last detection, all examined and rejected, read"
+        "Sounds that are examined and rejected this long after the last detection read"
         " 'Sounds heard, none recognised'." + _NOTE,
     ),
     SettingSpec(
         "detection_health_stall_seconds", float, DEFAULT_DETECTION_HEALTH_STALL_SECONDS, True,
         "Detection is reported as stopped when every worker of one stage has been on the same item for this long,"
-        " or when most items have failed for this long, counted from the start of the first failed one."
-        " Keep it longer than classifier_stage_timeout_seconds (30 s): localization and classification that hang"
-        " end as failures after that timeout, and detection_health_failure_min_items of them are needed."
-        " Expect the report after about this time; with one worker (fusion_worker_count) after"
-        " detection_health_failure_min_items x the timeout, 2 min by default; on a quiet site only when"
-        " that many sounds have come." + _NOTE,
-    ),
-    SettingSpec(
-        "detection_health_failure_window_seconds", float, DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_SECONDS, True,
-        "Only items finished within this time count as recent work." + _NOTE,
+        " and at the earliest when failures have lasted this long."
+        " Not below classifier_stage_timeout_seconds: work that hangs ends as a failure after that timeout."
+        " Expect the report of a pipeline that always fails after about 1 min with a sound every 5 s or less,"
+        " 5 to 8 min with one every 30 s (or when each sound runs into a 30 s timeout), and"
+        " detection_health_failure_sparse_seconds or a little more on a quiet site." + _NOTE,
     ),
     SettingSpec(
         "detection_health_failure_window_max_items", int, DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS, True,
-        "At most this many of the newest items of a stage count as recent work." + _NOTE,
-    ),
-    SettingSpec(
-        "detection_health_failure_min_items", int, DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS, True,
-        "With fewer recent items no share of failures is judged." + _NOTE,
+        "The share of failures is taken over at most this many of the last results of a stage, however old they are."
+        " At most 2000." + _NOTE,
     ),
     SettingSpec(
         "detection_health_failure_share", float, DEFAULT_DETECTION_HEALTH_FAILURE_SHARE, True,
-        "Share of a stage's recent items that must have failed (0-1)." + _NOTE,
+        "A stage is reported as mostly failing from this share of failures (0-1); with few results a larger share"
+        " is needed. At 70 % expect it after about 40 sounds, or about 130 after a long time without a fault." + _NOTE,
+    ),
+    SettingSpec(
+        "detection_health_failure_end_share", float, DEFAULT_DETECTION_HEALTH_FAILURE_END_SHARE, True,
+        "The report ends below this share of failures. Lower than detection_health_failure_share, so that it does"
+        " not come and go." + _NOTE,
+    ),
+    SettingSpec(
+        "detection_health_failure_run_items", int, DEFAULT_DETECTION_HEALTH_FAILURE_RUN_ITEMS, True,
+        "This many failures in a row are a fault whatever came before, and this many successes in a row end it."
+        " A fault without any success ends with the first one." + _NOTE,
+    ),
+    SettingSpec(
+        "detection_health_failure_min_items", int, DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS, True,
+        "This many failures in a row are a fault when they lasted detection_health_failure_sparse_seconds."
+        + _NOTE,
+    ),
+    SettingSpec(
+        "detection_health_failure_sparse_seconds", float, DEFAULT_DETECTION_HEALTH_FAILURE_SPARSE_SECONDS, True,
+        "See detection_health_failure_min_items: for sites with a sound every few minutes." + _NOTE,
     ),
 )
 DETECTION_PROGRESS_SETTING_KEYS: tuple[str, ...] = tuple(spec.key for spec in DETECTION_PROGRESS_SETTING_SPECS)
@@ -75,10 +92,12 @@ def detection_progress_limits_from_settings(settings) -> DetectionProgressLimits
     return DetectionProgressLimits(
         quiet_seconds=float(settings.detection_health_quiet_seconds),
         stall_seconds=float(settings.detection_health_stall_seconds),
-        failure_window_seconds=float(settings.detection_health_failure_window_seconds),
         failure_window_max_items=int(settings.detection_health_failure_window_max_items),
-        failure_min_items=int(settings.detection_health_failure_min_items),
         failure_share=float(settings.detection_health_failure_share),
+        failure_end_share=float(settings.detection_health_failure_end_share),
+        failure_run_items=int(settings.detection_health_failure_run_items),
+        failure_min_items=int(settings.detection_health_failure_min_items),
+        failure_sparse_seconds=float(settings.detection_health_failure_sparse_seconds),
     )
 
 
@@ -92,21 +111,28 @@ def detection_progress_setting_errors(values) -> list[str]:
     for key in (
         "detection_health_quiet_seconds",
         "detection_health_stall_seconds",
-        "detection_health_failure_window_seconds",
+        "detection_health_failure_sparse_seconds",
     ):
         value = getattr(values, key)
         if not (_is_finite_number(value) and value > 0.0):
             errors.append(f"{key} must be a finite value > 0")
-    min_items, max_items = values.detection_health_failure_min_items, values.detection_health_failure_window_max_items
-    if not all(isinstance(count, int) and not isinstance(count, bool) for count in (min_items, max_items)):
-        errors.append("detection_health_failure_min_items and _window_max_items must be integers")
-    elif not 1 <= min_items <= max_items:
+    if not errors and values.detection_health_stall_seconds < values.classifier_stage_timeout_seconds:
+        errors.append("detection_health_stall_seconds must be >= classifier_stage_timeout_seconds")
+    item_counts = (
+        values.detection_health_failure_min_items,
+        values.detection_health_failure_run_items,
+        values.detection_health_failure_window_max_items,
+    )
+    if not all(isinstance(count, int) and not isinstance(count, bool) for count in item_counts):
+        errors.append("detection_health_failure_{min,run,window_max}_items must be integers")
+    elif not 1 <= item_counts[0] <= item_counts[1] <= item_counts[2] <= MAX_DETECTION_HEALTH_FAILURE_WINDOW_ITEMS:
         errors.append(
-            "detection_health_failure_min_items must be >= 1 and <= detection_health_failure_window_max_items"
+            "1 <= detection_health_failure_min_items <= detection_health_failure_run_items <="
+            f" detection_health_failure_window_max_items <= {MAX_DETECTION_HEALTH_FAILURE_WINDOW_ITEMS} is required"
         )
-    share = values.detection_health_failure_share
-    if not (_is_finite_number(share) and 0.0 < share <= 1.0):
-        errors.append("detection_health_failure_share must be in (0, 1]")
+    share, end_share = values.detection_health_failure_share, values.detection_health_failure_end_share
+    if not (_is_finite_number(share) and _is_finite_number(end_share) and 0.0 < end_share < share <= 1.0):
+        errors.append("0 < detection_health_failure_end_share < detection_health_failure_share <= 1 is required")
     return errors
 
 
@@ -117,9 +143,8 @@ def detection_progress_flat_config_entries(settings) -> dict[str, object]:
 
 def detection_progress_patch_errors(coerced: dict[str, object], settings) -> list[str]:
     """Validate the PATCH-merged view so a persisted override cannot fail the next startup."""
-    if not any(key in coerced for key in DETECTION_PROGRESS_SETTING_KEYS):
+    checked_keys = (*DETECTION_PROGRESS_SETTING_KEYS, "classifier_stage_timeout_seconds")
+    if not any(key in coerced for key in checked_keys):
         return []
-    merged_view = SimpleNamespace(
-        **{key: coerced.get(key, getattr(settings, key)) for key in DETECTION_PROGRESS_SETTING_KEYS}
-    )
+    merged_view = SimpleNamespace(**{key: coerced.get(key, getattr(settings, key)) for key in checked_keys})
     return detection_progress_setting_errors(merged_view)

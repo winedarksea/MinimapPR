@@ -2410,11 +2410,11 @@ async def test_fusion_status_exposes_health_and_buffer_state(
     assert "buffer_state" in status
     assert isinstance(status["buffer_state"], list)
 
-    # Everything fails for longer than the limit (core/detection_progress.py).
-    now_ns = time.time_ns()
-    fusion._metrics.last_trigger_enqueue_ns = now_ns
-    fusion._metrics.last_detection_emission_ns = now_ns - 120 * 1_000_000_000
-    for seconds_ago in (90, 60, 30, 0):
+    # Everything fails for longer than the limit (core/stage_failure_watch.py).
+    now_ns = time.monotonic_ns()
+    fusion._metrics.last_trigger_enqueue_ns = time.time_ns()
+    fusion._detection_progress.detection_emitted(now_ns=now_ns - 120 * 1_000_000_000)
+    for seconds_ago in range(90, -1, -5):
         item = {"stage_name": "localization", "item_id": f"evt-{seconds_ago}"}
         finished_ns = now_ns - seconds_ago * 1_000_000_000
         fusion._detection_progress.item_started(**item, now_ns=finished_ns)

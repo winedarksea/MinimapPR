@@ -35,14 +35,14 @@ def test_the_response_model_declares_every_key_the_node_reports(client) -> None:
 
 def test_a_drought_reaches_the_client(client) -> None:
     assert client.get("/api/v1/fusion/status").json()["health"]["active_drought"] is False
-    metrics = app.state.fusion_node._metrics
-    metrics.last_trigger_enqueue_ns = time.time_ns()
-    metrics.last_detection_emission_ns = metrics.last_trigger_enqueue_ns - 120 * 1_000_000_000
+    now_ns = time.monotonic_ns()
+    app.state.fusion_node._metrics.last_trigger_enqueue_ns = time.time_ns()
+    app.state.fusion_node._detection_progress.detection_emitted(now_ns=now_ns - 120 * 1_000_000_000)
     quiet = client.get("/api/v1/fusion/status").json()["health"]
     assert quiet["active_drought"] is False, "a trigger without a detection alone is no stop"
     for worker_number in range(len(app.state.fusion_node._localization_workers)):
         app.state.fusion_node._detection_progress.item_started(
-            stage_name="localization", item_id=f"stuck-{worker_number}", now_ns=time.time_ns() - 90 * 1_000_000_000
+            stage_name="localization", item_id=f"stuck-{worker_number}", now_ns=now_ns - 90 * 1_000_000_000
         )
 
     status = client.get("/api/v1/fusion/status").json()

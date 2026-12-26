@@ -28,14 +28,8 @@ def _at(seconds: float) -> int:
     return START_NS + int(seconds * SECOND_NS)
 
 
-def _health(progress: DetectionProgressTracker, *, now_s: float, detection_s: float | None = None,
-            workers: dict[str, int] = ONE_WORKER_EACH) -> dict:
-    return progress.health(
-        now_ns=_at(now_s),
-        last_trigger_ns=_at(now_s - 1),
-        last_detection_ns=0 if detection_s is None else _at(detection_s),
-        running_worker_count_by_stage=workers,
-    )
+def _health(progress: DetectionProgressTracker, *, now_s: float, workers: dict[str, int] = ONE_WORKER_EACH) -> dict:
+    return progress.health(now_ns=_at(now_s), running_worker_count_by_stage=workers)
 
 
 def _stop_reason(progress: DetectionProgressTracker, now_s: float, **about) -> str | None:
@@ -69,48 +63,47 @@ def test_a_night_of_rejected_triggers_is_not_a_stop() -> None:
 )
 def test_triggers_that_are_never_examined_are_a_stop_until_the_work_succeeds(stage: str, drop: str) -> None:
     progress = DetectionProgressTracker(STAGES)
-    for second in (0, 15, 30, 50):
+    for second in range(0, 60, 4):
         _work(progress, second, stage=stage, drop=drop)
-    assert _stop_reason(progress, 51) is None, "a hiccup"
+    assert _stop_reason(progress, 59) is None, "a hiccup"
     _work(progress, 61, stage=stage, drop=drop)
     assert _stop_reason(progress, 62) == "processing_fails"
     assert _health(progress, now_s=62)["sounds_heard_none_recognised"] is False
-    for second in range(63, 67):
-        _work(progress, second, stage=stage)
-    assert _stop_reason(progress, 67) is None
+    _work(progress, 63, stage=stage)
+    assert _stop_reason(progress, 64) is None
 
 
 def test_a_failing_classifier_is_not_hidden_by_working_localization_or_skipped_chunks() -> None:
     progress = DetectionProgressTracker(STAGES)
-    for second in range(0, 100, 10):
+    for second in range(0, 200, 10):
         _work(progress, second, stage="localization")
         _work(progress, second, drop="backend_failure")
         _work(progress, second + 1, drop="chunk_suppressed")
-    assert _stop_reason(progress, 100) == "processing_fails"
+    assert _stop_reason(progress, 200) == "processing_fails"
 
 
 def test_a_mostly_failing_stage_is_reported_and_a_mostly_working_one_is_not() -> None:
     mostly_failing, mostly_working = DetectionProgressTracker(STAGES), DetectionProgressTracker(STAGES)
-    for number in range(40):
+    for number in range(60):
         fails = number % 5 != 4
         _work(mostly_failing, number * 5, drop="backend_failure" if fails else None)
         _work(mostly_working, number * 5, drop=None if fails else "backend_failure")
-        if number * 5 > 60:
-            reason = _stop_reason(mostly_failing, number * 5 + 1, detection_s=number * 5 - 3)
-            assert reason == "processing_mostly_fails", number
+        mostly_failing.detection_emitted(now_ns=_at(number * 5))
+        if number >= 40:
+            assert _stop_reason(mostly_failing, number * 5 + 1) == "processing_mostly_fails", number
         assert _stop_reason(mostly_working, number * 5 + 1) is None, number
 
 
-def test_only_recent_failures_count() -> None:
+def test_a_fault_stays_in_silence_with_its_age_until_a_success() -> None:
     progress = DetectionProgressTracker(STAGES)
-    for hour in range(6):
-        _work(progress, hour * 3600, drop="backend_failure")
-        assert _stop_reason(progress, hour * 3600 + 1) is None
-    _work(progress, 30_000, drop="backend_failure")
-    for second in (30_020, 30_040, 30_070):
+    _work(progress, 0)
+    for second in range(30, 630, 30):
         _work(progress, second, drop="backend_failure")
-    assert _stop_reason(progress, 30_071) == "processing_fails"
-    assert _stop_reason(progress, 31_000) is None, "not known to be so any more"
+    health = _health(progress, now_s=100_030)
+    assert health["detection_stop_reason"] == "processing_fails"
+    assert health["seconds_since_stop_began"] == 100_000
+    _work(progress, 100_040)
+    assert _stop_reason(progress, 100_041) is None
 
 
 def test_a_burst_of_failures_and_then_silence_is_not_a_stop() -> None:
@@ -120,12 +113,26 @@ def test_a_burst_of_failures_and_then_silence_is_not_a_stop() -> None:
     assert _stop_reason(progress, 300) is None
 
 
-def test_the_time_that_failed_work_took_counts() -> None:
+def test_work_that_always_runs_into_the_timeout_is_reported_when_the_setting_says_so() -> None:
     progress = DetectionProgressTracker(STAGES)
-    for second in (30, 60, 90, 120):
-        assert _stop_reason(progress, second) is None
+    reported_at = None
+    for second in range(30, 630, 30):
         _work(progress, second, drop="backend_failure", takes_s=30)
-    assert _stop_reason(progress, 120) == "processing_fails", "one worker: 4 timeouts of 30 s, as the setting says"
+        if reported_at is None and _stop_reason(progress, second) == "processing_fails":
+            reported_at = second
+    assert reported_at is not None and 60 < reported_at <= 480
+
+
+def test_it_tells_when_a_sound_was_last_examined_to_the_end() -> None:
+    progress = DetectionProgressTracker(STAGES)
+    _work(progress, 0, stage="localization")
+    _work(progress, 0, drop="backend_failure")
+    progress.detection_emitted(now_ns=_at(1))
+    assert _health(progress, now_s=5)["seconds_since_last_examined_sound"] is None, "a scan is not this pipeline"
+    _work(progress, 10, drop="empty_classification")
+    assert _health(progress, now_s=15)["seconds_since_last_examined_sound"] == 5
+    _work(progress, 20, stage="rules")
+    assert _health(progress, now_s=21)["seconds_since_last_examined_sound"] == 1
 
 
 @pytest.mark.parametrize("stuck_stage", STAGES)
@@ -137,7 +144,9 @@ def test_a_stuck_stage_is_a_stop_although_the_others_go_on(stuck_stage: str) -> 
             if stage != stuck_stage:
                 _work(progress, second, stage=stage)
     assert _stop_reason(progress, 59) is None
-    assert _stop_reason(progress, 61, detection_s=50) == "triggers_not_processed"
+    progress.detection_emitted(now_ns=_at(60))
+    health = _health(progress, now_s=61)
+    assert (health["detection_stop_reason"], health["seconds_since_stop_began"]) == ("triggers_not_processed", 61)
     progress.item_finished(stage_name=stuck_stage, item_id="stuck", now_ns=_at(62))
     assert _stop_reason(progress, 63) is None
 
@@ -167,15 +176,26 @@ def test_the_limits_come_from_the_settings_and_are_validated() -> None:
     from minimappr.core.detection_progress_settings import (
         DETECTION_PROGRESS_SETTING_SPECS,
         detection_progress_limits_from_settings,
+        detection_progress_patch_errors,
     )
 
     assert detection_progress_limits_from_settings(Settings()) == DetectionProgressLimits()
     for spec in DETECTION_PROGRESS_SETTING_SPECS:
         assert getattr(Settings(), spec.key) == spec.default
-        with pytest.raises(ValueError, match=spec.key):
+        with pytest.raises(ValueError, match="detection_health_"):
             Settings(**{spec.key: spec.value_type(0)})
-    with pytest.raises(ValueError, match="failure_min_items"):
-        Settings(detection_health_failure_min_items=9, detection_health_failure_window_max_items=8)
+    for wrong in (
+        {"detection_health_failure_min_items": 16},
+        {"detection_health_failure_window_max_items": 14},
+        {"detection_health_failure_window_max_items": 2001},
+        {"detection_health_failure_end_share": 0.6},
+        {"detection_health_stall_seconds": 29.0},
+        {"classifier_stage_timeout_seconds": 61.0},
+    ):
+        with pytest.raises(ValueError, match="detection_health_"):
+            Settings(**wrong)
+        assert detection_progress_patch_errors(wrong, Settings()), wrong
+    assert detection_progress_patch_errors({"trigger_rms": 0.1}, Settings()) == []
 
 
 # --- The workers -------------------------------------------------------------
@@ -224,7 +244,9 @@ async def fusion(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(node, "_record_chunk_dispatch_outcome", lambda **_about: None)
     monkeypatch.setattr(node, "_localize_candidate", localize)
     monkeypatch.setattr(node, "_classify_and_assemble", classify)
-    node._detection_progress.limits = DetectionProgressLimits(quiet_seconds=STALL_SECONDS, stall_seconds=STALL_SECONDS)
+    node._detection_progress = DetectionProgressTracker(
+        STAGES, DetectionProgressLimits(quiet_seconds=STALL_SECONDS, stall_seconds=STALL_SECONDS)
+    )
     await node.start()
     yield node
     for worker in (*node._localization_workers, *node._classification_workers, *node._rules_workers):
@@ -281,7 +303,33 @@ async def test_classification_that_fails_four_times_of_five_is_reported(fusion, 
         return []
 
     monkeypatch.setattr(fusion, "_classify_and_assemble", mostly_fail)
-    assert (await _health_after_triggers(fusion))["detection_stop_reason"] == "processing_mostly_fails"
+    assert (await _health_after_triggers(fusion, count=40))["detection_stop_reason"] == "processing_mostly_fails"
+
+
+@pytest.mark.asyncio
+async def test_a_set_wall_clock_is_no_stall(fusion, monkeypatch) -> None:
+    async def slow(_product):
+        await asyncio.sleep(STALL_SECONDS / 2)
+        return []
+
+    monkeypatch.setattr(fusion, "_classify_and_assemble", slow)
+    await _trigger(fusion)
+    await asyncio.sleep(STALL_SECONDS / 8)
+    real_time_ns = time.time_ns
+    monkeypatch.setattr(time, "time_ns", lambda: real_time_ns() + 3600 * SECOND_NS)
+    assert (await fusion.status())["health"]["active_drought"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_sound_yet_is_not_claimed_where_the_sidecar_examines_them(fusion) -> None:
+    async def has_examined():
+        return (await fusion.status())["health"]["has_examined_a_sound"]
+
+    assert await has_examined() is False
+    fusion.settings.ingest_backend = "rust"
+    assert await has_examined() is None
+    fusion.settings.ingest_backend = "python"
+    assert (await _health_after_triggers(fusion, count=2))["has_examined_a_sound"] is True
 
 
 @pytest.mark.asyncio
