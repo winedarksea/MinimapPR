@@ -65,8 +65,9 @@ pub struct BirdEntityEvent {
 #[derive(Clone, Debug, Deserialize)]
 pub struct BirdEntityListResponse {
     pub enabled: bool,
+    /// Read one by one, so that an odd one does not hide the others.
     #[serde(default)]
-    pub entities: Vec<BirdEntity>,
+    pub entities: Vec<serde_json::Value>,
 }
 
 /// Apply one live event to the entity list (upsert, or remove on expiry).

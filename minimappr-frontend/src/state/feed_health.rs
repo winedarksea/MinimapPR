@@ -8,7 +8,7 @@
 
 use leptos::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PolledFeed {
     Nodes,
     Tracks,
@@ -16,7 +16,9 @@ pub enum PolledFeed {
     OmniDetectionSummaries,
     CopStatus,
     FusionStatus,
+    /// The open ones.
     Alerts,
+    HandledAlerts,
     Config,
     Zones,
     Overlays,
@@ -26,7 +28,7 @@ pub enum PolledFeed {
 }
 
 /// Order of the variants: `FeedHealthSignals` indexes by it.
-const ALL_POLLED_FEEDS: [PolledFeed; 13] = [
+const ALL_POLLED_FEEDS: [PolledFeed; 14] = [
     PolledFeed::Nodes,
     PolledFeed::Tracks,
     PolledFeed::Detections,
@@ -34,6 +36,7 @@ const ALL_POLLED_FEEDS: [PolledFeed; 13] = [
     PolledFeed::CopStatus,
     PolledFeed::FusionStatus,
     PolledFeed::Alerts,
+    PolledFeed::HandledAlerts,
     PolledFeed::Config,
     PolledFeed::Zones,
     PolledFeed::Overlays,
@@ -55,6 +58,19 @@ pub enum FeedAvailability {
     Stale { reason: String },
 }
 
+/// A successful answer, and how many of its records had to be left out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeedAnswer<T> {
+    pub data: T,
+    pub unreadable_record_count: usize,
+}
+
+impl<T> FeedAnswer<T> {
+    pub fn complete(data: T) -> Self {
+        Self { data, unreadable_record_count: 0 }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FeedHealth {
     pub is_loading: bool,
@@ -62,6 +78,8 @@ pub struct FeedHealth {
     pub last_error: Option<String>,
     /// Browser wall clock, milliseconds.
     pub last_success_ms: Option<f64>,
+    /// Records of the last answer that are missing in the shown data.
+    pub unreadable_record_count: usize,
 }
 
 impl FeedHealth {
@@ -69,8 +87,8 @@ impl FeedHealth {
         self.is_loading = true;
     }
 
-    fn load_succeeded(&mut self, now_ms: f64) {
-        *self = Self { is_loading: false, last_error: None, last_success_ms: Some(now_ms) };
+    fn load_succeeded(&mut self, now_ms: f64, unreadable_record_count: usize) {
+        *self = Self { is_loading: false, last_error: None, last_success_ms: Some(now_ms), unreadable_record_count };
     }
 
     fn load_failed(&mut self, reason: String) {
@@ -117,11 +135,16 @@ impl FeedHealthSignals {
     }
 
     /// Record the outcome of a load and pass its data on.
-    pub fn record_outcome<T>(&self, feed: PolledFeed, outcome: Result<T, String>, now_ms: f64) -> Option<T> {
+    pub fn record_outcome<T>(
+        &self,
+        feed: PolledFeed,
+        outcome: Result<FeedAnswer<T>, String>,
+        now_ms: f64,
+    ) -> Option<T> {
         match outcome {
-            Ok(data) => {
-                self.of(feed).update(|health| health.load_succeeded(now_ms));
-                Some(data)
+            Ok(answer) => {
+                self.of(feed).update(|health| health.load_succeeded(now_ms, answer.unreadable_record_count));
+                Some(answer.data)
             }
             Err(reason) => {
                 self.of(feed).update(|health| health.load_failed(reason));
@@ -140,9 +163,9 @@ mod tests {
         Owner::new().with(|| {
             let health = FeedHealthSignals::new();
             health.record_load_started(PolledFeed::CopStatus);
-            assert_eq!(health.record_outcome(PolledFeed::CopStatus, Ok(3), 1_000.0), Some(3));
+            assert_eq!(health.record_outcome(PolledFeed::CopStatus, Ok(FeedAnswer::complete(3)), 1_000.0), Some(3));
             health.record_load_started(PolledFeed::CopStatus);
-            let failed: Result<i32, String> = Err("HTTP 503".to_string());
+            let failed: Result<FeedAnswer<i32>, String> = Err("HTTP 503".to_string());
             assert_eq!(health.record_outcome(PolledFeed::CopStatus, failed, 4_000.0), None);
 
             let recorded = health.of(PolledFeed::CopStatus).get_untracked();
@@ -160,7 +183,7 @@ mod tests {
         health.load_failed("HTTP 500".to_string());
         health.load_started();
         assert_eq!(health.availability(), FeedAvailability::Failed { reason: "HTTP 500".to_string() });
-        health.load_succeeded(1.0);
+        health.load_succeeded(1.0, 0);
         assert_eq!(health.availability(), FeedAvailability::Current);
     }
 

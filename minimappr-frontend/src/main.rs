@@ -12,6 +12,7 @@ mod event_text;
 mod field;
 mod inspector;
 mod layers;
+mod live_status;
 mod map;
 mod mock;
 mod pages;
