@@ -107,14 +107,6 @@ impl Detection {
             })
     }
 
-    pub fn uncertainty_summary(&self) -> &'static str {
-        match self.spatial_display_mode() {
-            "node_only" => "Node heard this; no bearing/range localization.",
-            "bearing_only" => "Bearing/elevation estimate; range weak.",
-            _ => "Localized estimate; ellipse shows selected covariance.",
-        }
-    }
-
     #[allow(dead_code)] // First used by 1B and 1D.
     /// The label a person confirmed in place of the model's. An unconfirmed
     /// proposal and a label equal to the model's are not corrections.
