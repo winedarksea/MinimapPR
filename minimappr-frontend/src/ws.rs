@@ -1,5 +1,5 @@
 use crate::api::{refresh_nodes, refresh_overlays, upsert_transcript_line};
-use crate::map::bindings::{pulse_track_marker, trigger_node_omni_ripple};
+use crate::map::bindings::{pulse_node_heard_only_chip, pulse_track_marker};
 use crate::state::track_live_merge::{apply_live_track_update, apply_track_removed};
 use crate::state::{upsert_newest, AppState, LiveEvent, WsStatus};
 use gloo_timers::future::TimeoutFuture;
@@ -74,23 +74,10 @@ fn handle_message(state: &AppState, text: &str) {
                     pulse_track_marker(track_id);
                 }
             }
-            // Spatial-only map in entity mode: no omni ripple on a node.
+            // In entity mode the tray lists these; the node has no chip.
             if det.spatial_display_mode() == "node_only" && !state.bird_entities_enabled.get_untracked() {
                 if let Some(node_id) = det.node_id.as_deref() {
-                    let node_geo = state.nodes.with(|nodes| {
-                        nodes
-                            .iter()
-                            .find(|node| node.node_id == node_id)
-                            .and_then(|node| node.position_geo.clone())
-                    });
-                    if let Some(geo) = node_geo {
-                        trigger_node_omni_ripple(
-                            node_id,
-                            geo.lat,
-                            geo.lon,
-                            det.label.as_deref().unwrap_or("omni detection"),
-                        );
-                    }
+                    pulse_node_heard_only_chip(node_id);
                 }
             }
             state

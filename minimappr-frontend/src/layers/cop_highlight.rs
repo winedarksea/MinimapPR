@@ -5,14 +5,12 @@
 //! and its origin for a direction, and the node for a call that was only heard.
 
 use crate::layers::bird_entities::bearing_fan_ring;
+use crate::layers::detections::UNKNOWN_DISTANCE_WEDGE_LENGTH_M;
 use crate::map::bindings::set_cop_highlight;
 use crate::state::selection::CopRecordFeeds;
-use crate::state::{AppState, BirdEntity, CopRecord, Detection, GeoPoint, LocationEvidence, NodeStatus};
+use crate::state::{AppState, BirdEntity, CopRecord, CopSelection, Detection, GeoPoint, LocationEvidence, NodeStatus};
 use leptos::prelude::*;
 use serde_json::{json, Value};
-
-/// Length of the sector of a call without a measured range, as the raw-call layer draws it.
-const DETECTION_SECTOR_LENGTH_M: f64 = 500.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum HighlightShape {
@@ -60,7 +58,7 @@ fn detection_shape(detection: &Detection, nodes: &[NodeStatus]) -> Option<Highli
                 bearing.bearing_deg,
                 bearing.half_width_deg,
                 None,
-                bearing.range_max_m.filter(|_| bearing.range_observable).or(Some(DETECTION_SECTOR_LENGTH_M)),
+                bearing.range_max_m.filter(|_| bearing.range_observable).or(Some(UNKNOWN_DISTANCE_WEDGE_LENGTH_M)),
             ),
         },
         None => HighlightShape::Place { lat, lon },
@@ -123,27 +121,37 @@ fn highlight_feature_collection(item: Option<(&str, HighlightShape)>) -> Value {
     json!({"type": "FeatureCollection", "features": features})
 }
 
-pub fn mount(state: &AppState) {
-    let theme = state.theme;
-    let state = state.clone();
-    let feeds = CopRecordFeeds {
+/// The highlighted item with its newest record, else the last known one of a
+/// selection that left the feeds.
+pub(super) fn highlighted_record(state: &AppState, feeds: &CopRecordFeeds) -> Option<(CopSelection, CopRecord)> {
+    let highlighted = state.highlighted_cop_item()?;
+    let last_known_record = || {
+        let selected = state.selected_item.get()?;
+        (selected.selection == highlighted).then_some(selected.record).flatten()
+    };
+    let record = feeds.find(&highlighted).or_else(last_known_record)?;
+    Some((highlighted, record))
+}
+
+pub(super) fn record_feeds(state: &AppState) -> CopRecordFeeds {
+    CopRecordFeeds {
         tracks: state.tracks,
         detections: state.detections,
         alerts: state.alerts,
         nodes: state.nodes,
         zones: state.zones,
         bird_entities: state.bird_entities,
-    };
+    }
+}
+
+pub fn mount(state: &AppState) {
+    let theme = state.theme;
+    let state = state.clone();
+    let feeds = record_feeds(&state);
     // A memo, so that a poll without news does not redraw the layer.
     let highlight = Memo::new(move |_| {
-        let item = state.highlighted_cop_item().and_then(|highlighted| {
-            let last_known_record = || {
-                let selected = state.selected_item.get()?;
-                (selected.selection == highlighted).then_some(selected.record).flatten()
-            };
-            let record = feeds.find(&highlighted).or_else(last_known_record)?;
-            Some((highlighted.id, record_shape(&record, &feeds)?))
-        });
+        let item = highlighted_record(&state, &feeds)
+            .and_then(|(highlighted, record)| Some((highlighted.id, record_shape(&record, &feeds)?)));
         highlight_feature_collection(item.as_ref().map(|(id, shape)| (id.as_str(), shape.clone()))).to_string()
     });
     Effect::new(move |_| {

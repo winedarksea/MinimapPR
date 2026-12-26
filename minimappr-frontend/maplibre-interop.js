@@ -15,36 +15,51 @@
   let _copHighlightData = { type: "FeatureCollection", features: [] };
   let _activeTheme = "dark";
   let _zoneDrawSession = null;
-  let _detectionLayerHandlersInstalled = false;
 
   const _markers = {};
   const _vectors = {};
-  const _ellipses = {};
   const _zones = {};
   const _zoneClickHandlers = {};
-  const _gdop = {};
-  const _omniHalos = {};
-  const _bearingWedges = {};
+  const _heardOnlyChips = {};
+  const _birdLabels = {};
   const _heatmapSources = {};
   const _imageOverlays = {};
   // Latest data for generic geojson layers whose source is not on the map yet.
   const _pendingLayerData = {};
-  // isStyleLoaded() is false while *any* source loads, after the one-shot "load"
-  // event has fired; waiting on "load" then never retries (a second layer added
-  // right after a first one was silently dropped). Poll instead, but coalesce:
-  // one pending upsert per layer (latest wins) and one shared timer, so repeated
-  // calls never stack timer chains that replay stale/empty data out of order,
-  // and removeLayer() cancels a queued upsert instead of it resurrecting the layer.
+  // Adds asked for before the style has loaded. Coalesced: one pending upsert per
+  // layer (latest wins) and one shared timer, so repeated calls never stack timer
+  // chains that replay stale/empty data out of order, and removeLayer() cancels a
+  // queued upsert instead of it resurrecting the layer.
   const STYLE_RETRY_DELAY_MS = 100;
   const _pendingUpsertsByLayerId = {};
   let _pendingUpsertTimer = null;
   const _trackRemoveTimers = {};
   const _trackStyleById = {};
-  const _detectionRemoveTimers = {};
   const DETECTION_SOURCE_ID = "detections";
-  const DETECTION_CLUSTER_LAYER_ID = "detections-clusters";
-  const DETECTION_CLUSTER_COUNT_LAYER_ID = "detections-cluster-count";
-  const DETECTION_POINT_LAYER_ID = "detections-points";
+  const DETECTION_DIRECTION_SOURCE_ID = "detection-directions";
+  const BIRD_AREA_SOURCE_ID = "bird-entity-areas";
+  const BIRD_POINT_SOURCE_ID = "bird-entity-points";
+  const COP_UNCERTAINTY_SOURCE_ID = "cop-uncertainty";
+  // The lowest of the call and bird layers; everything added later goes below it.
+  const COP_UNCERTAINTY_LAYER_ID = "cop-uncertainty-area";
+  // What a click can select, by the source of the feature.
+  const COP_KIND_BY_SOURCE_ID = {
+    [DETECTION_SOURCE_ID]: "detection",
+    [DETECTION_DIRECTION_SOURCE_ID]: "detection",
+    [BIRD_AREA_SOURCE_ID]: "bird",
+    [BIRD_POINT_SOURCE_ID]: "bird",
+  };
+  const DETECTION_RING_RADIUS_PX = 7;
+  const BIRD_RING_RADIUS_PX = 11;
+  const BIRD_PULSE_RING_RADIUS_PX = 16;
+  const DIRECTION_EDGE_DASHARRAY = [3, 2];
+  // Clear of the bird's ring, and of the marker of the node a direction starts at.
+  // Positions are labelled to the right and directions to the left, so that a bird
+  // placed close to the node that heard it does not cover the other birds' labels.
+  const LOCATED_BIRD_LABEL_OFFSET_PX = 16;
+  const DIRECTION_BIRD_LABEL_OFFSET_PX = 22;
+  const STACKED_BIRD_LABEL_STEP_PX = 38;
+  const HEARD_ONLY_CHIP_OFFSET_PX = 22;
   const COP_HIGHLIGHT_SOURCE_ID = "cop-highlight";
   const COP_HIGHLIGHT_OUTLINE_LAYER_ID = "cop-highlight-outline";
   const COP_HIGHLIGHT_RING_LAYER_ID = "cop-highlight-ring";
@@ -63,10 +78,11 @@
   const PROVISIONAL_TRACK_OPACITY_FACTOR = 0.6;
   const PROVISIONAL_TRACK_STROKE_DASHARRAY = "3 2.4";
   const PROVISIONAL_VELOCITY_LINE_DASHARRAY = [2, 2];
-  const DETECTION_MARKER_LINGER_MS = 5_000;
   const MAX_DISPLAY_UNCERTAINTY_RADIUS_M = 500;
   const MARKER_STACK_STEP = 8;
   const MARKER_SELECTED_Z_INDEX_OFFSET = 1_000_000;
+  // Above the node and track markers, which are numbered from MARKER_STACK_STEP up.
+  const BIRD_LABEL_Z_INDEX = 500_000;
 
   function readCssColor(name, fallback) {
     if (typeof document === "undefined") return fallback;
@@ -192,6 +208,7 @@
           tileSize: 256,
           attribution: "© OpenStreetMap contributors",
         },
+        ...callAndBirdSources(),
         [COP_HIGHLIGHT_SOURCE_ID]: { type: "geojson", data: _copHighlightData },
       },
       layers: [{
@@ -199,7 +216,7 @@
         type: "raster",
         source: "osm",
         paint,
-      }, ...copHighlightLayers()],
+      }, ...callAndBirdLayers(), ...copHighlightLayers()],
     };
   }
 
@@ -220,9 +237,16 @@
     };
   }
 
+  // True from the moment the style itself has loaded: from then on sources and layers
+  // can be added and removed. Not isStyleLoaded(): that is false whenever any source
+  // loads data, which on a live map is most of the time.
+  function styleTakesChanges(map) {
+    return Boolean(map.getLayer("osm"));
+  }
+
   function applyBasemapTheme() {
     const map = ensureMap();
-    if (!map || !map.getLayer("osm")) return;
+    if (!map || !styleTakesChanges(map)) return;
     const paint = basemapPaintForTheme(_activeTheme);
     Object.keys(paint).forEach(function (property) {
       try { map.setPaintProperty("osm", property, paint[property]); } catch (_) {}
@@ -407,7 +431,6 @@
     _containerId = null;
     _parkedContainer = null;
     _parkedContainerOriginalId = null;
-    _detectionLayerHandlersInstalled = false;
     if (clearCallbacks) {
       _selectionCallback = null;
       _contextMenuCallback = null;
@@ -435,7 +458,6 @@
     }
     disposeExistingMap(false);
     _containerId = container.id;
-    _detectionLayerHandlersInstalled = false;
     _map = new maplibregl.Map({
       container,
       style: baseStyle(),
@@ -446,7 +468,9 @@
     _map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "bottom-right");
     _map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
     _map.on("load", applyBasemapTheme);
+    _map.on("style.load", showCallsAndBirds);
     _map.on("style.load", showCopHighlight);
+    installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", function (event) {
       if (_contextMenuCallback) {
         _contextMenuCallback(event.lngLat.lat, event.lngLat.lng, event.point.x, event.point.y, []);
@@ -503,15 +527,6 @@
         centre +
         bleBadge +
       "</svg>", size, size));
-  }
-
-  function makeDetectionElement(color, bearingOnly) {
-    const size = bearingOnly ? 24 : 28;
-    const body = bearingOnly
-      ? '<circle cx="12" cy="12" r="6.6" fill="' + color + '" opacity="0.12"></circle><circle cx="12" cy="12" r="4.8" fill="none" stroke="' + color + '" stroke-width="1.5" opacity="0.58"></circle><circle cx="12" cy="12" r="2.2" fill="' + color + '" opacity="0.46"></circle>'
-      : '<circle cx="14" cy="14" r="8.4" fill="none" stroke="' + color + '" stroke-width="1.5" opacity="0.34"></circle><circle cx="14" cy="14" r="5.9" fill="none" stroke="' + color + '" stroke-width="1.8" opacity="0.94"></circle><path d="M14 4.8v4.3M14 18.9v4.3M4.8 14h4.3M18.9 14h4.3" stroke="' + color + '" stroke-width="1.7" stroke-linecap="round" opacity="0.92"></path>';
-    const viewBox = bearingOnly ? "0 0 24 24" : "0 0 28 28";
-    return markerElement("mmpr-map-icon mmpr-map-icon-detection", divSvg('<svg viewBox="' + viewBox + '" width="' + size + '" height="' + size + '" aria-hidden="true">' + body + "</svg>", size, size));
   }
 
   function trackColorForStatus(status, colors) {
@@ -635,162 +650,291 @@
     marker.getElement().classList.add("mmpr-map-pulse");
   }
 
-  function addDetectionMarker(eventId, lat, lon, label, receivedNs) {
-    setMarker("det:" + eventId, new maplibregl.Marker({ element: makeDetectionElement(palette().detection, false) }).setLngLat([lon, lat]), "detection", eventId, receivedNs, "active");
-    if (_detectionRemoveTimers[eventId]) clearTimeout(_detectionRemoveTimers[eventId]);
-    _detectionRemoveTimers[eventId] = setTimeout(function () { removeDetectionMarker(eventId); }, DETECTION_MARKER_LINGER_MS);
+  // ---- Calls and birds -------------------------------------------------------
+  // Their sources and layers are part of the base style, so data can never arrive
+  // before its layer, and their order is fixed: areas under rings, both above
+  // everything that is added later. Shape says what is known: a ring is a measured
+  // position, a dashed wedge a direction, and nothing is drawn for "only heard".
+
+  function emptyCollection() {
+    return { type: "FeatureCollection", features: [] };
   }
 
-  function addBearingOnlyDetectionMarker(eventId, lat, lon, label, sourceLat, sourceLon, hasSource, receivedNs) {
-    addDetectionMarker(eventId, lat, lon, label, receivedNs);
-    if (hasSource) {
-      setGdopCircle("bearing:" + eventId, sourceLat, sourceLon, 40);
-    }
+  // The latest data of each source, for a map that is created or loads later.
+  const _callAndBirdData = {
+    [COP_UNCERTAINTY_SOURCE_ID]: emptyCollection(),
+    [DETECTION_DIRECTION_SOURCE_ID]: emptyCollection(),
+    [DETECTION_SOURCE_ID]: emptyCollection(),
+    [BIRD_AREA_SOURCE_ID]: emptyCollection(),
+    [BIRD_POINT_SOURCE_ID]: emptyCollection(),
+  };
+  let _birdLabelData = [];
+
+  function callAndBirdSources() {
+    return Object.fromEntries(Object.entries(_callAndBirdData).map(function ([sourceId, data]) {
+      const clustering = sourceId === DETECTION_SOURCE_ID
+        ? { cluster: true, clusterRadius: 44, clusterMaxZoom: 15 }
+        : {};
+      return [sourceId, Object.assign({ type: "geojson", data }, clustering)];
+    }));
   }
 
-  function removeDetectionMarker(eventId) {
-    removeMarker("det:" + eventId);
-    removeGdopCircle("bearing:" + eventId);
-    if (_detectionRemoveTimers[eventId]) clearTimeout(_detectionRemoveTimers[eventId]);
-  }
-
-  function ensureDetectionLayer() {
-    const map = ensureMap();
-    if (!map || !map.isStyleLoaded()) {
-      if (map) map.once("load", ensureDetectionLayer);
-      return null;
-    }
-    if (!map.getSource(DETECTION_SOURCE_ID)) {
-      map.addSource(DETECTION_SOURCE_ID, {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-        cluster: true,
-        clusterRadius: 44,
-        clusterMaxZoom: 15,
-      });
-    }
-    if (!map.getLayer(DETECTION_CLUSTER_LAYER_ID)) {
-      map.addLayer({
-        id: DETECTION_CLUSTER_LAYER_ID,
-        type: "circle",
-        source: DETECTION_SOURCE_ID,
+  function callAndBirdLayers() {
+    const c = palette();
+    const areaColor = ["match", ["get", "kind"], "track", c.track, c.detection];
+    const birdColor = ["match", ["get", "shape"], "direction", c.warn, c.trackCategory.wildlife];
+    const isArea = ["==", ["geometry-type"], "Polygon"];
+    const isEdge = ["==", ["geometry-type"], "LineString"];
+    const isPulsing = ["==", ["get", "pulse"], true];
+    return [
+      {
+        id: COP_UNCERTAINTY_LAYER_ID, source: COP_UNCERTAINTY_SOURCE_ID, type: "fill",
+        paint: { "fill-color": areaColor, "fill-opacity": 0.14 },
+      },
+      {
+        id: "cop-uncertainty-edge", source: COP_UNCERTAINTY_SOURCE_ID, type: "line",
+        paint: { "line-color": areaColor, "line-opacity": 0.9, "line-width": 2 },
+      },
+      {
+        id: "detection-directions-area", source: DETECTION_DIRECTION_SOURCE_ID, type: "fill", filter: isArea,
+        paint: { "fill-color": c.bearing, "fill-opacity": 0.16 },
+      },
+      {
+        id: "detection-directions-edge", source: DETECTION_DIRECTION_SOURCE_ID, type: "line", filter: isEdge,
+        paint: {
+          "line-color": c.bearing, "line-opacity": 0.85, "line-width": 1.6, "line-dasharray": DIRECTION_EDGE_DASHARRAY,
+        },
+      },
+      {
+        id: "bird-entity-direction-area", source: BIRD_AREA_SOURCE_ID, type: "fill", filter: isArea,
+        paint: { "fill-color": birdColor, "fill-opacity": 0.2 },
+      },
+      {
+        id: "bird-entity-direction-edge", source: BIRD_AREA_SOURCE_ID, type: "line",
+        filter: ["all", isEdge, ["==", ["get", "shape"], "direction"]],
+        paint: {
+          "line-color": birdColor, "line-opacity": 0.95, "line-width": 2, "line-dasharray": DIRECTION_EDGE_DASHARRAY,
+        },
+      },
+      {
+        id: "bird-entity-uncertainty-edge", source: BIRD_AREA_SOURCE_ID, type: "line",
+        filter: ["all", isEdge, ["==", ["get", "shape"], "position"]],
+        paint: { "line-color": birdColor, "line-opacity": 0.95, "line-width": 1.6 },
+      },
+      {
+        id: "detections-clusters", source: DETECTION_SOURCE_ID, type: "circle",
         filter: ["has", "point_count"],
         paint: {
-          "circle-color": palette().detection,
-          "circle-opacity": 0.34,
+          "circle-color": c.detection, "circle-opacity": 0.34,
           "circle-radius": ["step", ["get", "point_count"], 16, 10, 22, 30, 30],
-          "circle-stroke-color": palette().surface,
-          "circle-stroke-width": 2,
+          "circle-stroke-color": c.surface, "circle-stroke-width": 2,
         },
-      });
-    }
-    if (!map.getLayer(DETECTION_POINT_LAYER_ID)) {
-      map.addLayer({
-        id: DETECTION_POINT_LAYER_ID,
-        type: "circle",
-        source: DETECTION_SOURCE_ID,
+      },
+      {
+        // As strong for a faint call as for a loud one: faint is often far away, not doubtful.
+        id: "detections-points", source: DETECTION_SOURCE_ID, type: "circle",
         filter: ["!", ["has", "point_count"]],
         paint: {
-          "circle-color": [
-            "case",
-            ["==", ["get", "display_mode"], "bearing_only"], palette().bearing,
-            palette().detection,
-          ],
-          "circle-radius": [
-            "interpolate", ["linear"], ["coalesce", ["get", "confidence"], 0.5],
-            0, 4,
-            1, 8,
-          ],
-          "circle-opacity": [
-            "interpolate", ["linear"], ["coalesce", ["get", "confidence"], 0.5],
-            0, 0.28,
-            1, 0.86,
-          ],
-          "circle-stroke-color": palette().surface,
-          "circle-stroke-width": 1.8,
+          "circle-color": c.detection, "circle-opacity": 0.2, "circle-radius": DETECTION_RING_RADIUS_PX,
+          "circle-stroke-color": c.detection, "circle-stroke-width": 2.4,
         },
-      });
-    }
-    if (!_detectionLayerHandlersInstalled) {
-      map.on("click", DETECTION_POINT_LAYER_ID, function (event) {
-        const feature = event.features && event.features[0];
-        const id = feature?.properties?.id;
-        if (id) emitSelection("detection", id);
-      });
-      map.on("mouseenter", DETECTION_POINT_LAYER_ID, function () {
-        map.getCanvas().style.cursor = "pointer";
-      });
-      map.on("mouseleave", DETECTION_POINT_LAYER_ID, function () {
-        if (!_zoneDrawSession) map.getCanvas().style.cursor = "";
-      });
-      _detectionLayerHandlersInstalled = true;
-    }
-    return map.getSource(DETECTION_SOURCE_ID);
+      },
+      {
+        id: "bird-entity-rings", source: BIRD_POINT_SOURCE_ID, type: "circle",
+        paint: {
+          "circle-color": c.surface, "circle-opacity": 0.55,
+          "circle-radius": ["case", isPulsing, BIRD_PULSE_RING_RADIUS_PX, BIRD_RING_RADIUS_PX],
+          "circle-stroke-color": birdColor, "circle-stroke-width": 3,
+        },
+      },
+      {
+        id: "bird-entity-centres", source: BIRD_POINT_SOURCE_ID, type: "circle",
+        paint: { "circle-color": birdColor, "circle-radius": 4 },
+      },
+    ];
   }
 
+  function setCallAndBirdData(sourceId, collection) {
+    _callAndBirdData[sourceId] = collection;
+    const map = ensureMap();
+    const source = map && map.getSource(sourceId);
+    if (source) source.setData(collection);
+  }
+
+  // Runs on every "style.load": before the first one there are no sources.
+  function showCallsAndBirds() {
+    Object.keys(_callAndBirdData).forEach(function (sourceId) {
+      setCallAndBirdData(sourceId, _callAndBirdData[sourceId]);
+    });
+    showBirdLabels();
+  }
+
+  function recolorCallsAndBirds() {
+    const map = ensureMap();
+    if (!map || !styleTakesChanges(map)) return;
+    callAndBirdLayers().forEach(function (layer) {
+      Object.entries(layer.paint).forEach(function ([property, value]) {
+        if (property.endsWith("-color")) map.setPaintProperty(layer.id, property, value);
+      });
+    });
+  }
+
+  // A wedge of unknown length has no far edge: an arc there would read as a distance.
+  function withEdge(feature) {
+    const ring = feature.geometry.coordinates[0];
+    const edge = feature.properties.distance_unknown ? [ring[1], ring[0], ring[ring.length - 2]] : ring;
+    return [feature, {
+      type: "Feature", properties: feature.properties, geometry: { type: "LineString", coordinates: edge },
+    }];
+  }
+
+  // Located calls are points; a direction is a polygon, which a clustered source cannot hold.
   function setDetectionLayerData(dataJson) {
-    const data = typeof dataJson === "string" ? JSON.parse(dataJson) : dataJson;
-    const source = ensureDetectionLayer();
-    if (source && typeof source.setData === "function") {
-      source.setData(data && data.type === "FeatureCollection" ? data : { type: "FeatureCollection", features: [] });
-    }
-    Object.keys(_detectionRemoveTimers).forEach(function (eventId) {
-      clearTimeout(_detectionRemoveTimers[eventId]);
-      delete _detectionRemoveTimers[eventId];
-      removeMarker("det:" + eventId);
+    const features = (typeof dataJson === "string" ? JSON.parse(dataJson) : dataJson).features;
+    const isPoint = function (feature) { return feature.geometry.type === "Point"; };
+    setCallAndBirdData(DETECTION_SOURCE_ID, { type: "FeatureCollection", features: features.filter(isPoint) });
+    setCallAndBirdData(DETECTION_DIRECTION_SOURCE_ID, {
+      type: "FeatureCollection",
+      features: features.filter(function (feature) { return !isPoint(feature); }).flatMap(withEdge),
     });
   }
 
-  function clearDetectionLayer() {
-    [DETECTION_CLUSTER_COUNT_LAYER_ID, DETECTION_CLUSTER_LAYER_ID, DETECTION_POINT_LAYER_ID].forEach(removeLayer);
-    removeLayer(DETECTION_SOURCE_ID);
+  // `areas`: wedges and uncertainty ellipses; `points`: measured positions;
+  // `labels`: one button per drawn bird, which is also how the keyboard reaches it.
+  function setBirdEntities(dataJson) {
+    const { areas, points, labels } = JSON.parse(dataJson);
+    setCallAndBirdData(BIRD_AREA_SOURCE_ID, { type: "FeatureCollection", features: areas.flatMap(withEdge) });
+    setCallAndBirdData(BIRD_POINT_SOURCE_ID, { type: "FeatureCollection", features: points });
+    _birdLabelData = labels;
+    showBirdLabels();
   }
 
-  function metersToDegreeOffsets(lat, radiusM, pointCount) {
-    const latMeters = 111_320;
-    const lonMeters = Math.max(1, latMeters * Math.cos(lat * Math.PI / 180));
-    const coords = [];
-    for (let i = 0; i <= pointCount; i += 1) {
-      const theta = (i / pointCount) * Math.PI * 2;
-      coords.push([
-        Math.cos(theta) * radiusM / lonMeters,
-        Math.sin(theta) * radiusM / latMeters,
+  function createBirdLabel(label) {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.className = "map-bird-label";
+    element.dataset.entityId = label.id;
+    const cue = document.createElement("span");
+    cue.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "map-bird-label-text";
+    const name = document.createElement("strong");
+    const evidence = document.createElement("span");
+    text.append(name, evidence);
+    element.append(cue, text);
+    element.addEventListener("click", function (event) {
+      event.stopPropagation();
+      emitSelection("bird", label.id);
+    });
+    return { element, cue, name, evidence, marker: null, map: null, shape: null };
+  }
+
+  // Labels are updated in place: a replaced element would lose the keyboard focus.
+  function showBirdLabels() {
+    const map = ensureMap();
+    const wantedIds = new Set(_birdLabelData.map(function (label) { return label.id; }));
+    Object.keys(_birdLabels).forEach(function (id) {
+      if (wantedIds.has(id)) return;
+      if (_birdLabels[id].marker) _birdLabels[id].marker.remove();
+      delete _birdLabels[id];
+    });
+    if (!map) return;
+    _birdLabelData.forEach(function (label) {
+      const shown = _birdLabels[label.id] || (_birdLabels[label.id] = createBirdLabel(label));
+      shown.cue.className = "location-cue location-cue-" + label.shape;
+      shown.name.textContent = label.name;
+      shown.evidence.textContent = label.evidence;
+      shown.element.setAttribute("aria-label", label.name + ", " + label.evidence);
+      shown.element.setAttribute("aria-pressed", String(label.selected));
+      shown.element.style.zIndex = String(BIRD_LABEL_Z_INDEX + (label.selected ? MARKER_SELECTED_Z_INDEX_OFFSET : 0));
+      const isDirection = label.shape === "direction";
+      if (shown.map !== map || shown.shape !== label.shape) {
+        // MapLibre fixes the side of a marker when it is made. Moving the element drops its focus.
+        const hadFocus = document.activeElement === shown.element;
+        if (shown.marker) shown.marker.remove();
+        shown.marker = new maplibregl.Marker({ element: shown.element, anchor: isDirection ? "right" : "left" });
+        shown.marker.setLngLat([label.lon, label.lat]).addTo(map);
+        shown.map = map;
+        shown.shape = label.shape;
+        if (hadFocus) shown.element.focus({ preventScroll: true });
+      }
+      shown.marker.setLngLat([label.lon, label.lat]);
+      shown.marker.setOffset([
+        isDirection ? -DIRECTION_BIRD_LABEL_OFFSET_PX : LOCATED_BIRD_LABEL_OFFSET_PX,
+        -label.stack_index * STACKED_BIRD_LABEL_STEP_PX,
       ]);
+    });
+  }
+
+  function callOrBirdAt(map, point) {
+    if (_zoneDrawSession || !styleTakesChanges(map)) return null;
+    const layers = callAndBirdLayers()
+      .filter(function (layer) { return COP_KIND_BY_SOURCE_ID[layer.source]; })
+      .map(function (layer) { return layer.id; });
+    // Topmost first; a cluster has no id of its own.
+    const feature = map.queryRenderedFeatures(point, { layers }).find(function (candidate) {
+      return candidate.properties.id;
+    });
+    return feature ? { kind: COP_KIND_BY_SOURCE_ID[feature.source], id: feature.properties.id } : null;
+  }
+
+  // One handler for all of them: a handler per layer would select every layer under
+  // the pointer in turn, and the last, not the topmost, would win.
+  function installCallAndBirdPointerHandlers(map) {
+    map.on("click", function (event) {
+      const item = callOrBirdAt(map, event.point);
+      if (item) emitSelection(item.kind, item.id);
+    });
+    let pointerIsOverItem = false;
+    map.on("mousemove", function (event) {
+      if (_zoneDrawSession) return;
+      const isOverItem = Boolean(callOrBirdAt(map, event.point));
+      if (isOverItem === pointerIsOverItem) return;
+      pointerIsOverItem = isOverItem;
+      map.getCanvas().style.cursor = isOverItem ? "pointer" : "";
+    });
+  }
+
+  // A chip beside the node, not an area around it: an area would claim where the sound was.
+  function setNodeHeardOnlyChip(nodeId, lat, lon, evidenceText, callCount) {
+    const map = ensureMap();
+    let chip = _heardOnlyChips[nodeId];
+    if (!chip) {
+      const element = document.createElement("div");
+      element.className = "map-heard-only-chip";
+      const content = document.createElement("span");
+      content.className = "map-heard-only-chip-content";
+      const cue = document.createElement("span");
+      cue.className = "location-cue location-cue-heard";
+      cue.setAttribute("aria-hidden", "true");
+      const text = document.createElement("span");
+      content.append(cue, text);
+      element.append(content);
+      const marker = new maplibregl.Marker({ element, anchor: "left", offset: [HEARD_ONLY_CHIP_OFFSET_PX, 0] });
+      chip = _heardOnlyChips[nodeId] = { content, text, marker, map: null };
     }
-    return coords;
+    chip.text.textContent = evidenceText + " · " + callCount;
+    chip.marker.setLngLat([lon, lat]);
+    if (map && chip.map !== map) {
+      chip.marker.addTo(map);
+      chip.map = map;
+    }
   }
 
-  function setNodeOmniHalo(nodeId, lat, lon, summary) {
-    const active = Number(summary?.active_count || summary?.activeCount || 0);
-    const radius = Math.min(240, 45 + active * 14);
-    setCirclePolygon("omni:" + nodeId, lat, lon, radius, palette().omni, 0.16, 2);
-    _omniHalos[nodeId] = true;
+  function removeNodeHeardOnlyChip(nodeId) {
+    const chip = _heardOnlyChips[nodeId];
+    if (!chip) return;
+    chip.marker.remove();
+    delete _heardOnlyChips[nodeId];
   }
 
-  function removeNodeOmniHalo(nodeId) {
-    removeLayer("omni:" + nodeId);
-    delete _omniHalos[nodeId];
-  }
-
-  function triggerNodeOmniRipple(nodeId, lat, lon, label) {
-    setCirclePolygon("omni-ripple:" + nodeId, lat, lon, 80, palette().omni, 0.18, 2);
-    setTimeout(function () { removeLayer("omni-ripple:" + nodeId); }, 1600);
-  }
-
-  function setCirclePolygon(id, lat, lon, radiusM, color, opacity, strokeWidth) {
-    const offsets = metersToDegreeOffsets(lat, radiusM, 72);
-    const coordinates = offsets.map(([dx, dy]) => [lon + dx, lat + dy]);
-    const data = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [coordinates] }, properties: {} }] };
-    upsertGeojsonLayer(id, id, data, {
-      type: "fill",
-      paint: { "fill-color": color, "fill-opacity": opacity || 0.12 },
-    });
-    const lineId = id + "-line";
-    const lineData = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "LineString", coordinates }, properties: {} }] };
-    upsertGeojsonLayer(lineId, lineId, lineData, {
-      type: "line",
-      paint: { "line-color": color, "line-opacity": 0.72, "line-width": strokeWidth || 1 },
-    });
+  /** "Just heard" at a node; its chip appears with the next summary when there is none yet. */
+  function pulseNodeHeardOnlyChip(nodeId) {
+    const chip = _heardOnlyChips[nodeId];
+    if (!chip) return;
+    chip.content.classList.remove("mmpr-map-pulse");
+    void chip.content.offsetWidth;
+    chip.content.classList.add("mmpr-map-pulse");
   }
 
   function covarianceEllipseCoordinates(lat, lon, covariance) {
@@ -820,104 +964,18 @@
     return coordinates;
   }
 
-  function destinationCoordinate(lat, lon, bearingDeg, distanceM) {
-    const radiusM = 6_371_000;
-    const angularDistance = distanceM / radiusM;
-    const bearing = bearingDeg * Math.PI / 180;
-    const lat1 = lat * Math.PI / 180;
-    const lon1 = lon * Math.PI / 180;
-    const lat2 = Math.asin(
-      Math.sin(lat1) * Math.cos(angularDistance) +
-      Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing),
-    );
-    const lon2 = lon1 + Math.atan2(
-      Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
-      Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2),
-    );
-    return [lon2 * 180 / Math.PI, lat2 * 180 / Math.PI];
-  }
-
-  function bearingWedgeCoordinates(lat, lon, bearingDeg, halfAngleDeg, rangeM) {
-    const bearing = Number(bearingDeg);
-    const halfAngle = Math.max(1, Math.min(80, Number(halfAngleDeg)));
-    const range = Math.max(10, Math.min(10_000, Number(rangeM)));
-    if (![lat, lon, bearing, halfAngle, range].every(Number.isFinite)) return null;
-
-    const coordinates = [[lon, lat]];
-    const steps = Math.max(8, Math.ceil(halfAngle / 4) * 2);
-    for (let index = 0; index <= steps; index += 1) {
-      const t = index / steps;
-      const angle = bearing - halfAngle + (halfAngle * 2 * t);
-      coordinates.push(destinationCoordinate(lat, lon, angle, range));
-    }
-    coordinates.push([lon, lat]);
-    return coordinates;
-  }
-
-  function setBearingWedge(id, lat, lon, bearingDeg, halfAngleDeg, rangeM) {
-    const coordinates = bearingWedgeCoordinates(lat, lon, bearingDeg, halfAngleDeg, rangeM);
-    if (!coordinates) return;
-    const layerId = "bearing-wedge:" + id;
-    const color = palette().bearing;
-    const data = {
-      type: "FeatureCollection",
-      features: [{
-        type: "Feature",
-        geometry: { type: "Polygon", coordinates: [coordinates] },
-        properties: { id },
-      }],
-    };
-    upsertGeojsonLayer(layerId, layerId, data, {
-      type: "fill",
-      paint: { "fill-color": color, "fill-opacity": 0.16 },
-    });
-    const lineId = layerId + "-line";
-    upsertGeojsonLayer(lineId, lineId, {
-      type: "FeatureCollection",
-      features: [{
-        type: "Feature",
-        geometry: { type: "LineString", coordinates },
-        properties: { id },
-      }],
-    }, {
-      type: "line",
-      paint: { "line-color": color, "line-opacity": 0.62, "line-width": 1.4 },
-    });
-    _bearingWedges[id] = true;
-  }
-
-  function removeBearingWedge(id) {
-    removeLayer("bearing-wedge:" + id);
-    removeLayer("bearing-wedge:" + id + "-line");
-    delete _bearingWedges[id];
-  }
-
-  function clearBearingWedges() {
-    Object.keys(_bearingWedges).forEach(removeBearingWedge);
-  }
-
   function setCopUncertainty(kind, id, lat, lon, covariance) {
     const coordinates = covarianceEllipseCoordinates(lat, lon, covariance);
-    if (!coordinates) return;
-    const layerId = "uncertainty:" + kind + ":" + id;
-    const outlineLayerId = layerId + "-outline";
-    const color = kind === "detection" ? palette().detection : palette().track;
-    const data = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [coordinates] }, properties: {} }] };
-
-    upsertGeojsonLayer(layerId, layerId, data, { type: "fill", paint: { "fill-color": color, "fill-opacity": 0.14 } });
-    upsertGeojsonLayer(layerId, outlineLayerId, data, {
-      type: "line",
-      paint: { "line-color": color, "line-opacity": 0.9, "line-width": 2 },
+    setCallAndBirdData(COP_UNCERTAINTY_SOURCE_ID, {
+      type: "FeatureCollection",
+      features: coordinates
+        ? [{ type: "Feature", geometry: { type: "Polygon", coordinates: [coordinates] }, properties: { id, kind } }]
+        : [],
     });
-    _ellipses[layerId] = true;
   }
 
-  function clearAllCopUncertainty() {
-    Object.keys(_ellipses).forEach(function (layerId) {
-      removeLayer(layerId + "-outline");
-      removeLayer(layerId);
-    });
-    Object.keys(_ellipses).forEach(function (id) { delete _ellipses[id]; });
+  function clearCopUncertainty() {
+    setCallAndBirdData(COP_UNCERTAINTY_SOURCE_ID, emptyCollection());
   }
 
   function setZone(zoneId, latlngs, label) {
@@ -934,6 +992,8 @@
     if (map && !_zoneClickHandlers[zoneId]) {
       const handler = function (event) {
         event.preventDefault();
+        // What lies in the zone is on top of it.
+        if (callOrBirdAt(map, event.point)) return;
         emitSelection("zone", zoneId);
       };
       map.on("click", id, handler);
@@ -951,17 +1011,6 @@
     removeLayer("zone:" + zoneId);
     removeLayer("zone:" + zoneId + "-line");
     delete _zones[zoneId];
-  }
-
-  function setGdopCircle(key, lat, lon, radiusM) {
-    setCirclePolygon("gdop:" + key, lat, lon, radiusM, palette().bearing, 0.08, 1);
-    _gdop[key] = true;
-  }
-
-  function removeGdopCircle(key) {
-    removeLayer("gdop:" + key);
-    removeLayer("gdop:" + key + "-line");
-    delete _gdop[key];
   }
 
   function panTo(lat, lon) {
@@ -1090,7 +1139,7 @@
   function upsertGeojsonLayer(sourceId, layerId, data, spec) {
     const map = ensureMap();
     if (!map) return;
-    if (!map.isStyleLoaded()) {
+    if (!styleTakesChanges(map)) {
       const previous = _pendingUpsertsByLayerId[layerId];
       _pendingUpsertsByLayerId[layerId] = {
         sourceId: sourceId,
@@ -1110,7 +1159,7 @@
       map.addSource(sourceId, { type: "geojson", data: data !== null ? data : { type: "FeatureCollection", features: [] } });
     }
     if (!map.getLayer(layerId)) {
-      map.addLayer(Object.assign({ id: layerId, source: sourceId }, spec));
+      map.addLayer(Object.assign({ id: layerId, source: sourceId }, spec), COP_UNCERTAINTY_LAYER_ID);
     }
   }
 
@@ -1141,7 +1190,7 @@
     delete _pendingLayerData[layerId];
     delete _pendingUpsertsByLayerId[layerId];
     const map = ensureMap();
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleTakesChanges(map)) return;
     if (map.getLayer(layerId)) map.removeLayer(layerId);
     if (map.getSource(layerId)) map.removeSource(layerId);
   }
@@ -1152,13 +1201,13 @@
     const coordinates = corners.map(function (p) { return [p[1], p[0]]; });
     removeMapOverlay(id);
     map.addSource(id, { type: "image", url, coordinates });
-    map.addLayer({ id, type: "raster", source: id, paint: { "raster-opacity": opacity ?? 0.72 } });
+    map.addLayer({ id, type: "raster", source: id, paint: { "raster-opacity": opacity ?? 0.72 } }, COP_UNCERTAINTY_LAYER_ID);
     _imageOverlays[id] = true;
   }
 
   function removeMapOverlay(id) {
     const map = ensureMap();
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleTakesChanges(map)) return;
     [id + "-point", id + "-line", id + "-fill", id].forEach(function (layerId) {
       if (map.getLayer(layerId)) map.removeLayer(layerId);
     });
@@ -1168,7 +1217,7 @@
 
   function setGeoJsonOverlay(id, dataJson, opacity) {
     const map = ensureMap();
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleTakesChanges(map)) return;
     const data = typeof dataJson === "string" ? JSON.parse(dataJson) : dataJson;
     if (!data || data.type !== "FeatureCollection") return;
     const source = map.getSource(id);
@@ -1189,7 +1238,7 @@
           "fill-color": readCssColor("--mmp-sys-color-info", "#4cc9f0"),
           "fill-opacity": Math.max(0.08, alpha * 0.28)
         }
-      });
+      }, COP_UNCERTAINTY_LAYER_ID);
     }
     if (!map.getLayer(id + "-line")) {
       map.addLayer({
@@ -1202,7 +1251,7 @@
           "line-width": 2,
           "line-opacity": Math.max(0.18, alpha)
         }
-      });
+      }, COP_UNCERTAINTY_LAYER_ID);
     }
     if (!map.getLayer(id + "-point")) {
       map.addLayer({
@@ -1217,7 +1266,7 @@
           "circle-stroke-color": readCssColor("--md-sys-color-surface", "#111"),
           "circle-stroke-width": 1.5
         }
-      });
+      }, COP_UNCERTAINTY_LAYER_ID);
     }
   }
 
@@ -1401,6 +1450,7 @@
   function setTheme(theme) {
     _activeTheme = theme === "light" ? "light" : "dark";
     applyBasemapTheme();
+    recolorCallsAndBirds();
   }
 
   globalThis.mapInterop = {
@@ -1408,20 +1458,17 @@
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback,
-    setNodeMarker, removeNodeMarker, setNodeOmniHalo, removeNodeOmniHalo, triggerNodeOmniRipple,
-    addDetectionMarker, addBearingOnlyDetectionMarker, removeDetectionMarker,
-    setDetectionLayerData, clearDetectionLayer,
+    setNodeMarker, removeNodeMarker, setNodeHeardOnlyChip, removeNodeHeardOnlyChip, pulseNodeHeardOnlyChip,
+    setDetectionLayerData, setBirdEntities,
     setTrackMarker, setTrackVelocityVector, removeTrack, pulseTrackMarker,
-    setZone, removeZone, setGdopCircle, removeGdopCircle,
-    highlightCopItem, setCopHighlight, clearCopHighlight, setCopUncertainty, clearAllCopUncertainty,
-    setBearingWedge, removeBearingWedge, clearBearingWedges,
+    setZone, removeZone,
+    highlightCopItem, setCopHighlight, clearCopHighlight, setCopUncertainty, clearCopUncertainty,
     setHeatmapPoints, clearHeatmap,
     ensureLayer, setLayerData, setLayerVisible, removeLayer, setImageOverlay, setGeoJsonOverlay, removeMapOverlay,
     startZoneDraw, startZoneEdit, cancelZoneDraw,
     _test: {
       fallbackTileDataUrl,
       covarianceEllipseCoordinates,
-      bearingWedgeCoordinates,
       readCssColor,
       trackMarkerStyle,
       makeTrackElement,
@@ -1431,6 +1478,7 @@
       canReuseExistingMap,
       canReattachParkedMap,
       showCopHighlight,
+      showCallsAndBirds,
       // Lets node tests drive the generic-layer path with a stub map.
       useMapForTest: function (map) { _map = map; },
     },

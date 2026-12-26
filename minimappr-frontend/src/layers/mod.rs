@@ -1,5 +1,6 @@
 pub mod acoustic;
 pub mod bird_entities;
+pub mod birds_on_map;
 pub mod cop_highlight;
 pub mod detections;
 pub mod heatmap;

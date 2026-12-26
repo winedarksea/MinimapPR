@@ -126,7 +126,7 @@ pub fn location_evidence_text(evidence: LocationEvidence) -> &'static str {
     match evidence {
         LocationEvidence::Located => "Estimated position",
         LocationEvidence::DirectionOnly => "Direction only",
-        LocationEvidence::HeardOnly => "Heard only",
+        LocationEvidence::HeardOnly => "Heard nearby",
         LocationEvidence::Unknown => "Location not recorded",
     }
 }
@@ -152,7 +152,7 @@ pub fn detection_location_text(detection: &Detection) -> String {
             None => format!("{evidence_text} · {UNKNOWN_DISTANCE_TEXT}"),
         },
         LocationEvidence::HeardOnly => match detection.node_id.as_deref() {
-            Some(node_id) => format!("{evidence_text} at {node_id}"),
+            Some(node_id) => format!("{evidence_text} · {node_id}"),
             None => evidence_text.to_string(),
         },
         LocationEvidence::Unknown => evidence_text.to_string(),
@@ -224,7 +224,7 @@ mod tests {
         };
         assert_eq!(text("localized"), "40.00016, -87.99972");
         assert_eq!(text("bearing_only"), "Direction only · Distance unknown");
-        assert_eq!(text("node_only"), "Heard only at orchard");
+        assert_eq!(text("node_only"), "Heard nearby · orchard");
         assert_eq!(text("something_new"), "Location not recorded");
     }
 
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(age_text(late.sound_time_ns, NOW_MS), "3 min ago");
         assert_eq!(age_text(late.report_time_ns, NOW_MS), "2 s ago");
         assert_eq!(detection_location_text(call("call-0")), "40.00016, -87.99972");
-        assert_eq!(detection_location_text(call("call-1")), "Heard only at orchard");
+        assert_eq!(detection_location_text(call("call-1")), "Heard nearby · orchard");
         assert_eq!(detection_location_text(call("call-3")), "060° ± 12° from orchard · Distance unknown");
         assert!(calls.iter().all(|call| call.review_state == crate::state::ReviewState::Unreviewed));
     }

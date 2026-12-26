@@ -374,6 +374,12 @@
 
 .heard-nearby-row {
   display: flex;
+  width: 100%;
+  border: 1px solid transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   align-items: flex-start;
   gap: var(--mmp-density-gap-sm);
   padding: 0.35rem 0.4rem;
@@ -381,12 +387,18 @@
   background: color-mix(in srgb, var(--md-sys-color-surface-container-high) 70%, transparent);
 }
 
-.heard-nearby-icon {
-  color: var(--mmp-sys-color-warn);
-  font-size: 1.1rem;
+.heard-nearby-row:hover,
+.heard-nearby-row:focus-visible,
+.heard-nearby-row.cop-row-selected {
+  border-color: var(--md-sys-color-primary);
+}
+
+.heard-nearby-row.cop-row-selected {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 22%, var(--md-sys-color-surface-container-high));
 }
 
 .heard-nearby-text {
+  display: grid;
   min-width: 0;
   flex: 1;
 }
@@ -413,4 +425,89 @@
 .heard-nearby-empty {
   margin: 0;
   padding: 0 0.8rem 0.6rem;
+}
+
+/* What is known about a place, told by shape: ring, wedge, ear. Used by the legend,
+   the lists and the map's own labels. */
+.location-cue {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.location-cue-position {
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, currentColor 0 2px, transparent 2.5px 5px, currentColor 5.5px 7px, transparent 7.5px),
+    color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.location-cue-direction {
+  background: currentColor;
+  clip-path: polygon(50% 100%, 8% 12%, 30% 3%, 50% 0, 70% 3%, 92% 12%);
+}
+
+.location-cue-heard::before {
+  content: "hearing";
+  font-family: "Material Symbols Rounded";
+  font-size: 19px;
+  line-height: 1;
+  font-feature-settings: "liga";
+}
+
+.location-cue-unknown::before {
+  content: "?";
+  font-weight: 700;
+}
+
+.location-legend .legend-item { align-items: flex-start; }
+
+.map-bird-label,
+.map-heard-only-chip-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 5px;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: var(--md-sys-shape-corner-sm, 8px);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.74rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.map-bird-label {
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.map-bird-label:hover,
+.map-bird-label:focus-visible,
+.map-bird-label[aria-pressed="true"] {
+  border-color: var(--md-sys-color-primary);
+  outline: 2px solid var(--md-sys-color-primary);
+}
+
+.map-bird-label-text { display: grid; }
+
+.map-heard-only-chip { pointer-events: none; }
+
+.selected-bird {
+  padding: var(--mmp-density-pad-panel);
+  overflow-y: auto;
+}
+
+.selected-bird h3,
+.selected-bird p { margin: 0; }
+
+.selected-bird-evidence {
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  padding: var(--mmp-density-gap-sm) 0;
 }

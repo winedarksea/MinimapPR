@@ -26,6 +26,8 @@ const ASSUMED_DISTANCE_RANGE_MODES: [&str; 5] = [
 ];
 /// `TRACKER_LOCALIZABLE_CAPABILITY_TIERS` in `core/position_observation.py`.
 const LOCATED_TRACK_CAPABILITY_TIERS: [&str; 2] = ["2d", "full_3d"];
+/// The rest of `Track.capability_tier` in `minimappr/models.py`.
+const UNLOCATED_TRACK_CAPABILITY_TIERS: [&str; 2] = ["classification_only", "alerting_only"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocationEvidence {
@@ -75,8 +77,9 @@ impl Track {
     pub fn location_evidence(&self) -> LocationEvidence {
         match self.capability_tier.as_deref() {
             Some(tier) if LOCATED_TRACK_CAPABILITY_TIERS.contains(&tier) => LocationEvidence::Located,
-            Some(_) => LocationEvidence::HeardOnly,
-            None => LocationEvidence::Unknown,
+            Some(tier) if UNLOCATED_TRACK_CAPABILITY_TIERS.contains(&tier) => LocationEvidence::HeardOnly,
+            // Not sent, or a tier this build does not know.
+            _ => LocationEvidence::Unknown,
         }
     }
 }
@@ -137,6 +140,7 @@ mod tests {
         };
         assert_eq!(track(Some("full_3d")).location_evidence(), LocationEvidence::Located);
         assert_eq!(track(Some("classification_only")).location_evidence(), LocationEvidence::HeardOnly);
+        assert_eq!(track(Some("a_new_tier")).location_evidence(), LocationEvidence::Unknown);
         assert_eq!(track(None).location_evidence(), LocationEvidence::Unknown);
     }
 }

@@ -1,9 +1,11 @@
 //! The selected item: a section at the foot of the right dock. It stays in place while
 //! polls renew the record, and after the record has left the live lists.
 
+mod linked_call;
 mod parts;
 mod place;
 mod selected_alert;
+mod selected_bird;
 mod selected_call;
 mod selected_node;
 mod selected_track;
@@ -12,14 +14,13 @@ mod uncertainty_text;
 
 use crate::audio::detection_actions::audio_analysis_href;
 use crate::components::encoded_link::EncodedLink;
-use crate::event_text::{id_score_text, location_evidence_text};
 use crate::panels::live_row::row_record_memo;
-use crate::state::{AppState, BirdEntity, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
+use crate::state::{AppState, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
 use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
 use leptos::prelude::*;
-use parts::NameAndFacts;
 use selected_alert::SelectedAlert;
+use selected_bird::SelectedBird;
 use selected_call::SelectedCall;
 use selected_node::SelectedNode;
 use selected_track::SelectedTrack;
@@ -152,20 +153,8 @@ fn selected_record_view(
         Some(CopRecord::Alert(alert)) => view! { <SelectedAlert alert=record_memo!(Alert, alert) /> }.into_any(),
         Some(CopRecord::Node(node)) => view! { <SelectedNode node=record_memo!(Node, node) /> }.into_any(),
         Some(CopRecord::Zone(zone)) => view! { <SelectedZone zone=record_memo!(Zone, zone) /> }.into_any(),
-        // 1E: mount `selected_bird::SelectedBird` here, with `record_memo!(Bird, bird)`.
-        Some(CopRecord::Bird(bird)) => view! { <SelectedBirdName bird=record_memo!(Bird, bird) /> }.into_any(),
+        Some(CopRecord::Bird(bird)) => view! { <SelectedBird bird=record_memo!(Bird, bird) /> }.into_any(),
         None => view! { <NotInTheLists selection /> }.into_any(),
-    }
-}
-
-/// Nothing selects a bird yet; 1E replaces this with its own section.
-#[component]
-fn SelectedBirdName(bird: Memo<BirdEntity>) -> impl IntoView {
-    view! {
-        <NameAndFacts name=Signal::derive(move || bird.with(|bird| bird.species_top_label.clone()))>
-            <span>{move || id_score_text(Some(bird.with(|bird| bird.species_top_probability)))}</span>
-            <span>{move || location_evidence_text(bird.with(BirdEntity::location_evidence))}</span>
-        </NameAndFacts>
     }
 }
 

@@ -49,7 +49,6 @@ test("M2: a robin heard at Orchard does not hide the robin at Creek", async ({ p
   await open("/cop");
   await expect(page.getByLabel("Heard nearby")).toContainText("American Robin");
   await expect.poll(() => map.requestedDetectionIds()).toContain("call-3");
-  faultUntil("1E");
   await expect.poll(() => map.requestedDetectionIds(), { timeout: 4000 }).toEqual(["call-0", "call-2", "call-3"]);
 });
 
@@ -57,7 +56,6 @@ test("new: calls sent to the map appear on it", async ({ page, open, map }) => {
   // The detection layer drops its data whenever another source is loading, which each poll causes.
   await open("/cop");
   await expect.poll(() => map.requestedDetectionIds()).toContain("call-2");
-  faultUntil("1E");
   await expect.poll(() => map.featureIds("detections"), { timeout: 8000 }).toContain("call-2");
 });
 

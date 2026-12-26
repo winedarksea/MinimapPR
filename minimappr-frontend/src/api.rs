@@ -6,6 +6,7 @@ mod detection_review;
 mod hass;
 mod heatmap;
 mod http_failure;
+mod linked_call;
 mod overlays;
 mod polling;
 mod ptz;
@@ -20,6 +21,7 @@ pub use detection_review::patch_detection_review;
 pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
+pub use linked_call::{get_linked_call, LinkedCallAnswer};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
 };
