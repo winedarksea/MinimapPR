@@ -1,6 +1,6 @@
 """The calls behind an Analysis count, page by page.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``,
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``,
 ``_row_to_detection`` and ``enrich_detections_with_contributor_summaries``).
 """
 
@@ -21,7 +21,7 @@ class AnalyticsDetectionListQueriesMixin:
         """Returns (detections as in ``list_detections``, total over all pages, cursor of the next page)."""
         where, parameters = detection_filter.where()
         page = await read_detection_page(
-            self._require_db(),
+            self._require_analytics_read_db(),
             where=where,
             parameters=parameters,
             period_ns=(detection_filter.start_ns, detection_filter.end_ns),

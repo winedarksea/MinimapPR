@@ -1,6 +1,6 @@
 """Density of located calls by position, for the heatmaps.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db``).
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db``).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class HeatmapQueriesMixin:
         `bins` holds the `max_bins` heaviest of `bin_count`; `located_calls`
         counts all of them, and `excluded` the other calls by reason.
         """
-        db = self._require_db()
+        db = self._require_analytics_read_db()
         where, parameters = detection_filter.where()
         # Grouped by the evidence too, so one scan gives bins and excluded counts.
         # MATERIALIZED: merged into the outer query, the evidence would be worked

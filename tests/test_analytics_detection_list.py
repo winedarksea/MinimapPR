@@ -74,6 +74,54 @@ async def test_the_total_follows_calls_deleted_moved_or_rejected_during_paging(s
     assert len(set(ids_of([first, second]))) == 7
 
 
+async def _move_call(storage, detection_id: str, *, minutes_ago: float) -> None:
+    """As a later report of the same call does, which corrects the time it was heard."""
+    db = storage._require_db()
+    heard_ns = NOW_NS - round(minutes_ago * MINUTE_NS)
+    await db.execute("UPDATE detections SET timestamp_ns = ? WHERE id = ?", (heard_ns, detection_id))
+    await db.commit()
+
+
+async def test_a_listed_call_whose_time_changes_is_not_listed_or_counted_again(served) -> None:
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 11)]
+    pages = [await answer_of(client, "detections", limit=4)]
+    await _move_call(storage, stored[1], minutes_ago=7.5)  # Listed on the first page.
+    await _move_call(storage, stored[5], minutes_ago=6.5)  # Not listed yet: still to come, once.
+    while pages[-1]["next_cursor"]:
+        pages.append(await answer_of(client, "detections", limit=4, cursor=pages[-1]["next_cursor"]))
+    assert sorted(ids_of(pages)) == sorted(stored)
+    assert {page["total"] for page in pages} == {10}
+
+
+async def test_a_call_stored_after_the_first_page_in_a_freed_row_is_left_out(served) -> None:
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 11)]
+    first = await answer_of(client, "detections", limit=4)
+    db = storage._require_db()
+    # SQLite gives the row number of the newest row again once that row is deleted.
+    await db.execute("DELETE FROM detections WHERE id = ?", (stored[-1],))
+    await db.commit()
+    await store_call(storage, minutes_ago=8.5)
+    second = await answer_of(client, "detections", limit=20, cursor=first["next_cursor"])
+    assert ids_of([first, second]) == stored[:-1]
+    assert second["total"] == 9
+
+
+async def test_a_cursor_older_than_the_kept_changes_is_refused_not_answered_wrongly(served) -> None:
+    client, storage = served
+    for index in range(1, 7):
+        await store_call(storage, minutes_ago=index)
+    cursor = (await answer_of(client, "detections", limit=2))["next_cursor"]
+    db = storage._require_db()
+    await db.execute("DELETE FROM detection_list_changes")
+    await db.execute("INSERT INTO detection_list_changes (sequence, detection_id) VALUES (900, 'much later')")
+    await db.commit()
+    answer = await client.get("/api/v1/analytics/detections", params={"limit": 2, "cursor": cursor})
+    assert answer.status_code == 400, answer.text
+    assert "start again" in answer.json()["detail"]
+
+
 async def test_a_period_takes_its_start_and_leaves_its_end_out(served) -> None:
     client, storage = served
     on_start = await store_call(storage, minutes_ago=90)  # 17:00 UTC, 11:00 in Chicago
