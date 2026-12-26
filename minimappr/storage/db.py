@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import math
 import re
 import sqlite3
 import time
@@ -18,11 +16,17 @@ import aiosqlite
 from pydantic import ValidationError
 
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
+from minimappr.storage.alert_store import AlertStoreMixin
 from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
-from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin, alert_audio_view
+from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin
+from minimappr.storage.detection_matrix_queries import DetectionMatrixQueriesMixin
+from minimappr.storage.heatmap_queries import HeatmapQueriesMixin
 from minimappr.storage.housekeeping_indexes import ensure_housekeeping_indexes
+from minimappr.storage.json_columns import json_dumps as _json_dumps, json_loads as _json_loads
+from minimappr.storage.label_detail_queries import LabelDetailQueriesMixin
+from minimappr.storage.label_summary_queries import LabelSummaryQueriesMixin
 from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.like_pattern import json_string_member_like_patterns
 from minimappr.storage.retention_batching import SQLITE_ANALYSIS_ROW_LIMIT
@@ -57,39 +61,6 @@ logger = logging.getLogger(__name__)
 logging.getLogger("aiosqlite").setLevel(logging.INFO)
 
 
-def _finite_only(value: Any) -> Any:
-    """Replace non-finite floats with None so the result is valid JSON.
-
-    ``json.dumps`` emits bare ``Infinity``/``NaN`` tokens, which are a Python
-    extension and not JSON: ``serde_json`` (the Rust frontend and sidecar) and
-    ``JSON.parse`` both reject them. Omni detections carry ``gdop=inf`` by
-    design, so this reached the great majority of stored feature summaries.
-    ``null`` is the honest encoding — the value is not a finite number.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {key: _finite_only(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_finite_only(item) for item in value]
-    return value
-
-
-def _json_dumps(value: Any) -> str:
-    return json.dumps(
-        _finite_only(value), separators=(",", ":"), sort_keys=True, allow_nan=False
-    )
-
-
-def _json_loads(raw: str | None, fallback: Any) -> Any:
-    if raw is None:
-        return fallback
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return fallback
-
-
 def _row_value(row: aiosqlite.Row, key: str, default: Any = None) -> Any:
     """Read a column from a sqlite Row, tolerating rows that predate the column."""
     try:
@@ -102,17 +73,6 @@ def _slugify(text: str) -> str:
     cleaned = re.sub(r"[^a-z0-9]+", "-", text.strip().lower())
     cleaned = cleaned.strip("-")
     return cleaned or "unknown"
-
-
-def _round_digits(bin_deg: float) -> int:
-    """Decimal places for SQLite ROUND() given a bin resolution in degrees.
-
-    e.g. 0.0001° → 4, 0.01° → 2, 1° → 0. Clamped to [0, 6].
-    """
-    import math
-    if bin_deg <= 0:
-        return 4
-    return max(0, min(6, int(round(-math.log10(bin_deg)))))
 
 
 def _contributor_role_priority(roles: list[str]) -> int:
@@ -133,6 +93,11 @@ class Storage(
     DetectionEmbeddingStoreMixin,
     AudioOutageStoreMixin,
     EvidenceClipStoreMixin,
+    AlertStoreMixin,
+    DetectionMatrixQueriesMixin,
+    LabelSummaryQueriesMixin,
+    LabelDetailQueriesMixin,
+    HeatmapQueriesMixin,
 ):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -2369,335 +2334,6 @@ class Storage(
             key=lambda item: (-(item["active_count"] or 0), -(item["recent_count"] or 0), item["node_id"]),
         )
 
-    async def detection_matrix(
-        self,
-        *,
-        start_ns: int,
-        end_ns: int,
-        bucket_ns: int,
-        min_label_confidence: float | None = None,
-        max_labels: int = 64,
-        classifier: str | None = None,
-    ) -> tuple[list[str], list[list[int]], list[int]]:
-        """Aggregate detections into a (label × hour-bucket) count matrix.
-
-        Returns (labels, counts[label_idx][bucket_idx], bucket_totals[bucket_idx]).
-        Buckets are [start_ns, end_ns) divided into fixed-width intervals of
-        `bucket_ns` — typically 3600 * 1e9 ns (one hour). Labels are selected
-        from the top `max_labels` by total count in the window. `classifier`
-        restricts to detections whose winning classifier member matches
-        (see `feature_summary_json.winner_member`, defaults to "yamnet" —
-        mirrors `core/assembly.py`'s fallback for older rows without it).
-        """
-        db = self._require_db()
-        if bucket_ns <= 0 or end_ns <= start_ns:
-            return ([], [], [])
-        num_buckets = max(1, int((end_ns - start_ns) // bucket_ns))
-
-        clauses = ["timestamp_ns >= ?", "timestamp_ns < ?"]
-        params: list[object] = [int(start_ns), int(end_ns)]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
-            params.append(classifier)
-        where = " AND ".join(clauses)
-
-        # Pick top-N labels by count in window — keeps payload small for "noisy" days.
-        top_rows = await (
-            await db.execute(
-                f"""
-                SELECT COALESCE(label, 'unknown') AS lbl, COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY lbl
-                ORDER BY c DESC
-                LIMIT ?
-                """,
-                (*params, int(max_labels)),
-            )
-        ).fetchall()
-        if not top_rows:
-            return ([], [[0] * num_buckets for _ in ()], [0] * num_buckets)
-
-        labels = [row["lbl"] for row in top_rows]
-        label_to_idx = {lbl: i for i, lbl in enumerate(labels)}
-        counts = [[0] * num_buckets for _ in labels]
-        bucket_totals = [0] * num_buckets
-
-        placeholders = ",".join("?" for _ in labels)
-        rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST((timestamp_ns - ?) / ? AS INTEGER) AS bucket,
-                    COALESCE(label, 'unknown') AS lbl,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where} AND COALESCE(label, 'unknown') IN ({placeholders})
-                GROUP BY bucket, lbl
-                """,
-                (int(start_ns), int(bucket_ns), *params, *labels),
-            )
-        ).fetchall()
-        for row in rows:
-            b = int(row["bucket"])
-            if b < 0 or b >= num_buckets:
-                continue
-            idx = label_to_idx.get(row["lbl"])
-            if idx is None:
-                continue
-            c = int(row["c"])
-            counts[idx][b] = c
-            bucket_totals[b] += c
-        return labels, counts, bucket_totals
-
-    async def label_summaries(
-        self,
-        *,
-        now_ns: int,
-        window_ns: int,
-        min_label_confidence: float | None = None,
-        classifier: str | None = None,
-    ) -> list[dict]:
-        """Return one row per label: count, first_seen, last_seen, distinct-node count.
-
-        Window = `[now_ns - window_ns, now_ns]`. Cheap aggregate query — one pass
-        over the timestamp index; no heavy joins. `classifier` restricts to
-        detections whose winning classifier member matches (see `detection_matrix`).
-        """
-        db = self._require_db()
-        start_ns = int(now_ns - window_ns)
-        clauses = ["timestamp_ns >= ?", "timestamp_ns <= ?"]
-        params: list[object] = [start_ns, int(now_ns)]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
-            params.append(classifier)
-        where = " AND ".join(clauses)
-        rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    COALESCE(label, 'unknown')         AS label,
-                    COUNT(*)                           AS count,
-                    MIN(timestamp_ns)                  AS first_seen_ns,
-                    MAX(timestamp_ns)                  AS last_seen_ns,
-                    COUNT(DISTINCT source_node_id)     AS node_count,
-                    COALESCE(label_category, 'unknown') AS category
-                FROM detections
-                WHERE {where}
-                GROUP BY label
-                ORDER BY count DESC
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-    async def label_detail(
-        self,
-        label: str,
-        *,
-        now_ns: int,
-        window_ns: int,
-        recent_limit: int = 50,
-        min_label_confidence: float | None = None,
-    ) -> dict:
-        """Per-label: hour-of-day histogram, day-of-week histogram, recent detections.
-
-        Returned ints cover labels matching SQL `COALESCE(label, 'unknown') = ?`,
-        so callers can pass `"unknown"` to query the bucket for detections without
-        a label.
-        """
-        db = self._require_db()
-        start_ns = int(now_ns - window_ns)
-        clauses = ["timestamp_ns >= ?", "timestamp_ns <= ?", "COALESCE(label, 'unknown') = ?"]
-        params: list[object] = [start_ns, int(now_ns), label]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        where = " AND ".join(clauses)
-
-        # strftime on unix-seconds (converted from ns). SQLite handles this natively.
-        hour_rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST(strftime('%H', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS h,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY h
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        hours = [0] * 24
-        for row in hour_rows:
-            h = int(row["h"] or 0)
-            if 0 <= h < 24:
-                hours[h] = int(row["c"])
-
-        dow_rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST(strftime('%w', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS d,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY d
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        dow = [0] * 7
-        for row in dow_rows:
-            d = int(row["d"] or 0)
-            if 0 <= d < 7:
-                dow[d] = int(row["c"])
-
-        month_rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    CAST(strftime('%m', timestamp_ns / 1000000000, 'unixepoch') AS INTEGER) AS m,
-                    COUNT(*) AS c
-                FROM detections
-                WHERE {where}
-                GROUP BY m
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        months = [0] * 12
-        for row in month_rows:
-            m = int(row["m"] or 0)
-            if 1 <= m <= 12:
-                months[m - 1] = int(row["c"])
-
-        recent = await (
-            await db.execute(
-                f"SELECT * FROM detections WHERE {where} ORDER BY timestamp_ns DESC LIMIT ?",
-                tuple([*params, int(recent_limit)]),
-            )
-        ).fetchall()
-        recent_out = [self._row_to_detection(row).model_dump(mode="json") for row in recent]
-
-        total_row = await (
-            await db.execute(
-                f"SELECT COUNT(*) AS c, MIN(timestamp_ns) AS first_ns, MAX(timestamp_ns) AS last_ns FROM detections WHERE {where}",
-                tuple(params),
-            )
-        ).fetchone()
-        total = int(total_row["c"]) if total_row else 0
-        first_ns = total_row["first_ns"] if total_row else None
-        last_ns = total_row["last_ns"] if total_row else None
-
-        return {
-            "label": label,
-            "total": total,
-            "first_seen_ns": first_ns,
-            "last_seen_ns": last_ns,
-            "hour_histogram": hours,
-            "dow_histogram": dow,
-            "month_histogram": months,
-            "recent": recent_out,
-        }
-
-    async def heatmap_bins(
-        self,
-        *,
-        now_ns: int,
-        window_ns: int,
-        bin_deg: float = 0.0001,
-        labels: list[str] | None = None,
-        min_label_confidence: float | None = None,
-        max_bins: int = 5000,
-        classifier: str | None = None,
-    ) -> list[dict]:
-        """Pre-binned lat/lon/weight triplets for the geo heatmap view.
-
-        `bin_deg` = rounding resolution in degrees (0.0001 ≈ 11 m at the equator).
-        Hard `max_bins` cap on the payload — we fall back to larger bins if needed.
-        `classifier` restricts to detections whose winning classifier member
-        matches (see `detection_matrix`).
-        """
-        db = self._require_db()
-        start_ns = int(now_ns - window_ns)
-        clauses = [
-            "timestamp_ns >= ?",
-            "timestamp_ns <= ?",
-            "lat IS NOT NULL",
-            "lon IS NOT NULL",
-        ]
-        params: list[object] = [start_ns, int(now_ns)]
-        if min_label_confidence is not None:
-            clauses.append("label_confidence >= ?")
-            params.append(float(min_label_confidence))
-        if labels:
-            placeholders = ",".join("?" for _ in labels)
-            clauses.append(f"label IN ({placeholders})")
-            params.extend(labels)
-        if classifier:
-            clauses.append("COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') = ?")
-            params.append(classifier)
-        where = " AND ".join(clauses)
-
-        # Single grouped query; SQLite handles ROUND efficiently.
-        rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    ROUND(lat, ?) AS lat,
-                    ROUND(lon, ?) AS lon,
-                    COUNT(*) AS weight
-                FROM detections
-                WHERE {where}
-                GROUP BY lat, lon
-                ORDER BY weight DESC
-                LIMIT ?
-                """,
-                (_round_digits(bin_deg), _round_digits(bin_deg), *params, int(max_bins)),
-            )
-        ).fetchall()
-        return [{"lat": float(row["lat"]), "lon": float(row["lon"]), "weight": int(row["weight"])} for row in rows]
-
-    async def list_classifiers(self, *, window_ns: int | None = None, now_ns: int | None = None) -> list[dict]:
-        """Distinct classifier members that produced detections, with counts.
-
-        Sourced from `feature_summary_json.winner_member` (falls back to
-        "yamnet" for older rows without it, matching `core/assembly.py`).
-        Optionally scoped to `[now_ns - window_ns, now_ns]`; unscoped by
-        default so the analysis-page filter offers every classifier ever seen.
-        """
-        db = self._require_db()
-        clauses: list[str] = []
-        params: list[object] = []
-        if window_ns is not None and now_ns is not None:
-            clauses.append("timestamp_ns >= ?")
-            params.append(int(now_ns - window_ns))
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = await (
-            await db.execute(
-                f"""
-                SELECT
-                    COALESCE(json_extract(feature_summary_json, '$.winner_member'), 'yamnet') AS classifier,
-                    COUNT(*) AS count
-                FROM detections
-                {where}
-                GROUP BY classifier
-                ORDER BY count DESC
-                """,
-                tuple(params),
-            )
-        ).fetchall()
-        return [{"name": row["classifier"], "count": int(row["count"])} for row in rows]
-
     async def list_tracks(
         self,
         limit: int = 200,
@@ -2752,40 +2388,6 @@ class Storage(
             )
         ).fetchall()
         return {(row["review_label"], row["category"]) for row in rows}
-
-    async def list_alerts(
-        self,
-        limit: int = 100,
-        *,
-        detection_id: str | None = None,
-        track_id: str | None = None,
-    ) -> list[dict]:
-        db = self._require_db()
-        clauses: list[str] = []
-        params: list[object] = []
-        if detection_id is not None:
-            clauses.append("detection_id = ?")
-            params.append(detection_id)
-        if track_id is not None:
-            clauses.append("track_id = ?")
-            params.append(track_id)
-        where = f" WHERE {' OR '.join(clauses)}" if clauses else ""
-        rows = await (
-            await db.execute(
-                f"SELECT * FROM alerts{where} ORDER BY timestamp_ns DESC LIMIT ?",
-                (*params, limit),
-            )
-        ).fetchall()
-        result: list[dict] = []
-        now_ns = time.time_ns()
-        for row in rows:
-            item = dict(row)
-            item["payload"] = _json_loads(item.pop("payload_json"), {})
-            if "updated_ns" not in item or item["updated_ns"] is None:
-                item["updated_ns"] = item["timestamp_ns"]
-            item.update(alert_audio_view(item, now_ns=now_ns))
-            result.append(item)
-        return result
 
     async def list_observations_by_ids(self, observation_ids: list[str]) -> list[dict]:
         db = self._require_db()
@@ -2891,86 +2493,6 @@ class Storage(
         if not snippet_path:
             return None
         return detection_id, str(snippet_path)
-
-    async def insert_alert(
-        self,
-        *,
-        timestamp_ns: int,
-        rule_id: str | None,
-        detection_id: str | None,
-        track_id: str | None,
-        destination: str,
-        priority: str,
-        status: str,
-        payload: dict[str, Any] | None = None,
-        alert_id: str | None = None,
-        evidence_status: str | None = None,
-    ) -> str:
-        db = self._require_db()
-        final_id = alert_id or f"alr-{uuid.uuid4().hex[:16]}"
-        async with self._write_guard():
-            # The linked row may already be cleaned up: store no link, as ON DELETE SET NULL would.
-            await db.execute(
-                """
-                INSERT INTO alerts (
-                    id, timestamp_ns, rule_id, detection_id, track_id,
-                    destination, priority, status, updated_ns, payload_json, evidence_status
-                )
-                VALUES (
-                    ?, ?, ?,
-                    (SELECT id FROM detections WHERE id = ?),
-                    (SELECT id FROM tracks WHERE id = ?),
-                    ?, ?, ?, ?, ?, ?
-                )
-                """,
-                (
-                    final_id,
-                    timestamp_ns,
-                    rule_id,
-                    detection_id,
-                    track_id,
-                    destination,
-                    priority,
-                    status,
-                    timestamp_ns,
-                    _json_dumps(payload or {}),
-                    evidence_status,
-                ),
-            )
-            await self._commit_if_needed(db)
-        return final_id
-
-    async def update_alert_status(
-        self,
-        *,
-        alert_id: str,
-        status: str,
-        updated_ns: int,
-        payload_patch: dict[str, Any] | None = None,
-        only_if_status: str | None = None,
-    ) -> bool:
-        """``only_if_status`` leaves any other status as it is; the patch still applies."""
-        db = self._require_db()
-        async with self._write_guard():
-            row = await (
-                await db.execute("SELECT payload_json FROM alerts WHERE id = ? LIMIT 1", (alert_id,))
-            ).fetchone()
-            if row is None:
-                return False
-            payload = _json_loads(row["payload_json"], {})
-            if payload_patch:
-                payload.update(payload_patch)
-            await db.execute(
-                """
-                UPDATE alerts
-                SET status = CASE WHEN ? IS NULL OR status = ? THEN ? ELSE status END,
-                    updated_ns = ?, payload_json = ?
-                WHERE id = ?
-                """,
-                (only_if_status, only_if_status, status, updated_ns, _json_dumps(payload), alert_id),
-            )
-            await self._commit_if_needed(db)
-        return True
 
     async def insert_transcript(
         self,
@@ -3838,13 +3360,6 @@ class Storage(
         """
         deleted, _artifact_paths = await node_artifact_queries.delete_node_returning_artifact_paths(self, node_id)
         return deleted
-
-    async def recent_alert_count(self, since_ns: int) -> int:
-        db = self._require_db()
-        row = await (
-            await db.execute("SELECT COUNT(1) AS c FROM alerts WHERE timestamp_ns >= ?", (since_ns,))
-        ).fetchone()
-        return int(row["c"] if row is not None else 0)
 
     async def count_nodes_by_status(
         self,
