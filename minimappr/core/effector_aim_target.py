@@ -65,7 +65,8 @@ async def _detection_target(
     if detection.spatial_display_mode == "node_only":
         return PLACED_AT_NODE_REASON
     if not _is_direction_only(detection):
-        return _vec3(track.position_m if track is not None else detection.position_m)
+        use_track = track is not None and _is_located(track)
+        return _vec3(track.position_m if use_track else detection.position_m)
     if camera_position_m is None:
         return "camera_position_unknown"
     bearing_origin = await _bearing_origin(detection, node_position)

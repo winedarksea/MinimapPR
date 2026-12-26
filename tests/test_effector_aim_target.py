@@ -39,6 +39,8 @@ async def test_a_located_detection_is_aimed_at_and_its_track_is_preferred() -> N
     detection = heard_detection()
     assert await _target(detection) == AimTarget(position_m=(1.0, 2.0, 0.0), heard_ns=detection.timestamp_ns)
     assert (await _target(detection, heard_track())).position_m == (3.0, 4.0, 0.0)
+    unlocated = heard_track(capability_tier="classification_only")
+    assert (await _target(detection, unlocated)).position_m == (1.0, 2.0, 0.0)
 
 
 @pytest.mark.asyncio

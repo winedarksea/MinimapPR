@@ -110,6 +110,20 @@ async def test_the_newest_waiting_target_wins_and_the_running_one_finishes(stora
 
 
 @pytest.mark.asyncio
+async def test_a_target_heard_earlier_but_delivered_later_does_not_win(storage: Storage) -> None:
+    camera = _HeldCamera()
+    workers = _workers(camera, storage)
+    await workers.queue(await _request(storage, "running"))
+    await _until(lambda: camera.started)
+    await workers.queue(await _request(storage, "newer"))
+    await workers.queue(await _request(storage, "older", age_seconds=5.0))
+    assert (await _outcome(storage, "older"))[2] == "superseded"
+    camera.release.set()
+    await _until(lambda: not workers.busy_node_ids)
+    assert camera.started == [("cue", "running"), ("cue", "newer")]
+
+
+@pytest.mark.asyncio
 async def test_cameras_do_not_wait_for_each_other(storage: Storage) -> None:
     camera = _HeldCamera()
     workers = _workers(camera, storage)

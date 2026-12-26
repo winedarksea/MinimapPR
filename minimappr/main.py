@@ -1634,7 +1634,9 @@ async def lifespan(app: FastAPI):
         )
         if app.state.site_geometry_publisher is not None:
             app.state.site_geometry_publisher.start()
-        if settings.effectors_enabled:
+        # The api process controls the cameras of a split deployment. A second manager here
+        # would not know of a Stop, a manual hold, arming or new safety settings.
+        if settings.effectors_enabled and settings.process_role == "combined":
             await effector_manager.start()
         if settings.hass_enabled:
             # Only outside the api-only role: two processes publishing the same

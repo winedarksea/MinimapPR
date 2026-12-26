@@ -117,6 +117,9 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   most 0.4 m lower than the camera.
 - **Measure with a tape**, to the tag's center. 10 cm at 3 m is 2 degrees, and it stays in
   every later aim.
+- **Use true north.** Bearings and the site's north axis are true, not magnetic. Set the phone's
+  compass to true north, or add the local declination (east positive) to each reading. A magnetic
+  reading puts the declination, often 5 to 15 degrees, into every aim, and no error figure shows it.
 - **Tape and compass** (`/fit-tape`), for a room without site axes. Give the lens height, each
   tag's straight distance from the lens, height and compass bearing, and some tag-to-tag
   distances. `core/effectors/tag_layout_fit.py` solves tag positions and mount together: the
@@ -132,8 +135,11 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   }
   ```
 - With too few or bunched tags the fit takes the mount as level and says so
-  (`level_mount_reason`). Above 3 degrees average error it saves nothing and names the
-  worst tag (`measurements_disagree:<tag>`).
+  (`level_mount_reason`).
+- **Bad measurements save nothing.** Above 3 degrees average error, or with a tape measurement more
+  than 6 standard deviations off, the answer names the worst tag (`measurements_disagree:<tag>`).
+  A level mount that would have to tilt more than 10 degrees gives `mount_tilt_implausible`. One
+  tag fits every other mistake perfectly, so check it with `/check` on a second tag or by eye.
 - **Measured on the RLC-823S1 (2026-12-25, tags 1.1 to 2.7 m away, tape and compass fit).**
   - Tags left out of the fit: 2.2 and 2.6 degrees off (tag 0, with the other three all more than
     30 degrees to one side) and 1.8 and 1.9 (tag 1). This includes the tape error, about 1 degree
@@ -150,6 +156,8 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   - It cannot see a blocked head whose count runs on, or a shift while the server was not
     connected. **Run `/check` after a power cut or reconnect.** `checked_since_connect` says
     whether that happened. More than 4 degrees off fails the check (`calibration_shifted`).
+  - A shift is saved with the calibration, so aiming stays refused after a reconnect or restart,
+    until a check passes or the tags are recorded and fitted again.
 - The result is stored in `capability_config.ptz_calibration`. Changing the camera's position,
   flip or mirror makes it outdated, and aiming is refused (`calibration_outdated:<what>`).
 - Status then also reports `bearing_deg` (clockwise from north) and `elevation_deg`.
@@ -158,8 +166,9 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 
 ## Automatic aim (rules)
 
-A rule can turn a camera to what was heard. No default rule does. Add one on the Rules page
-or with `PUT /api/v1/rules`:
+A rule can turn a camera to what was heard. No default rule does. Add one on the Rules page.
+`PUT /api/v1/rules` replaces **all** rules: read them with `GET /api/v1/rules`, append this one,
+and send the whole list back as `{"rules": [...]}`.
 
 ```json
 {
@@ -188,9 +197,13 @@ arming behaved as described below. Real audio has not been tested.
 | `capture` | Saves a still from wherever the camera points. Needs no position. |
 | `cue_and_capture` | Aims, waits for arrival and saves a still linked to the detection and track. No arrival, no still. |
 
+**Not in a split deployment.** With `MINIMAPPR_PROCESS_ROLE` set to `api` and `ingest`, only the
+api process connects to cameras, so manual control and Stop work there but rules cannot aim: the
+alert says `not_found`. Automatic aim needs the default `combined` role.
+
 **The pipeline only queues.** Each camera has one background worker
 (`core/effectors/automatic_aim.py`), which exists only while there is work. It finishes the
-move it is on, then takes the newest target. Older ones that were waiting are `superseded`.
+move it is on, then takes the target heard last. Older ones that were waiting are `superseded`.
 A target that waits for the rate limit can also be replaced. Aims go through the same
 [interlocks](#safety-interlocks) and movement ownership as before.
 
@@ -252,7 +265,8 @@ so `data/config.yml` ignores them.
 ## Safety interlocks
 
 `EffectorManager._check_interlocks` (`minimappr/core/effectors/registry.py`) runs before
-every movement command. It checks the node's `safety` block, which you edit with
+every aim at a site position (rules, `aim`). `move`, `center` and calibration follow arming
+only, and `stop` skips every check. It checks the node's `safety` block, which you edit with
 `PATCH /api/v1/nodes/{node_id}/safety`:
 
 | Check | Rejection | Config |

@@ -87,6 +87,8 @@ def test_put_rules_validates_and_round_trips(monkeypatch: pytest.MonkeyPatch, tm
     rules_path = _configure_env(monkeypatch, tmp_path)
 
     with TestClient(app) as client:
+        # One bare rule is not an empty rule list, which would delete all rules.
+        assert client.put("/api/v1/rules", json=_sample_rule("bare")).status_code == 422
         bad_response = client.put("/api/v1/rules", json={"rules": [{"id": "", "actions": []}]})
         assert bad_response.status_code == 422
 

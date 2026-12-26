@@ -98,9 +98,12 @@ class _CameraQueue:
     worker: asyncio.Task[None] | None = None
 
     def put(self, request: CameraRequest) -> list[CameraRequest]:
-        """Add ``request``; returns the waiting ones it replaces."""
+        """Add ``request``; returns those not needed any more, which can be ``request`` itself."""
         replaced: list[CameraRequest] = []
         if request.aims:
+            if any(waiting.aims and waiting.heard_ns > request.heard_ns for waiting in self.waiting):
+                # Slow classification can deliver an older sound after a newer one.
+                return [request]
             # Stills behind a replaced aim go too: they would show the new target.
             while any(waiting.aims for waiting in self.waiting):
                 replaced.append(self.waiting.pop())

@@ -1153,7 +1153,11 @@ class RuleModel(BaseModel):
 
 
 class RulesConfigUpdate(BaseModel):
-    rules: list[RuleModel] = Field(default_factory=list)
+    # Replaces every rule, so a body that is no rule list (such as one bare rule) must
+    # be refused, not read as an empty list.
+    model_config = ConfigDict(extra="forbid")
+
+    rules: list[RuleModel]
 
 
 class RulesConfigResponse(BaseModel):
