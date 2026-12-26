@@ -2,11 +2,9 @@
 //! The review in it goes to the drafts store (`state::review_drafts`), not into `Detection`.
 
 use super::classifier_scores::{classifier_score_evidence, ClassifierScoreEvidence, ScoresByKey};
-use crate::api::http_failure_text;
+use crate::api::get_detection_record;
 use crate::state::review_drafts::SavedReview;
 use crate::state::ReviewDrafts;
-use crate::url_encoding::encode_uri_component_pure;
-use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -102,12 +100,7 @@ pub(super) fn load_detection_record_on_mount(
 }
 
 async fn fetch_detection_record(detection_id: &str) -> Result<(Detection, SavedReview), String> {
-    let url = format!("/api/v1/detections/{}", encode_uri_component_pure(detection_id));
-    let response = Request::get(&url).send().await.map_err(|error| error.to_string())?;
-    if !response.ok() {
-        return Err(http_failure_text(response).await);
-    }
-    let record = response.json::<serde_json::Value>().await.map_err(|error| format!("parse: {error}"))?;
+    let record = get_detection_record(detection_id).await?;
     let saved_review = SavedReview::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
     let detection = Detection::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
     Ok((detection, saved_review))

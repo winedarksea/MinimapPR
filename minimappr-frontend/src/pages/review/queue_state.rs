@@ -6,7 +6,7 @@
 use super::queue_order::{call_progress, next_step, CallProgress, NextStep};
 use crate::api::{get_review_queue_page, ReviewQueueCall, ReviewQueuePage, ReviewQueueScope, ReviewQueueToggles};
 use crate::audio::detection_analysis::{ReviewDecision, ReviewSaveOutcome};
-use crate::state::review_drafts::{ReviewDraftStatus, ReviewField};
+use crate::state::review_drafts::ReviewDraftStatus;
 use crate::state::{ReviewDrafts, ReviewState};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -45,6 +45,10 @@ pub struct ReviewQueue {
     /// Counts the lists asked for; an answer to an older one is dropped.
     list_number: RwSignal<u32>,
     opening_number: RwSignal<u32>,
+    /// Opened by the queue itself, and its latest record has not arrived yet.
+    unread_next_id: RwSignal<Option<String>>,
+    /// Already decided when the queue came to them, since the person's last action.
+    pub passed_over: RwSignal<Vec<(String, ReviewState)>>,
     drafts: RwSignal<ReviewDrafts>,
 }
 
@@ -65,6 +69,8 @@ impl ReviewQueue {
             is_waiting_to_move_on: RwSignal::new(false),
             list_number: RwSignal::new(0),
             opening_number: RwSignal::new(0),
+            unread_next_id: RwSignal::new(None),
+            passed_over: RwSignal::new(Vec::new()),
             drafts,
         };
         queue.reload();
@@ -77,6 +83,7 @@ impl ReviewQueue {
         self.first_page.set(QueueLoad::Loading);
         self.further_page.set(QueueLoad::Loaded);
         self.is_waiting_to_move_on.set(false);
+        self.passed_over.set(Vec::new());
         self.fetch(None);
     }
 
@@ -136,7 +143,14 @@ impl ReviewQueue {
         }
     }
 
-    pub fn open(self, call_id: Option<String>) {
+    /// As a person asked. Such a call is shown also when it has a decision.
+    pub fn open(self, call_id: String) {
+        self.passed_over.set(Vec::new());
+        self.unread_next_id.set(None);
+        self.show(Some(call_id));
+    }
+
+    fn show(self, call_id: Option<String>) {
         self.is_waiting_to_move_on.set(false);
         if self.open_call_id.with_untracked(|open| *open == call_id) {
             return;
@@ -164,13 +178,14 @@ impl ReviewQueue {
         match next_step(&progress, current, self.next_cursor.with_untracked(Option::is_some)) {
             NextStep::Open(index) => {
                 let next_id = self.calls.with_untracked(|calls| calls[index].id.clone());
-                self.open(Some(next_id));
+                self.unread_next_id.set(Some(next_id.clone()));
+                self.show(Some(next_id));
             }
             NextStep::LoadMore => {
                 self.is_waiting_to_move_on.set(true);
                 self.load_further_page();
             }
-            NextStep::Finished => self.open(None),
+            NextStep::Finished => self.show(None),
         }
     }
 
@@ -179,12 +194,34 @@ impl ReviewQueue {
         self.skipped_ids.update(|skipped| {
             skipped.insert(id);
         });
+        self.go_to_next_call();
+    }
+
+    /// Leaves the open call as a person asked.
+    pub fn go_to_next_call(self) {
+        self.passed_over.set(Vec::new());
+        self.move_on();
+    }
+
+    /// The latest record of `call_id` is in the drafts store. The list may be older: a call that
+    /// somebody decided since is passed over, so that no decision is replaced unseen.
+    pub fn take_loaded_record(self, call_id: &str) {
+        if self.unread_next_id.with_untracked(|unread| unread.as_deref() != Some(call_id)) {
+            return;
+        }
+        self.unread_next_id.set(None);
+        let Some(call) = untrack(|| self.known_call(call_id)) else { return };
+        let CallProgress::Decided(decision) = untrack(|| self.progress(&call)) else { return };
+        if self.drafts.with_untracked(|drafts| drafts.has_changes_a_save_would_keep(call_id)) {
+            return;
+        }
+        self.passed_over.update(|passed_over| passed_over.push((call.label, decision)));
         self.move_on();
     }
 
     pub fn open_skipped_calls_again(self) {
         self.skipped_ids.update(HashSet::clear);
-        self.move_on();
+        self.go_to_next_call();
     }
 
     /// Moves on after a saved decision on the open call, unless something was typed since it was
@@ -198,10 +235,10 @@ impl ReviewQueue {
             });
         }
         let is_open = self.open_call_id.with_untracked(|open| open.as_ref() == Some(detection_id));
-        if !is_open || self.drafts.with_untracked(|drafts| has_changes_a_save_would_keep(drafts, detection_id)) {
+        if !is_open || self.drafts.with_untracked(|drafts| drafts.has_changes_a_save_would_keep(detection_id)) {
             return false;
         }
-        self.move_on();
+        self.go_to_next_call();
         true
     }
 
@@ -223,64 +260,35 @@ impl ReviewQueue {
         });
     }
 
-    /// Calls other than the open one whose review did not reach the server.
-    pub fn calls_not_saved(self) -> Vec<ReviewQueueCall> {
+    /// The decision that is stored for the open call.
+    pub fn decision_of_open_call(self) -> Option<ReviewState> {
+        let call = self.known_call(&self.open_call_id.get()?)?;
+        match self.progress(&call) {
+            CallProgress::Decided(decision) => Some(decision),
+            CallProgress::Waiting | CallProgress::Skipped => None,
+        }
+    }
+
+    /// Calls other than the open one whose review did not reach the server, or perhaps did not.
+    pub fn calls_not_saved(self) -> Vec<(ReviewQueueCall, ReviewDraftStatus)> {
         let open_id = self.open_call_id.get();
-        let mut not_saved: Vec<ReviewQueueCall> = self.known_calls.with(|known| {
+        let mut not_saved: Vec<(ReviewQueueCall, ReviewDraftStatus)> = self.known_calls.with(|known| {
             self.drafts.with(|drafts| {
                 known
                     .values()
                     .filter(|call| Some(&call.id) != open_id.as_ref())
-                    .filter(|call| matches!(drafts.status(&call.id), ReviewDraftStatus::SaveFailed { .. }))
-                    .cloned()
+                    .map(|call| (call.clone(), drafts.status(&call.id)))
+                    .filter(|(_, status)| match status {
+                        ReviewDraftStatus::SaveFailed { .. } | ReviewDraftStatus::SaveUnanswered { .. } => true,
+                        ReviewDraftStatus::NotLoaded
+                        | ReviewDraftStatus::Loaded
+                        | ReviewDraftStatus::Dirty
+                        | ReviewDraftStatus::Saving => false,
+                    })
                     .collect()
             })
         });
-        not_saved.sort_by_key(|call| std::cmp::Reverse(call.timestamp_ns));
+        not_saved.sort_by_key(|(call, _)| std::cmp::Reverse(call.timestamp_ns));
         not_saved
-    }
-
-    /// Closing the browser page now would lose something a person entered.
-    pub fn would_lose_entries(self) -> bool {
-        self.known_calls.with_untracked(|known| {
-            self.drafts.with_untracked(|drafts| {
-                known.keys().any(|id| match drafts.status(id) {
-                    ReviewDraftStatus::Saving | ReviewDraftStatus::SaveFailed { .. } => true,
-                    ReviewDraftStatus::Dirty => has_changes_a_save_would_keep(drafts, id),
-                    ReviewDraftStatus::NotLoaded | ReviewDraftStatus::Loaded => false,
-                })
-            })
-        })
-    }
-}
-
-/// The label typed before a rejection is always left over: the server stores none with it.
-fn has_changes_a_save_would_keep(drafts: &ReviewDrafts, detection_id: &str) -> bool {
-    let is_rejected = drafts.saved(detection_id).is_some_and(|saved| saved.review_state == ReviewState::Rejected);
-    drafts
-        .unsaved_fields(detection_id)
-        .iter()
-        .any(|field| !is_rejected || matches!(field, ReviewField::Notes | ReviewField::TrainingUse))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::review_drafts::SavedReview;
-
-    #[test]
-    fn only_a_label_left_over_from_a_rejection_is_no_loss() {
-        let mut drafts = ReviewDrafts::default();
-        let saved = |review_state| SavedReview { label: Some("Robin".into()), review_state, ..SavedReview::default() };
-        drafts.load_succeeded("a", saved(ReviewState::Rejected));
-        drafts.load_succeeded("b", saved(ReviewState::Confirmed));
-        assert!(!has_changes_a_save_would_keep(&drafts, "a"));
-        for id in ["a", "b"] {
-            drafts.edit(id, |draft| draft.label = "Veery".to_string());
-        }
-        assert!(!has_changes_a_save_would_keep(&drafts, "a"));
-        assert!(has_changes_a_save_would_keep(&drafts, "b"));
-        drafts.edit("a", |draft| draft.notes = "typed later".to_string());
-        assert!(has_changes_a_save_would_keep(&drafts, "a"));
     }
 }

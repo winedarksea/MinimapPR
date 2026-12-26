@@ -65,7 +65,9 @@
 /* It takes the focus after a decision, so that the keyboard goes on from here. */
 .review-panel:focus { outline: none; }
 .review-panel:focus-visible { box-shadow: inset 0 0 0 2px var(--md-sys-color-primary); }
-.review-place-notice { margin-bottom: 8px; color: var(--md-sys-color-on-surface-variant); }
+.review-passed-over:empty { display: none; }
+.review-passed-over,
+.review-place-notice { margin: 0 0 8px; color: var(--md-sys-color-on-surface-variant); }
 .review-message {
   max-width: 60ch;
   margin: 48px auto;

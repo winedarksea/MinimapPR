@@ -9,6 +9,7 @@ use crate::layers::cop_highlight::detection_map_anchor;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::CenterOnMapButton;
 use crate::state::{AppState, Detection, LocationEvidence, ReviewState};
+use crate::voice_labels::is_voice;
 use leptos::prelude::*;
 
 fn review_badge_class(review_state: ReviewState) -> &'static str {
@@ -48,6 +49,12 @@ fn technical_rows(call: &Detection) -> Vec<(&'static str, String)> {
         rows.push(("Covariance", covariance_text(call.position_covariance_m2.as_ref())));
     }
     rows
+}
+
+/// By the model's label or by the one a person gave, as the review queue sees it.
+fn is_voice_call(call: &Detection) -> bool {
+    is_voice(call.label.as_deref(), call.label_category.as_deref())
+        || is_voice(call.review_label.as_deref(), call.review_label_category.as_deref())
 }
 
 #[component]
@@ -95,7 +102,7 @@ pub fn SelectedCall(call: Memo<Detection>, #[prop(into)] is_in_feed: Signal<bool
         <PlaceBlock place=Signal::derive(move || call.with(|call| place_of_call(call, now_ms.get()))) />
         <ActionRow>
             <ReviewLink call_id=review_call_id />
-            <TrendsLink label />
+            <TrendsLink label is_voice=Signal::derive(move || call.with(is_voice_call)) />
             {move || view! { <DetectionAudioActions event_id=event_id.clone() has_audio=has_audio.get() /> }}
             <CenterOnMapButton map_anchor title="Center the map on where this was, or on what heard it" />
         </ActionRow>

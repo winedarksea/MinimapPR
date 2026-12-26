@@ -9,13 +9,13 @@ mod review_address;
 
 use crate::audio::detection_analysis::{takes_typed_letters, ReviewQueueHost};
 use crate::state::AppState;
-use leptos::ev;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_location, use_navigate};
 use leptos_router::NavigateOptions;
 use open_call::OpenCall;
 use queue_list::ReviewQueueList;
 use queue_state::ReviewQueue;
+use queue_text::{not_saved_text, passed_over_text};
 pub use review_address::review_address;
 use review_address::{read_review_query, REVIEW_PATH};
 use wasm_bindgen::JsCast;
@@ -36,15 +36,6 @@ fn write_address(queue: ReviewQueue) {
     });
 }
 
-fn ask_before_losing_entries(queue: ReviewQueue) {
-    let listener = window_event_listener(ev::beforeunload, move |event| {
-        if queue.would_lose_entries() {
-            event.prevent_default();
-        }
-    });
-    on_cleanup(move || listener.remove());
-}
-
 /// The focus is on something of the old call, which is about to go, or on nothing.
 fn focus_goes_with_the_call(panel: &web_sys::Element) -> bool {
     let focused = web_sys::window().and_then(|window| window.document()).and_then(|document| document.active_element());
@@ -57,7 +48,6 @@ pub fn ReviewPage() -> impl IntoView {
     let (asked_call_id, toggles) = read_review_query(&use_location().search.get_untracked());
     let queue = ReviewQueue::new(asked_call_id, toggles, drafts);
     write_address(queue);
-    ask_before_losing_entries(queue);
 
     let panel = NodeRef::<leptos::html::Section>::new();
     // `may_move_on` tells whether it did. The keyboard then goes on at the next call instead of
@@ -76,7 +66,14 @@ pub fn ReviewPage() -> impl IntoView {
             });
         }),
         may_decide: queue.may_decide.into(),
+        on_record_loaded: Callback::new(move |call_id: String| queue.take_loaded_record(&call_id)),
     };
+    let on_next_call = Callback::new(move |()| {
+        keep_focus_through(&|| {
+            queue.go_to_next_call();
+            true
+        });
+    });
     let on_review_outcome = Callback::new(move |outcome| {
         keep_focus_through(&|| queue.take_save_outcome(&outcome));
     });
@@ -100,16 +97,19 @@ pub fn ReviewPage() -> impl IntoView {
                 node_ref=panel
                 on:keydown=leave_text_field
             >
-                {move || queue.calls_not_saved().into_iter().map(|call| view! {
+                {move || queue.calls_not_saved().into_iter().map(|(call, status)| view! {
                     <div class="daily-error" role="alert">
-                        {format!("The review of {} was not saved. What you entered is kept.", call.label)}
+                        {not_saved_text(&call.label, &status)}
                         " "
-                        <button type="button" class="btn-sm" on:click=move |_| queue.open(Some(call.id.clone()))>
+                        <button type="button" class="btn-sm" on:click=move |_| queue.open(call.id.clone())>
                             "Go back to it"
                         </button>
                     </div>
                 }).collect_view()}
-                <OpenCall queue queue_host on_review_outcome />
+                <p class="review-passed-over" role="status">
+                    {move || queue.passed_over.with(|calls| passed_over_text(calls))}
+                </p>
+                <OpenCall queue queue_host on_review_outcome on_next_call />
             </section>
         </div>
     }

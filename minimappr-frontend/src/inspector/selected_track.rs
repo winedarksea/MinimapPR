@@ -11,6 +11,7 @@ use crate::panels::live_row::CenterOnMapButton;
 use crate::panels::tracks::track_score_text;
 use crate::state::{LocationEvidence, Track};
 use crate::ui::{short_id, track_status_chip_class};
+use crate::voice_labels::is_voice;
 use leptos::prelude::*;
 
 const SHORT_TRACK_ID_LENGTH: usize = 8;
@@ -63,7 +64,12 @@ pub fn SelectedTrack(track: Memo<Track>) -> impl IntoView {
         <PlaceBlock place=Signal::derive(move || track.with(place_of_track)) />
         <ActionRow>
             <TrackAudioActions track_id />
-            <TrendsLink label=Signal::derive(move || track.with(|track| track.label.clone())) />
+            <TrendsLink
+                label=Signal::derive(move || track.with(|track| track.label.clone()))
+                is_voice=Signal::derive(move || {
+                    track.with(|track| is_voice(track.label.as_deref(), track.label_category.as_deref()))
+                })
+            />
             <CenterOnMapButton map_anchor title="Center the map on the track's marker" />
         </ActionRow>
         <TechnicalDetails rows=Signal::derive(move || track.with(technical_rows)) />

@@ -97,6 +97,16 @@ pub(super) fn training_choice_explanation(chosen: TrainingUse, has_stored_clip: 
     Some(sentences)
 }
 
+/// Instead of the explanation, for a call without a clip.
+pub(super) fn missing_clip_text(chosen: TrainingUse) -> &'static str {
+    match chosen {
+        TrainingUse::NotIncluded => "This call has no clip, so it cannot be a training example.",
+        TrainingUse::PositiveExample | TrainingUse::NegativeExample => {
+            "This call has no clip, so it cannot be a training example. Choose “Do not include” to confirm it."
+        }
+    }
+}
+
 /// The review as the server last answered it.
 pub(super) fn stored_review_text(saved: &SavedReview) -> String {
     let label = saved.review_label.as_ref().or(saved.label.as_ref()).map(|label| {

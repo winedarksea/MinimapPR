@@ -25,7 +25,10 @@ pub(super) fn draft_status_text(
             ))
         }
         ReviewDraftStatus::Dirty => Some("Unsaved changes.".to_string()),
-        ReviewDraftStatus::NotLoaded | ReviewDraftStatus::Loaded | ReviewDraftStatus::SaveFailed { .. } => None,
+        ReviewDraftStatus::NotLoaded
+        | ReviewDraftStatus::Loaded
+        | ReviewDraftStatus::SaveFailed { .. }
+        | ReviewDraftStatus::SaveUnanswered { .. } => None,
     }
 }
 

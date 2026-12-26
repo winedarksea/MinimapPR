@@ -11,6 +11,8 @@ pub struct ReviewQueueHost {
     /// False for a moment after another call was opened: the second click of a double click
     /// would otherwise decide a call nobody has seen.
     pub may_decide: Signal<bool>,
+    /// The latest record of this call arrived; it may say that somebody decided it meanwhile.
+    pub on_record_loaded: Callback<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

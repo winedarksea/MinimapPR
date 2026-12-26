@@ -51,6 +51,7 @@ pub struct ReviewQueuePage {
 pub enum NotListedReason {
     Decided,
     NotRecent,
+    AheadOfClock,
     Voice,
     Uncertain,
     NotABird,
