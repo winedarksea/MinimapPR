@@ -15,6 +15,8 @@ Core release requirements live in [AGENTS.md](AGENTS.md).
 - [ ] **Point-network clip label replaces the sidecar label** — the Python classifier may use a different model or vocabulary from the sidecar's BirdNET. The replaced label is kept in provenance; decide whether replacing is right.
 - [ ] **Drone recordings and the calibration routine** — confirm the intent, probably promoting drone clips from calibration bundles into `data/training` for `scripts/train_drone_head.py`.
 - [ ] **Stem file names that collide after sanitizing** — the stems export raises an error. Decide whether to rename instead.
+- [ ] **Omni scanner coverage** — it reads 21 s of every 30 s. Reading everything means about 43 % more scans; measure the load first.
+- [ ] **TensorFlow oneDNN is off** — its generated code grew without limit with each new clip length. Long clips may use slightly more CPU. To turn it back on, set `TF_ENABLE_ONEDNN_OPTS=1`; feeding YAMNet a few fixed clip lengths would keep growth near 55 MB (`scripts/bench/yamnet_onednn_gate.py`).
 - [ ] **Planar board redesign** — nested aperture or 5× PDM planar (`firmware/nodes/sirith_planar/BOARD_REDESIGN_ASSESSMENT.md`).
 
 ### Flags that ship off, and what would turn them on
@@ -45,6 +47,8 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 - [ ] **Deploy current `main` to the boxes** — follow `docs/deploy_checklist_2026_12_12.md`. Also check each live config for `beamformer_type: mvdr`, which now fails at startup. The Bluefin deploy needs approval.
 - [ ] **Trigger settings on the boxes** — the relative trigger, median-channel level and same-sound check are on by default since 2026-12-24, on both ingest paths. Remove old overrides from live configs, mini250 included.
 - [ ] **Check after deploy** — on Bluefin, operator position overrides reach Rust ingest. On the live tetra, the per-sensor own-floor gate admits the weak channel. Re-read the ingest gap counters.
+- [ ] **mini250, 24 hours after the 0.3.0 deploy** — generated code under 100 MB, no build-up of dead connections, no event-loop stall over 100 ms, no lost audio during housekeeping. Also coyote alerts and candidates per day.
+- [ ] **mini250: temporary coyote rule** — `data/retention_policy.json` keeps every coyote row 180 days (`temporary-coyote-review-180d`). Remove it once the confirmed calls are kept some other way.
 - [ ] **Redeploy the field relay worker** so phones get typed 429 refusals.
 - [ ] **crates.io Trusted Publishing for `minimappr-core`** — the CI job exists (`.github/workflows/workflow.yml`). After the first manual publish, add the GitHub publisher on crates.io (owner `winedarksea`, repo `MinimapPR`, workflow `workflow.yml`, environment `release`). Once CI has published once, turn on "trusted publishing only" and revoke the local token.
 - [ ] **Field app: drone-head training-data licence** — settle it before distributing the app.
@@ -72,6 +76,8 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 - [ ] **Bluefin A4 trial-flags window** — needs streaming nodes (`docs/field_mode_progress/bluefin_live_trial.md`).
 - [ ] **Replay a surveyed session** — a speaker session with a rotated array, a position override and a node reboot. Compare deployed and replayed geometry, pairs, range status and truth uncertainty.
 - [ ] **Data to collect** — distant gunshots (YAMNet labelling is untested on real ones), more coyote, and at least two field recordings per bird species for the "find similar" evaluation. Outdoor bird recordings would also settle intra-array PHAT-β 0.5 vs 0.7. Record them at measured directions: in simulation 0.5 with a 200 Hz floor cuts the median bearing error by 14 % but makes gunshots about 30 % worse, so 0.7 and 50 Hz stay (`docs/point_network_bakeoff.md`, "Band floor and PHAT weighting").
+- [ ] **Outage firmware on hardware** — keeping a batch through short Wi-Fi outages passes host tests only. Flash the test node, compare old and new, then the live node over USB.
+- [ ] **Cause of the Wi-Fi-like bursts** — compare the server's outage records (`audio_outages`) with the access point's logs.
 
 ### Quiet-machine runs
 
@@ -146,6 +152,7 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — replay ignores `position_std_m`, position source and orientation; the capture API stores static truth events only and scoring ignores truth accuracy; no per-frame boot session or holdover; an unmeasured mount looks recorded; no `cluster_id`; full-app replay ignores operator overrides; sessions are capped at 120 s.
 - [ ] **Replay clock override is per `IngestProcessor`**, so live frames during a replay share it. The replay scripts also raise `UnreportedBundleClockError` on real bundles with no clock class.
 - [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.
+- [ ] **Rounding decides the shape of some bearing regions** — with rank-deficient pairs, the "bearing condition < 1e8" check flips between a cone and a capped axis, so two builds of the same code can publish very different regions.
 
 ### Tracking and reporting
 
@@ -165,6 +172,9 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Pink noise labelled as owls and herons** — steady pink noise gave 2 false birds in 4 h on a single-mic node and 2 on a 2-mic node. The texture gate marks them but does not hide them. Check it on real clips (`scripts/validate_texture_gate.py --dir data/snippets`) before letting it hide results. It also misses bursts inside a longer window, which needs a loud-frame flatness measure (`tests/test_texture_gate_pink_noise_bird.py`).
 - [ ] **High-band reference-mic flag is not reported as restart-required** — the omni scanner reads `classifier_render_high_band_reference_mic_enabled` once at start, and the scan in `config_patch_restart_keys.py` misses it.
 - [ ] **Reference-mic crossover is hard-coded** (400 Hz / 0.15 width) on both sides, not the existing crossover Settings.
+- [ ] **"Position only" alerts miss a pair of calls** — a loud direction-only call followed by a quieter position fix gives no alert (`EntityReportingCoordinator._evaluate_call`). An extra pass for position-only rules would fix it.
+- [ ] **Coyote score bars rest on three bouts** — `coyote_label_min_score` 0.2 and `coyote_candidate_min_score` 0.05. Label the stored candidates, then set both again, and train a ranker once there are at least five separate bouts.
+- [ ] **Browse coyote candidates** — they are stored, but there is no page to play them.
 
 ### Speech
 
@@ -245,6 +255,12 @@ Status: [docs/field_mode_progress/summary.md](docs/field_mode_progress/summary.m
 - [ ] **Cleanup gaps** — `data/captures` is not covered by `cleanup full`, and a camera's live-view JPEG stays behind when its node is deleted.
 - [ ] **The API process has no audio buffer**, so speech and recording need the combined role. Document it or relay.
 - [ ] **Large files** — `fusion_node.py` is about 4,200 lines and `dsp_worker.rs` about 860, against the 500-line guideline.
+- [ ] **Write batches that read first** — `begin_batch` should use `BEGIN IMMEDIATE` everywhere; a stale snapshot can lose a detection (rare).
+- [ ] **Stopping the parent process alone** — SIGTERM to a split `serve` parent can leave its ingest process on the port, and the next start accepts it as its own. A normal stop is fine since 0.3.0; check the port until the start refuses a stranger.
+- [ ] **Combined mode: slow browser** — an overflow broadcast can hold an audio reply up to 2 s.
+- [ ] **Rust sidecar parity** — no dedup of re-sent batches and no TCP keepalive on its listener.
+- [ ] **Database file never shrinks much** — `PRAGMA incremental_vacuum` frees one page per call.
+- [ ] **Tests that depend on machine load** — `test_soak_harness_short_run_passes` fails about half the time (its limit sits on the usual count), and the four-node 1 km cells sometimes. Fix the limits or make them deterministic.
 
 ### Web UI
 

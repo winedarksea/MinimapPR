@@ -6,6 +6,8 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
 
 ## Before restarting
 
+- [ ] **Stop both processes in split mode.** Before 0.3.0, stopping the parent can leave the ingest process on its port, and the new server would then use the old one. Check that both ports are free before starting.
+
 - [ ] **Remove dead keys from live `config.yml` / `data/` overrides.** Unknown keys are dropped with a warning, but clean them up:
   - `cross_node_beam_*`
   - `localization_cross_node_max_baseline_m`
@@ -50,6 +52,11 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
 | Coyotes (2026-12-25) | label and `coyote_alert` need BirdNET's coyote score, 0.2 or more | A saved `coyote_alert` gets the minimum when it is read. Possible coyotes are kept 180 days (at most about 23 GB), so remove the retention rule `temporary-coyote-review-180d` once this runs. [Details](classifier_routing.md#coyote-score). |
 | Non-events (2026-12-25) | silence, white and pink noise, static, wind and plain indoor or outdoor scenes save no audio | The entry stays. A clip keeps its audio when another classifier found something in it, when an animal class scores `non_event_animal_min_score` (0.2) or more, or when it is a coyote candidate. The reviewed list is in `core/non_event_audio.py`. |
 | Speech in alert clips (2026-12-25) | a YAMNet speech label no longer withholds or deletes an alert's audio | Only exclusion zones, speech the speech pipeline bars, retention rules and the audio opt-out do. Zones denied to speech capture protect alert clips only while the speech pipeline runs; draw an exclusion zone where nothing may be recorded. |
+| Omni scanner (0.3.0) | scans only a node's new audio, and starts straight after an outage | Trigger and omni delays are reported separately. |
+| TensorFlow oneDNN (0.3.0) | **off** | Its generated code grew without limit. `TF_ENABLE_ONEDNN_OPTS=1` turns it back on. Memory per process is in `/api/v1/system/diagnostics`. |
+| Outage records (0.3.0) | each audio gap over 2 s is stored with its length and cause | Kept 90 days. |
+| Localization with wrong pairs (0.3.0) | `localization_tdoa_outlier_scale_seconds` = 0, off | No change. See `point_network_bakeoff.md`, "Outlier scale". |
+| Retention (0.3.0) | works through the table in pages | `retention_policy_rows_per_cycle` 500, `snippet_orphan_sweep_interval_seconds` 3600. |
 
 ## New flags shipped off (decide later)
 
