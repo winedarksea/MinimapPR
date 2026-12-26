@@ -70,6 +70,7 @@ fn App() -> impl IntoView {
                         <Route path=path!("labels")   view=pages::analysis::labels::LabelSummaryView />
                         <Route path=path!("labels/:id") view=pages::analysis::labels::LabelDetailView />
                         <Route path=path!("heatmap")  view=pages::analysis::heatmap::GeoHeatmapView />
+                        <Route path=path!("calls")    view=pages::analysis::calls::CallListView />
                     </ParentRoute>
 
                     <ParentRoute path=path!("/audio") view=pages::audio::AudioLayout>
