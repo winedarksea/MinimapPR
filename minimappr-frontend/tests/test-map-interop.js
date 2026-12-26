@@ -242,6 +242,51 @@ test("a layer can be removed while other data is loading", () => {
   interop._test.useMapForTest(null);
 });
 
+/** The weight MapLibre works out for a place with `value` calls. Knows only the operators in use. */
+function heatWeight(expression, value) {
+  if (!Array.isArray(expression)) return expression;
+  const [operator, ...operands] = expression;
+  if (operator === "get") return { value }[operands[0]];
+  const numbers = operands.map((operand) => heatWeight(operand, value));
+  return { max: Math.max, min: Math.min, sqrt: Math.sqrt, "/": (a, b) => a / b }[operator](...numbers);
+}
+
+function mapWithPaint() {
+  const map = stubMap();
+  map.styleLoaded = true;
+  map.setPaintProperty = (layerId, property, value) => { map.getLayer(layerId).paint[property] = value; };
+  map.heatWeightOf = (value) => heatWeight(map.getLayer("heatmap").paint["heatmap-weight"], value);
+  return map;
+}
+
+test("the heat layer follows the busiest place of the answer drawn last", () => {
+  const interop = globalThis.mapInterop;
+  const map = mapWithPaint();
+  interop._test.useMapForTest(map);
+  interop.setHeatmapPoints([], 1); // As the page does before its first answer.
+  interop.setHeatmapPoints([[45, -93, 10_000], [45, -92, 100], [45, -91, 1]], 10_000);
+  assert.equal(map.heatWeightOf(10_000), 1);
+  assert.ok(map.heatWeightOf(100) < 0.5, "a place with a hundredth of the calls is as hot as the busiest");
+  assert.ok(map.heatWeightOf(1) >= 0.2, "one busy place hides the others");
+  interop.setHeatmapPoints([[45, -93, 4]], 4);
+  assert.equal(map.heatWeightOf(4), 1);
+  interop._test.useMapForTest(null);
+});
+
+test("the view of a single place keeps its surroundings", () => {
+  const interop = globalThis.mapInterop;
+  const map = mapWithPaint();
+  const fits = [];
+  map.fitBounds = (_bounds, options) => fits.push(options);
+  const { LngLatBounds } = globalThis.maplibregl;
+  globalThis.maplibregl.LngLatBounds = class { extend() {} isEmpty() { return false; } };
+  interop._test.useMapForTest(map);
+  interop.fitBoundsLatLons([[45, -93], [45, -93]]);
+  assert.ok(fits[0].maxZoom <= 18, `zoom limit ${fits[0].maxZoom}`);
+  interop._test.useMapForTest(null);
+  globalThis.maplibregl.LngLatBounds = LngLatBounds;
+});
+
 const trackColors = {
   track: "#track",
   trackCoasting: "#coasting",
