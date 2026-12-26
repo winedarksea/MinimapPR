@@ -14,6 +14,9 @@ const REPORT_TRUSTED_SECONDS: f64 = 15.0;
 /// Longer ago than this, the last sound is no proof of how it is now, and its age is told.
 const LAST_SOUND_PROVES_FOR_SECONDS: f64 = 300.0;
 
+/// Too few to call it a stop: a stage that mostly works has 4 failures in a row now and then.
+const FAILED_SOUNDS_TOLD_FROM: u32 = 4;
+
 /// Why the server says that detection has stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {
@@ -65,6 +68,8 @@ pub enum DetectionState {
     NoSensorOnline,
     /// Sounds are processed, and none was a call: usual on a quiet site.
     NothingRecognised,
+    /// For a while nothing went through, and all that was heard failed.
+    LastSoundsFailed { count: u32 },
     /// No fault is known, but no sound went through yet either.
     NothingExaminedYet,
     /// It worked when there was something to hear, which is long ago.
@@ -86,9 +91,14 @@ impl DetectionState {
             }
             Some(false) => {}
         }
+        let has_recent_proof =
+            health.seconds_since_last_examined_sound.is_some_and(|seconds| seconds <= LAST_SOUND_PROVES_FOR_SECONDS);
         // No value: nothing is waiting to be processed.
         match status.realtime.pipeline_seconds_behind_realtime {
             Some(seconds) if seconds > LAG_WARNING_SECONDS => Self::Behind { seconds },
+            _ if !has_recent_proof && health.failed_sounds_since_last_examined >= FAILED_SOUNDS_TOLD_FROM => {
+                Self::LastSoundsFailed { count: health.failed_sounds_since_last_examined }
+            }
             _ if health.has_examined_a_sound == Some(false) => Self::NothingExaminedYet,
             _ => match health.seconds_since_last_examined_sound {
                 Some(seconds) if seconds > LAST_SOUND_PROVES_FOR_SECONDS => Self::NothingHeardLately { seconds },
@@ -108,6 +118,7 @@ impl DetectionState {
             (
                 Self::KeepingUp
                 | Self::NothingRecognised
+                | Self::LastSoundsFailed { .. }
                 | Self::NothingExaminedYet
                 | Self::NothingHeardLately { .. },
                 _,
@@ -124,6 +135,7 @@ impl DetectionState {
             Self::Behind { seconds } => format!("{} behind", duration_text(*seconds)),
             Self::NoSensorOnline => "No sensor online".to_string(),
             Self::NothingRecognised => "Sounds heard, none recognised".to_string(),
+            Self::LastSoundsFailed { count } => format!("Last {count} sounds failed"),
             Self::NothingExaminedYet => "No sounds processed yet".to_string(),
             Self::NothingHeardLately { seconds } => format!("Running, last sound {} ago", duration_text(*seconds)),
             Self::KeepingUp => "Running".to_string(),
@@ -135,7 +147,7 @@ impl DetectionState {
             Self::NotReported | Self::ReportTooOld { .. } | Self::NoSensorOnline => StatusTone::Warning,
             Self::Stopped { .. } => StatusTone::Danger,
             Self::Behind { .. } if self.is_far_behind() => StatusTone::Danger,
-            Self::Behind { .. } => StatusTone::Warning,
+            Self::Behind { .. } | Self::LastSoundsFailed { .. } => StatusTone::Warning,
             Self::NothingRecognised | Self::NothingExaminedYet => StatusTone::Neutral,
             Self::NothingHeardLately { .. } | Self::KeepingUp => StatusTone::Ok,
         }
@@ -214,6 +226,21 @@ mod tests {
         let old = serde_json::json!({"has_examined_a_sound": true, "seconds_since_last_examined_sound": 7200.0,
             "sounds_heard_none_recognised": true});
         assert_eq!((after(old.clone()).text().as_str(), after(old).tone()), ("Running, last sound 2 h ago", StatusTone::Ok));
+    }
+
+    #[test]
+    fn a_few_failed_sounds_are_told_only_when_nothing_went_through_for_a_while() {
+        let after = |failed: u32, examined_seconds_ago: Option<f64>| {
+            let health = serde_json::json!({"active_drought": false, "failed_sounds_since_last_examined": failed,
+                "has_examined_a_sound": examined_seconds_ago.is_some(),
+                "seconds_since_last_examined_sound": examined_seconds_ago});
+            state(health, None)
+        };
+        let told = after(4, Some(14_400.0));
+        assert_eq!((told.text().as_str(), told.tone()), ("Last 4 sounds failed", StatusTone::Warning));
+        assert_eq!(after(4, None), DetectionState::LastSoundsFailed { count: 4 }, "none since the start");
+        assert_eq!(after(3, None), DetectionState::NothingExaminedYet);
+        assert_eq!(after(4, Some(20.0)), DetectionState::KeepingUp);
     }
 
     #[test]

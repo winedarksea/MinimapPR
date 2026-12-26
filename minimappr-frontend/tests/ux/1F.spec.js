@@ -267,6 +267,9 @@ test("a fault tells its age, and no or old sounds are not proof that it runs", a
   await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
   show({ has_examined_a_sound: true, seconds_since_last_examined_sound: 7200 });
   await expect(valueOf(chip(page, "Detection"))).toHaveText("Running, last sound 2 h ago");
+  show({ seconds_since_last_examined_sound: 7200, failed_sounds_since_last_examined: 4 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Last 4 sounds failed");
+  await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
 });
 
@@ -363,6 +366,38 @@ test("dismissing one of more open alerts than the list holds never shows a small
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
 });
+
+for (const [name, listKnowsAtOnce] of [["the list does not know yet", false], ["the list knows as well", true]]) {
+  test(`a summary that has a dismissal before its own answer is not reduced twice: ${name}`, async ({ page, open, api, scene }) => {
+    const answerMs = 7000;
+    const before = Array.from({ length: 137 }, (_, index) => alertLike(scene, `open-${index}`, { status: "sent" }));
+    scene.alerts = structuredClone(before);
+    scene.cop_status.open_alerts = 137;
+    let answeredAt = Infinity;
+    // Stored at once, answered late: several summaries are asked for and answered in between.
+    api.override("PATCH /api/v1/alerts/:id", ({ params, query }) => {
+      const alert = scene.alerts.find(({ id }) => id === params.id);
+      alert.status = query.get("status");
+      scene.cop_status.open_alerts = 136;
+      answeredAt = Date.now() + answerMs;
+      return { json: { ok: true, alert_id: alert.id, status: alert.status }, delayMs: answerMs };
+    });
+    api.override("GET /api/v1/alerts", ({ query }) => {
+      const alerts = listKnowsAtOnce || Date.now() >= answeredAt ? scene.alerts : before;
+      const wanted = alerts.filter(({ status }) => query.getAll("status").includes(status));
+      return { json: structuredClone(wanted.slice(0, Number(query.get("limit")))) };
+    });
+    const seen = await noteOpenAlertCounts(page);
+    await open("/cop");
+    await expect(valueOf(chip(page, "Open alerts"))).toHaveText("137");
+    seen.length = 0;
+    await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.waitForTimeout(answerMs + 5000);
+    await expect(valueOf(chip(page, "Open alerts"))).toHaveText("136");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
+  });
+}
 
 test("an answer that was asked for before a dismissal does not bring the alert back", async ({ page, open, api, scene }) => {
   const answerAsNow = ({ query }) => ({
