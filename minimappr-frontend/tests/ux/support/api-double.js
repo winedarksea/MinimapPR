@@ -96,6 +96,7 @@ const SCENE_ROUTES = {
   "GET /api/v1/analytics/labels": (scene) => json(scene.analytics_labels),
   "GET /api/v1/analytics/labels/:label": labelDetail,
   "GET /api/v1/analytics/heatmap": (scene) => json(scene.analytics_heatmap),
+  "GET /api/v1/analytics/detections": (scene) => json(scene.analytics_detections),
 };
 
 function parseRoute([key, answer]) {

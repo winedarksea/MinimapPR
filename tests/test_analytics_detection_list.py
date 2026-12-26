@@ -1,0 +1,141 @@
+"""``GET /api/v1/analytics/detections``: periods, pages and totals while calls arrive."""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+import pytest
+
+from minimappr.storage.detection_paging import DetectionPageCursor, UnusablePageCursor
+from tests.analytics_route_test_helpers import (
+    MINUTE_NS,
+    NOW_NS,
+    all_pages,
+    analysis_client,
+    answer_of,
+    ids_of,
+    review_call,
+    store_call,
+)
+
+
+@pytest.fixture
+async def served(monkeypatch, tmp_path):
+    async with analysis_client(monkeypatch, tmp_path) as client_and_storage:
+        yield client_and_storage
+
+
+async def test_pages_hold_each_call_once_newest_first_also_at_one_instant(served) -> None:
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=1 + index // 4) for index in range(23)]
+    pages = await all_pages(client, limit=5)
+    assert [len(page["detections"]) for page in pages] == [5, 5, 5, 5, 3]
+    assert {page["total"] for page in pages} == {23}
+    listed = [(-call["timestamp_ns"], call["id"]) for page in pages for call in page["detections"]]
+    assert sorted(ids_of(pages)) == sorted(stored)
+    assert [heard for heard, _ in listed] == sorted(heard for heard, _ in listed)
+    exact = await all_pages(client, limit=23)
+    assert (len(exact), exact[0]["total"]) == (1, 23)
+    empty = await answer_of(client, "detections", label="Nobody")
+    assert (empty["total"], empty["detections"], empty["next_cursor"]) == (0, [], None)
+
+
+async def test_calls_that_arrive_during_paging_change_neither_pages_nor_total(served, monkeypatch) -> None:
+    client, storage = served
+    stored = {await store_call(storage, minutes_ago=index) for index in range(1, 11)}
+    # Heard just inside the period that ended at the first page's "now".
+    oldest = await store_call(storage, minutes_ago=30 * 24 * 60)
+    pages = [await answer_of(client, "detections", limit=3)]
+    while pages[-1]["next_cursor"]:
+        await store_call(storage, minutes_ago=0.5)
+        await store_call(storage, minutes_ago=8.5)  # A late report of an older sound.
+        later = NOW_NS + len(pages) * 60 * MINUTE_NS
+        monkeypatch.setattr(time, "time_ns", lambda later=later: later)
+        pages.append(await answer_of(client, "detections", limit=3, cursor=pages[-1]["next_cursor"]))
+    assert {page["total"] for page in pages} == {11}
+    assert len(ids_of(pages)) == 11
+    assert set(ids_of(pages)) == stored | {oldest}
+
+
+async def test_the_total_follows_calls_deleted_moved_or_rejected_during_paging(served) -> None:
+    client, storage = served
+    stored = [await store_call(storage, minutes_ago=index) for index in range(1, 11)]
+    first = await answer_of(client, "detections", limit=4)
+    db = storage._require_db()
+    await db.execute("DELETE FROM detections WHERE id = ?", (stored[5],))
+    await db.execute("UPDATE detections SET timestamp_ns = ? WHERE id = ?", (NOW_NS - 1, stored[6]))
+    await db.commit()
+    await review_call(storage, stored[7], "rejected")
+    await review_call(storage, stored[0], "rejected")  # Already sent; it stays counted.
+    second = await answer_of(client, "detections", limit=4, cursor=first["next_cursor"])
+    assert (first["total"], second["total"], second["next_cursor"]) == (10, 7, None)
+    assert len(set(ids_of([first, second]))) == 7
+
+
+async def test_a_period_takes_its_start_and_leaves_its_end_out(served) -> None:
+    client, storage = served
+    on_start = await store_call(storage, minutes_ago=90)  # 17:00 UTC, 11:00 in Chicago
+    await store_call(storage, minutes_ago=30)  # 18:00 UTC
+    for start, end in (
+        ("2026-12-20T17:00:00Z", "2026-12-20T18:00:00+00:00"),
+        ("2026-12-20T11:00:00-06:00", "2026-12-20T12:00:00-06:00"),
+        ("2026-12-20T11:00", "2026-12-20T12:00"),
+    ):
+        listed = await answer_of(client, "detections", start=start, end=end, tz="America/Chicago")
+        assert [call["id"] for call in listed["detections"]] == [on_start], start
+        assert (listed["start_ns"], listed["end_ns"]) == (NOW_NS - 90 * MINUTE_NS, NOW_NS - 30 * MINUTE_NS)
+    assert (await answer_of(client, "detections", start="2026-12-20T17:00:00Z"))["total"] == 2
+
+
+async def test_a_listed_call_has_the_shape_of_the_live_list(served) -> None:
+    client, storage = served
+    await store_call(storage)
+    (listed,) = (await answer_of(client, "detections"))["detections"]
+    (live,) = (await client.get("/api/v1/detections")).json()
+    assert listed == live
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"end": "2026-12-20T18:00:00Z"}, {"start": "x"}, {"start": "2026-12-20T18:00:00 06:00"}, {"window": ""},
+        {"start": "2026-12-20T18:00:00Z", "window": "7d"}, {"start": "2026-12-20T18:00:00Z", "end": "2026-12-20T18:00:00Z"},
+        {"start": "1900-01-01"}, {"start": "0001-01-01T00:00:00+14:00"}, {"start": "2026-01-01", "end": "9999-12-31T23:59:59-14:00"},
+        {"tz": "Mars/Olympus"}, {"cursor": ""}, {"cursor": "nonsense"}, {"cursor": "é"}, {"cursor": "W10"},
+    ],
+)
+async def test_an_unusable_period_zone_or_cursor_is_refused(served, params) -> None:
+    client, _ = served
+    answer = await client.get("/api/v1/analytics/detections", params=params)
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"label": "Song Sparrow"}, {"basis": "model"}, {"classifier": "birdnet"}, {"window": "7d"}, {"start": "2026-12-20T00:00:00Z"}],
+)
+async def test_a_cursor_works_only_with_its_own_filters(served, changed) -> None:
+    client, storage = served
+    for minutes_ago in (1, 2, 3):
+        await store_call(storage, minutes_ago=minutes_ago)
+    cursor = (await answer_of(client, "detections", limit=1))["next_cursor"]
+    answer = await client.get("/api/v1/analytics/detections", params={"cursor": cursor, **changed})
+    assert answer.status_code == 400, answer.text
+    assert "start again" in answer.json()["detail"]
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "100000"])
+async def test_the_page_size_is_bounded(served, limit) -> None:
+    client, _ = served
+    assert (await client.get("/api/v1/analytics/detections", params={"limit": limit})).status_code == 422
+
+
+def test_a_cursor_survives_its_address_and_a_forged_one_is_refused() -> None:
+    cursor = DetectionPageCursor(1, 2, 3, 4, 5, "id/é?&", "abc")
+    assert DetectionPageCursor.decode(cursor.encode()) == cursor
+    for values in ([1, 2, 3, 4, 5, "a"], [1, 2, 3, 4, 2**63, "a", "b"], [1, 2, 3, -4, 5, "a", "b"], [True, 2, 3, 4, 5, "a", "b"], {}, 7):
+        with pytest.raises(UnusablePageCursor):
+            DetectionPageCursor.decode(base64.urlsafe_b64encode(json.dumps(values).encode()).decode())

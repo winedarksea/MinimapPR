@@ -1,8 +1,10 @@
 {
+ "basis": "corrected",
+ "label_count": 6,
  "labels": [
   {
    "category": "wildlife",
-   "count": 10,
+   "count": 9,
    "first_seen_ns": 1780666987000000000,
    "label": "American Robin",
    "last_seen_ns": 1781103580000000000,
@@ -10,7 +12,7 @@
   },
   {
    "category": "wildlife",
-   "count": 5,
+   "count": 6,
    "first_seen_ns": 1780836183000000000,
    "label": "Song Sparrow",
    "last_seen_ns": 1781103565000000000,
@@ -18,7 +20,7 @@
   },
   {
    "category": "wildlife",
-   "count": 3,
+   "count": 2,
    "first_seen_ns": 1781080981000000000,
    "label": "Blue Jay",
    "last_seen_ns": 1781103555000000000,
@@ -27,9 +29,9 @@
   {
    "category": "wildlife",
    "count": 1,
-   "first_seen_ns": 1781103545000000000,
-   "label": "Northern Cardinal",
-   "last_seen_ns": 1781103545000000000,
+   "first_seen_ns": 1781103420000000000,
+   "label": "Black-capped Chickadee",
+   "last_seen_ns": 1781103420000000000,
    "node_count": 1
   },
   {
@@ -43,12 +45,13 @@
   {
    "category": "wildlife",
    "count": 1,
-   "first_seen_ns": 1781103420000000000,
-   "label": "Black-capped Chickadee",
-   "last_seen_ns": 1781103420000000000,
+   "first_seen_ns": 1781103545000000000,
+   "label": "Northern Cardinal",
+   "last_seen_ns": 1781103545000000000,
    "node_count": 1
   }
  ],
  "now_ns": 1781103600000000000,
+ "total": 20,
  "window": "7d"
 }

@@ -1,4 +1,5 @@
 {
+ "basis": "corrected",
  "bucket_starts": [
   "2026-06-09T11:00:00-05:00",
   "2026-06-09T12:00:00-05:00",
@@ -47,7 +48,7 @@
   1,
   2,
   2,
-  3,
+  2,
   6,
   0
  ],
@@ -74,7 +75,7 @@
    1,
    1,
    1,
-   2,
+   1,
    2,
    0
   ],
@@ -100,7 +101,7 @@
    0,
    1,
    1,
-   0,
+   1,
    1,
    0
   ],
@@ -126,7 +127,7 @@
    0,
    0,
    0,
-   1,
+   0,
    1,
    0
   ],
@@ -211,10 +212,11 @@
  ],
  "end": "2026-06-10T11:00:00-05:00",
  "hours": 24,
+ "label_count": 6,
  "label_totals": [
-  7,
-  4,
-  3,
+  6,
+  5,
+  2,
   1,
   1,
   1
@@ -223,12 +225,13 @@
   "American Robin",
   "Song Sparrow",
   "Blue Jay",
-  "Northern Cardinal",
+  "Black-capped Chickadee",
   "Black-crowned Night Heron",
-  "Black-capped Chickadee"
+  "Northern Cardinal"
  ],
  "mode": "rolling",
  "start": "2026-06-09T11:00:00-05:00",
  "today": "2026-06-10",
+ "total": 16,
  "tz": "America/Chicago"
 }
