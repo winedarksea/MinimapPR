@@ -1,12 +1,10 @@
 use crate::api::aim_ptz_node_at_track;
 use crate::audio::track_actions::TrackAudioActions;
-use crate::event_text::{
-    age_class, age_text, id_score_text, located_coordinates_text, location_confidence_text, location_evidence_text,
-};
-use crate::panels::contributors::CompactContributorChips;
+use crate::event_text::{age_class, age_text, id_score_text, location_confidence_text, location_evidence_text};
 use crate::panels::live_clock::ticking_now_ms;
-use crate::panels::live_row::{row_record_memo, CenterOnMapButton, LiveRow};
+use crate::panels::live_row::{row_record_memo, LiveRow};
 use crate::panels::ptz_view::PtzLiveView;
+use crate::panels::row_focus::keep_focus_while_rows_move;
 use crate::state::{AppState, CopItemKind, Track};
 use crate::ui::{short_id, track_status_chip_class, track_status_label};
 use leptos::prelude::*;
@@ -27,12 +25,6 @@ pub fn track_score_text(track: &Track) -> String {
         Some(BLUETOOTH_TRACK_KIND) => location_confidence_text(track.confidence),
         _ => id_score_text(track.confidence),
     }
-}
-
-fn track_location_text(track: &Track) -> String {
-    let evidence = track.location_evidence();
-    located_coordinates_text(evidence, track.position_geo.as_ref())
-        .unwrap_or_else(|| location_evidence_text(evidence).to_string())
 }
 
 #[component]
@@ -61,7 +53,10 @@ pub fn TracksPane() -> impl IntoView {
             >
                 <ul class="compact-list">
                     <For
-                        each=move || tracks.get()
+                        each=move || {
+                            keep_focus_while_rows_move();
+                            tracks.get()
+                        }
                         key=|track| track.track_id.clone()
                         children=move |track| view! { <TrackRow track now_ms active_live_view /> }
                     />
@@ -96,7 +91,7 @@ fn TrackRow(track: Track, now_ms: ReadSignal<f64>, active_live_view: ActiveLiveV
             is_dimmed=Signal::derive(move || update_age_class.get() == "age-lost")
             map_anchor=map_anchor
             summary=move || track_summary(record, now_ms, update_age_class)
-            body=move || view! { <TrackRowBody record map_anchor=map_anchor active_live_view /> }
+            body=move || view! { <TrackRowActions record active_live_view /> }
         />
     }
 }
@@ -136,50 +131,13 @@ fn track_summary(
 }
 
 #[component]
-fn TrackRowBody(
-    record: Memo<Track>,
-    #[prop(into)] map_anchor: Signal<Option<(f64, f64)>>,
-    active_live_view: ActiveLiveView,
-) -> impl IntoView {
+fn TrackRowActions(record: Memo<Track>, active_live_view: ActiveLiveView) -> impl IntoView {
     let track_id = record.with_untracked(|track| track.track_id.clone());
-    let heard_by = Memo::new(move |_| {
-        record.with(|track| (track.contributors.clone(), track.contributor_count.max(track.contributors.len() as u32)))
-    });
-
     view! {
-        <dl class="compact-detail">
-            <dt>"Location"</dt>
-            <dd>
-                <div class="compact-detail-actions">
-                    <span>{move || record.with(track_location_text)}</span>
-                    <CenterOnMapButton map_anchor title="Center map on track" />
-                </div>
-            </dd>
-
-            <dt>"Heard by"</dt>
-            <dd>
-                {move || {
-                    let (contributors, count) = heard_by.get();
-                    view! {
-                        <div class="compact-detail-actions">
-                            <CompactContributorChips contributors fallback_node_id=None />
-                            {(count > 0).then(|| view! {
-                                <span class="track-contributor-count">{format!("{count} nodes")}</span>
-                            })}
-                        </div>
-                    }
-                }}
-            </dd>
-
-            <dt>"Audio"</dt>
-            <dd>
-                <div class="compact-detail-actions">
-                    <TrackAudioActions track_id=track_id.clone() />
-                </div>
-            </dd>
-
+        <div class="compact-detail live-row-actions">
+            <TrackAudioActions track_id=track_id.clone() />
             <TrackCameraControls track_id active_live_view />
-        </dl>
+        </div>
     }
 }
 
@@ -212,15 +170,10 @@ fn TrackCameraControls(track_id: String, active_live_view: ActiveLiveView) -> im
             });
         };
         Some(view! {
-            <dt>"Camera"</dt>
-            <dd>
-                <div class="compact-detail-actions">
-                    <button class="btn-sm" title="Aim camera at this track" on:click=aim_camera>
-                        {move || if is_live() { "🎥 Re-aim camera" } else { "🎥 Aim camera" }}
-                    </button>
-                    {move || aim_error.get().map(|error| view! { <span class="daily-error">{error}</span> })}
-                </div>
-            </dd>
+            <button class="btn-sm" title="Aim camera at this track" on:click=aim_camera>
+                {move || if is_live() { "🎥 Re-aim camera" } else { "🎥 Aim camera" }}
+            </button>
+            {move || aim_error.get().map(|error| view! { <span class="daily-error">{error}</span> })}
         })
     }
 }
@@ -238,17 +191,5 @@ mod tests {
         let score = |kind: &str| track_score_text(&track(serde_json::json!({"id": "t", "confidence": 0.7, "track_kind": kind})));
         assert_eq!(score("acoustic"), "ID score 70%");
         assert_eq!(score("ble"), "Location confidence 70%");
-    }
-
-    #[test]
-    fn only_a_located_track_shows_coordinates() {
-        let location = |tier: Option<&str>| {
-            track_location_text(&track(serde_json::json!({
-                "id": "t", "capability_tier": tier, "position_geo": {"lat": 40.0, "lon": -88.0, "alt_m": null},
-            })))
-        };
-        assert_eq!(location(Some("full_3d")), "40.00000, -88.00000");
-        assert_eq!(location(Some("classification_only")), "Heard nearby");
-        assert_eq!(location(None), "Location not recorded");
     }
 }

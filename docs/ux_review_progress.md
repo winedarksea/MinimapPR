@@ -248,7 +248,9 @@ Checked: `highlightCopItem` looks up a DOM marker `det:<id>`, but detections are
 
 **What it provides** (`src/`): `panels/live_row.rs` (`LiveRow`: keyed row, open while selected; `row_record_memo` for a row's newest record;
 `end_cop_hover_with_the_row`), `panels/live_clock.rs` (`ticking_now_ms()`, so ages move between polls), `layers/cop_highlight.rs` (the map highlight
-of the hovered, else selected item, birds included; `detection_map_anchor`), `<DetectionAudioActions has_audio=false>` (Analyze without Play).
+of the hovered, else focused, else selected item, birds included; `detection_map_anchor`), `<DetectionAudioActions has_audio=false>` (Analyze without Play),
+`panels/row_focus.rs` (`keep_focus_while_rows_move()`: call it in the `each` of a keyed `For` whose rows change order), `focused_cop_item` in the state.
+An open row holds only its actions; location, confidence and nodes are in the selected-item section (1D).
 
 1. Click American Robin, then hover Song Sparrow: the selected item stays American Robin; leaving the row changes nothing. (M4)
 2. Hovering a detection row visibly highlights that feature on the map, and leaving removes it. Same for tracks and alerts with a position. (M4)

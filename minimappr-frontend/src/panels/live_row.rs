@@ -18,11 +18,14 @@ where
     })
 }
 
-/// A removed row sends no leave or blur event, and its hover would stay for good.
+/// A removed row sends no leave or blur event, and its highlight would stay for good.
 pub fn end_cop_hover_with_the_row(state: &AppState, kind: CopItemKind, id: &str) {
     let state = state.clone();
     let id = id.to_string();
-    on_cleanup(move || state.end_cop_hover(kind, id.clone()));
+    on_cleanup(move || {
+        state.end_cop_hover(kind, id.clone());
+        state.end_cop_focus(kind, id.clone());
+    });
 }
 
 /// For `mousemove`, not `mouseenter`: that one also fires when the list shifts under a
@@ -35,7 +38,8 @@ pub fn begin_cop_hover_while_moving(state: &AppState, kind: CopItemKind, id: &st
     }
 }
 
-/// `summary` is always shown, `body` only while the row is open. A click selects
+/// `summary` is always shown, `body` only while the row is open: its actions, since
+/// the selected-item section shows the details at the same time. A click selects
 /// the record and shows `map_anchor` on the map; on an open row it closes it.
 #[component]
 pub fn LiveRow(
@@ -63,7 +67,14 @@ pub fn LiveRow(
         let (state, id) = (state.clone(), id.clone());
         move || state.end_cop_hover(kind, id.clone())
     };
-    let (begin_focus, end_focus) = (begin_hover.clone(), end_hover.clone());
+    let begin_focus = {
+        let (state, id) = (state.clone(), id.clone());
+        move || state.begin_cop_focus(kind, id.clone())
+    };
+    let end_focus = {
+        let (state, id) = (state.clone(), id.clone());
+        move || state.end_cop_focus(kind, id.clone())
+    };
     let toggle_selection = move |event: MouseEvent| {
         // The selection opens and closes the row, not the browser.
         event.prevent_default();

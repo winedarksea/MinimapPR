@@ -196,9 +196,22 @@ impl AppState {
             .update(|hovered| *hovered = hover_after_leaving(hovered.take(), &left));
     }
 
-    /// What the map highlights: the hovered item, else the selected one.
+    pub fn begin_cop_focus(&self, kind: CopItemKind, id: impl Into<String>) {
+        self.focused_cop_item.set(Some(CopSelection::new(kind, id)));
+    }
+
+    pub fn end_cop_focus(&self, kind: CopItemKind, id: impl Into<String>) {
+        let left = CopSelection::new(kind, id);
+        self.focused_cop_item
+            .update(|focused| *focused = hover_after_leaving(focused.take(), &left));
+    }
+
+    /// What the map highlights: the hovered item, else the focused, else the selected one.
     pub fn highlighted_cop_item(&self) -> Option<CopSelection> {
-        self.hovered_cop_item.get().or_else(|| self.selected_cop_item.get())
+        self.hovered_cop_item
+            .get()
+            .or_else(|| self.focused_cop_item.get())
+            .or_else(|| self.selected_cop_item.get())
     }
 }
 

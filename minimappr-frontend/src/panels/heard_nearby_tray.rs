@@ -8,6 +8,7 @@ use crate::layers::birds_on_map::{bird_can_be_drawn, birds_on_map};
 use crate::map::bindings::pan_to;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{end_cop_hover_with_the_row, row_record_memo};
+use crate::panels::row_focus::keep_focus_while_rows_move;
 use crate::state::entities::BirdEntity;
 use crate::state::feed_health::FeedAvailability;
 use crate::state::{AppState, CopItemKind, PolledFeed};
@@ -48,7 +49,14 @@ fn TrayRow(bird: BirdEntity, now_ms: ReadSignal<f64>) -> impl IntoView {
         let (state, id) = (state.clone(), id.clone());
         move || state.end_cop_hover(KIND, id.clone())
     };
-    let (begin_focus, end_focus) = (begin_hover.clone(), end_hover.clone());
+    let begin_focus = {
+        let (state, id) = (state.clone(), id.clone());
+        move || state.begin_cop_focus(KIND, id.clone())
+    };
+    let end_focus = {
+        let (state, id) = (state.clone(), id.clone());
+        move || state.end_cop_focus(KIND, id.clone())
+    };
     let entity_id = id.clone();
     let toggle_selection = move |_| {
         if is_selected.get_untracked() {
@@ -157,7 +165,10 @@ pub fn HeardNearbyTray() -> impl IntoView {
                     >
                         <ul class="heard-nearby-list">
                             <For
-                                each=move || unplaced_birds.get()
+                                each=move || {
+                                    keep_focus_while_rows_move();
+                                    unplaced_birds.get()
+                                }
                                 key=|bird| bird.id.clone()
                                 children=move |bird| view! { <TrayRow bird now_ms /> }
                             />
