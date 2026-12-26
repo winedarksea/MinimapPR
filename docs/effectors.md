@@ -231,7 +231,7 @@ the example: a call that was not located then does not use up the rule.
 **The outcome is on the alert.** Its payload has `queued: true` at once, and later `status`,
 `failure_class`, `detail` and `artifact_ids`. A failure, or a refusal someone has to fix
 (`not_calibrated`, `interlock:disarmed`), makes the alert `action_failed`, which stays in the Open list. Ordinary skips
-(`superseded`, `held_by_manual`, and the table above except a wrong clock) do not. If someone
+(`superseded`, `held_by_manual`, `held_by_follow`, and the table above except a wrong clock) do not. If someone
 answered the alert in the meantime, their status stays. If the server is
 killed during a move, the alert keeps `queued` without a `status`.
 
@@ -245,6 +245,7 @@ does it. Code: `minimappr/core/alert_actions/`; each destination is one handler,
 |---|---|
 | `point_camera` | Aims once. |
 | `point_camera_and_save_photo` | Aims, waits for arrival and saves one still. |
+| `follow_with_camera` | Aims again and again at the alert's live track. See [Follow](#follow-a-camera-stays-on-one-live-track). |
 | `send_to_home_assistant` | Publishes the event the bridge sends by itself for `cop` alerts. For a `cop` alert it is sent again. |
 
 **It is a manual move.** It does not use the queue of automatic aim: old sounds are allowed, a
@@ -319,9 +320,59 @@ repeated each second until the request ends, in case it overtook the request. Th
 card until the page is reloaded; after that it is in the list under "Asked before". No answer from the
 server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown".
 
+A handler answers when the action is over, or gives an `OngoingAction`: its row stays `UNFINISHED` with
+`running` true until its `ending` returns. At shutdown the cameras are let go first, then these rows are
+completed.
+
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is
 refused with `bridge_in_other_process`.
+
+## Follow (a camera stays on one live track)
+
+Code: `minimappr/core/effectors/follow_*.py` (the session) and `minimappr/core/alert_actions/follow_handler.py`.
+Tested with `tests/fake_reolink_camera.py` only, not with a real camera.
+
+`POST /api/v1/alerts/{id}/actions` with `{"action": "follow_with_camera"}` answers when the camera has
+arrived for the first time: **202** with `status` `UNFINISHED` and `running` true. A refusal before that is
+409, as for the other actions. It needs a live, located track with a measured distance (`live_track`
+above); a stored position is not enough.
+
+| Setting (`MINIMAPPR_...`) | Default | Meaning |
+|---|---|---|
+| `effector_follow_reaim_interval_seconds` | `4` | From one aim to the next. The camera's rate limit counts too. |
+| `effector_follow_time_limit_seconds` | `300` | Then it ends. |
+| `effector_follow_minimum_turn_degrees` | `2` | Smaller turns are not made: the motor is heard by the microphones. |
+
+**It ends once and never starts again**: not after the manual hold, not after arming, not after a restart.
+The first reason counts. It is in `detail` of the row when Follow had aimed at least once (`status`
+`COMPLETED`), otherwise in `failure_class` (`REJECTED`); `reason` has it in words.
+
+| Reason | When |
+|---|---|
+| `stopped` | Stop, from anywhere. |
+| `manual_move` | A hold, centre, aim, preset or *Point camera*, also when that move is then refused. |
+| `calibration` | Tag, survey, fit, check or clear. |
+| `disarmed`, `camera_reconnected`, `camera_replaced`, `camera_removed` | What it says; `camera_replaced` is a new `transport`. |
+| `track_lost` | Dropped, gone, or not heard for `effector_aim_max_target_age_seconds`. |
+| `track_heard_only`, `track_direction_only` | Still heard, but without a measured place. |
+| `replaced_by_follow` | A second Follow on this camera. One that is refused at once leaves the first alone. |
+| `follow_time_limit`, `server_shutdown` | |
+
+- **A refusal at a later aim is final** (no-go zone, rate limit, camera error): the row gets that `status`
+  and `failure_class`, with `detail` `followed_until_refused`. Nothing is tried again.
+- An update that does not say how its distance was found is not aimed at. The camera waits for the next
+  one until the last measured place is too old.
+- **It follows one track id.** Another track of the same species never takes over.
+- Rule cues for this camera are skipped as `held_by_follow`. Other cameras are not affected.
+- After a crash the row stays `UNFINISHED` with `running` false, and nothing moves.
+- `GET /api/v1/nodes/{id}/effector/status` has `follow`: the latest session, with `active`, `track_id`,
+  `label`, `alert_id`, `started_ns`, `until_ns`, `ended_ns`, `ended_reason` and `ended_reason_text`. The live
+  status broadcasts have it too. It is forgotten at a restart; the row is not.
+
+In code, `MovementState.follow` is the only session that may aim. `end_follow(reason)` takes it away before
+anything is awaited, and every aim is compared with it after each wait and again before the first motor
+command. Whatever newly moves a camera must go through `PtzMovementControl` or call `end_follow` itself.
 
 ## ONVIF driver behavior
 
@@ -353,7 +404,7 @@ so `data/config.yml` ignores them.
 ## Safety interlocks
 
 `EffectorManager._check_interlocks` (`minimappr/core/effectors/registry.py`) runs before
-every aim at a site position (rules, `aim`, alert actions). `move`, `center` and calibration follow arming
+every aim at a site position (rules, `aim`, alert actions, each aim of Follow). `move`, `center` and calibration follow arming
 only, and `stop` skips every check. It checks the node's `safety` block, which you edit with
 `PATCH /api/v1/nodes/{node_id}/safety`:
 

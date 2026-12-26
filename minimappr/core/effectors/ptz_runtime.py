@@ -11,6 +11,7 @@ from typing import Any
 
 from minimappr.core.effectors.april_tag_survey import TagSighting
 from minimappr.core.effectors.base import Effector
+from minimappr.core.effectors.follow_session import FollowSession
 from minimappr.core.effectors.ptz_calibration_record import CALIBRATION_CONFIG_KEY
 from minimappr.core.effectors.ptz_movement import MovementState
 from minimappr.core.effectors.onvif_ptz import OnvifPtzDriver
@@ -66,6 +67,8 @@ class PtzRuntime:
     last_slew_ns: int | None = None
     active_track_id: str | None = None
     home_return_task: asyncio.Task[None] | None = None
+    # The running one, or the last one, to say why it ended. ``movement.follow`` decides who may aim.
+    latest_follow: FollowSession | None = None
     live_frame: SharedLiveFrame | None = None
     # Recorded for the next calibration, by tag number. A restart forgets them.
     tag_sightings: dict[int, TagSighting] = field(default_factory=dict)
@@ -97,13 +100,19 @@ class PtzRuntime:
             task.cancel()
 
     def current_status(self) -> PtzStatus:
+        follow = self.latest_follow.status() if self.latest_follow is not None else None
         if self.driver is None or self.camera_status is None:
             return PtzStatus(
-                node_id=self.spec.id, state="offline", armed=self.armed, failure_reason=self.connect_failure_reason
+                node_id=self.spec.id,
+                state="offline",
+                armed=self.armed,
+                failure_reason=self.connect_failure_reason,
+                follow=follow,
             )
         return self.camera_status.model_copy(
             update={
                 "armed": self.armed,
+                "follow": follow,
                 "state": "slewing" if self.slewing else self.camera_status.state,
                 "active_track_id": self.camera_status.active_track_id or self.active_track_id,
             }

@@ -22,7 +22,17 @@ from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.ptz_automatic_control import PtzAutomaticControlMixin
 from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationControlMixin
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
-from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
+from minimappr.core.effectors.follow_control import PtzFollowControlMixin
+from minimappr.core.effectors.follow_endings import (
+    CAMERA_RECONNECTED,
+    CAMERA_REMOVED,
+    CAMERA_REPLACED,
+    DISARMED,
+    MANUAL_MOVE,
+    SERVER_SHUTDOWN,
+)
+from minimappr.core.effectors.follow_session import FollowConfig, FollowSession
+from minimappr.core.effectors.ptz_movement import HELD_BY_FOLLOW_REASON, MovementOwner, PtzMovementControl
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit, PtzMovementPermitMixin
 from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
 from minimappr.core.effectors.ptz_requested_aim import PtzRequestedAimMixin
@@ -60,6 +70,7 @@ class EffectorManagerConfig:
     max_reconnect_delay_seconds: float = 300.0
     live_frame_max_age_seconds: float = 0.1
     automatic_aim: AutomaticAimConfig = field(default_factory=AutomaticAimConfig)
+    follow: FollowConfig = field(default_factory=FollowConfig)
 
 
 class EffectorManager(
@@ -68,6 +79,7 @@ class EffectorManager(
     PtzRequestedAimMixin,
     PtzCalibrationControlMixin,
     PtzAutomaticControlMixin,
+    PtzFollowControlMixin,
 ):
     def __init__(
         self,
@@ -82,7 +94,7 @@ class EffectorManager(
         self._connections = PtzConnectionKeeper(
             config,
             build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir),
-            end_movement=lambda runtime: self._movements.end_current(runtime.movement),
+            end_movement=lambda runtime: self._movements.end_current(runtime.movement, CAMERA_RECONNECTED),
         )
         self._movements = PtzMovementControl(manual_hold_seconds=config.manual_hold_seconds)
         self._automatic_aim = AutomaticAimWorkers(self, storage=storage, config=config.automatic_aim)
@@ -107,6 +119,8 @@ class EffectorManager(
         self._ensure_poll_task()
 
     async def stop(self) -> None:
+        for runtime in self._runtimes.values():
+            runtime.movement.end_follow(SERVER_SHUTDOWN)
         await self._automatic_aim.stop()
         task = self._poll_task
         self._poll_task = None
@@ -116,7 +130,7 @@ class EffectorManager(
                 await task
         async with self._lock:
             runtimes = list(self._runtimes.values())
-        await asyncio.gather(*(self._shut_down(runtime) for runtime in runtimes))
+        await asyncio.gather(*(self._shut_down(runtime, SERVER_SHUTDOWN) for runtime in runtimes))
 
     async def register_node(self, node: dict[str, Any]) -> PtzNodeSpec:
         spec = ptz_spec_from_node_row(node)
@@ -133,7 +147,7 @@ class EffectorManager(
             registry_empty = not self._runtimes
         await self._automatic_aim.end_camera(node_id)
         if runtime is not None:
-            await self._shut_down(runtime)
+            await self._shut_down(runtime, CAMERA_REMOVED)
         await self._broadcast_status(node_id)
         if registry_empty:
             # Back to fully dormant: no PTZ nodes means no background work.
@@ -215,7 +229,7 @@ class EffectorManager(
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
         runtime.cancel_home_return()
-        await self._movements.end_current(runtime.movement)
+        await self._movements.end_current(runtime.movement, DISARMED)
         try:
             accepted = await runtime.driver.disarm()
         except Exception as exc:
@@ -224,7 +238,7 @@ class EffectorManager(
         if accepted:
             runtime.armed = False
             # One can have begun while the driver was asked.
-            await self._movements.end_current(runtime.movement)
+            await self._movements.end_current(runtime.movement, DISARMED)
         await self._broadcast_status(node_id)
         if not accepted:
             return ExecutionResult(status="REJECTED", failure_class="driver_refused")
@@ -242,6 +256,7 @@ class EffectorManager(
         returns_home: bool = True,
         on_started: Callable[[], None] | None = None,
         permit: MovementPermit | None = None,
+        follow: FollowSession | None = None,
     ) -> ExecutionResult:
         """``permit``: the camera as the request found it; without one, as it is now."""
         runtime = self._runtimes.get(node_id)
@@ -253,7 +268,14 @@ class EffectorManager(
             )
 
         permit_refusal = self._permit_check(runtime, permit)
-        rejection = permit_refusal() or await self._check_interlocks(runtime, target_pos)
+        rejection = permit_refusal()
+        if rejection is None and follow is None:
+            if owner >= MovementOwner.MANUAL:
+                # Before the interlocks: even if they refuse this aim, a person wants the camera.
+                runtime.movement.end_follow(MANUAL_MOVE)
+            elif runtime.movement.follow is not None:
+                rejection = HELD_BY_FOLLOW_REASON
+        rejection = rejection or await self._check_interlocks(runtime, target_pos)
         if rejection is not None:
             logger.info("ptz node %s slew rejected: %s", node_id, rejection)
             return ExecutionResult(
@@ -271,7 +293,8 @@ class EffectorManager(
                 on_started()
 
         result = await self._movements.run(
-            runtime.movement, owner, lambda: driver.execute(command), on_started=_started, refusal=permit_refusal
+            runtime.movement, owner, lambda: driver.execute(command), on_started=_started, refusal=permit_refusal,
+            follow=follow,
         )
         if execution_id is not None:
             result.execution_id = execution_id
@@ -390,12 +413,17 @@ class EffectorManager(
             self._runtimes[spec.id] = runtime
         # The old driver stops the camera and logs out before the new one connects.
         if replaced is not None:
-            await self._shut_down(replaced)
+            await self._shut_down(replaced, CAMERA_REPLACED)
+            # Only to say why it ended.
+            runtime.latest_follow = replaced.latest_follow
         await self._connections.try_connect(runtime)
         await self._broadcast_status(spec.id)
 
-    async def _shut_down(self, runtime: PtzRuntime) -> None:
-        await self._movements.end_current(runtime.movement)
+    async def _shut_down(self, runtime: PtzRuntime, reason: str) -> None:
+        await self._movements.end_current(runtime.movement, reason)
+        if runtime.latest_follow is not None:
+            # Its last aim halts the camera, which needs the driver.
+            await asyncio.wait({runtime.latest_follow.ended})
         await self._connections.shut_down(runtime)
 
     def _ensure_poll_task(self) -> None:
