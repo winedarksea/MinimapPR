@@ -58,6 +58,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
+from minimappr.api.process_memory_routes import collect_process_memory_by_role, process_memory_router
 from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
 from minimappr.api.config_patch_validation import (
     REDACTED_SECRET_PLACEHOLDER,
@@ -1705,6 +1706,7 @@ app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*,
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(audio_outage_router)  # GET /api/v1/audio-outages
 app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*
+app.include_router(process_memory_router)  # /api/v1/diagnostics/process-memory
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
@@ -4735,6 +4737,9 @@ async def get_system_diagnostics(request: Request) -> dict:
     settings: Settings = state.settings
     diagnostics = await asyncio.to_thread(system_info.collect, db_path=settings.db_path, start_ns=process_start_ns())
     diagnostics["process_role"] = settings.process_role
+    memory_by_role = await collect_process_memory_by_role(state, diagnostics["process"])
+    if memory_by_role is not None:
+        diagnostics["process_memory_by_role"] = memory_by_role
     diagnostics["http_server"] = {"open_connections": open_connection_count()}
     ingest_concurrency = getattr(state, "ingest_concurrency", None)
     capture_available, capture_unavailable_reason = _capture_pipeline_status(state)

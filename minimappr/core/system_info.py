@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from minimappr.core.process_memory import read_process_memory
+
 try:
     import resource
 except ImportError:  # Windows: process CPU/RSS figures are simply left out
@@ -40,6 +42,7 @@ def collect(db_path: Path | str | None = None, start_ns: int | None = None) -> d
         "process": {
             "pid": os.getpid(),
             "threads": threading.active_count(),
+            "memory": read_process_memory(),
         },
     }
 
