@@ -7,6 +7,7 @@ use crate::pages::analysis::daily_matrix::call_count_text;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons, LABEL_WINDOWS};
 use crate::pages::analysis::links::{calls_address, label_heatmap_address, label_history_address, AddressLink};
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use crate::pages::analysis::period::period_request_parameters;
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -51,7 +52,7 @@ pub fn LabelSummaryView() -> impl IntoView {
             </div>
 
             {move || match answer.get() {
-                AnalysisAnswer::Loading => view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                AnalysisAnswer::Loading => view! { <div class="empty-state"><LoadingNotice /></div> }.into_any(),
                 AnalysisAnswer::Failed(_) => ().into_any(),
                 AnalysisAnswer::Loaded(answer) if answer.labels.is_empty() => {
                     view! { <div class="empty-state">"No detections in this period"</div> }.into_any()
