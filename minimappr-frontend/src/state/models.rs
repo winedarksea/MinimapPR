@@ -366,9 +366,17 @@ pub struct ConfigSnapshot {
     pub hass: HassConfigSnapshot,
     #[serde(default)]
     pub site_origin: Option<SiteOriginSnapshot>,
+    /// What the live lists leave out. `None`: this server does not say.
+    #[serde(default)]
+    pub cop: Option<LiveListLimits>,
     /// Populated only on PATCH responses: sidecar-restart-required patched keys.
     #[serde(default)]
     pub restart_required: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct LiveListLimits {
+    pub detections_max_age_seconds: f64,
 }
 
 fn default_classification_audio_source() -> String {

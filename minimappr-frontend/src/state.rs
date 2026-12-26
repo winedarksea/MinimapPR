@@ -151,9 +151,12 @@ pub struct AppState {
     /// The clicked item. Only a click, a link or closing it changes this; use
     /// `select_cop_item` and `clear_cop_selection`.
     pub selected_cop_item: RwSignal<Option<CopSelection>>,
-    /// The row or map item under the pointer or keyboard focus; use
-    /// `begin_cop_hover` and `end_cop_hover`.
+    /// The row or map item under the pointer; use `begin_cop_hover` and
+    /// `end_cop_hover`.
     pub hovered_cop_item: RwSignal<Option<CopSelection>>,
+    /// The row with the keyboard focus; use `begin_cop_focus` and `end_cop_focus`.
+    /// Apart from the hover, so that a passing mouse does not end it.
+    pub focused_cop_item: RwSignal<Option<CopSelection>>,
     /// The selection with its record, which stays after it left the feeds.
     pub selected_item: Memo<Option<SelectedCopItem>>,
     /// Unsaved reviews, one per detection id. First used by 1A.
@@ -227,6 +230,7 @@ impl AppState {
             recordings_library_refresh_tick: RwSignal::new(0),
             selected_cop_item,
             hovered_cop_item: RwSignal::new(None),
+            focused_cop_item: RwSignal::new(None),
             selected_item,
             review_drafts: RwSignal::new(ReviewDrafts::default()),
             feed_health: FeedHealthSignals::new(),
