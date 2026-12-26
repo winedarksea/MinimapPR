@@ -300,7 +300,7 @@ mod tests {
             })))
         };
         assert_eq!(location(Some("full_3d")), "40.00000, -88.00000");
-        assert_eq!(location(Some("classification_only")), "Heard only");
+        assert_eq!(location(Some("classification_only")), "Heard nearby");
         assert_eq!(location(None), "Location not recorded");
     }
 }
