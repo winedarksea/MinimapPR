@@ -1,12 +1,18 @@
+use crate::api::HANDLED_ALERT_LIST_LIMIT;
 use crate::event_text::{age_class, age_text};
+use crate::live_status::open_alerts::open_alert_count_memo;
 use crate::panels::alert_audio::AlertAudio;
+pub use crate::panels::alert_filter::AlertFilter;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
 use crate::ptz_messages::describe_camera_alert;
-use crate::state::{Alert, AppState, CopItemKind};
+use crate::state::alert_feed::{alert_status, is_open_alert};
+use crate::state::{Alert, AppState, CopItemKind, PolledFeed};
 use crate::ui::{
     alert_status_badge_class, cop_sidebar_element_id, is_cop_item_selected, severity_badge_class, short_id,
 };
+use crate::workspace::dock_section::{section_status_memo, FeedNotice, UnreadableRecordsNotice};
+use crate::workspace::section_status::SectionStatus;
 use leptos::prelude::*;
 use std::collections::{HashMap, VecDeque};
 use wasm_bindgen_futures::spawn_local;
@@ -14,50 +20,8 @@ use wasm_bindgen_futures::spawn_local;
 const STALE_AFTER_SECONDS: f64 = 60.0;
 const LOST_AFTER_SECONDS: f64 = 300.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AlertFilter {
-    Open,
-    Sent,
-    ActionFailed,
-    Acked,
-    Dismissed,
-    All,
-}
-
-impl AlertFilter {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Open => "Open",
-            Self::Sent => "Sent",
-            Self::ActionFailed => "Action failed",
-            Self::Acked => "Acked",
-            Self::Dismissed => "Dismissed",
-            Self::All => "All",
-        }
-    }
-}
-
-fn alert_status(alert: &Alert) -> &str {
-    alert.status.as_deref().unwrap_or("sent")
-}
-
 fn alert_severity(alert: &Alert) -> &str {
     alert.severity.as_deref().unwrap_or("normal")
-}
-
-pub fn is_actionable_alert(alert: &Alert) -> bool {
-    matches!(alert_status(alert), "sent" | "action_failed")
-}
-
-fn alert_matches_filter(alert: &Alert, filter: AlertFilter) -> bool {
-    match filter {
-        AlertFilter::Open => is_actionable_alert(alert),
-        AlertFilter::Sent => alert_status(alert) == "sent",
-        AlertFilter::ActionFailed => alert_status(alert) == "action_failed",
-        AlertFilter::Acked => alert_status(alert) == "acknowledged",
-        AlertFilter::Dismissed => alert_status(alert) == "dismissed",
-        AlertFilter::All => true,
-    }
 }
 
 fn alert_sort_rank(alert: &Alert) -> (u8, u8, i64) {
@@ -97,7 +61,7 @@ fn alert_card_severity_class(severity: &str) -> &'static str {
 /// An alert from a handler without a row id has none, so its key is made from what it says.
 fn alert_rows(alerts: &VecDeque<Alert>, filter: AlertFilter) -> Vec<(String, Alert)> {
     let mut listed: Vec<Alert> =
-        alerts.iter().filter(|alert| alert_matches_filter(alert, filter)).cloned().collect();
+        alerts.iter().filter(|alert| filter.matches(alert)).cloned().collect();
     listed.sort_by_key(alert_sort_rank);
     let mut unsaved_alerts_by_content: HashMap<String, usize> = HashMap::new();
     listed
@@ -123,57 +87,79 @@ fn update_alert_status_signal(state: &AppState, alert_id: &str, next_status: Str
 }
 
 #[component]
-pub fn AlertsPane() -> impl IntoView {
+pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let alerts = state.alerts;
-    let active_filter = RwSignal::new(AlertFilter::Open);
     let now_ms = ticking_now_ms();
     let rows = Memo::new(move |_| alerts.with(|alerts| alert_rows(alerts, active_filter.get())));
-    let open_count = move || alerts.with(|alerts| alerts.iter().filter(|alert| is_actionable_alert(alert)).count());
+    let open_alerts = open_alert_count_memo(&state);
+    let missing_rows_text = Memo::new(move |_| {
+        active_filter.get().shows_open_alerts().then(|| open_alerts.with(|count| count.missing_rows_text())).flatten()
+    });
+    let counted_rows = |is_counted: fn(&Alert) -> bool| {
+        Signal::derive(move || alerts.with(|alerts| alerts.iter().filter(|alert| is_counted(alert)).count()))
+    };
+    let open_status = section_status_memo(Some(PolledFeed::Alerts), counted_rows(is_open_alert));
+    let handled_status = section_status_memo(Some(PolledFeed::HandledAlerts), counted_rows(|alert| !is_open_alert(alert)));
+    // An empty list says "none" only when every feed that fills it has answered.
+    let empty_text = move || {
+        let filter = active_filter.get();
+        let statuses = [(filter.shows_open_alerts(), open_status.get()), (filter.shows_handled_alerts(), handled_status.get())];
+        let mut shown_statuses = statuses.into_iter().filter(|(is_shown, _)| *is_shown).map(|(_, status)| status);
+        match shown_statuses.find(|status| !matches!(status, SectionStatus::Empty | SectionStatus::HasItems)) {
+            Some(SectionStatus::Loading) => "Loading…".to_string(),
+            Some(_) => "Nothing to show from the last refresh; there may be newer alerts".to_string(),
+            None => filter.none_text(),
+        }
+    };
     let critical_count = move || {
         alerts.with(|alerts| {
             alerts
                 .iter()
-                .filter(|alert| is_actionable_alert(alert) && matches!(alert_severity(alert), "critical" | "high"))
+                .filter(|alert| is_open_alert(alert) && matches!(alert_severity(alert), "critical" | "high"))
                 .count()
         })
     };
 
     view! {
         <div class="tab-pane alerts-triage-pane">
-            <Show
-                when=move || alerts.with(|alerts| !alerts.is_empty())
-                fallback=|| view! { <div class="empty-state">"No active alerts"</div> }
-            >
-                <div class="alert-triage-toolbar">
+            <div class="alert-triage-toolbar">
+                // The number of open alerts is in the heading of the section.
+                {move || (critical_count() > 0).then(|| view! {
                     <div class="alert-triage-counters">
-                        <span class="tone-badge warn">{move || format!("{} open", open_count())}</span>
-                        <span class=move || { if critical_count() > 0 { "tone-badge danger" } else { "tone-badge neutral" } }>
-                            {move || format!("{} critical/high", critical_count())}
-                        </span>
+                        <span class="tone-badge danger">{format!("{} open critical or high", critical_count())}</span>
                     </div>
-                    <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
-                        <AlertFilterButton filter=AlertFilter::Open active_filter />
-                        <AlertFilterButton filter=AlertFilter::Sent active_filter />
-                        <AlertFilterButton filter=AlertFilter::ActionFailed active_filter />
-                        <AlertFilterButton filter=AlertFilter::Acked active_filter />
-                        <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
-                        <AlertFilterButton filter=AlertFilter::All active_filter />
-                    </div>
+                })}
+                <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
+                    <AlertFilterButton filter=AlertFilter::Open active_filter />
+                    <AlertFilterButton filter=AlertFilter::Sent active_filter />
+                    <AlertFilterButton filter=AlertFilter::ActionFailed active_filter />
+                    <AlertFilterButton filter=AlertFilter::Acked active_filter />
+                    <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
+                    <AlertFilterButton filter=AlertFilter::All active_filter />
                 </div>
+            </div>
+            {move || missing_rows_text.get().map(|text| view! { <p class="list-scope-note" role="note">{text}</p> })}
+            // The open alerts have theirs under the heading of the section.
+            <Show when=move || active_filter.get().shows_handled_alerts()>
+                <p class="list-scope-note" role="note">
+                    {format!("Of the handled alerts, only the newest {HANDLED_ALERT_LIST_LIMIT} are listed.")}
+                </p>
+                <FeedNotice feed=PolledFeed::HandledAlerts status=handled_status />
+                <UnreadableRecordsNotice feed=PolledFeed::HandledAlerts />
+            </Show>
 
-                <Show
-                    when=move || rows.with(|rows| !rows.is_empty())
-                    fallback=|| view! { <div class="empty-state">"No alerts match this filter"</div> }
-                >
-                    <div class="alert-stack">
-                        <For
-                            each=move || rows.get()
-                            key=|(row_key, _)| row_key.clone()
-                            children=move |(row_key, alert)| view! { <AlertCard row_key alert rows now_ms /> }
-                        />
-                    </div>
-                </Show>
+            <Show
+                when=move || rows.with(|rows| !rows.is_empty())
+                fallback=move || view! { <div class="empty-state">{empty_text}</div> }
+            >
+                <div class="alert-stack">
+                    <For
+                        each=move || rows.get()
+                        key=|(row_key, _)| row_key.clone()
+                        children=move |(row_key, alert)| view! { <AlertCard row_key alert rows now_ms /> }
+                    />
+                </div>
             </Show>
         </div>
     }
@@ -221,7 +207,7 @@ fn AlertCard(
     let record = row_record_memo(alert, move || {
         rows.with(|rows| rows.iter().find(|(key, _)| *key == row_key).map(|(_, alert)| alert.clone()))
     });
-    let is_actionable = Memo::new(move |_| has_row_id && record.with(is_actionable_alert));
+    let is_actionable = Memo::new(move |_| has_row_id && record.with(is_open_alert));
     let is_selected = {
         let alert_id = alert_id.clone();
         Memo::new(move |_| {

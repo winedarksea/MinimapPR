@@ -1,0 +1,123 @@
+//! How many alerts are open: the number of rows that the Open list shows, unless
+//! that list is known to be incomplete or old.
+
+use crate::api::OPEN_ALERT_LIST_LIMIT;
+use crate::state::alert_feed::is_open_alert;
+use crate::state::feed_health::{FeedAvailability, FeedHealth};
+use crate::state::{AppState, PolledFeed};
+use leptos::prelude::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenAlertCount {
+    /// `None`: not known.
+    pub total: Option<usize>,
+    /// There may be more than `total`.
+    pub is_lower_bound: bool,
+    /// Rows in the Open list.
+    pub listed: usize,
+    /// Whose health tells how old the total is.
+    pub source: PolledFeed,
+}
+
+impl OpenAlertCount {
+    fn new(listed: usize, list_health: &FeedHealth, summary_total: Option<usize>, summary_health: &FeedHealth) -> Self {
+        let has_all_rows = listed < OPEN_ALERT_LIST_LIMIT && list_health.unreadable_record_count == 0;
+        let list_is_current = list_health.availability() == FeedAvailability::Current;
+        let from_list = |is_lower_bound| Self { total: Some(listed), is_lower_bound, listed, source: PolledFeed::Alerts };
+        let from_summary = |total: usize| Self {
+            // The two are asked for at different moments.
+            total: Some(if list_is_current { total.max(listed) } else { total }),
+            is_lower_bound: false,
+            listed,
+            source: PolledFeed::CopStatus,
+        };
+        let summary_is_current = summary_health.availability() == FeedAvailability::Current;
+
+        match summary_total {
+            _ if list_is_current && has_all_rows => from_list(false),
+            Some(total) if summary_is_current => from_summary(total),
+            _ if list_health.last_success_ms.is_some() => from_list(!has_all_rows),
+            Some(total) => from_summary(total),
+            // Only what arrived live.
+            None if listed > 0 => from_list(true),
+            None => Self { total: None, is_lower_bound: false, listed, source: PolledFeed::Alerts },
+        }
+    }
+
+    pub fn total_text(&self) -> Option<String> {
+        self.total.map(|total| if self.is_lower_bound { format!("{total} or more") } else { total.to_string() })
+    }
+
+    /// What the Open list leaves out; `None` when it shows all.
+    pub fn missing_rows_text(&self) -> Option<String> {
+        match self.total {
+            Some(total) if total > self.listed => {
+                Some(format!("Shows {} of {total} open alerts. Handle some to see the others.", self.listed))
+            }
+            Some(_) if self.is_lower_bound => {
+                Some(format!("Shows {} open alerts; there may be more.", self.listed))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub fn open_alert_count_memo(state: &AppState) -> Memo<OpenAlertCount> {
+    let (alerts, cop_status) = (state.alerts, state.cop_status);
+    let list_health = state.feed_health.of(PolledFeed::Alerts);
+    let summary_health = state.feed_health.of(PolledFeed::CopStatus);
+    Memo::new(move |_| {
+        let listed = alerts.with(|alerts| alerts.iter().filter(|alert| is_open_alert(alert)).count());
+        let summary_total = cop_status.with(|status| status.as_ref().map(|status| status.open_alerts as usize));
+        list_health.with(|list_health| {
+            summary_health.with(|summary| OpenAlertCount::new(listed, list_health, summary_total, summary))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn current() -> FeedHealth {
+        FeedHealth { last_success_ms: Some(1.0), ..FeedHealth::default() }
+    }
+
+    fn failing(last_success_ms: Option<f64>) -> FeedHealth {
+        FeedHealth { last_success_ms, last_error: Some("HTTP 503".to_string()), ..FeedHealth::default() }
+    }
+
+    fn text(count: &OpenAlertCount) -> Option<String> {
+        count.total_text()
+    }
+
+    #[test]
+    fn the_count_is_the_number_of_rows_whatever_the_summary_says() {
+        let count = OpenAlertCount::new(1, &current(), Some(4), &current());
+        assert_eq!((text(&count).as_deref(), count.missing_rows_text()), (Some("1"), None));
+        assert_eq!(text(&OpenAlertCount::new(2, &current(), None, &failing(None))).as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn a_full_or_partly_unreadable_list_says_that_there_are_more() {
+        let full = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &current(), Some(137), &current());
+        assert_eq!(text(&full).as_deref(), Some("137"));
+        assert!(full.missing_rows_text().unwrap().contains("Shows 100 of 137"));
+        let alone = OpenAlertCount::new(OPEN_ALERT_LIST_LIMIT, &current(), None, &failing(None));
+        assert_eq!(text(&alone).as_deref(), Some("100 or more"));
+        assert!(alone.missing_rows_text().is_some());
+        let unreadable = FeedHealth { unreadable_record_count: 1, ..current() };
+        assert_eq!(text(&OpenAlertCount::new(2, &unreadable, Some(3), &current())).as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn without_the_list_the_summary_counts_and_without_both_nothing_is_claimed() {
+        let count = OpenAlertCount::new(0, &failing(None), Some(3), &current());
+        assert_eq!((text(&count).as_deref(), count.source), (Some("3"), PolledFeed::CopStatus));
+        let old = OpenAlertCount::new(2, &failing(Some(1.0)), None, &failing(None));
+        assert_eq!((text(&old).as_deref(), old.source), (Some("2"), PolledFeed::Alerts));
+        assert_eq!(text(&OpenAlertCount::new(0, &failing(None), None, &failing(None))), None);
+        assert_eq!(text(&OpenAlertCount::new(0, &FeedHealth::default(), None, &FeedHealth::default())), None);
+        assert_eq!(text(&OpenAlertCount::new(1, &failing(None), None, &failing(None))).as_deref(), Some("1 or more"));
+    }
+}

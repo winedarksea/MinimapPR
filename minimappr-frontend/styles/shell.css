@@ -294,3 +294,59 @@ a.strip-chip:hover { filter: brightness(1.12); }
   min-height: 0;
 }
 
+
+/* ═══ Live status chips (map ribbon and strip) ══════════════════ */
+button.strip-chip {
+  font: inherit;
+  cursor: pointer;
+}
+
+button.strip-chip:hover { filter: brightness(1.12); }
+
+a.strip-chip:focus-visible,
+button.strip-chip:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+/* An offline node can last for days: seen, but not pulsing all that time. */
+.live-status .strip-chip.danger { animation: none; }
+.live-status .strip-chip.danger .value { text-shadow: none; }
+
+.system-strip.live-status { padding-block: 4px; }
+
+@media (max-width: 820px) {
+  .live-status.workspace-status-ribbon,
+  .live-status.system-strip { gap: 4px; }
+
+  .live-status .strip-chip {
+    gap: 5px;
+    min-height: 24px;
+    padding: 1px 8px;
+  }
+
+  .live-status .strip-chip .label { letter-spacing: 0.02em; }
+
+  .live-status .strip-chip .value { font-size: var(--md-sys-typescale-label-medium-size); }
+}
+
+.status-chip-icon {
+  margin-left: -4px;
+  font-size: 18px;
+}
+
+.strip-chip.warn .status-chip-icon { color: var(--mmp-sys-color-warn); }
+.strip-chip.danger .status-chip-icon { color: var(--mmp-sys-color-danger); }
+
+.strip-chip.status-chip-old {
+  border-style: dashed;
+  border-color: var(--mmp-sys-color-warn);
+}
+
+.status-chip-age {
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

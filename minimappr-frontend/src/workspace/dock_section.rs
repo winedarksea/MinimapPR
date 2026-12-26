@@ -1,7 +1,7 @@
 //! One section of a dock: a heading with the section's state, a notice when its
 //! feed fails, and a body that opens and closes.
 
-use super::section_status::SectionStatus;
+use super::section_status::{unreadable_records_text, SectionStatus};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::feed_health::FeedAvailability;
 use crate::state::{AppState, PolledFeed};
@@ -57,6 +57,14 @@ pub fn FeedNotice(feed: PolledFeed, status: Memo<SectionStatus>) -> impl IntoVie
             view! { <p class="feed-notice" role="note">{text}</p> }
         })
     }
+}
+
+/// How many records of the feed's last answer are missing in the list.
+#[component]
+pub fn UnreadableRecordsNotice(feed: PolledFeed) -> impl IntoView {
+    let health = use_context::<AppState>().expect("AppState").feed_health.of(feed);
+    let text = Memo::new(move |_| health.with(|health| unreadable_records_text(health.unreadable_record_count)));
+    move || text.get().map(|text| view! { <p class="feed-notice" role="note">{text}</p> })
 }
 
 /// `open` is the reader's saved choice and applies while there is something to
@@ -132,7 +140,7 @@ pub fn DockSection(
                     </span>
                 </button>
             </h2>
-            {feed.map(|feed| view! { <FeedNotice feed status /> })}
+            {feed.map(|feed| view! { <FeedNotice feed status /> <UnreadableRecordsNotice feed /> })}
             {summary.map(|summary| view! {
                 <Show when=move || { item_count.get() > 0 }>
                     <div class="workspace-drawer-summary">{summary.run()}</div>
