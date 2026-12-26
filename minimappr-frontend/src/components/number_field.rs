@@ -33,7 +33,9 @@ pub fn NumberInput(
 ) -> impl IntoView {
     let was_typed_in = StoredValue::new(false);
     let left_after_typing = move |event: web_sys::FocusEvent| {
-        if let Some(on_left) = on_left.filter(|_| was_typed_in.get_value() && moves_to_another_field(&event)) {
+        // None: the page was left, which takes the focus from the field after its state is gone.
+        let was_typed_in = was_typed_in.try_get_value().unwrap_or(false);
+        if let Some(on_left) = on_left.filter(|_| was_typed_in && moves_to_another_field(&event)) {
             on_left.run(());
         }
     };

@@ -8,9 +8,9 @@ use gloo_net::http::Request;
 const ACTION_TIMEOUT_MS: u32 = 150_000;
 /// While a button is held the next renewal waits for the answer to the last one.
 const HELD_MOVE_TIMEOUT_MS: u32 = 10_000;
-/// The server gives the camera 1.5 s. A Stop without an answer is sent again meanwhile
-/// (`camera_movements`), and a browser has only six connections for all requests.
-const STOP_TIMEOUT_MS: u32 = 4_000;
+/// The server gives the camera 1.5 s. After this the next Stop is sent (`camera_movements`), so
+/// that no more than 2 s pass between two.
+const STOP_TIMEOUT_MS: u32 = 1_800;
 
 /// Slew a registered camera at a track's current position.
 pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), String> {

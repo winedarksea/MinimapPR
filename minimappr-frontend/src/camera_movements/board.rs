@@ -31,10 +31,7 @@ struct StopPress {
     movement_keys: Vec<String>,
     /// False once it is not repeated any more.
     is_repeating: bool,
-    /// Requests overtake each other: only the newest one with an answer counts.
-    answered_attempt: u32,
     is_confirmed: bool,
-    is_late: bool,
     problem: Option<String>,
 }
 
@@ -122,12 +119,22 @@ impl MovementBoard {
             camera_name: camera_name.to_string(),
             movement_keys,
             is_repeating: true,
-            answered_attempt: 0,
             is_confirmed: false,
-            is_late: false,
             problem: None,
         };
         self.stops.insert(camera_id.to_string(), press);
+    }
+
+    /// The end of a held move is a Stop too. It goes on with what an unconfirmed Stop was for;
+    /// returns whether there was one.
+    pub fn press_release(&mut self, number: u32, camera_id: &str, camera_name: &str) -> bool {
+        let stopped_before = self.stops.get(camera_id).filter(|press| press.is_repeating).map(|press| press.movement_keys.clone());
+        let was_stopping = stopped_before.is_some();
+        self.press_stop(number, camera_id, camera_name);
+        if let Some(press) = self.press(camera_id, number) {
+            press.movement_keys = stopped_before.unwrap_or_default();
+        }
+        was_stopping
     }
 
     fn press(&mut self, camera_id: &str, number: u32) -> Option<&mut StopPress> {
@@ -136,29 +143,18 @@ impl MovementBoard {
 
     /// Returns the movements that a confirmed Stop ended: those of unknown outcome. A running
     /// one is ended by its own answer.
-    pub fn stop_answered(&mut self, camera_id: &str, number: u32, attempt: u32, answer: Result<(), String>) -> Vec<String> {
+    pub fn stop_answered(&mut self, camera_id: &str, number: u32, answer: Result<(), String>) -> Vec<String> {
         let Some(press) = self.press(camera_id, number) else { return Vec::new() };
-        if attempt < press.answered_attempt {
-            return Vec::new();
-        }
-        press.answered_attempt = attempt;
         press.is_confirmed = answer.is_ok();
         press.problem = answer.err();
         if !press.is_confirmed {
             return Vec::new();
         }
-        press.is_late = false;
         let keys = press.movement_keys.clone();
         let is_unknown = |key: &String| {
             self.movements.iter().any(|shown| shown.key == *key && shown.phase == MovementPhase::Unknown)
         };
         keys.into_iter().filter(is_unknown).collect()
-    }
-
-    pub fn stop_is_late(&mut self, camera_id: &str, number: u32) {
-        if let Some(press) = self.press(camera_id, number).filter(|press| !press.is_confirmed) {
-            press.is_late = true;
-        }
     }
 
     pub fn needs_another_stop(&self, camera_id: &str, number: u32) -> bool {
@@ -182,7 +178,11 @@ impl MovementBoard {
         self.stops.get(camera_id).is_some_and(|press| press.is_repeating)
     }
 
-    /// A held button moves the camera only while it is held, so it may follow an unconfirmed Stop.
+    pub fn is_any_stopping(&self) -> bool {
+        self.stops.values().any(|press| press.is_repeating)
+    }
+
+    /// Only for one that the server has accepted: until then the Stop goes on.
     pub fn give_way_to_held_move(&mut self, camera_id: &str) {
         self.stops.remove(camera_id);
     }
@@ -191,8 +191,7 @@ impl MovementBoard {
         self.stops.get(camera_id).map(|press| {
             if press.is_confirmed {
                 StopState::Confirmed
-            } else if press.is_late || press.problem.is_some() {
-                let reason = press.problem.clone().unwrap_or_else(|| "no answer yet".to_string());
+            } else if let Some(reason) = press.problem.clone() {
                 StopState::NotConfirmed { reason, is_repeating: press.is_repeating }
             } else {
                 StopState::Sending
@@ -270,7 +269,7 @@ mod tests {
     fn a_stop_is_repeated_until_confirmed_and_its_movements_ended() {
         let mut board = board(&[("a", "cam", MovementPhase::Running)]);
         board.press_stop(1, "cam", "cam");
-        assert!(board.stop_answered("cam", 1, 1, Ok(())).is_empty(), "a running one waits for its own answer");
+        assert!(board.stop_answered("cam", 1, Ok(())).is_empty(), "a running one waits for its own answer");
         assert!(board.needs_another_stop("cam", 1), "the Stop may have overtaken the movement");
         // Started after the press: not its business.
         board.show(movement("later", "cam", MovementPhase::Running));
@@ -285,7 +284,7 @@ mod tests {
     fn a_stop_stays_with_a_movement_that_gets_another_key() {
         let mut board = board(&[("request", "cam", MovementPhase::Running)]);
         board.press_stop(1, "cam", "cam");
-        board.stop_answered("cam", 1, 1, Ok(()));
+        board.stop_answered("cam", 1, Ok(()));
         board.take_over("request", movement("row", "cam", MovementPhase::Running));
         assert!(!board.is_open("request"));
         assert!(board.needs_another_stop("cam", 1), "it may have overtaken the request");
@@ -304,14 +303,21 @@ mod tests {
     fn an_unknown_movement_ends_with_a_confirmed_stop_only() {
         let mut board = board(&[("a", "cam", MovementPhase::Unknown)]);
         board.press_stop(1, "cam", "cam");
-        board.stop_is_late("cam", 1);
-        assert_eq!(board.stop_state("cam").unwrap().text(), "Stop not confirmed: no answer yet. Sending it again.");
-        assert!(board.stop_answered("cam", 1, 1, Err("Unreachable.".into())).is_empty());
+        assert!(board.stop_answered("cam", 1, Err("Unreachable.".into())).is_empty());
+        assert_eq!(board.stop_state("cam").unwrap().text(), "Stop not confirmed: Unreachable. Sending it again.");
         assert!(board.needs_another_stop("cam", 1));
-        assert_eq!(board.stop_answered("cam", 1, 2, Ok(())), ["a"]);
-        // An older request that gives up later changes nothing.
-        board.stop_answered("cam", 1, 1, Err("no answer within 4 s".into()));
+        assert_eq!(board.stop_answered("cam", 1, Ok(())), ["a"]);
         assert_eq!(board.stop_state("cam"), Some(StopState::Confirmed));
+    }
+
+    #[test]
+    fn letting_go_of_a_button_takes_over_an_unconfirmed_stop() {
+        let mut board = board(&[("a", "cam", MovementPhase::Unknown)]);
+        assert!(!board.press_release(1, "cam", "cam"));
+        assert!(board.stop_answered("cam", 1, Ok(())).is_empty(), "it was only for the held move");
+        board.press_stop(2, "cam", "cam");
+        assert!(board.press_release(3, "cam", "cam"));
+        assert_eq!(board.stop_answered("cam", 3, Ok(())), ["a"]);
     }
 
     #[test]
@@ -321,9 +327,9 @@ mod tests {
         assert!(board.lines().is_empty(), "the camera panel shows its own state");
         board.press_stop(2, "cam", "cam");
         assert!(!board.needs_another_stop("cam", 1));
-        board.stop_answered("cam", 1, 1, Ok(()));
+        board.stop_answered("cam", 1, Ok(()));
         assert_eq!(board.stop_state("cam"), Some(StopState::Sending));
-        board.stop_answered("cam", 2, 1, Err("x".into()));
+        board.stop_answered("cam", 2, Err("x".into()));
         board.end_stop("cam", 2);
         assert!(!board.is_stopping("cam"));
         assert_eq!(board.lines()[0].stop.as_ref().unwrap().text(), "Stop not confirmed: x. Press Stop again.");

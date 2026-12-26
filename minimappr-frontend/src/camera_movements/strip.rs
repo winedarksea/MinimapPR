@@ -83,6 +83,7 @@ pub fn StopCameraButton(
 ) -> impl IntoView {
     let movements = use_camera_movements();
     let camera = StoredValue::new((camera_id, camera_name));
+    let is_pointer_press = StoredValue::new(false);
     let stop_now = move || {
         if let Some(on_press) = on_press {
             on_press.run(());
@@ -95,15 +96,33 @@ pub fn StopCameraButton(
             class="btn-sm ptz-stop-button"
             title="Stop the camera now"
             // On press, not on release: a click would come a tenth of a second later.
-            on:pointerdown=move |_| stop_now()
+            on:pointerdown=move |_| {
+                is_pointer_press.set_value(true);
+                stop_now();
+            }
+            on:pointercancel=move |_| is_pointer_press.set_value(false)
             on:keydown=move |event| {
-                if matches!(event.key().as_str(), " " | "Enter") && !event.repeat() {
+                if matches!(event.key().as_str(), " " | "Enter") {
+                    event.prevent_default(); // No click as well.
+                    if !event.repeat() {
+                        stop_now();
+                    }
+                }
+            }
+            // Some browsers make the click of the space bar here.
+            on:keyup=move |event| {
+                if event.key() == " " {
+                    event.prevent_default();
+                }
+            }
+            // Screen readers and voice control send only a click. In doubt it is a Stop: only the
+            // click of a pointer (`detail` counts its presses) that has just sent one is left out.
+            on:click=move |event| {
+                let is_end_of_press = is_pointer_press.try_update_value(std::mem::take).unwrap_or(false);
+                if !(is_end_of_press && event.detail() > 0) {
                     stop_now();
                 }
             }
-            // Screen readers and voice control send only a click. After a press it is a second
-            // Stop, which replaces the first.
-            on:click=move |_| stop_now()
         >
             {text}
         </button>
