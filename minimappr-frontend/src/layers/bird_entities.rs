@@ -126,22 +126,23 @@ fn shape_name(evidence: LocationEvidence) -> &'static str {
     if evidence == LocationEvidence::Located { "position" } else { "direction" }
 }
 
+/// The wedge of a bird's direction, and whether its length is only the default.
+pub(super) fn direction_ring(bird: &BirdEntity) -> Option<(Vec<[f64; 2]>, bool)> {
+    let bearing = bird.bearing.as_ref()?;
+    let origin = bearing.origin_geo.as_ref()?;
+    let farthest_m = bearing.range_max_m.filter(|range_m| *range_m > 0.0);
+    // A nearest distance alone gives no band to draw.
+    let nearest_m = bearing.range_min_m.filter(|_| farthest_m.is_some());
+    let ring = bearing_fan_ring(
+        origin.lat, origin.lon, bearing.bearing_deg, bearing.half_width_deg, nearest_m, farthest_m,
+    );
+    Some((ring, farthest_m.is_none()))
+}
+
 fn area_feature(bird: &BirdEntity) -> Option<Value> {
     let evidence = bird.location_evidence();
     let (ring, distance_unknown) = match evidence {
-        LocationEvidence::DirectionOnly => {
-            let bearing = bird.bearing.as_ref()?;
-            let origin = bearing.origin_geo.as_ref()?;
-            let ring = bearing_fan_ring(
-                origin.lat,
-                origin.lon,
-                bearing.bearing_deg,
-                bearing.half_width_deg,
-                bearing.range_min_m,
-                bearing.range_max_m,
-            );
-            (ring, bearing.range_max_m.is_none_or(|range_m| range_m <= 0.0))
-        }
+        LocationEvidence::DirectionOnly => direction_ring(bird)?,
         LocationEvidence::Located => {
             let geo = bird.position_geo.as_ref()?;
             let ellipse = bird.uncertainty_ellipse.as_ref()?;
@@ -171,28 +172,24 @@ fn point_feature(bird: &BirdEntity, is_pulsing: bool) -> Option<Value> {
 }
 
 /// One label per bird. A direction's label sits at the wedge's origin, the only place
-/// that is known; birds heard from the same origin are stacked above it.
+/// that is known. `map-bird-labels.js` keeps labels off each other.
 fn bird_labels(birds: &[&BirdEntity], is_selected: impl Fn(&str) -> bool) -> Vec<Value> {
-    let mut labels_by_origin: HashMap<String, usize> = HashMap::new();
     let label = |bird: &&BirdEntity| {
         let evidence = bird.location_evidence();
-        let (geo, stack_index) = if evidence == LocationEvidence::Located {
-            (bird.position_geo.as_ref()?, 0)
+        let geo = if evidence == LocationEvidence::Located {
+            bird.position_geo.as_ref()?
         } else {
-            let geo = bird.bearing.as_ref()?.origin_geo.as_ref()?;
-            let stacked = labels_by_origin.entry(format!("{},{}", geo.lat, geo.lon)).or_default();
-            *stacked += 1;
-            (geo, *stacked - 1)
+            bird.bearing.as_ref()?.origin_geo.as_ref()?
         };
         Some(json!({
-            "id": bird.id, "lat": geo.lat, "lon": geo.lon, "shape": shape_name(evidence), "stack_index": stack_index,
+            "id": bird.id, "lat": geo.lat, "lon": geo.lon, "shape": shape_name(evidence),
             "name": bird.species_top_label, "evidence": location_evidence_text(evidence), "selected": is_selected(&bird.id),
         }))
     };
     birds.iter().filter_map(label).collect()
 }
 
-fn map_drawing(birds: &[BirdEntity], is_pulsing: impl Fn(&str) -> bool, is_selected: impl Fn(&str) -> bool) -> Value {
+pub(super) fn map_drawing(birds: &[BirdEntity], is_pulsing: impl Fn(&str) -> bool, is_selected: impl Fn(&str) -> bool) -> Value {
     let mut drawn: Vec<&BirdEntity> = birds.iter().filter(|bird| bird_can_be_drawn(bird)).collect();
     // The feed is ordered by the newest call; in that order the labels would change places.
     drawn.sort_by(|a, b| (a.first_heard_ns, &a.id).cmp(&(b.first_heard_ns, &b.id)));
@@ -267,13 +264,12 @@ mod tests {
     }
 
     #[test]
-    fn birds_heard_from_one_node_have_separate_labels_in_a_stable_order() {
+    fn labels_keep_their_order_when_a_bird_sings_again() {
         let mut wren = robin("direction_known");
         (wren.id, wren.first_heard_ns, wren.last_heard_ns) = ("bird-wren".into(), 5, 99);
         let drawing = map_drawing(&[wren, robin("direction_known")], |_| false, |_| false);
-        let places: Vec<_> = drawing["labels"].as_array().unwrap().iter()
-            .map(|label| (label["id"].as_str().unwrap(), label["stack_index"].as_u64().unwrap()))
-            .collect();
-        assert_eq!(places, [("bird-robin", 0), ("bird-wren", 1)]);
+        let ids: Vec<_> =
+            drawing["labels"].as_array().unwrap().iter().map(|label| label["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["bird-robin", "bird-wren"]);
     }
 }

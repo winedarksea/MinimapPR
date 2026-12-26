@@ -297,7 +297,11 @@ Owns: `src/layers/{detections,tracks,bird_entities,omni,uncertainty}.rs`, `src/p
 `components/location_cue.rs` (`<LocationCue evidence>`, always beside `location_evidence_text`), `inspector/linked_call.rs` (the call of a bird
 by id), `inspector/selected_bird.rs`. Map: calls, birds and uncertainty areas are sources of the base style, `detections` (located, clustered),
 `detection-directions` (wedges), `bird-entity-areas`, `bird-entity-points`, `cop-uncertainty`; layers added later go below them.
-Bird labels are buttons (`.map-bird-label[data-entity-id]`). `styleTakesChanges(map)` replaces `isStyleLoaded()` in the interop.
+Bird labels are buttons (`.map-bird-label[data-entity-id]`), placed by `map-bird-labels.js`: up to three in a stack, the others in a list
+behind one chip (`.map-bird-crowd-chip`). `styleTakesChanges(map)` replaces `isStyleLoaded()` in the interop.
+`layers/tracks_on_map.rs` holds the invariant, tested over all combinations of two birds, a track and the layers: every located call is
+represented by itself, by the drawn marker of its track, or by a drawn bird with a position. `#mmp-map` is a stacking context of its own, so no
+marker can cover the interface. The highlight of a direction is a dashed wedge, open while the distance is unknown; the ring is for a place.
 
 Checked: detections are suppressed by lowercase species name; `layers/tracks.rs` hides every entity-bound track even when the bird is heard-only or its layer is off.
 

@@ -66,7 +66,7 @@ test("leaving a row without a selection clears the highlight; so does losing the
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual([]);
 });
 
-test("tracks and alerts highlight too, a bearing without its assumed point", async ({ page, open, map, scene }) => {
+test("tracks and alerts highlight too, a bearing as an open wedge and not as a place", async ({ page, open, map, scene }) => {
   await openWithAllLists(page, open);
   await summaryOf(row(page, "track", "track-goose")).hover();
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["track-goose"]);
@@ -77,11 +77,14 @@ test("tracks and alerts highlight too, a bearing without its assumed point", asy
   await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual([]);
 
   await summaryOf(call(page, "call-3")).hover();
-  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-3", "call-3"]);
+  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-3"]);
   const jay = scene.detections.find((detection) => detection.id === "call-3");
   const origin = jay.feature_summary.localization_solve_bearing.origin_geo;
-  const points = (await map.sourceFeatures(HIGHLIGHT_SOURCE)).filter((feature) => feature.geometry.type === "Point");
-  expect(points.map((feature) => feature.geometry.coordinates)).toEqual([[origin.lon, origin.lat]]);
+  const [wedge] = await map.sourceFeatures(HIGHLIGHT_SOURCE);
+  expect(wedge.geometry.type).toBe("LineString");
+  // Two sides that meet at the origin; nothing joins their ends, which would read as a distance.
+  expect(wedge.geometry.coordinates).toHaveLength(3);
+  expect(wedge.geometry.coordinates[1]).toEqual([origin.lon, origin.lat]);
 });
 
 test("an open row stays the same row when calls arrive above it or leave", async ({ page, open, scene, api }) => {

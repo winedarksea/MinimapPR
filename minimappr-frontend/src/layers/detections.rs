@@ -3,14 +3,14 @@
 
 use crate::layers::bird_entities::bearing_fan_ring;
 use crate::layers::birds_on_map::{birds_on_map, own_location_evidence, BirdsOnMap};
+use crate::layers::tracks_on_map::{tracks_on_map, TracksOnMap};
 use crate::map::bindings::{json_value_to_js, set_detection_layer_data};
-use crate::state::{AppState, Detection, GeoPoint, LocationEvidence, NodeStatus, Track};
+use crate::state::{AppState, Detection, GeoPoint, LocationEvidence, NodeStatus};
 use leptos::prelude::*;
 use serde_json::{json, Value};
 
 const DEFAULT_BEARING_HALF_ANGLE_DEG: f64 = 15.0;
-/// Length of a wedge whose distance is unknown; `cop_highlight` marks the same one.
-pub const UNKNOWN_DISTANCE_WEDGE_LENGTH_M: f64 = 500.0;
+const UNKNOWN_DISTANCE_WEDGE_LENGTH_M: f64 = 500.0;
 
 fn bearing_degrees_between_points(source: &GeoPoint, target: &GeoPoint) -> f64 {
     let (source_lat, target_lat) = (source.lat.to_radians(), target.lat.to_radians());
@@ -33,18 +33,30 @@ fn legacy_bearing_half_angle_degrees(detection: &Detection) -> f64 {
         .clamp(5.0, 45.0)
 }
 
+/// The direction a call came from, as the map draws it.
 #[derive(Debug, PartialEq)]
-struct DirectionWedge {
+pub(super) struct DirectionWedge {
     origin: GeoPoint,
     bearing_deg: f64,
     half_angle_deg: f64,
     measured_range_m: Option<f64>,
 }
 
+impl DirectionWedge {
+    pub(super) fn ring(&self) -> Vec<[f64; 2]> {
+        let length_m = self.measured_range_m.unwrap_or(UNKNOWN_DISTANCE_WEDGE_LENGTH_M);
+        bearing_fan_ring(self.origin.lat, self.origin.lon, self.bearing_deg, self.half_angle_deg, None, Some(length_m))
+    }
+
+    pub(super) fn distance_is_unknown(&self) -> bool {
+        self.measured_range_m.is_none()
+    }
+}
+
 /// The stored solve bearing (origin = contributing-sensor centroid, width from the
 /// covariance), else from the reporting node toward the placeholder position. That
 /// position gives the angle only; its distance is an assumption.
-fn direction_wedge(call: &Detection, nodes: &[NodeStatus]) -> Option<DirectionWedge> {
+pub(super) fn direction_wedge(call: &Detection, nodes: &[NodeStatus]) -> Option<DirectionWedge> {
     let stored = call
         .solve_bearing
         .as_ref()
@@ -79,10 +91,7 @@ fn call_feature(call: &Detection, nodes: &[NodeStatus]) -> Option<Value> {
         }
         LocationEvidence::DirectionOnly => {
             let wedge = direction_wedge(call, nodes)?;
-            let length_m = wedge.measured_range_m.or(Some(UNKNOWN_DISTANCE_WEDGE_LENGTH_M));
-            let (origin, half_angle_deg) = (&wedge.origin, wedge.half_angle_deg);
-            let ring = bearing_fan_ring(origin.lat, origin.lon, wedge.bearing_deg, half_angle_deg, None, length_m);
-            (json!({ "type": "Polygon", "coordinates": [ring] }), wedge.measured_range_m.is_none())
+            (json!({ "type": "Polygon", "coordinates": [wedge.ring()] }), wedge.distance_is_unknown())
         }
         LocationEvidence::HeardOnly | LocationEvidence::Unknown => return None,
     };
@@ -93,41 +102,27 @@ fn call_feature(call: &Detection, nodes: &[NodeStatus]) -> Option<Value> {
     }))
 }
 
-/// A track stands for its calls while the track layer can show it. A track that left
-/// the feed takes its calls along: they are its past, not things that are there now.
-fn track_stands_in_for_call(call: &Detection, tracks_are_shown: bool, tracks: &[Track]) -> bool {
-    let Some(track_id) = call.track_id.as_deref().filter(|_| tracks_are_shown) else {
-        return false;
-    };
-    tracks
-        .iter()
-        .find(|track| track.track_id == track_id)
-        .is_none_or(|track| track.position_geo.is_some())
-}
-
-fn calls_to_draw(
+pub(super) fn calls_to_draw(
     calls: impl IntoIterator<Item = Detection>,
     birds: &BirdsOnMap,
-    tracks_are_shown: bool,
-    tracks: &[Track],
+    tracks: &TracksOnMap,
     nodes: &[NodeStatus],
 ) -> Vec<Value> {
     calls
         .into_iter()
-        .filter(|call| !birds.stand_in_for_call(call) && !track_stands_in_for_call(call, tracks_are_shown, tracks))
+        .filter(|call| !birds.stand_in_for_call(call) && !tracks.stand_in_for_call(call, birds))
         .filter_map(|call| call_feature(&call, nodes))
         .collect()
 }
 
 pub fn mount(state: &AppState) {
-    let (detections, nodes, tracks, map_layers) = (state.detections, state.nodes, state.tracks, state.map_layers);
-    let birds = birds_on_map(state);
+    let (detections, nodes, map_layers) = (state.detections, state.nodes, state.map_layers);
+    let (birds, tracks) = (birds_on_map(state), tracks_on_map(state));
     // A memo, so that a poll without news does not redraw the layer.
     let collection = Memo::new(move |_| {
-        let (calls_are_shown, tracks_are_shown) = map_layers.with(|layers| (layers.detections, layers.tracks));
-        let features = if calls_are_shown {
+        let features = if map_layers.with(|layers| layers.detections) {
             birds.with(|birds| tracks.with(|tracks| nodes.with(|nodes| {
-                calls_to_draw(detections.get(), birds, tracks_are_shown, tracks, nodes)
+                calls_to_draw(detections.get(), birds, tracks, nodes)
             })))
         } else {
             vec![]
@@ -140,7 +135,7 @@ pub fn mount(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::LocationEvidence;
+    use crate::state::Track;
 
     fn nodes() -> Vec<NodeStatus> {
         serde_json::from_str(include_str!("../../tests/ux/fixtures/nodes.json")).unwrap()
@@ -155,7 +150,8 @@ mod tests {
     }
 
     fn drawn_ids(calls: Vec<Detection>, tracks_are_shown: bool, tracks: &[Track]) -> Vec<String> {
-        calls_to_draw(calls, &BirdsOnMap::default(), tracks_are_shown, tracks, &nodes())
+        let birds = BirdsOnMap::default();
+        calls_to_draw(calls, &birds, &TracksOnMap::new(tracks_are_shown, tracks, &birds), &nodes())
             .iter()
             .map(|feature| feature["properties"]["id"].as_str().unwrap().to_string())
             .collect()
@@ -216,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_is_left_to_its_track_only_while_the_track_can_be_drawn() {
+    fn a_call_is_left_to_its_track_only_while_the_track_is_drawn() {
         let mut tracked = call("call-0");
         tracked.track_id = Some("t".into());
         let track = |geo: Value| -> Vec<Track> {
@@ -226,6 +222,6 @@ mod tests {
         assert!(drawn_ids(vec![tracked.clone()], true, &placed).is_empty());
         assert_eq!(drawn_ids(vec![tracked.clone()], false, &placed), ["call-0"]);
         assert_eq!(drawn_ids(vec![tracked.clone()], true, &track(Value::Null)), ["call-0"]);
-        assert!(drawn_ids(vec![tracked], true, &[]).is_empty());
+        assert_eq!(drawn_ids(vec![tracked], true, &[]), ["call-0"], "its track is not in the list");
     }
 }

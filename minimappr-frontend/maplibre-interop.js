@@ -21,7 +21,6 @@
   const _zones = {};
   const _zoneClickHandlers = {};
   const _heardOnlyChips = {};
-  const _birdLabels = {};
   const _heatmapSources = {};
   const _imageOverlays = {};
   // Latest data for generic geojson layers whose source is not on the map yet.
@@ -53,12 +52,6 @@
   const BIRD_RING_RADIUS_PX = 11;
   const BIRD_PULSE_RING_RADIUS_PX = 16;
   const DIRECTION_EDGE_DASHARRAY = [3, 2];
-  // Clear of the bird's ring, and of the marker of the node a direction starts at.
-  // Positions are labelled to the right and directions to the left, so that a bird
-  // placed close to the node that heard it does not cover the other birds' labels.
-  const LOCATED_BIRD_LABEL_OFFSET_PX = 16;
-  const DIRECTION_BIRD_LABEL_OFFSET_PX = 22;
-  const STACKED_BIRD_LABEL_STEP_PX = 38;
   const HEARD_ONLY_CHIP_OFFSET_PX = 22;
   const COP_HIGHLIGHT_SOURCE_ID = "cop-highlight";
   const COP_HIGHLIGHT_OUTLINE_LAYER_ID = "cop-highlight-outline";
@@ -81,8 +74,6 @@
   const MAX_DISPLAY_UNCERTAINTY_RADIUS_M = 500;
   const MARKER_STACK_STEP = 8;
   const MARKER_SELECTED_Z_INDEX_OFFSET = 1_000_000;
-  // Above the node and track markers, which are numbered from MARKER_STACK_STEP up.
-  const BIRD_LABEL_Z_INDEX = 500_000;
 
   function readCssColor(name, fallback) {
     if (typeof document === "undefined") return fallback;
@@ -668,7 +659,7 @@
     [BIRD_AREA_SOURCE_ID]: emptyCollection(),
     [BIRD_POINT_SOURCE_ID]: emptyCollection(),
   };
-  let _birdLabelData = [];
+  const _birdLabels = globalThis.mapBirdLabels.create(ensureMap, function (id) { emitSelection("bird", id); });
 
   function callAndBirdSources() {
     return Object.fromEntries(Object.entries(_callAndBirdData).map(function ([sourceId, data]) {
@@ -766,7 +757,7 @@
     Object.keys(_callAndBirdData).forEach(function (sourceId) {
       setCallAndBirdData(sourceId, _callAndBirdData[sourceId]);
     });
-    showBirdLabels();
+    _birdLabels.show();
   }
 
   function recolorCallsAndBirds() {
@@ -805,65 +796,7 @@
     const { areas, points, labels } = JSON.parse(dataJson);
     setCallAndBirdData(BIRD_AREA_SOURCE_ID, { type: "FeatureCollection", features: areas.flatMap(withEdge) });
     setCallAndBirdData(BIRD_POINT_SOURCE_ID, { type: "FeatureCollection", features: points });
-    _birdLabelData = labels;
-    showBirdLabels();
-  }
-
-  function createBirdLabel(label) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.className = "map-bird-label";
-    element.dataset.entityId = label.id;
-    const cue = document.createElement("span");
-    cue.setAttribute("aria-hidden", "true");
-    const text = document.createElement("span");
-    text.className = "map-bird-label-text";
-    const name = document.createElement("strong");
-    const evidence = document.createElement("span");
-    text.append(name, evidence);
-    element.append(cue, text);
-    element.addEventListener("click", function (event) {
-      event.stopPropagation();
-      emitSelection("bird", label.id);
-    });
-    return { element, cue, name, evidence, marker: null, map: null, shape: null };
-  }
-
-  // Labels are updated in place: a replaced element would lose the keyboard focus.
-  function showBirdLabels() {
-    const map = ensureMap();
-    const wantedIds = new Set(_birdLabelData.map(function (label) { return label.id; }));
-    Object.keys(_birdLabels).forEach(function (id) {
-      if (wantedIds.has(id)) return;
-      if (_birdLabels[id].marker) _birdLabels[id].marker.remove();
-      delete _birdLabels[id];
-    });
-    if (!map) return;
-    _birdLabelData.forEach(function (label) {
-      const shown = _birdLabels[label.id] || (_birdLabels[label.id] = createBirdLabel(label));
-      shown.cue.className = "location-cue location-cue-" + label.shape;
-      shown.name.textContent = label.name;
-      shown.evidence.textContent = label.evidence;
-      shown.element.setAttribute("aria-label", label.name + ", " + label.evidence);
-      shown.element.setAttribute("aria-pressed", String(label.selected));
-      shown.element.style.zIndex = String(BIRD_LABEL_Z_INDEX + (label.selected ? MARKER_SELECTED_Z_INDEX_OFFSET : 0));
-      const isDirection = label.shape === "direction";
-      if (shown.map !== map || shown.shape !== label.shape) {
-        // MapLibre fixes the side of a marker when it is made. Moving the element drops its focus.
-        const hadFocus = document.activeElement === shown.element;
-        if (shown.marker) shown.marker.remove();
-        shown.marker = new maplibregl.Marker({ element: shown.element, anchor: isDirection ? "right" : "left" });
-        shown.marker.setLngLat([label.lon, label.lat]).addTo(map);
-        shown.map = map;
-        shown.shape = label.shape;
-        if (hadFocus) shown.element.focus({ preventScroll: true });
-      }
-      shown.marker.setLngLat([label.lon, label.lat]);
-      shown.marker.setOffset([
-        isDirection ? -DIRECTION_BIRD_LABEL_OFFSET_PX : LOCATED_BIRD_LABEL_OFFSET_PX,
-        -label.stack_index * STACKED_BIRD_LABEL_STEP_PX,
-      ]);
-    });
+    _birdLabels.setLabels(labels);
   }
 
   function callOrBirdAt(map, point) {
@@ -1028,6 +961,7 @@
     refreshMarkerStacking();
   }
 
+  // A direction gets its two sides, dashed as the wedge itself; the ring is for a place.
   // Part of the base style, not added on demand: adding has to wait until no source
   // is loading, which on a busy map can take seconds, and hover cannot wait.
   // The ring has a fixed size on screen and no fill, so it is visible at every
@@ -1038,7 +972,9 @@
       {
         id: COP_HIGHLIGHT_OUTLINE_LAYER_ID, source: COP_HIGHLIGHT_SOURCE_ID, type: "line",
         filter: ["==", ["geometry-type"], "LineString"],
-        paint: { "line-color": color, "line-width": 3, "line-opacity": 0.95 },
+        paint: {
+          "line-color": color, "line-width": 4, "line-opacity": 0.95, "line-dasharray": DIRECTION_EDGE_DASHARRAY,
+        },
       },
       {
         id: COP_HIGHLIGHT_RING_LAYER_ID, source: COP_HIGHLIGHT_SOURCE_ID, type: "circle",
