@@ -36,7 +36,8 @@ def json_loads(raw: str | None, fallback: Any) -> Any:
         return fallback
     try:
         return json.loads(raw)
-    except json.JSONDecodeError:
+    except ValueError:
+        # Also raised for an integer of more digits than Python converts.
         return fallback
 
 

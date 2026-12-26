@@ -7,17 +7,14 @@ about an old sound. A position counts as located only when its record says so.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from minimappr.core.alert_actions.contract import AlertSubject
-from minimappr.core.effector_aim_target import (
-    PLACED_AT_NODE_REASON,
-    detection_is_direction_only,
-    track_is_located,
-)
+from minimappr.core.effector_aim_target import PLACED_AT_NODE_REASON, track_is_located
 from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, target_age_refusal
 from minimappr.core.federation import ACTIVE_TRACK_STATUSES
+from minimappr.core.heard_call_evidence import direction_of_position
 from minimappr.core.range_projection import RANGE_REFINED, normalize_range_mode, range_mode_is_unobservable
 from minimappr.models import Vec3
 
@@ -26,23 +23,32 @@ WHERE_HEARD = "where_heard"
 DIRECTION_HEARD = "direction_heard"
 
 _NANOSECONDS = 1_000_000_000
+# No site is larger than the Earth, and SQLite holds no larger time. Damaged numbers beyond
+# these overflow in later arithmetic.
+_FARTHEST_COORDINATE_M = 13_000_000
+_LATEST_TIME_NS = 2**63 - 1
 
 
 @dataclass(frozen=True, slots=True)
 class CameraTarget:
-    # For ``direction_heard`` only the direction to the position is real.
+    # For ``direction_heard`` it is a point at an assumed distance: good to aim at, not to show.
     basis: str
     position_m: Vec3
     heard_ns: int
     label: str | None
     track_id: str | None = None
+    # For ``direction_heard``: the microphone node, and the compass bearing from it.
+    heard_from_node_id: str | None = None
+    bearing_deg: float | None = None
 
     def described(self, *, now_ns: int) -> dict[str, Any]:
         return {
             "basis": self.basis,
             "label": self.label,
             "track_id": self.track_id,
-            "position_m": list(self.position_m),
+            "position_m": list(self.position_m) if self.basis != DIRECTION_HEARD else None,
+            "heard_from_node_id": self.heard_from_node_id,
+            "bearing_deg": self.bearing_deg,
             "heard_ns": self.heard_ns,
             "age_seconds": round(max(0.0, (now_ns - self.heard_ns) / _NANOSECONDS), 1),
         }
@@ -76,9 +82,13 @@ async def _live_track_target(
         return None
     if target_age_refusal(track.last_seen_ns, now_ns=now_ns, max_age_seconds=config.max_target_age_seconds):
         return None
-    # Tracks also take positions with an assumed distance, and do not say so themselves.
+    # Tracks also take positions with an assumed distance, and do not say so themselves. The
+    # detection that placed it does; if something else moved it since, nobody can tell.
     placed_by = await storage.newest_localized_detection_of_track(track.id)
-    if placed_by is not None and detection_is_direction_only(placed_by):
+    if placed_by is None or placed_by.timestamp_ns < track.last_seen_ns:
+        return None
+    range_mode = placed_by.feature_summary.get("localization_range_projection_mode")
+    if not _distance_was_measured(range_mode, placed_by.spatial_display_mode):
         return None
     position_m = _position(track.position_m)
     if position_m is None:
@@ -98,36 +108,57 @@ async def _heard_target(
     if evidence.get("reporting_modality") != "localized" or display_mode == "node_only":
         return PLACED_AT_NODE_REASON
     position_m, heard_ns = _position(evidence.get("position_m")), evidence.get("event_time_ns")
-    if position_m is None or type(heard_ns) is not int:
+    if position_m is None or type(heard_ns) is not int or not 0 <= heard_ns <= _LATEST_TIME_NS:
         return "evidence_unreadable"
     # Of the age rule only the future part applies: a person may ask about any old sound.
     age_refusal = target_age_refusal(heard_ns, now_ns=now_ns, max_age_seconds=config.max_target_age_seconds)
     if age_refusal == "target_time_in_future":
         return age_refusal
-    range_mode = evidence.get("range_projection_mode")
-    range_mode = normalize_range_mode(range_mode) if isinstance(range_mode, str) else None
-    is_located = range_mode == RANGE_REFINED and display_mode == "localized"
-    if not is_located:
-        refusal = await _bearing_refusal(
-            evidence.get("source_node_id"), storage=storage, camera_position_m=camera_position_m, config=config
-        )
-        if refusal == "camera_position_unknown":
-            return refusal
-        if refusal is not None:
-            is_known_bearing = display_mode == "bearing_only" or range_mode_is_unobservable(range_mode)
-            return refusal if is_known_bearing else "distance_not_recorded"
     label = evidence.get("label")
-    return CameraTarget(
-        basis=WHERE_HEARD if is_located else DIRECTION_HEARD,
+    target = CameraTarget(
+        basis=WHERE_HEARD,
         position_m=position_m,
         heard_ns=heard_ns,
         label=label if isinstance(label, str) else None,
     )
+    range_mode = evidence.get("range_projection_mode")
+    if _distance_was_measured(range_mode, display_mode):
+        return target
+    direction = await _direction_heard(
+        position_m,
+        evidence.get("source_node_id"),
+        storage=storage,
+        camera_position_m=camera_position_m,
+        config=config,
+    )
+    if isinstance(direction, _DirectionHeard):
+        return replace(
+            target, basis=DIRECTION_HEARD, heard_from_node_id=direction.node_id, bearing_deg=direction.bearing_deg
+        )
+    if direction in ("camera_position_unknown", PLACED_AT_NODE_REASON):
+        return direction
+    is_known_bearing = display_mode == "bearing_only" or (
+        isinstance(range_mode, str) and range_mode_is_unobservable(range_mode)
+    )
+    return direction if is_known_bearing else "distance_not_recorded"
 
 
-async def _bearing_refusal(
-    source_node_id: Any, *, storage: Any, camera_position_m: Vec3 | None, config: AutomaticAimConfig
-) -> str | None:
+def _distance_was_measured(range_mode: Any, display_mode: Any) -> bool:
+    """Only what says so counts: a missing or new mode is no evidence."""
+    return (
+        display_mode == "localized" and isinstance(range_mode, str) and normalize_range_mode(range_mode) == RANGE_REFINED
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _DirectionHeard:
+    node_id: str
+    bearing_deg: float
+
+
+async def _direction_heard(
+    position_m: Vec3, source_node_id: Any, *, storage: Any, camera_position_m: Vec3 | None, config: AutomaticAimConfig
+) -> _DirectionHeard | str:
     """Along a bearing a camera sees the source only from beside the microphones."""
     if camera_position_m is None:
         return "camera_position_unknown"
@@ -138,12 +169,16 @@ async def _bearing_refusal(
         return "bearing_origin_unknown"
     if math.dist(camera_position_m, node_position_m) > config.bearing_only_max_node_distance_m:
         return "bearing_only_camera_far"
-    return None
+    direction = direction_of_position(position_m, node_position_m)
+    if direction is None:
+        return PLACED_AT_NODE_REASON
+    return _DirectionHeard(node_id=source_node_id, bearing_deg=direction["bearing_deg"])
 
 
 def _position(value: Any) -> Vec3 | None:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         return None
-    if not all(type(item) in (int, float) and math.isfinite(item) for item in value):
+    # False for NaN too. Compared before any conversion: a long integer has no float.
+    if not all(type(item) in (int, float) and abs(item) <= _FARTHEST_COORDINATE_M for item in value):
         return None
     return (float(value[0]), float(value[1]), float(value[2]))

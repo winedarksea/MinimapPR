@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -15,11 +17,17 @@ from minimappr.core.effectors import registry as registry_module
 from minimappr.core.effectors.automatic_aim import CameraRequest, CameraRequestKind
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.hass.bridge import HassBridge
-from tests.alert_action_helpers import SECOND_NS, evidence, raw_alert, set_raw_payload, store_alert
+from tests.alert_action_helpers import (
+    SECOND_NS,
+    evidence,
+    raw_alert,
+    set_raw_payload,
+    store_alert,
+    store_located_track,
+)
 from tests.effector_test_helpers import (
     MockCameraDriver,
     effector_manager,
-    heard_detection,
     heard_track,
     register_ptz_node,
     stored_alert,
@@ -199,21 +207,75 @@ async def test_a_broken_payload_is_refused_and_kept_as_it_is(scene, payload: str
 )
 async def test_a_track_that_is_not_live_is_not_aimed_at(scene, track: dict) -> None:
     service, _, storage, _ = scene
-    await storage.upsert_track(heard_track(**track))
+    await store_located_track(storage, **track)
     await store_alert(storage, track_id="trk-1", heard=evidence())
     answer = await service.run("alr-1", "point_camera", None)
     assert (answer["aimed_at"]["basis"], answer["aimed_at"]["position_m"]) == ("where_heard", [10.0, 0.0, 2.0])
 
 
-async def test_a_track_with_an_assumed_distance_is_not_a_place(scene) -> None:
+_HARDLY_MEASURED = {"localization_range_projection_mode": "range_refined", "localization_range_observability": 0.0}
+
+
+async def _nothing_placed_it(storage) -> None:
+    await storage.upsert_track(heard_track(status="confirmed"))
+
+
+@pytest.mark.parametrize(
+    "store_track",
+    [
+        pytest.param(_nothing_placed_it, id="no detection"),
+        pytest.param(partial(store_located_track, range_mode="range_bearing_projected"), id="assumed"),
+        pytest.param(partial(store_located_track, range_mode=None), id="not recorded"),
+        pytest.param(partial(store_located_track, range_mode="a_new_mode"), id="unknown mode"),
+        pytest.param(partial(store_located_track, detection={"feature_summary": _HARDLY_MEASURED}), id="hardly measured"),
+        pytest.param(
+            partial(store_located_track, detection={"timestamp_ns": time.time_ns() - 20 * SECOND_NS}),
+            id="measured, then moved by something unrecorded",
+        ),
+    ],
+)
+async def test_a_track_is_a_place_only_if_its_distance_was_measured(scene, store_track) -> None:
     service, _, storage, camera = scene
-    await storage.upsert_track(heard_track())
-    projected = {"localization_range_projection_mode": "range_bearing_projected"}
-    await storage.insert_detection(
-        heard_detection(track_id="trk-1", source_node_id=None, feature_summary=projected), snippet_path=None, snippet_expires_ns=None
-    )
-    await store_alert(storage, track_id="trk-1", heard=evidence(range_projection_mode="range_bearing_projected"))
+    await store_track(storage)
+    await store_alert(storage, "alr-1", track_id="trk-1", heard=evidence(range_projection_mode="range_bearing_projected"))
     assert (await service.run("alr-1", "point_camera", None))["failure_class"] == "bearing_origin_unknown"
+    assert camera.executed == []
+    await store_alert(storage, "alr-2", track_id="trk-1", heard=evidence())
+    assert (await service.run("alr-2", "point_camera", None))["aimed_at"]["basis"] == "where_heard"
+
+
+async def test_a_track_with_a_measured_distance_is_aimed_at(scene) -> None:
+    service, _, storage, _ = scene
+    await store_located_track(storage)
+    await store_alert(storage, track_id="trk-1", heard=evidence())
+    aimed_at = (await service.run("alr-1", "point_camera", None))["aimed_at"]
+    assert (aimed_at["basis"], aimed_at["position_m"]) == ("live_track", [3.0, 4.0, 0.0])
+
+
+_HUGE = "9" * 400
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"position_m": f"[{_HUGE},0,0]"},
+        {"position_m": f"[0,-{_HUGE},0]"},
+        {"position_m": f"[{'9' * 5000},0,0]"},
+        {"position_m": "[1e300,0,0]"},
+        {"position_m": "[NaN,0,0]"},
+        {"event_time_ns": _HUGE},
+        {"event_time_ns": f"-{_HUGE}"},
+    ],
+    ids=lambda broken: "".join(f"{key}={value[:6]}" for key, value in broken.items()),
+)
+async def test_a_number_out_of_all_bounds_is_unreadable(scene, broken: dict[str, str]) -> None:
+    service, _, storage, camera = scene
+    await store_alert(storage)
+    fields = {key: json.dumps(value) for key, value in evidence().items()} | broken
+    await set_raw_payload(storage, '{"evidence":{' + ",".join(f'"{key}":{value}' for key, value in fields.items()) + "}}")
+    described = await service.describe("alr-1")
+    assert {offer["failure_class"] for offer in described["actions"]} == {"evidence_unreadable"}
+    assert (await service.run("alr-1", "point_camera", None))["failure_class"] == "evidence_unreadable"
     assert camera.executed == []
 
 
@@ -222,7 +284,7 @@ async def test_a_track_number_used_again_after_a_restart_is_not_the_alerts_track
     hour_ago_ns = time.time_ns() - 3600 * SECOND_NS
     await storage.upsert_track(heard_track(first_seen_ns=hour_ago_ns, last_seen_ns=hour_ago_ns))
     await store_alert(storage, timestamp_ns=hour_ago_ns, track_id="trk-1", heard=evidence(event_time_ns=hour_ago_ns))
-    await storage.upsert_track(heard_track(position_m=(-50.0, 0.0, 0.0)))
+    await store_located_track(storage, position_m=(-50.0, 0.0, 0.0))
     answer = await service.run("alr-1", "point_camera", None)
     assert (answer["aimed_at"]["basis"], answer["aimed_at"]["position_m"]) == ("where_heard", [10.0, 0.0, 2.0])
 

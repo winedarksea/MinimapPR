@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from minimappr.storage.db import Storage
+from tests.effector_test_helpers import heard_detection, heard_track
 
 SECOND_NS = 1_000_000_000
 
@@ -41,6 +42,25 @@ async def store_alert(
             **fields,
         }
     )
+
+
+async def store_located_track(
+    storage: Storage, *, range_mode: str | None = "range_refined", detection: dict[str, Any] | None = None, **track: Any
+) -> None:
+    """A live track with the detection that placed it, which says how the distance was found."""
+    state = heard_track(**{"status": "confirmed", **track})
+    await storage.upsert_track(state)
+    features = {} if range_mode is None else {"localization_range_projection_mode": range_mode}
+    placed_by = heard_detection(
+        **{
+            "track_id": state.id,
+            "source_node_id": None,
+            "timestamp_ns": state.last_seen_ns,
+            "feature_summary": features,
+            **(detection or {}),
+        }
+    )
+    await storage.insert_detection(placed_by, snippet_path=None, snippet_expires_ns=None)
 
 
 async def raw_alert(storage: Storage, alert_id: str = "alr-1") -> dict[str, Any]:
