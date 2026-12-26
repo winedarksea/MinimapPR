@@ -250,6 +250,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "retention_detection_list_changes_seconds",
         "detection_list_changes_kept",
         "sqlite_journal_size_limit_bytes",
+        "analytics_read_connections",
         "retention_pings_seconds",
         "cleanup_interval_seconds",
         "sqlite_maintenance_interval_seconds",

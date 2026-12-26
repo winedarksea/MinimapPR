@@ -41,7 +41,7 @@ class DetectionMatrixQueriesMixin:
             int(value) for index, (start_ns, end_ns) in enumerate(buckets) for value in (index, start_ns, end_ns)
         ]
         # CROSS JOIN: one range of the time index per bucket.
-        async with self._analytics_snapshot() as db:
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
             rows = await db.execute_fetchall(
                 f"""
                 WITH bucket(bucket_index, bucket_start_ns, bucket_end_ns) AS (VALUES {bucket_rows})

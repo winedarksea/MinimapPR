@@ -63,7 +63,8 @@ class ReviewQueueQueriesMixin:
         self, scope: ReviewQueueScope, *, limit: int, cursor: DetectionPageCursor | None = None
     ) -> ReviewQueuePage:
         where, parameters = scope.where()
-        async with self._analytics_snapshot() as db:
+        # The exact total reads every recent call.
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
             page = await read_detection_page(
                 db,
                 where=where,

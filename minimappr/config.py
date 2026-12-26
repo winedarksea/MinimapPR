@@ -2019,6 +2019,8 @@ class Settings:
     sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
     # How far ahead of the server's clock a node may stamp a call that the review queue still lists.
     review_queue_clock_tolerance_seconds: float = DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
+    # Analysis requests that read at the same time; long ones never use the last connection.
+    analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -3152,6 +3154,8 @@ class Settings:
             raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
         if not 0.0 <= self.review_queue_clock_tolerance_seconds < math.inf:
             raise ValueError("review_queue_clock_tolerance_seconds must be a finite number >= 0")
+        if self.analytics_read_connections < 2:
+            raise ValueError("analytics_read_connections must be >= 2")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -4180,6 +4184,9 @@ class Settings:
             review_queue_clock_tolerance_seconds=_env_float(
                 "MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS", DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
             ),
+            analytics_read_connections=_env_int(
+                "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+            ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
             retention_alerts_seconds=_env_int("MINIMAPPR_RETENTION_ALERTS_SECONDS", 2_592_000),
@@ -5025,6 +5032,7 @@ class Settings:
         return StorageLimits(
             detection_list_changes_kept=self.detection_list_changes_kept,
             sqlite_journal_size_limit_bytes=self.sqlite_journal_size_limit_bytes,
+            analytics_read_connections=self.analytics_read_connections,
         )
 
     # --- Field Mode W3-entity ---

@@ -20,7 +20,8 @@ class AnalyticsDetectionListQueriesMixin:
     ) -> tuple[list[dict], int, DetectionPageCursor | None]:
         """Returns (detections as in ``list_detections``, total over all pages, cursor of the next page)."""
         where, parameters = detection_filter.where()
-        async with self._analytics_snapshot() as db:
+        # The total of a list of every label counts the whole period.
+        async with self._analytics_snapshot(reads_many_calls=detection_filter.label is None) as db:
             page = await read_detection_page(
                 db,
                 where=where,

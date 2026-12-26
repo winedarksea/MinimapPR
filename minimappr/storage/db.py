@@ -21,7 +21,7 @@ from minimappr.storage.alert_status_schema import ensure_alert_status_index, ret
 from minimappr.storage.alert_store import AlertStoreMixin
 from minimappr.storage.analytics_detection_indexes import ensure_analytics_detection_indexes
 from minimappr.storage.analytics_detection_list_queries import AnalyticsDetectionListQueriesMixin
-from minimappr.storage.analytics_read_connection import AnalyticsReadConnection
+from minimappr.storage.analytics_read_pool import AnalyticsReadPool
 from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
@@ -114,7 +114,7 @@ class Storage(
         self.db_path = db_path
         self._limits = limits
         self._db: aiosqlite.Connection | None = None
-        self._analytics_reads = AnalyticsReadConnection(db_path)
+        self._analytics_reads = AnalyticsReadPool(db_path, connections=limits.analytics_read_connections)
         self._write_lock = asyncio.Lock()
         self._write_owner: asyncio.Task[Any] | None = None
         self._batch_depth = 0
@@ -3757,5 +3757,7 @@ class Storage(
             raise RuntimeError("Storage is not initialized")
         return self._db
 
-    def _analytics_snapshot(self) -> AbstractAsyncContextManager[aiosqlite.Connection]:
-        return self._analytics_reads.snapshot()
+    def _analytics_snapshot(
+        self, *, reads_many_calls: bool = False
+    ) -> AbstractAsyncContextManager[aiosqlite.Connection]:
+        return self._analytics_reads.snapshot(reads_many_calls=reads_many_calls)
