@@ -1,6 +1,7 @@
 //! Read-only metadata panel: event, audio quality and classifier hits.
 
-use super::detection_record::{review_state_class, Detection, LabelHit};
+use super::detection_record::{Detection, LabelHit};
+use super::review_state_badge::ReviewStateBadge;
 use leptos::prelude::*;
 
 fn fmt_ts_ns(ns: i64) -> String {
@@ -10,7 +11,10 @@ fn fmt_ts_ns(ns: i64) -> String {
 }
 
 #[component]
-pub(super) fn DetectionMetaPanel(detection: RwSignal<Option<Detection>>) -> impl IntoView {
+pub(super) fn DetectionMetaPanel(
+    detection_id: String,
+    detection: RwSignal<Option<Detection>>,
+) -> impl IntoView {
     view! {
         <aside class="audio-meta">
             {move || match detection.get() {
@@ -36,9 +40,7 @@ pub(super) fn DetectionMetaPanel(detection: RwSignal<Option<Detection>>) -> impl
                             <dt>"Node"</dt><dd>{node}</dd>
                             <dt>"Primary label"</dt><dd>{primary} " " <span class="muted">{primary_conf}</span></dd>
                             <dt>"Review"</dt><dd>
-                                <span class=review_state_class(d.review_state.as_deref().unwrap_or("unreviewed"))>
-                                    {d.review_state.clone().unwrap_or_else(|| "unreviewed".to_string())}
-                                </span>
+                                <ReviewStateBadge detection_id=detection_id.clone() />
                             </dd>
                         </dl>
                         {audio_quality.map(|q| {

@@ -1,5 +1,10 @@
 //! The detection record behind the analysis view: its wire model and its load.
+//! The review in it goes to the drafts store (`state::review_drafts`), not into `Detection`.
 
+use crate::api::http_failure_text;
+use crate::state::review_drafts::SavedReview;
+use crate::state::ReviewDrafts;
+use crate::url_encoding::encode_uri_component_pure;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -59,29 +64,6 @@ pub(super) struct Detection {
     pub(super) classification_label_hits: Option<Vec<LabelHit>>,
     #[serde(default)]
     pub(super) feature_summary: Option<FeatureSummary>,
-    #[serde(default)]
-    pub(super) review_state: Option<String>,
-    #[serde(default)]
-    pub(super) review_label: Option<String>,
-    #[serde(default)]
-    pub(super) review_label_category: Option<String>,
-    #[serde(default)]
-    pub(super) review_notes: Option<String>,
-    #[serde(default)]
-    pub(super) review_updated_ns: Option<i64>,
-    #[serde(default)]
-    pub(super) promote_to_training: bool,
-    #[serde(default)]
-    pub(super) training_example_kind: Option<String>,
-}
-
-pub(super) fn review_state_class(state: &str) -> &'static str {
-    match state {
-        "confirmed" => "tone-badge ok",
-        "rejected" => "tone-badge danger",
-        "unreviewed" => "tone-badge neutral",
-        _ => "tone-badge neutral",
-    }
 }
 
 /// Where a load puts its outcome.
@@ -93,60 +75,56 @@ pub(super) struct DetectionLoadSignals {
     pub(super) info: RwSignal<Option<String>>,
 }
 
-/// Fetch metadata panel details when this view is backed by a detection.
+/// Loads the record into the view's signals and its review into the drafts store, again
+/// whenever `reload_request` changes. `detection_id` is `None` for audio without a detection.
 pub(super) fn load_detection_record_on_mount(
-    metadata_url: String,
-    load_detection_metadata: bool,
+    detection_id: Option<String>,
+    drafts: RwSignal<ReviewDrafts>,
+    reload_request: RwSignal<u32>,
     render_gen: RwSignal<u32>,
     signals: DetectionLoadSignals,
 ) {
     let DetectionLoadSignals { detection, metadata_loaded, error, info } = signals;
     Effect::new(move |_| {
+        reload_request.track();
         let gen = render_gen.get_untracked().wrapping_add(1);
         render_gen.set(gen);
         detection.set(None);
         metadata_loaded.set(false);
         error.set(None);
         info.set(None);
-        if !load_detection_metadata {
+        let Some(detection_id) = detection_id.clone() else {
             metadata_loaded.set(true);
             return;
-        }
-        let det_url = metadata_url.clone();
+        };
         spawn_local(async move {
-            let result = Request::get(&det_url).send().await;
-            // Abort if a newer cycle started while we were awaiting.
-            if render_gen.get_untracked() != gen {
+            let answer = fetch_detection_record(&detection_id).await;
+            // The store is keyed by detection, so it takes the answer also after this view is gone.
+            drafts.update(|drafts| match &answer {
+                Ok((_, saved_review)) => drafts.load_succeeded(&detection_id, saved_review.clone()),
+                Err(reason) => drafts.load_failed(&detection_id, reason.clone()),
+            });
+            // `None` when the view was closed meanwhile; reading a disposed signal would panic.
+            if render_gen.try_get_untracked() != Some(gen) {
                 return;
             }
-            match result {
-                Ok(r) if r.ok() => match r.json::<Detection>().await {
-                    Ok(d) => {
-                        if render_gen.get_untracked() == gen {
-                            detection.set(Some(d));
-                            metadata_loaded.set(true);
-                        }
-                    }
-                    Err(e) => {
-                        if render_gen.get_untracked() == gen {
-                            error.set(Some(format!("parse: {e}")));
-                            metadata_loaded.set(true);
-                        }
-                    }
-                },
-                Ok(r) => {
-                    if render_gen.get_untracked() == gen {
-                        error.set(Some(format!("HTTP {}", r.status())));
-                        metadata_loaded.set(true);
-                    }
-                }
-                Err(e) => {
-                    if render_gen.get_untracked() == gen {
-                        error.set(Some(e.to_string()));
-                        metadata_loaded.set(true);
-                    }
-                }
+            match answer {
+                Ok((record, _)) => detection.set(Some(record)),
+                Err(reason) => error.set(Some(reason)),
             }
+            metadata_loaded.set(true);
         });
     });
+}
+
+async fn fetch_detection_record(detection_id: &str) -> Result<(Detection, SavedReview), String> {
+    let url = format!("/api/v1/detections/{}", encode_uri_component_pure(detection_id));
+    let response = Request::get(&url).send().await.map_err(|error| error.to_string())?;
+    if !response.ok() {
+        return Err(http_failure_text(response).await);
+    }
+    let record = response.json::<serde_json::Value>().await.map_err(|error| format!("parse: {error}"))?;
+    let saved_review = SavedReview::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
+    let detection = Detection::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
+    Ok((detection, saved_review))
 }

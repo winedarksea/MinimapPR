@@ -5,16 +5,21 @@
 mod detection_record;
 mod label_suggestions;
 mod metadata_panel;
-mod review_form;
+pub mod review_form;
+mod review_request;
+mod review_save;
+mod review_state_badge;
 mod waveform_player;
 
 use crate::audio::detection_actions::{
     audio_analysis_href, detection_audio_download_url, detection_audio_url,
 };
+use crate::state::AppState;
 use detection_record::{load_detection_record_on_mount, Detection, DetectionLoadSignals};
 use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
-use review_form::DetectionReviewPanel;
+use review_form::DetectionReviewForm;
+use review_save::ReviewSaveOutcome;
 use waveform_player::{
     render_waveform_and_spectrogram_once_metadata_loaded, AudioAnalysisHeader, AudioCanvasPanel,
 };
@@ -29,6 +34,8 @@ pub fn DetectionAudioAnalysisView(
     #[prop(optional)] download_url_override: Option<String>,
     #[prop(default = true)] load_detection_metadata: bool,
     #[prop(default = "Detection".to_string())] analysis_title: String,
+    /// Told when a review made here was saved or failed to save.
+    #[prop(optional)] on_review_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) -> impl IntoView {
     let detection: RwSignal<Option<Detection>> = RwSignal::new(None);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
@@ -49,13 +56,16 @@ pub fn DetectionAudioAnalysisView(
     let audio_url = audio_url_override.unwrap_or_else(|| detection_audio_url(&detection_id));
     let download_url =
         download_url_override.unwrap_or_else(|| detection_audio_download_url(&detection_id));
-    let metadata_url = format!("/api/v1/detections/{detection_id}");
+    let drafts = use_context::<AppState>().expect("AppState").review_drafts;
+    let reload_request: RwSignal<u32> = RwSignal::new(0);
+    let request_reload = Callback::new(move |()| reload_request.update(|count| *count = count.wrapping_add(1)));
     let is_playing: RwSignal<bool> = RwSignal::new(false);
     let expand_href = audio_analysis_href(&detection_id);
 
     load_detection_record_on_mount(
-        metadata_url,
-        load_detection_metadata,
+        load_detection_metadata.then(|| detection_id.clone()),
+        drafts,
+        reload_request,
         render_gen,
         DetectionLoadSignals { detection, metadata_loaded, error, info },
     );
@@ -92,10 +102,12 @@ pub fn DetectionAudioAnalysisView(
                 />
                 {if load_detection_metadata {
                     view! {
-                        <DetectionMetaPanel detection=detection />
-                        <DetectionReviewPanel
+                        <DetectionMetaPanel detection_id=detection_id.clone() detection=detection />
+                        <DetectionReviewForm
                             detection_id=detection_id.clone()
-                            detection=detection
+                            element_id_prefix=instance_prefix
+                            on_reload_requested=request_reload
+                            on_outcome=on_review_outcome
                         />
                     }.into_any()
                 } else {
