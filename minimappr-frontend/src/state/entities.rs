@@ -56,12 +56,6 @@ pub struct BirdEntity {
     pub absorbed_detection_count: u32,
 }
 
-impl BirdEntity {
-    pub fn is_heard_nearby(&self) -> bool {
-        self.state == ENTITY_STATE_HEARD_NEARBY
-    }
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct BirdEntityEvent {
     pub event: String,
