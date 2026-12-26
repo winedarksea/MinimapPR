@@ -21,6 +21,9 @@ class NewAudioClip:
 
 
 class AudioClassifier(ABC):
+    # Whether its results carry a coyote score (``coyote_score.py``).
+    gives_coyote_score: bool = False
+
     @abstractmethod
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         raise NotImplementedError

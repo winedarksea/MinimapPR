@@ -59,6 +59,7 @@ class EntityAlertScene:
         settle: bool = True,
         audio: np.ndarray | None = None,
         extra_scores: dict[str, float] | None = None,
+        features: dict | None = None,
     ) -> None:
         """One classified call; no position = heard but not localized."""
         localized = position_m is not None
@@ -79,7 +80,8 @@ class EntityAlertScene:
                 localization_range_projection_mode=range_projection_mode if localized else None,
                 reporting_modality="localized" if localized else "omni",
                 authoritative_classification=ClassificationResult(
-                    label=label, confidence=confidence, scores={label: confidence, **(extra_scores or {})}
+                    label=label, confidence=confidence, scores={label: confidence, **(extra_scores or {})},
+                    features=features or {},
                 ),
             )
         )
@@ -148,6 +150,8 @@ async def entity_alert_scene(tmp_path: Path, *, rules: list[dict] | None = None,
             "stt_enabled": False,
             "omni_scan_enabled": False,
             "entity_notification_grace_seconds": GRACE_SECONDS,
+            # Would store clips no test asked for; tests of the random sample turn it on.
+            "coyote_random_clips_per_night": 0,
             **overrides,
         }
     )

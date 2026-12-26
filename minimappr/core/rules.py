@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from minimappr.core.rule_action_handlers import LoggingRuleActionHandler, WebsocketRuleActionHandler  # noqa: F401 - re-exported
+from minimappr.classifiers.coyote_score import COYOTE_LABEL
+from minimappr.core.coyote_candidate_config import DEFAULT_COYOTE_LABEL_MIN_SCORE
 from minimappr.core.rule_localization_choice import LOCALIZATION_CHOICE_NAMES, localization_choices_met_by
+from minimappr.core.rule_upgrades import COYOTE_ALERT_RULE_ID, saved_rule_as_read_now
 from minimappr.interfaces import (
     RULE_ALREADY_USED_UP_REASON,
     RULE_COOLDOWN_REASON,
@@ -39,6 +42,13 @@ def _as_set(value: Any) -> set[str]:
     return set()
 
 
+def _as_float(value: Any) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(slots=True)
 class RuleCondition:
     label_categories: set[str] = field(default_factory=set)
@@ -48,16 +58,14 @@ class RuleCondition:
     track_statuses: set[str] = field(default_factory=set)
     source_types: set[str] = field(default_factory=set)
     min_confidence: float | None = None
+    # Replaces ``min_confidence`` for coyote calls that have a candidate score: the confidence of
+    # the weak label it checks says little (real coyotes 0.30-0.37, trains up to 0.97).
+    # Calls without a score keep to ``min_confidence``, so a lost score source is not silence.
+    min_candidate_score: float | None = None
     transcript_contains: set[str] = field(default_factory=set)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "RuleCondition":
-        min_conf = raw.get("min_confidence")
-        if min_conf is not None:
-            try:
-                min_conf = float(min_conf)
-            except (TypeError, ValueError):
-                min_conf = None
         return cls(
             label_categories=_as_set(raw.get("label_categories")),
             labels=_as_set(raw.get("labels")),
@@ -65,7 +73,8 @@ class RuleCondition:
             zone_ids=_as_set(raw.get("zone_ids")),
             track_statuses=_as_set(raw.get("track_statuses")),
             source_types=_as_set(raw.get("source_types")),
-            min_confidence=min_conf,
+            min_confidence=_as_float(raw.get("min_confidence")),
+            min_candidate_score=_as_float(raw.get("min_candidate_score")),
             transcript_contains=_as_set(raw.get("transcript_contains")),
         )
 
@@ -78,6 +87,8 @@ class RuleCondition:
             "track_statuses": sorted(self.track_statuses),
             "source_types": sorted(self.source_types),
             "transcript_contains": sorted(self.transcript_contains),
+            # Written even when None: a missing key means "saved before it existed" (rule_upgrades.py).
+            "min_candidate_score": self.min_candidate_score,
         }
         if self.min_confidence is not None:
             out["min_confidence"] = self.min_confidence
@@ -217,7 +228,7 @@ class ConfigRuleEngine(RuleEngine):
             for item in raw.get("rules", []):
                 if not isinstance(item, dict):
                     continue
-                rule = RuleDef.from_dict(item)
+                rule = RuleDef.from_dict(saved_rule_as_read_now(item))
                 if rule is not None:
                     parsed.append(rule)
             self._rules = self._transformed(parsed or default_rules())
@@ -362,7 +373,12 @@ def _matches(
         return False, "zone"
     if cond.track_statuses and status not in cond.track_statuses:
         return False, "status"
-    if cond.min_confidence is not None:
+    # The score is a coyote's: a rule for several species judges the others by confidence.
+    candidate_score = detection.candidate_score if detection is not None and label == COYOTE_LABEL else None
+    if cond.min_candidate_score is not None and candidate_score is not None:
+        if candidate_score < cond.min_candidate_score:
+            return False, "candidate_score"
+    elif cond.min_confidence is not None:
         value = confidence if confidence is not None else 0.0
         if value < cond.min_confidence:
             return False, "confidence"
@@ -396,17 +412,18 @@ def default_rules() -> list[RuleDef]:
             actions=[ActionDescriptor(action_type="alert", destination="cop", priority="normal")],
             cooldown_seconds=2.0,
         ),
-        # BirdNET exposes a direct "coyote" label for wildlife deployments.
+        # The label comes from the drone head, checked by BirdNET's coyote score.
         # Alerts need a direction or a position ("localized"), so omni-only
-        # BirdNET hits are still stored for review without paging operators.
+        # hits are still stored for review without paging operators.
         RuleDef(
-            rule_id="coyote_alert",
+            rule_id=COYOTE_ALERT_RULE_ID,
             enabled=True,
             scope="detection",
             condition=RuleCondition(
                 labels={"coyote"},
                 reporting_modalities={"localized"},
                 min_confidence=0.4,
+                min_candidate_score=DEFAULT_COYOTE_LABEL_MIN_SCORE,
             ),
             actions=[
                 ActionDescriptor(

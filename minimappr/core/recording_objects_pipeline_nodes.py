@@ -16,6 +16,7 @@ OBJECT_RECORDING_NODE_ID = "rec:site:object_render"
 TRAJECTORY_RECORDER_NODE_ID = "track:site:trajectory_recorder"
 SPEECH_PIPELINE_NODE_ID = "cls:site:speech_pipeline"
 ALERT_EVIDENCE_NODE_ID = "alert:site:evidence_clips"
+COYOTE_CANDIDATES_NODE_ID = "cls:coyote_candidates"
 
 
 def _health(fusion_available: bool) -> str:
@@ -182,6 +183,43 @@ def _add_alert_evidence_node(*, settings, add_node, add_edge, make_param, rules_
     add_edge(rules_node_id, ALERT_EVIDENCE_NODE_ID, kind="alert", label="evidence", active=enabled)
 
 
+def _add_coyote_candidates_node(
+    *, settings, add_node, add_edge, make_param, classified_node_id, fusion_available
+) -> None:
+    enabled = settings.coyote_candidate_clips_per_night > 0 or settings.coyote_random_clips_per_night > 0
+    add_node(
+        id=COYOTE_CANDIDATES_NODE_ID,
+        stage=PipelineStageKind.CLASSIFIER,
+        column="classify",
+        lane="site",
+        title="Coyote Candidates",
+        subtitle="label check and clips for review",
+        modality="audio",
+        enabled=True,  # the label check does not depend on keeping clips
+        params=[
+            make_param("Label min score", settings.coyote_label_min_score, "coyote_label_min_score"),
+            make_param("Keep min score", settings.coyote_candidate_min_score, "coyote_candidate_min_score"),
+            make_param(
+                "Clips per night", settings.coyote_candidate_clips_per_night, "coyote_candidate_clips_per_night"
+            ),
+            make_param("Random per night", settings.coyote_random_clips_per_night, "coyote_random_clips_per_night"),
+            make_param(
+                "Retention",
+                settings.coyote_candidate_retention_seconds,
+                "coyote_candidate_retention_seconds",
+                suffix=" s",
+            ),
+            make_param(
+                "One clip per", settings.coyote_candidate_spacing_seconds, "coyote_candidate_spacing_seconds", suffix=" s"
+            ),
+            make_param("Night starts at", settings.coyote_candidate_day_start_hour, "coyote_candidate_day_start_hour"),
+        ],
+        status=PipelineStageStatus(health=_health(fusion_available) if enabled else "off"),
+        link="/settings/config#coyote_candidates",
+    )
+    add_edge(classified_node_id, COYOTE_CANDIDATES_NODE_ID, kind="audio", label="scored clips", active=True)
+
+
 def add_recording_objects_pipeline_nodes(
     *,
     settings,
@@ -190,6 +228,7 @@ def add_recording_objects_pipeline_nodes(
     make_param: Callable[..., Any],
     audio_source_node_ids: Iterable[str],
     track_node_id: str,
+    classified_node_id: str,
     rules_node_id: str,
     fusion_available: bool,
 ) -> None:
@@ -224,5 +263,13 @@ def add_recording_objects_pipeline_nodes(
         add_edge=add_edge,
         make_param=make_param,
         rules_node_id=rules_node_id,
+        fusion_available=fusion_available,
+    )
+    _add_coyote_candidates_node(
+        settings=settings,
+        add_node=add_node,
+        add_edge=add_edge,
+        make_param=make_param,
+        classified_node_id=classified_node_id,
         fusion_available=fusion_available,
     )

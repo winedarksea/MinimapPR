@@ -19,20 +19,17 @@ import numpy as np
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.classifiers.birdnet_two_threshold import detection_is_below_display_threshold
+from minimappr.classifiers.coyote_score import coyote_score_features, coyote_score_from_features
 from minimappr.core.assembly import audio_classifier_source
 from minimappr.core.evidence_clip_config import ALERT_EVIDENCE_CATEGORY
 from minimappr.core.evidence_clip_policy import RETENTION_CONTEXT_KEY, EvidenceRetentionPolicy
-from minimappr.core.evidence_clip_privacy import (
-    BARRED_BY_SPEECH_PIPELINE,
-    SPEECH_AUDIO_NOT_KEPT,
-    BarredSpeechSpans,
-    EvidenceSpeechPrivacyGate,
-)
+from minimappr.core.evidence_clip_privacy import BARRED_BY_SPEECH_PIPELINE, BarredSpeechSpans
 from minimappr.core.evidence_clip_store import EvidenceClipRequest, EvidenceClipStore
 from minimappr.core.handoff_spatial_status import LOCALIZATION_SOLVE_BEARING_FEATURE_KEY
 from minimappr.core.heard_call_evidence import (
     HeardCallEvidence,
     HeldAudioBudget,
+    HeldClipAudio,
     direction_of_position,
     highest_scores,
 )
@@ -63,7 +60,6 @@ WITHHELD_MEMORY_LIMIT = "memory_limit"
 class AlertEvidenceRecorder:
     def __init__(self, host: "FusionNode") -> None:
         self._host = host
-        self._speech_privacy = EvidenceSpeechPrivacyGate(host)
         self._barred_speech = BarredSpeechSpans()
         self.audio_budget = HeldAudioBudget(lambda: host.settings.evidence_clip_config().max_held_bytes)
         self.clips = EvidenceClipStore(
@@ -88,11 +84,9 @@ class AlertEvidenceRecorder:
         source_node_id: str | None,
         audio_quality: dict[str, Any],
         suppressed_by_zone: bool,
+        category: str = ALERT_EVIDENCE_CATEGORY,
     ) -> HeardCallEvidence:
         classification = classified.classification
-        contains_speech = self._speech_privacy.may_carry_speech(
-            label=classification.label, label_category=classified.label_category, scores=classification.scores
-        )
         retention_tier = self._host.retention_policy.tier_for_detection(
             label=classification.label,
             label_category=classified.label_category,
@@ -103,18 +97,15 @@ class AlertEvidenceRecorder:
             classified,
             retention_tier=retention_tier,
             suppressed_by_zone=suppressed_by_zone,
-            contains_speech=contains_speech,
+            category=category,
         )
         audio = None
         if withheld_reason is None:
-            audio = self.audio_budget.hold(
-                classified.classification_signal if classified.listening_signal is None else classified.listening_signal,
-                sample_rate_hz=product.candidate.sample_rate_hz,
-                missing_ratio=float(audio_quality.get("missing_ratio") or 0.0),
-            )
+            audio = self.hold_audio(product=product, classified=classified, audio_quality=audio_quality)
             withheld_reason = WITHHELD_MEMORY_LIMIT if audio is None else None
         located = reporting_modality == "localized"
         event_time_ns = product.candidate.event_time_ns
+        coyote_score = coyote_score_from_features(classification.features)
         return HeardCallEvidence(
             snapshot={
                 "event_time_ns": event_time_ns,
@@ -122,6 +113,7 @@ class AlertEvidenceRecorder:
                 "label_category": classified.label_category,
                 "label_confidence": round(float(classification.confidence), 4),
                 "scores": highest_scores(classification.scores),
+                **coyote_score_features(coyote_score),
                 "source_node_id": source_node_id,
                 "reporting_modality": reporting_modality,
                 "spatial_display_mode": spatial_display_mode,
@@ -144,7 +136,16 @@ class AlertEvidenceRecorder:
             },
             audio=audio,
             audio_withheld_reason=withheld_reason,
-            contains_speech=contains_speech,
+        )
+
+    def hold_audio(
+        self, *, product: "LocalizedCandidate", classified: "ClassifiedResult", audio_quality: dict[str, Any]
+    ) -> HeldClipAudio | None:
+        """The audio a clip of this call would hold; None when the memory for held audio is used up."""
+        return self.audio_budget.hold(
+            classified.classification_signal if classified.listening_signal is None else classified.listening_signal,
+            sample_rate_hz=product.candidate.sample_rate_hz,
+            missing_ratio=float(audio_quality.get("missing_ratio") or 0.0),
         )
 
     def _withheld_at_capture(
@@ -153,12 +154,13 @@ class AlertEvidenceRecorder:
         *,
         retention_tier: str,
         suppressed_by_zone: bool,
-        contains_speech: bool,
+        category: str = ALERT_EVIDENCE_CATEGORY,
     ) -> str | None:
         """What is already known to keep this call's audio off the disk: then it is not even held."""
         classification = classified.classification
         config = self._host.settings.evidence_clip_config()
-        if config.policy_for(ALERT_EVIDENCE_CATEGORY).max_clips_per_period <= 0:
+        policy = config.policy_for(category)
+        if policy.max_clips_per_period <= 0:
             return WITHHELD_DISABLED
         if suppressed_by_zone:
             return WITHHELD_BY_ZONE
@@ -167,12 +169,12 @@ class AlertEvidenceRecorder:
             return WITHHELD_BELOW_DISPLAY
         if self._host._detection_assembler.audio_is_never_stored(
             label=classification.label,
+            scores=classification.scores,
             classification_features=classification.features,
             retention_tier=retention_tier,
+            keeps_non_events=policy.keeps_non_events,
         ):
             return WITHHELD_BY_RETENTION
-        if contains_speech and not self._speech_privacy.speech_audio_is_kept():
-            return SPEECH_AUDIO_NOT_KEPT
         return None
 
     async def withheld_at_write(self, evidence: HeardCallEvidence) -> str | None:
@@ -187,7 +189,6 @@ class AlertEvidenceRecorder:
                 }
             )
             or await self._withheld_by_zone(evidence)
-            or await self._speech_privacy.withheld_reason(evidence)
         )
 
     async def _withheld_by_retention_policy(self, context: dict[str, Any]) -> str | None:
@@ -210,6 +211,26 @@ class AlertEvidenceRecorder:
             label_category=evidence.label_category,
         )
         return WITHHELD_BY_ZONE if suppressed else None
+
+    def request_for(
+        self, evidence: HeardCallEvidence, *, category: str, score: float, **fields: Any
+    ) -> EvidenceClipRequest:
+        """A clip of a heard call with every rule that can still bar it, whatever its category."""
+        if evidence.audio is None:
+            raise ValueError("evidence without audio cannot become a clip")
+        return EvidenceClipRequest(
+            category=category,
+            score=score,
+            event_time_ns=evidence.event_time_ns,
+            label=evidence.label,
+            audio=evidence.audio,
+            label_confidence=evidence.label_confidence,
+            source_node_id=evidence.source_node_id,
+            details={**evidence.snapshot, RETENTION_CONTEXT_KEY: evidence.retention_context},
+            permit=lambda: self.withheld_at_write(evidence),
+            barred_since=lambda: self._barred_speech.withheld_reason(evidence),
+            **fields,
+        )
 
     async def on_speech_barred(self, utterance: "SpeechUtterance") -> None:
         """The speech pipeline may not keep this speech: no clip that may hold it stays either."""
@@ -247,21 +268,12 @@ class AlertEvidenceRecorder:
         if evidence.audio is None or not alert_ids:
             return
         refused_status = self.clips.submit(
-            EvidenceClipRequest(
+            self.request_for(
+                evidence,
                 category=ALERT_EVIDENCE_CATEGORY,
                 score=evidence.label_confidence,
-                event_time_ns=evidence.event_time_ns,
-                label=evidence.label,
-                audio=evidence.audio,
-                label_confidence=evidence.label_confidence,
                 detection_id=detection_id,
-                source_node_id=evidence.source_node_id,
-                contains_speech=evidence.contains_speech,
-                details={**evidence.snapshot, RETENTION_CONTEXT_KEY: evidence.retention_context},
                 alert_ids=tuple(alert_ids),
-                permit=lambda: self.withheld_at_write(evidence),
-                barred_since=lambda: self._barred_speech.withheld_reason(evidence),
-                not_before_monotonic=self._speech_privacy.judge_from_monotonic() if evidence.contains_speech else 0.0,
             )
         )
         if refused_status is not None:

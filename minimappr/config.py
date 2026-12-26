@@ -25,11 +25,13 @@ from minimappr.core.entity_reporting_config import (
 # --- end Field Mode W3-entity ---
 from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import coyote_candidate_config as coyote_defaults
 from minimappr.core import evidence_clip_config as evidence_clip_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
+from minimappr.core import non_event_audio as non_event_audio_defaults
 from minimappr.core import pair_search_window as pair_search_window_defaults
 from minimappr.core import sensor_participation_settings as sensor_participation_defaults
 from minimappr.core import height_constrained_localization_settings as height_constrained_defaults
@@ -2419,6 +2421,15 @@ class Settings:
     evidence_clip_max_pending: int = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_PENDING
     evidence_clip_max_held_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES
     evidence_clip_min_free_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES
+    # Meanings: core/coyote_candidate_config.py.
+    coyote_candidate_min_score: float = coyote_defaults.DEFAULT_COYOTE_CANDIDATE_MIN_SCORE
+    coyote_label_min_score: float = coyote_defaults.DEFAULT_COYOTE_LABEL_MIN_SCORE
+    coyote_candidate_clips_per_night: int = coyote_defaults.DEFAULT_COYOTE_CANDIDATE_CLIPS_PER_NIGHT
+    coyote_random_clips_per_night: int = coyote_defaults.DEFAULT_COYOTE_RANDOM_CLIPS_PER_NIGHT
+    coyote_candidate_retention_seconds: int = coyote_defaults.DEFAULT_COYOTE_CANDIDATE_RETENTION_SECONDS
+    coyote_candidate_day_start_hour: int = coyote_defaults.DEFAULT_COYOTE_CANDIDATE_DAY_START_HOUR
+    coyote_candidate_spacing_seconds: float = coyote_defaults.DEFAULT_COYOTE_CANDIDATE_SPACING_SECONDS
+    non_event_animal_min_score: float = non_event_audio_defaults.DEFAULT_NON_EVENT_ANIMAL_MIN_SCORE
 
     node_audio_overrides: dict = field(default_factory=dict)
 

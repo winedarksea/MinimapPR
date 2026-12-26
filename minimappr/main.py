@@ -197,6 +197,11 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
+from minimappr.core.rule_upgrades import (
+    candidate_score_errors,
+    saved_rule_as_read_now,
+    with_conditions_the_client_does_not_know,
+)
 from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
 from minimappr.core.site_origin import (
     SOURCE_GPS_ANCHOR,
@@ -3513,7 +3518,7 @@ def _rules_config_payload_from_file(config_path: Path) -> tuple[list[dict[str, A
         for item in raw.get("rules", []):
             if not isinstance(item, dict):
                 continue
-            rule = RuleDef.from_dict(item)
+            rule = RuleDef.from_dict(saved_rule_as_read_now(item))
             if rule is not None:
                 rules.append(rule.to_dict())
         return (rules or default_rules_as_dicts()), "file"
@@ -3599,17 +3604,22 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
     settings: Settings = state.settings
 
     config_path = settings.rules_config_path
+    saved_rules, _source = _rules_config_payload_from_file(config_path)
     parsed_rules: list[RuleDef] = []
     errors: list[str] = []
     for index, rule_model in enumerate(payload.rules):
-        raw_rule = rule_model.model_dump(mode="json")
+        raw_rule = with_conditions_the_client_does_not_know(
+            rule_model.model_dump(mode="json"),
+            sent_conditions=rule_model.when.model_fields_set,
+            saved_rules=saved_rules,
+        )
         parsed = RuleDef.from_dict(raw_rule)
         if parsed is None:
             errors.append(f"rules[{index}]: invalid rule")
         else:
             parsed_rules.append(parsed)
-    saved_rules, _source = _rules_config_payload_from_file(config_path)
     errors.extend(reporting_modality_errors(parsed_rules, saved_rules=saved_rules))
+    errors.extend(candidate_score_errors([rule.to_dict() for rule in parsed_rules]))
     if errors:
         raise HTTPException(status_code=422, detail=errors)
     canonical_rules = [rule.to_dict() for rule in parsed_rules]

@@ -784,7 +784,8 @@ def build_pipeline_graph(
     add_recording_objects_pipeline_nodes(  # recording objects / trajectory / speech contracts
         settings=settings, add_node=add_node, add_edge=add_edge, make_param=_param,
         audio_source_node_ids=[f"src:{node_id}:audio" for node_id in audio_node_ids],
-        track_node_id=track_id, rules_node_id=rules_id, fusion_available=fusion_available,
+        track_node_id=track_id, classified_node_id=TEXTURE_GATE_NODE_ID, rules_node_id=rules_id,
+        fusion_available=fusion_available,
     )
     structure_hash = _structure_hash(columns, lanes, graph_nodes, graph_edges)
     return PipelineGraph(
@@ -1653,6 +1654,8 @@ def _rule_condition_summary(rule: RuleDef) -> str:
         parts.append("position: " + localization_choice_summary(c.reporting_modalities))
     if c.min_confidence is not None:
         parts.append(f"conf≥{c.min_confidence:g}")
+    if c.min_candidate_score is not None:
+        parts.append(f"candidate score≥{c.min_candidate_score:g}")
     summary = "; ".join(parts) if parts else "any"
     if not rule.enabled:
         summary = f"(disabled) {summary}"

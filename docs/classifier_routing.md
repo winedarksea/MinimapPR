@@ -99,6 +99,34 @@ Missing an **optional** backend (birdnet, moonshine) drops that member with one
 INFO log. Missing a **required** backend (yamnet, or a drone-head model file on
 a non-trimmed install) raises at startup with a remediation message.
 
+## Coyote score
+
+BirdNET's location filter removes "Coyote", so its coyote peak is read before that filter
+and stored with every clip it hears (`coyote_score` in the detection's features). BirdNET
+already runs on localized renders and the omni path, so this costs no extra inference.
+
+- **Label.** The drone head's `coyote` wins only from `coyote_label_min_score` (0.2) on.
+  Below it the next label wins, and `coyote_label_rejected_confidence` records the head's
+  confidence. Drone thresholds are not involved. When BirdNET is off or did not load, the
+  head's label stands and the log warns once. Continuous clips run no BirdNET, so they
+  give no coyote label while another path scores the same sound.
+- **Alert.** `min_candidate_score` of a rule replaces its `min_confidence` for coyote calls
+  that have a score. Only rules that name the label `coyote` accept it. A saved `coyote_alert` without this field is read with 0.2; the file is
+  not rewritten. An explicit `null` turns it off.
+- **Clips for review.** From `coyote_candidate_min_score` (0.05) on, the audio goes to the
+  evidence store as `coyote_candidate`, whatever the label: the best 40 per night, noon to
+  noon, for 180 days. Of clips less than `coyote_candidate_spacing_seconds` (60) apart
+  only the best stays, so a call or a bout does not fill the night. Five random others are
+  kept as `coyote_random_sample`, wind and silence included, to find what the score
+  misses. At 2.9 MB per 30 s clip, 45 a night for 180 days are about 23 GB at most.
+  Exclusion
+  zones, speech barred by the speech pipeline, retention rules for coyotes and the global
+  audio opt-out bar a candidate. A classifier's speech label bars no evidence clip, for
+  alerts or for review.
+
+The bars come from 70 labelled clips with only three real bouts. BirdNET 3 uses another
+scale: check the bars again before switching.
+
 ## Clip kinds, score pooling and timed labels (use-case plan)
 
 Every classification has a clip kind (`classifier_render.clip_kind` on the

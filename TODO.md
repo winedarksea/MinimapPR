@@ -157,6 +157,7 @@ Contract: `docs/localization_solve_contract.md`.
 
 ### Classification and alerting
 
+- [ ] **Coyotes the drone head misses** — a clip with a strong BirdNET coyote score but no `coyote` label from the drone head is stored as a candidate, but neither labelled nor alerted. Decide from the stored candidates whether the score alone should label.
 - [ ] **Smoke-alarm alert can be masked** — rules check only the composite winner's label, so a higher-confidence BirdNET label in the same window hides `t3t4_alarm` and `temporal_alarm_alert` never fires. Let the rule engine see per-member labels. Low probability, but safety-relevant.
 - [ ] **A second animal first heard during a rule's cooldown never alerts** — the cooldown uses up that rule for it.
 - [ ] **Alerts at shutdown** — alert outputs stop before the last held detections are released, so those alerts are lost.

@@ -118,6 +118,27 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             unlink_file_paths, released, dry_run=dry_run, modified_before_ns=decided_at_wall_clock_ns
         )
 
+    async def release_detection_snippet(self, detection_id: str) -> None:
+        """Take one row's audio away: path, embedding and file."""
+        db = self._require_db()
+        async with self._write_guard():
+            decided_at_wall_clock_ns = time.time_ns()
+            row = await (
+                await db.execute(
+                    "SELECT snippet_path FROM detections WHERE id = ? AND snippet_path IS NOT NULL", (detection_id,)
+                )
+            ).fetchone()
+            if row is None:
+                return
+            await db.execute(
+                "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?", (detection_id,)
+            )
+            await self._delete_detection_embeddings_in_transaction([detection_id])
+            await self._commit_if_needed(db)
+        await self._unlink_released_paths(
+            [str(row["snippet_path"])], decided_at_wall_clock_ns=decided_at_wall_clock_ns
+        )
+
     async def cleanup_expired_snippets(self, now_ns: int) -> int:
         db = self._require_db()
         async with self._write_guard():

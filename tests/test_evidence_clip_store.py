@@ -313,7 +313,10 @@ async def test_old_evidence_is_deleted_with_its_file_and_new_is_kept(settings, s
 
 
 async def test_a_category_this_revision_does_not_know_still_ages_out(settings, storage) -> None:
-    await save(candidate_store(settings, storage, max_clips=5), request(category=CANDIDATE))
+    unknown = "from_a_newer_version"
+    policy = EvidenceCategoryPolicy(unknown, 5, max_age_seconds=86_400.0)
+    config = EvidenceClipConfig(settings.evidence_clip_dir, 32, 10**9, 0, {unknown: policy})
+    await save(EvidenceClipStore(storage=storage, config_provider=lambda: config), request(category=unknown))
     await housekeeping(settings, storage)
     assert len(files(settings)) == 1
     await housekeeping(settings, storage, after_seconds=2 * RETENTION_SECONDS)
@@ -354,23 +357,6 @@ async def test_files_without_a_row_are_swept_after_the_grace_period(settings, st
     assert (await housekeeping(settings, storage, dry_run=True))["orphan_sweep"]["orphan_files_found"] == 2
     assert (await housekeeping(settings, storage))["orphan_sweep"]["orphan_files_deleted"] == 2
     assert files(settings) == sorted(["evd-new.wav", "notes.wav", kept])
-
-
-async def test_speech_in_evidence_goes_when_speech_audio_may_no_longer_be_kept(settings, storage, store) -> None:
-    settings.stt_enabled = settings.speech_audio_retention_enabled = True
-    settings.speech_audio_retention_seconds = 600.0
-    speech_alert, other_alert = await raise_alert(storage), await raise_alert(storage)
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True), request(alert_ids=(other_alert,)))
-    await housekeeping(settings, storage)
-    assert len(files(settings)) == 2
-    settings.speech_audio_retention_enabled = False
-    await housekeeping(settings, storage)
-    assert await stored(storage, "contains_speech") == [0]
-    settings.speech_audio_retention_enabled = True
-    await save(store, request(alert_ids=(speech_alert,), contains_speech=True))
-    await housekeeping(settings, storage, after_seconds=601.0)  # past the speech limit, not past the alert limit
-    assert await stored(storage, "contains_speech") == [0]
-    assert files(settings) == await stored(storage)
 
 
 def write_policy(settings: Settings, *rules: dict) -> None:

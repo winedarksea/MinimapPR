@@ -39,7 +39,6 @@ from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.evidence_clip_queries import (
     EVIDENCE_NOT_SAVED_PREFIX,
     EVIDENCE_SAVED,
-    NOT_SAVED_QUOTA,
     EvidenceClipRow,
 )
 from minimappr.storage.retention_batching import RETENTION_BATCHES
@@ -79,7 +78,6 @@ class EvidenceClipRequest:
     label_confidence: float | None = None
     detection_id: str | None = None
     source_node_id: str | None = None
-    contains_speech: bool = False
     details: dict[str, Any] = field(default_factory=dict)
     # Alerts this clip explains; it is linked from them and, for ``owned_by_alerts``, lives with them.
     alert_ids: tuple[str, ...] = ()
@@ -194,13 +192,17 @@ class EvidenceClipStore:
         if withheld_reason is not None:
             return f"{EVIDENCE_NOT_SAVED_PREFIX}{withheld_reason}"
         quota_period = policy.quota_period(request.event_time_ns)
-        if not await self._storage.evidence_quota_admits(
+        min_spacing_ns = int(policy.min_spacing_seconds * NANOSECONDS_PER_SECOND)
+        refusal = await self._storage.evidence_quota_refusal(
             category=request.category,
             quota_period=quota_period,
+            event_time_ns=request.event_time_ns,
             score=request.score,
             max_clips=policy.max_clips_per_period,
-        ):
-            return NOT_SAVED_QUOTA
+            min_spacing_ns=min_spacing_ns,
+        )
+        if refusal is not None:
+            return refusal
 
         clip_id = f"{EVIDENCE_CLIP_ID_PREFIX}{uuid.uuid4().hex}"
         clip_path = config.clip_dir / f"{clip_id}{EVIDENCE_CLIP_SUFFIX}"
@@ -228,12 +230,14 @@ class EvidenceClipStore:
             source_node_id=request.source_node_id,
             file_name=clip_path.name,
             clip_ns=int(request.audio.duration_seconds * NANOSECONDS_PER_SECOND),
-            contains_speech=request.contains_speech,
             details=request.details,
         )
         try:
             outcome = await self._storage.insert_evidence_clip(
-                row, max_clips=policy.max_clips_per_period, alert_ids=request.alert_ids
+                row,
+                max_clips=policy.max_clips_per_period,
+                min_spacing_ns=min_spacing_ns,
+                alert_ids=request.alert_ids,
             )
         except Exception:
             # Not on cancellation: the commit may have landed. The orphan sweep decides then.
