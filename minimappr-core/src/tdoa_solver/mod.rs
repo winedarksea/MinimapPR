@@ -103,6 +103,7 @@ pub mod network_curvature_guard;
 pub mod node_descriptor;
 pub mod outlier_pair_refit;
 pub(crate) mod radial_range_refinement;
+pub mod reference_tdoas;
 pub(crate) mod robust_linear_algebra;
 pub mod scipy_trf_compatible;
 pub(crate) mod spatial_constraint_terms;
