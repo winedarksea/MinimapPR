@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from minimappr.api.effector_routes import require_ptz_manager
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.registry import EffectorManager
+from minimappr.core.effectors.tag_layout_fit import TagToTagDistance, TapedTag
 from minimappr.models import Vec3
 
 effector_calibration_router = APIRouter(prefix="/api/v1/nodes/{node_id}/effector/calibration")
@@ -42,6 +43,40 @@ class _TagFitBody(BaseModel):
     @field_validator("tags")
     @classmethod
     def _each_tag_once(cls, tags: list[_MeasuredTag]) -> list[_MeasuredTag]:
+        if len({tag.tag_id for tag in tags}) != len(tags):
+            raise ValueError("each tag may be listed once")
+        return tags
+
+
+class _TapedTagBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    tag_id: int = Field(ge=0)
+    # Straight from the lens to the tag's center.
+    distance_m: float = Field(gt=0.0)
+    # Above the same floor as the lens height.
+    height_m: float
+    # Compass bearing from the camera, clockwise from north.
+    bearing_deg: float
+
+
+class _TagPairBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    tag_ids: tuple[int, int]
+    distance_m: float = Field(gt=0.0)
+
+
+class _TapeFitBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    lens_height_m: float
+    tags: list[_TapedTagBody] = Field(min_length=1, max_length=100)
+    tag_distances: list[_TagPairBody] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("tags")
+    @classmethod
+    def _each_tag_once(cls, tags: list[_TapedTagBody]) -> list[_TapedTagBody]:
         if len({tag.tag_id for tag in tags}) != len(tags):
             raise ValueError("each tag may be listed once")
         return tags
@@ -82,6 +117,20 @@ async def calibrate_from_tags(node_id: str, payload: _TagFitBody, request: Reque
         node_id,
         {tag.tag_id: tag.position_m for tag in payload.tags},
         relative_to_camera=payload.relative_to_camera,
+    )
+    return _response(manager, node_id, result)
+
+
+@effector_calibration_router.post("/fit-tape")
+async def calibrate_from_tape(node_id: str, payload: _TapeFitBody, request: Request) -> JSONResponse:
+    manager = await require_ptz_manager(request, node_id)
+    result = await manager.calibrate_from_tape(
+        node_id,
+        [
+            TapedTag(tag.tag_id, tag.distance_m, tag.height_m - payload.lens_height_m, tag.bearing_deg)
+            for tag in payload.tags
+        ],
+        [TagToTagDistance(*pair.tag_ids, pair.distance_m) for pair in payload.tag_distances],
     )
     return _response(manager, node_id, result)
 

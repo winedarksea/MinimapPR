@@ -200,11 +200,11 @@ def _solve(
     return _Solution(
         replace(fitted, heading_deg=fitted.heading_deg % 360.0),
         with_lean,
-        _worst_aim_sigma_deg(_mount, solved.x, covariance, config),
+        worst_aim_sigma_deg(_mount, solved.x, covariance, config),
     )
 
 
-def _worst_aim_sigma_deg(mount_from, parameters: np.ndarray, covariance: np.ndarray, config: MountFitConfig) -> float:
+def worst_aim_sigma_deg(mount_from, parameters: np.ndarray, covariance: np.ndarray, config: MountFitConfig) -> float:
     worst = 0.0
     step = config.jacobian_step
     for pan_deg in range(0, 360, config.checked_pan_step_deg):

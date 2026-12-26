@@ -136,13 +136,23 @@ async def _center(camera: SurveyCamera, sighting: TagSighting, config: TagSurvey
         if not camera.can_reach(tilt_counts):
             return None
         await camera.turn_to_counts(pan_counts, tilt_counts)
-        position, seen = await _tags_at_rest(camera, config)
-        found = next((tag for tag in seen if tag.tag_id == sighting.tag.tag_id), None)
-        if found is None:
+        seen_again = await _look_for(camera, sighting.tag.tag_id, config)
+        if seen_again is None:
             return None
-        sighting = TagSighting(found, position)
+        sighting = seen_again
+        found = sighting.tag
         if _is_centered(found, config):
             return sighting
+    return None
+
+
+async def _look_for(camera: SurveyCamera, tag_id: int, config: TagSurveyConfig) -> TagSighting | None:
+    """More than one still: right after a move the picture can still be late or out of focus."""
+    for _ in range(config.still_attempts):
+        position, seen = await _tags_at_rest(camera, config)
+        found = next((tag for tag in seen if tag.tag_id == tag_id), None)
+        if found is not None:
+            return TagSighting(found, position)
     return None
 
 

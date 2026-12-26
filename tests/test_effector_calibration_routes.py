@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 pytest.importorskip("cv2")
@@ -113,6 +115,30 @@ def test_offsets_from_the_camera_give_the_same_result(client: TestClient, camera
         for body in ({"tags": _measured(_TAGS_M)}, {"tags": _measured(offsets), "relative_to_camera": True})
     ]
     assert mounts[0] == pytest.approx(mounts[1])
+
+
+def test_tape_heights_and_compass_calibrate_the_camera(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811
+    client.post("/api/v1/nodes", json=_node_body(position_m=list(_CAMERA_M)))
+    _survey_all(client, camera)
+    compass_errors = {0: 4.0, 1: -3.0, 2: 2.0, 3: -5.0, 4: 1.0}
+    lens_height_m = 0.33
+    tags = [
+        {
+            "tag_id": tag_id,
+            "distance_m": math.dist(point, _CAMERA_M),
+            "height_m": lens_height_m + point[2] - _CAMERA_M[2],
+            "bearing_deg": math.degrees(math.atan2(point[0], point[1])) + compass_errors[tag_id],
+        }
+        for tag_id, point in _TAGS_M.items()
+    ]
+    pairs = [{"tag_ids": pair, "distance_m": math.dist(*(_TAGS_M[tag] for tag in pair))} for pair in ((0, 1), (1, 2), (3, 4))]
+    body = {"lens_height_m": lens_height_m, "tags": tags, "tag_distances": pairs}
+    fitted = client.post(f"{_BASE}/calibration/fit-tape", json=body)
+    assert fitted.status_code == 200, fitted.json()
+    report = fitted.json()["state"]["calibration"]["report"]
+    assert (report["method"], report["doubtful_measurements"]) == ("full", [])
+    assert client.post(f"{_BASE}/aim", json={"target": [-2.0, 3.0, 2.5]}).status_code == 200
+    assert camera.scene.aim_error_deg(camera.position["Ppos"], camera.position["Tpos"], (-2.0, 3.0, 2.5)) < 2.0
 
 
 def test_moving_the_camera_node_makes_the_calibration_outdated(client: TestClient, camera: _SceneCamera) -> None:  # noqa: F811

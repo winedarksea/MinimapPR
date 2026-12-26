@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import asdict
 from typing import Any, Awaitable, Callable
 
 from minimappr.core.effectors.april_tag_survey import TagSurveyResult, survey_tags_in_view
@@ -19,6 +20,7 @@ from minimappr.core.effectors.ptz_mount_calibration import (
 )
 from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
+from minimappr.core.effectors.tag_layout_fit import TagLayoutFit, TagToTagDistance, TapedTag, fit_tag_layout
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,8 @@ class PtzCalibrationControlMixin:
             "calibration": calibration.to_config() if calibration is not None else None,
             "outdated_by": driver.calibration_outdated_by() if calibration is not None else [],
             "recorded_tag_ids": sorted(runtime.tag_sightings),
+            # As seen, before any lens correction, so a fit can be repeated from them.
+            "sightings": [asdict(sighting) for _, sighting in sorted(runtime.tag_sightings.items())],
         }
 
     async def survey_tags(self, node_id: str) -> ExecutionResult:
@@ -105,6 +109,29 @@ class PtzCalibrationControlMixin:
 
         return await self._calibrate(node_id, _fit)
 
+    async def calibrate_from_tape(
+        self, node_id: str, tags: list[TapedTag], tag_to_tag: list[TagToTagDistance]
+    ) -> ExecutionResult:
+        """Fit the recorded sightings together with tape distances, heights and compass bearings."""
+
+        async def _fit(runtime: PtzRuntime) -> PtzCalibration:
+            driver = runtime.driver
+            picture = driver.picture_settings()
+            sightings = {tag.tag_id: runtime.tag_sightings[tag.tag_id] for tag in tags if tag.tag_id in runtime.tag_sightings}
+            layout = fit_tag_layout(
+                tags,
+                tag_to_tag,
+                {tag_id: driver.survey_angles(seen.position, seen.tag.x, seen.tag.y) for tag_id, seen in sightings.items()},
+                upside_down=picture.camera_is_upside_down,
+            )
+            report = _layout_report(layout)
+            if layout.mount.rms_error_deg > MountFitConfig().largest_rms_error_deg:
+                logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
+                raise CalibrationError("measurements_disagree:" + _worst_tag(layout.mount))
+            return self._tag_calibration(runtime, layout.mount, list(sightings), report)
+
+        return await self._calibrate(node_id, _fit)
+
     def _fit_tags(
         self, runtime: PtzRuntime, tag_positions_m: dict[int, Vec3], relative_to_camera: bool
     ) -> PtzCalibration:
@@ -125,15 +152,22 @@ class PtzCalibrationControlMixin:
         if fit.rms_error_deg > MountFitConfig().largest_rms_error_deg:
             logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
             raise CalibrationError("measurements_disagree:" + _worst_tag(fit))
+        return self._tag_calibration(runtime, fit, list(tag_positions_m), report)
+
+    @staticmethod
+    def _tag_calibration(
+        runtime: PtzRuntime, fit: MountFit, tag_ids: list[int], report: dict[str, Any]
+    ) -> PtzCalibration:
+        zooms = [runtime.tag_sightings[tag_id].position.zoom_counts for tag_id in tag_ids]
         calibration = PtzCalibration(
             mount=fit.mount,
-            camera_position_m=camera_m,
-            zoom_counts=runtime.tag_sightings[next(iter(tag_positions_m))].position.zoom_counts,
-            picture=picture,
+            camera_position_m=runtime.spec.position_m,
+            zoom_counts=zooms[0],
+            picture=runtime.driver.picture_settings(),
             created_ns=time.time_ns(),
             report=report,
         )
-        if any(calibration.zoom_differs(runtime.tag_sightings[tag_id].position.zoom_counts) for tag_id in tag_positions_m):
+        if any(calibration.zoom_differs(zoom) for zoom in zooms):
             raise CalibrationError("zoom_changed_between_tags")
         return calibration
 
@@ -177,6 +211,16 @@ def _worst_tag(fit: MountFit) -> str:
     # Without itself, a wrong point stands out; with it, it drags the others along.
     errors = fit.error_deg_without_itself or fit.error_deg_by_label
     return max(errors, key=errors.get)
+
+
+def _layout_report(layout: TagLayoutFit) -> dict[str, Any]:
+    offsets = {int(label): layout.tag_offsets_m[int(label)] for label in layout.mount.error_deg_by_label}
+    return {
+        **_report(layout.mount, offsets, relative_to_camera=True),
+        "heading_sigma_deg": round(layout.heading_sigma_deg, 2),
+        "doubtful_measurements": layout.doubtful,
+        "misfit_sigmas": {name: round(sigmas, 1) for name, sigmas in layout.misfit_sigmas.items()},
+    }
 
 
 def _report(fit: MountFit, tag_positions_m: dict[int, Vec3], relative_to_camera: bool) -> dict[str, Any]:

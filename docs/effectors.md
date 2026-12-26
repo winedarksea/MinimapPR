@@ -100,6 +100,7 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 | `POST /pointed-at` `{point: [east, north]}` | Quick: point the camera at something on the map, then send where it is. Sets the heading only, taking the mount as level. |
 | `POST /survey` | Centers every AprilTag in the current picture, one after another, and records it. **Moves the camera.** |
 | `POST /fit` `{tags: [{tag_id, position_m}], relative_to_camera}` | Fits the recorded tags to their measured positions and saves the result. |
+| `POST /fit-tape` | Same, from what a tape and a compass give (below). |
 | `GET`, `DELETE` | The calibration in use and the tags recorded so far; forget both. |
 
 - **Tags** are family 36h11. `python scripts/make_april_tag_sheets.py tags.pdf` writes sheets
@@ -111,6 +112,20 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   most 0.4 m lower than the camera.
 - **Measure with a tape**, to the tag's center. 10 cm at 3 m is 2 degrees, and it stays in
   every later aim.
+- **Tape and compass** (`/fit-tape`), for a room without site axes. Give the lens height, each
+  tag's straight distance from the lens, height and compass bearing, and some tag-to-tag
+  distances. `core/effectors/tag_layout_fit.py` solves tag positions and mount together: the
+  camera and the tape place the tags relative to each other, and the compass only sets north.
+  Compass errors shared by all tags stay in every aim (`heading_sigma_deg` leaves them out).
+  Measurements that do not fit are listed in `doubtful_measurements`.
+
+  ```json
+  {
+    "lens_height_m": 0.33,
+    "tags": [{"tag_id": 0, "distance_m": 1.4, "height_m": 0.76, "bearing_deg": 190}],
+    "tag_distances": [{"tag_ids": [0, 3], "distance_m": 2.3}]
+  }
+  ```
 - With too few or bunched tags the fit takes the mount as level and says so
   (`level_mount_reason`). Above 3 degrees average error it saves nothing and names the
   worst tag (`measurements_disagree:<tag>`).
