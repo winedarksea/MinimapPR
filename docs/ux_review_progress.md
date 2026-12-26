@@ -13,11 +13,11 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 
 | Package | State | Notes |
 |---|---|---|
-| 0A | ready for check | pass conditions and harness written |
-| 0B | not started | |
-| 0C | not started | |
-| 0D | not started | |
-| 0E | ready for check | shared state modules, listed in its section |
+| 0A | done | checked; harness hole in known-fault tests fixed afterwards |
+| 0B | done | checked |
+| 0C | done | checked |
+| 0D | in check |  |
+| 0E | in check |  |
 | 1A | not started | |
 | 1B | not started | |
 | 1C | not started | |
@@ -39,6 +39,10 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 2F | not started | |
 | 2G | not started | |
 | 3 | not started | |
+
+Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
+impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
+Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review" fails. Tools and the common agent brief live in `~/ux_review` (WSL).
 
 ## How to use the pass conditions
 
@@ -87,15 +91,20 @@ they use different relay lanes and exchange no calls. 360 × 740 dp is simulated
 
 ## Files with several owners
 
-Two packages that can run at the same time never edit the same part of a file. Order: 0B→0D, 0C→0E, 1A→1B, 1C→1D, 1C→1F, 1G→1H, 2E→2F, 2C→2G, 3 last.
+Two packages that can run at the same time never edit the same part of a file. Order: 0B→0D, 0C→0E, 1A→1B, 1C→1D→1F, 1I (delete block)→1D, 1G→1H, 1K→2E, 1L→2E, 2E→2F, 2C→2G, 3 last.
 `main.py`, `models.py`, `db.py`, `config.py`, `config_groups.py`, `pipeline_graph.py`, `main.rs`, `state.rs` and `state/*`
 are Wave 0's or the lead's: later packages make the smallest change in a separate `shared: …` commit and report it.
 
 | File | Who edits what |
 |---|---|
-| `minimappr-frontend/maplibre-interop.js` | 1C: `highlightCopItem` and detection hover highlight. 1E: bird-entity layers and their clicks, and how detection data reaches its source (`ensureDetectionLayer`, `setDetectionLayerData`, `removeLayer`). 2D: `startZoneDraw`, `startZoneEdit`, `cancelZoneDraw`. Each adds functions beside its own; nobody reorders the file. |
+| `minimappr-frontend/maplibre-interop.js` | 1C: `highlightCopItem` and detection hover highlight, drawn as its own small highlight layer from the given coordinates, not as paint inside `ensureDetectionLayer`. 1E: bird-entity layers and their clicks, and how detection data reaches its source (`ensureDetectionLayer`, `setDetectionLayerData`, `removeLayer`). 2D: `startZoneDraw`, `startZoneEdit`, `cancelZoneDraw`. Each adds functions beside its own; nobody reorders the file. |
 | `src/panels/node_status.rs` | 1I first moves the delete button and its confirmation to a new `src/panels/node_delete.rs` and leaves one component call. 1D owns everything else and keeps that call. |
 | `src/panels/alerts.rs` | 0D: status names only. 1C: row keys, hover, age and coordinate text. Then 1F: counts and scope text. Then 2C: actions and playback. 1D does not edit it. |
+| `src/panels/detections.rs` | 1C. Then 1F: loading, failed and empty text only. |
+| `src/workspace/mod.rs` | 1D. Then 1F: one mount line for its map banner. |
+| `minimappr/core/alert_evidence.py` | 1J: records the range-projection mode in new snapshots; nothing else. |
+| `minimappr/core/effectors/{manager,automatic_aim,ptz_movement}.py`, `src/panels/ptz_controls.rs` | 1J may add a call it needs; 2G owns them in Wave 2 (Follow blocks rule cues, Stop during the interlock check, Follow state in the camera panel). |
+| `minimappr-frontend/tests/smoke-cop.spec.js` | 2A (navigation names). Others only when their change breaks it. |
 | `src/panels/tracks.rs` | 1C (hover, keys, text). 1E edits only `src/layers/tracks.rs`. |
 | `src/inspector/mod.rs` | 1D. 1E puts bird details in a new `src/inspector/selected_bird.rs` and adds one mount line, which 1D keeps when it moves the section. |
 | `src/pages/analysis/labels.rs` | 1G (time, classifier, zone, Analyze without audio), then 1H (basis, totals), then 2B (navigation). 1B does not edit it. |
@@ -206,7 +215,7 @@ capability tier in live events, so a new track is `Unknown` until the next poll.
 Owns: `src/audio/detection_analysis/review_form.rs`, `src/audio/detection_analysis.rs`, `src/audio/drawer.rs`.
 Checked: the save is `PATCH /api/v1/detections/{id}/review` (not POST); Confirm reads the first element with the id `review-label-<id>` in the document.
 
-1. Analysis → Labels → American Robin → Analyze, type "Song Sparrow", Expand, add the note "irregular chirr", Confirm: exactly one PATCH, with decision `confirmed`, label "Song Sparrow" and the note. (R1)
+1. Analysis → Labels → American Robin → Analyze, type "Song Sparrow", Expand, change the category, add the note "irregular chirr", Confirm: exactly one PATCH, with decision `confirmed`, label "Song Sparrow", that category and the note. (R1)
 2. After Expand the drawer is closed and the page has one review form; no element id occurs twice in the document. (R1)
 3. The submitted values come from the store: changing an input's DOM value without an input event does not change the request. (R1)
 4. Confirm, Correct and Reject are disabled until the detection has loaded. With a detail response delayed 3 s, a click or Enter sends nothing, and the saved notes survive. (new)
@@ -245,7 +254,8 @@ Checked: `highlightCopItem` looks up a DOM marker `det:<id>`, but detections are
 6. The bearing-only Blue Jay row shows no coordinates. A located row shows signed coordinates with no N or E; no output ever contains `-…°E`. (M3)
 7. Review/Analyze is offered on the detection without audio; Play is not. (R3)
 8. Row operation works with the keyboard: focus highlights, Enter selects.
-9. The known-fault M4 test in `tests/ux` no longer has `faultUntil`.
+9. At most one row is open, and it is the selected item: selecting another item closes the first; dismissing the selection closes the row. (M4)
+10. When a review-state or confidence filter is on, the detections list says what it shows and leaves out. (A3)
 
 ### 1D · Selected item and docks (M3, M4) · after 1C
 
@@ -273,7 +283,7 @@ Checked: detections are suppressed by lowercase species name; `layers/tracks.rs`
 4. A track bound to a heard-only bird, or to a bird whose layer is off, is drawn. (M2, new)
 5. A bird can be selected on the map and in Heard nearby, by mouse and keyboard. (M2)
 6. The selected bird stays selected through heard-only → direction only → estimated position → heard-only, delivered as WebSocket events, while an unrelated robin stays on the map. (M2)
-7. A bird without a linked call says that no reviewable call is available and offers no Play or Review; no request is made for another robin's detection. (M2)
+7. A bird with a linked call offers Play and Review for exactly its `canonical_detection_id`. A bird without a linked call says that no reviewable call is available and offers no Play or Review; no request is made for another robin's detection. (M2)
 8. Heard-only, direction and position differ in shape, and each has text (legend or label) with the same words. (M2)
 9. A direction-only bird is never drawn as a point at a projected range. (M3)
 10. Calls sent to the map appear on it. Checked in Chromium: `setDetectionLayerData` goes through `ensureDetectionLayer`, which returns
@@ -285,7 +295,7 @@ Checked: detections are suppressed by lowercase species name; `layers/tracks.rs`
 
 Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/polling.rs`, count text in `src/panels/alerts.rs`, one new node-health helper module, a new map banner component.
 
-1. Creek and Orchard online, Ridge offline, `/api/v1/cop/status` 503, drought true, lag 0.2 s: the ribbon shows 2 online, 1 offline and does not look healthy. (M1)
+1. Creek and Orchard online, Ridge offline, `/api/v1/cop/status` 503, drought true, lag 0.2 s: the ribbon shows 2 online, 1 offline, says in words that the status summary could not be loaded and that detection has stopped (drought), and has no "ok" tone on either. (M1)
 2. One helper counts nodes by health; ribbon, status strip and node pane give the same numbers for online, degraded, offline and unknown nodes. `nodes.len()` is never shown as "online". (M1)
 3. Socket connection, sensor coverage and processing are three separate states with text. With the socket closed and polls working, only the first is bad. (M1)
 4. `health` with an active detection drought shows a warning on the live map, and it goes when the drought ends. A quiet session without drought shows none. (M1)
@@ -325,8 +335,8 @@ Checked: `label` is `NOT NULL`, so `COALESCE(label,'unknown')` only defeats an i
 7. For every nonzero Daily cell and label total in a seeded database, the list with the same filters has exactly that total. (A2)
 8. Faint calls below the normal live-list confidence are in that list. (A3)
 9. `EXPLAIN QUERY PLAN` for label summary, label detail and the list uses an index for a label and time range, for the corrected label too; no query wraps `label` in `COALESCE`. (new)
-10. Start-up creates the indexes on an existing database, twice without error, and does not block ingest for longer than the existing index migrations do.
-11. The basis in use and the excluded counts are shown on the pages; a failed heatmap load is not an empty map. (A2)
+10. Start-up creates the indexes on an existing database, twice without error; on a synthetic database of 500,000 detections the first start takes under 30 s more than without them (report the number).
+11. The basis in use and the excluded counts are shown on the pages, which say that counts are calls, not individual birds; a failed heatmap load is not an empty map. (A2)
 
 ### 1I · Settings that keep what you typed (new)
 
@@ -521,7 +531,7 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 5. Touch targets in the switcher and decision buttons are at least 44 px; nothing depends on hover or right-click.
 6. The warning states of 1F are visible on every panel.
 7. At 820 px and wider, 1440 and 1920 px look as before this package (screenshots compared). Rotating or resizing across the limit does not lose saved dock widths.
-8. The page is usable with the on-screen keyboard open in Review.
+8. In Review at 390 × 420 (a phone with its keyboard open) the focused field and the decision buttons can be scrolled into view and are not covered.
 
 ## Pixel checks
 

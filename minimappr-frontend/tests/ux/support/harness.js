@@ -39,7 +39,7 @@ const test = base.extend({
   live: async ({}, use) => use(new LiveSocketDouble()),
   map: async ({ page }, use) => use(new MapProbe(page)),
 
-  api: async ({ context, scene, live, bundleServer }, use) => {
+  api: async ({ context, scene, live, bundleServer }, use, testInfo) => {
     const api = new ApiDouble(scene);
     await context.addInitScript(installMapProbe);
     await context.route("**/*", async (route) => {
@@ -69,6 +69,9 @@ const test = base.extend({
       return socket.close();
     });
     await use(api);
+    // A known-fault test (`test.fail`) must still turn red here: its fault never excuses a request
+    // the harness did not expect.
+    if (api.unanswered.length || api.outsideRequests.length) testInfo.expectedStatus = "passed";
     expect(api.unanswered, "requests without an answer; add one with api.override()").toEqual([]);
     expect(api.outsideRequests, "requests to other hosts").toEqual([]);
   },

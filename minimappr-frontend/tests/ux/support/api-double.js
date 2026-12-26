@@ -99,6 +99,16 @@ function parseRoute([key, answer]) {
   return { key, method, matchPath: compilePath(pattern), answer };
 }
 
+/** JSON bodies are parsed; anything else (such as a multipart upload) is recorded as text. */
+function parseBody(bodyText) {
+  if (!bodyText) return null;
+  try {
+    return JSON.parse(bodyText);
+  } catch {
+    return bodyText;
+  }
+}
+
 class ApiDouble {
   constructor(scene) {
     this.scene = scene;
@@ -130,7 +140,7 @@ class ApiDouble {
 
   async answer({ method, url, bodyText }) {
     const { pathname, searchParams } = new URL(url);
-    const request = { method, path: pathname, query: searchParams, body: bodyText ? JSON.parse(bodyText) : null };
+    const request = { method, path: pathname, query: searchParams, body: parseBody(bodyText) };
     this.requests.push(request);
     for (const route of [...this.overrides, ...this.sceneRoutes]) {
       const params = route.method === method && route.matchPath(pathname);
