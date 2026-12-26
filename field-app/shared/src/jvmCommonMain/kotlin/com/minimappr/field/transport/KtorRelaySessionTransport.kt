@@ -52,7 +52,10 @@ import kotlin.time.TimeSource
  *
  * Threading: [send] is called from the device tick and never blocks (the
  * link queues; the writer coroutine drains). Every link call is cheap and
- * takes only the link's own mutex.
+ * takes only the link's own mutex. Link events are handled one call at a
+ * time under [linkEventLock], and the listener attaches under it too, so it
+ * hears every change once and in order, before [state] shows it. The
+ * listener may call [send]; nothing it waits for may take that lock.
  */
 class KtorRelaySessionTransport(
     private val link: FieldRelayLink,
@@ -77,6 +80,7 @@ class KtorRelaySessionTransport(
     private val reconnectAttempts = atomic(0L)
     @Volatile private var listener: FieldSessionTransportListener? = null
     @Volatile private var closed = false
+    private val linkEventLock = Any()
     private var connectionJob: Job? = null
     private var client: HttpClient? = null
 
@@ -104,12 +108,13 @@ class KtorRelaySessionTransport(
         connectionJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 val refusal = connectOnce(httpClient)
-                val closedEvents = if (refusal == null) {
-                    link.onSocketClosed(nowMilliseconds())
-                } else {
-                    link.onConnectRefused(refusal.httpStatusCode.toUShort(), refusal.responseBody, nowMilliseconds())
+                handleEventsOf {
+                    if (refusal == null) {
+                        link.onSocketClosed(nowMilliseconds())
+                    } else {
+                        link.onConnectRefused(refusal.httpStatusCode.toUShort(), refusal.responseBody, nowMilliseconds())
+                    }
                 }
-                handleEvents(closedEvents)
                 // A lifetime cap latches the link: it never reconnects, so neither does this loop
                 // (each attempt would be a billed refused connect). The live-socket cap backs off below.
                 if (link.status().relaySessionCapReached) {
@@ -126,9 +131,11 @@ class KtorRelaySessionTransport(
     }
 
     override fun start(listener: FieldSessionTransportListener) {
-        this.listener = listener
-        if (mutableState.value.linkReady) notifyLinkState(listener, true)
-        if (mutableState.value.relaySessionCapReached) notifyRelaySessionCap(listener)
+        synchronized(linkEventLock) {
+            this.listener = listener
+            if (mutableState.value.linkReady) notifyLinkState(listener, true)
+            if (mutableState.value.relaySessionCapReached) notifyRelaySessionCap(listener)
+        }
         connect()
     }
 
@@ -151,9 +158,11 @@ class KtorRelaySessionTransport(
 
     /** Joiner: a corrected code after a rejection, on the same socket (never automatic). */
     fun retryJoinCode(typedJoinCode: String) {
-        val events = link.joinerRetryJoinCode(typedJoinCode)
-        mutableState.update { it.copy(joinerAdmission = RelayJoinerAdmission.AWAITING_HOST) }
-        handleEvents(events)
+        handleEventsOf {
+            link.joinerRetryJoinCode(typedJoinCode).also {
+                mutableState.update { it.copy(joinerAdmission = RelayJoinerAdmission.AWAITING_HOST) }
+            }
+        }
         wakeTransmitter.trySend(Unit)
     }
 
@@ -214,8 +223,8 @@ class KtorRelaySessionTransport(
                 try {
                     for (frame in incoming) {
                         when (frame) {
-                            is Frame.Text -> handleEvents(link.onTextFrame(frame.readText()))
-                            is Frame.Binary -> handleEvents(link.onBinaryFrame(frame.readBytes(), nowMilliseconds()))
+                            is Frame.Text -> handleEventsOf { link.onTextFrame(frame.readText()) }
+                            is Frame.Binary -> handleEventsOf { link.onBinaryFrame(frame.readBytes(), nowMilliseconds()) }
                             else -> Unit
                         }
                         wakeTransmitter.trySend(Unit)
@@ -251,6 +260,9 @@ class KtorRelaySessionTransport(
         }
     }
 
+    /** The link call runs under the lock as well: events of two calls must not be handled in the other order. */
+    private fun handleEventsOf(linkCall: () -> List<FieldRelayLinkEvent>) = synchronized(linkEventLock) { handleEvents(linkCall()) }
+
     private fun handleEvents(events: List<FieldRelayLinkEvent>) {
         if (events.isEmpty()) return
         for (event in events) {
@@ -258,11 +270,11 @@ class KtorRelaySessionTransport(
                 deliverEnvelope(event.envelope)
                 continue
             }
-            val capAlreadyReported = mutableState.value.relaySessionCapReached
-            mutableState.update { applyEvent(it, event) }
+            // The listener first: whoever sees the new state may rely on the device knowing it.
             if (event is FieldRelayLinkEvent.LinkReadyChanged) listener?.let { notifyLinkState(it, event.ready) }
             // The cap never resets within a session: report the first refusal only.
-            if (event is FieldRelayLinkEvent.RelaySessionCapReached && !capAlreadyReported) listener?.let { notifyRelaySessionCap(it) }
+            if (event is FieldRelayLinkEvent.RelaySessionCapReached && !mutableState.value.relaySessionCapReached) listener?.let { notifyRelaySessionCap(it) }
+            mutableState.update { applyEvent(it, event) }
             mutableLinkEvents.tryEmit(event)
         }
         val hostPresent = link.status().hostPresent

@@ -183,7 +183,7 @@ class FieldSessionController(
         whileOpen { device.publishSessionRegion(hostFix) }
     }
 
-    /** Host and solo: the species whose low-score calls the host lists apart ([FieldRegionalPicture]); ignored once closed. */
+    /** Every phone: the species whose low-score calls are listed and counted apart; ignored once closed. */
     fun applyRegionallyUnlikelySpecies(regional: FieldRegionalPicture) {
         whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore) }
     }

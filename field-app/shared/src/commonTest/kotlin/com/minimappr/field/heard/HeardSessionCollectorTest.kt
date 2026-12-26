@@ -156,6 +156,74 @@ class HeardSessionCollectorTest {
         assertEquals(1, collector.finishAt(13, poll(13, listOf(robin(1, seconds = 10, windows = 1u)))).calls.size)
     }
 
+    private fun vagrant(id: Int, heardBy: List<UInt> = listOf(selfId, partnerId), windows: UInt = 2u, score: Float = 0.4f, startedAt: Long = id * SECOND_NS) =
+        call(id.toULong(), startedAt, score, heardBy, label = wrenId, windowCount = windows)
+
+    private fun HeardSession.capturedAtSeconds() = calls.map { heard -> heard.capturedAtUnixMs?.let { (it - STARTED_AT_MS) / 1_000 } }
+
+    /** A label change folds the host's log again: calls trimmed since come back into the picture. */
+    @Test
+    fun callsThatComeBackIntoThePictureAreListedOnce() {
+        val collector = collector()
+        val likely = (1..5).map(::robin)
+        val uncertain = (6..35).map(::vagrant)
+        for (now in 5..35) collector.absorbAt(now.toLong(), poll(now.toLong(), likely + uncertain.filter { it.callId <= now.toULong() }.takeLast(10)))
+        val heard = collector.finishAt(36, poll(36, likely + uncertain))
+        assertEquals((35L downTo 1L).toList(), heard.capturedAtSeconds())
+    }
+
+    /** The labels arrive late: likely calls the picture had already dropped come back, some never seen before. */
+    @Test
+    fun aCallSeenForTheFirstTimeAfterItsSuccessorsTakesItsLoggedPlace() {
+        val collector = collector()
+        val untimed = call(2u, null, 0.8f, listOf(selfId))
+        collector.absorbAt(5, poll(5, listOf(robin(1), robin(3), robin(4))))
+        val heard = collector.finishAt(6, poll(6, listOf(robin(1), untimed, robin(3), robin(4))))
+        assertEquals(listOf(4L, 3L, null, 1L), heard.capturedAtSeconds())
+    }
+
+    /** The second phone's late report makes a trimmed call anew, from that one report alone. */
+    @Test
+    fun aPoorerRecordOfAReturningCallKeepsTheFullerOneAndItsPlace() {
+        val collector = collector()
+        val pairCall = call(1u, 10 * SECOND_NS, 0.6f, listOf(selfId), label = wrenId, windowCount = 2u, bearingCallId = 1u)
+        collector.absorbAt(12, poll(12, listOf(pairCall), listOf(bearing(40 * PI / 180, partnerId, 10 * SECOND_NS))))
+        collector.absorbAt(20, poll(20, (2..11).map { vagrant(it, startedAt = (10L + it) * SECOND_NS) }))
+        val late = call(1u, 12 * SECOND_NS, 0.3f, listOf(partnerId), windowCount = 1u)
+        val heard = collector.finishAt(30, poll(30, (3..11).map { vagrant(it, startedAt = (10L + it) * SECOND_NS) } + late))
+        assertEquals((21L downTo 12L).toList() + 10L, heard.capturedAtSeconds())
+        assertEquals("House Wren", heard.calls.last().commonName)
+        assertTrue("SM-A037F's end" in heard.calls.last().whereText, heard.calls.last().whereText)
+    }
+
+    @Test
+    fun aPoorerRecordAddsThePhoneItNames() {
+        val collector = collector()
+        collector.absorbAt(12, poll(12, listOf(robin(1, seconds = 10))))
+        collector.absorbAt(13, poll(13, emptyList()))
+        val only = collector.finishAt(14, poll(14, listOf(call(1u, 10 * SECOND_NS, 0.3f, listOf(partnerId))))).calls.single()
+        val both = collector().finishAt(12, poll(12, listOf(call(1u, 10 * SECOND_NS, 0.8f, listOf(selfId, partnerId))))).calls.single()
+        assertEquals(both.whereText, only.whereText)
+    }
+
+    /** Nor may a voice come back as a bird from one late report. */
+    @Test
+    fun aVoiceThatReturnsWithFewerWindowsStaysOff() {
+        val collector = collector()
+        collector.absorbAt(5, poll(5, listOf(call(1u, SECOND_NS, 0.95f, listOf(selfId), label = humanId, windowCount = 2u))))
+        collector.absorbAt(6, poll(6, emptyList()))
+        assertEquals(emptyList(), collector.finishAt(7, poll(7, listOf(robin(1)))).calls)
+    }
+
+    @Test
+    fun aCallLeftOutAtTheLimitStaysOutWhenItReturns() {
+        val collector = collector(HeardSessionConfiguration(maximumCallCount = 3))
+        for (now in 1..6) collector.absorbAt(now.toLong(), poll(now.toLong(), listOf(robin(now))))
+        val heard = collector.finishAt(7, poll(7, (1..6).map(::robin)))
+        assertEquals(listOf(6L, 5L, 4L), heard.capturedAtSeconds())
+        assertEquals(3, heard.leftOutCallCount)
+    }
+
     @Test
     fun aRunThatHeardNothingIsEmptyAndOneThatNeverListenedIsNone() {
         assertEquals(emptyList(), collector().finishAt(5, poll(5, emptyList())).calls)

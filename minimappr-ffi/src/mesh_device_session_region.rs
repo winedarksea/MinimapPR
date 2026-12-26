@@ -68,18 +68,18 @@ impl FieldMeshDevice {
         Ok(region.as_ref().map(FieldSessionRegion::from))
     }
 
-    /// Host only: the session label ids the range model calls unlikely in
-    /// the region every phone shares (empty withdraws them). A detection led
-    /// by one of them below `unusual_species_report_score` is listed as a
-    /// call of its own and changes no other call, clip, chirp round or bird.
-    pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32) -> Result<(), FieldFfiError> {
+    /// Every phone: the session label ids the range model calls unlikely in
+    /// the region they share (empty withdraws them). A detection led by one
+    /// of them below `unusual_species_report_score` is uncertain: the host
+    /// lists it as a call of its own that changes no other call, clip, chirp
+    /// round or bird, and each phone's picture counts it apart.
+    pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32) {
+        let labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score);
         let mut state = self.lock();
-        let host = state
-            .host
-            .as_mut()
-            .ok_or_else(|| FieldFfiError::InvalidArgument { detail: "only the hosting phone sorts detections into calls".into() })?;
-        host.calls.regionally_uncertain_labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score);
-        Ok(())
+        if let Some(host) = state.host.as_mut() {
+            host.calls.regionally_uncertain_labels = labels.clone();
+        }
+        state.picture.set_regionally_uncertain_labels(labels);
     }
 }
 
@@ -144,6 +144,5 @@ mod tests {
         assert!(host.publish_session_region(fix(91.0, 0.0, 45)).is_err(), "not a coordinate");
         let joiner = device(FieldDeviceRole::Joiner);
         assert!(joiner.publish_session_region(fix(44.987, -93.258, 45)).is_err());
-        assert!(joiner.set_regionally_unlikely_labels(vec![1], 0.7).is_err());
     }
 }

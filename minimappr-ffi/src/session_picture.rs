@@ -25,7 +25,7 @@ use crate::mesh_device_classification::FieldSpeciesScore;
 use crate::session_label_names::FieldSessionLabelName;
 
 pub(crate) use builder::SessionPictureBuilder;
-use builder::{push_capped, species_list};
+use builder::{drop_oldest_above, species_list};
 pub use calls::FieldPictureCall;
 use calls::picture_calls;
 use clocks::PictureClocks;
@@ -54,11 +54,21 @@ pub struct SessionPictureLimits {
     pub recent_detection_capacity: usize,
     pub recent_couple_bearing_capacity: usize,
     pub recent_call_capacity: usize,
+    /// Detections and calls of a species rare here with a low score have
+    /// limits of their own, so many of them push no other out.
+    pub recent_uncertain_detection_capacity: usize,
+    pub recent_uncertain_call_capacity: usize,
 }
 
 impl Default for SessionPictureLimits {
     fn default() -> Self {
-        Self { recent_detection_capacity: 50, recent_couple_bearing_capacity: 32, recent_call_capacity: 50 }
+        Self {
+            recent_detection_capacity: 50,
+            recent_couple_bearing_capacity: 32,
+            recent_call_capacity: 50,
+            recent_uncertain_detection_capacity: 10,
+            recent_uncertain_call_capacity: 10,
+        }
     }
 }
 
@@ -369,3 +379,7 @@ impl DeviceState {
 #[cfg(test)]
 #[path = "session_picture_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_picture_uncertain_call_tests.rs"]
+mod uncertain_call_tests;

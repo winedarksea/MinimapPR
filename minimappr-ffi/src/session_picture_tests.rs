@@ -90,7 +90,7 @@ fn a_phone_in_another_island_does_not_convert_this_islands_times() {
     assert!(!builder.clocks[&JOINER].holds_logged_frame(record.island_id, *epoch));
 }
 
-fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) -> FieldMessage {
+pub(super) fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) -> FieldMessage {
     FieldMessage::DetectionEvent(DetectionEvent {
         node_id,
         local_sequence,
@@ -105,7 +105,7 @@ fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) ->
     })
 }
 
-fn membership(call_id: u64, node_id: NodeId, local_sequence: u64, anchor_ns: i64, label_id: u32, localizable: bool) -> FieldMessage {
+pub(super) fn membership(call_id: u64, node_id: NodeId, local_sequence: u64, anchor_ns: i64, label_id: u32, localizable: bool) -> FieldMessage {
     FieldMessage::CallMembership(CallMembership {
         call_id,
         island_id: Some(ISLAND),
