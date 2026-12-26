@@ -23,7 +23,13 @@ pub fn IdentificationProblemPanel() -> impl IntoView {
                 <section class="field-problem" role="alert" data-testid="identification-problem">
                     <p>{problem.text()}</p>
                     {model_missing.then(|| view! {
-                        <button data-testid="retry-model" on:click=move |_| spawn_local(load_classifier(signals))>"Load the model again"</button>
+                        <button
+                            data-testid="retry-model"
+                            prop:disabled=move || signals.model_loading.get()
+                            on:click=move |_| spawn_local(load_classifier(signals))
+                        >
+                            {move || if signals.model_loading.get() { "Loading the model" } else { "Load the model again" }}
+                        </button>
                     })}
                 </section>
             }
