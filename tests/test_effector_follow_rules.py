@@ -1,0 +1,246 @@
+"""Follow beside others: its pace, rule cues, other cameras and a second Follow. Mock cameras."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from minimappr.config import Settings
+from minimappr.core.alert_actions.follow_handler import CameraFollowAction
+from minimappr.core.alert_actions.service import AlertActionService
+from minimappr.core.effectors import registry as registry_module
+from minimappr.core.effectors.automatic_aim import CameraRequest, CameraRequestKind
+from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.ptz_movement import MovementOwner
+from tests.alert_action_helpers import evidence, store_alert, store_located_track
+from tests.effector_test_helpers import MockCameraDriver, effector_manager, heard_track, register_ptz_node, stored_alert
+
+_FOLLOW = "follow_with_camera"
+
+
+class _Camera(MockCameraDriver):
+    def __init__(self) -> None:
+        super().__init__()
+        self.aimed_monotonic: list[float] = []
+        self.went_home = False
+
+    async def execute(self, command) -> ExecutionResult:
+        self.aimed_monotonic.append(time.monotonic())
+        return await super().execute(command)
+
+    async def go_home(self) -> None:
+        self.went_home = True
+
+    async def stop(self) -> None:
+        return None
+
+
+@pytest.fixture
+async def scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    cameras: dict[str, _Camera] = {}
+
+    def _build(spec, *, snapshot_dir):
+        return cameras.setdefault(spec.id, _Camera())
+
+    monkeypatch.setattr(registry_module, "_build_driver", _build)
+    manager, storage, _ = await effector_manager(tmp_path, min_slew_interval_seconds=0.0, slew_dwell_seconds=0.02)
+    manager._config.follow = replace(manager._config.follow, reaim_interval_seconds=0.1)
+    for node_id in ("cam-1", "cam-2"):
+        await register_ptz_node(manager, storage, node_id, host="192.0.2.1")
+    service = AlertActionService(
+        storage=lambda: storage, handlers=[CameraFollowAction(storage=lambda: storage, manager=lambda: manager)]
+    )
+    yield service, manager, storage, cameras
+    await manager.stop()
+    await service.finish()
+    await storage.close()
+
+
+async def _put_track(storage, bearing_deg: float, track_id: str = "trk-1") -> None:
+    position_m = (20.0 * math.sin(math.radians(bearing_deg)), 20.0 * math.cos(math.radians(bearing_deg)), 0.0)
+    detection = {"id": f"det-{track_id}-{time.time_ns()}"}
+    await store_located_track(storage, id=track_id, first_seen_ns=1, position_m=position_m, detection=detection)
+
+
+async def _follow(service, storage, alert_id: str, track_id: str, camera_id: str = "cam-1") -> dict:
+    await _put_track(storage, 0.0, track_id)
+    await store_alert(storage, alert_id, track_id=track_id, heard=evidence())
+    return await service.run(alert_id, _FOLLOW, camera_id)
+
+
+async def _ending(service, alert_id: str) -> tuple:
+    async with asyncio.timeout(5.0):
+        while (row := (await service.describe(alert_id))["history"][0])["running"]:
+            await asyncio.sleep(0.01)
+    return row["status"], row["failure_class"], row["detail"]
+
+
+async def _until(condition) -> None:
+    async with asyncio.timeout(5.0):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+async def _walk(storage, steps: int, step_deg: float) -> None:
+    for step in range(1, steps + 1):
+        await _put_track(storage, step * step_deg)
+        await asyncio.sleep(0.02)
+
+
+@pytest.mark.parametrize(
+    ("reaim_seconds", "camera_seconds", "expected_seconds"), [(0.3, 0.0, 0.3), (0.05, 0.3, 0.3)], ids=["interval", "rate limit"]
+)
+async def test_it_is_no_faster_than_its_interval_and_the_cameras_rate_limit(
+    scene, reaim_seconds: float, camera_seconds: float, expected_seconds: float
+) -> None:
+    service, manager, storage, cameras = scene
+    manager._config.min_slew_interval_seconds = camera_seconds
+    manager._config.follow = replace(manager._config.follow, reaim_interval_seconds=reaim_seconds)
+    assert (await _follow(service, storage, "alr-1", "trk-1"))["running"] is True
+    await _walk(storage, 50, 10.0)
+    aimed = cameras["cam-1"].aimed_monotonic
+    gaps = [later - earlier for earlier, later in zip(aimed, aimed[1:])]
+    assert len(gaps) >= 2 and min(gaps) >= expected_seconds - 0.01
+
+
+async def test_a_turn_too_small_to_matter_is_not_made(scene) -> None:
+    service, _, storage, cameras = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+    await _put_track(storage, 1.5)
+    await asyncio.sleep(0.3)
+    assert len(cameras["cam-1"].executed) == 1
+    await _put_track(storage, 2.5)
+    await _until(lambda: len(cameras["cam-1"].executed) == 2)
+
+
+def _cue(node_id: str, alert_id: str, kind: CameraRequestKind = CameraRequestKind.CUE) -> CameraRequest:
+    return CameraRequest(
+        node_id=node_id, kind=kind, alert_id=alert_id, target_position_m=(0.0, -9.0, 0.0), heard_ns=time.time_ns()
+    )
+
+
+@pytest.mark.parametrize("kind", [CameraRequestKind.CUE, CameraRequestKind.CUE_AND_CAPTURE])
+async def test_rule_cues_for_its_camera_are_skipped_and_others_are_not_affected(scene, kind) -> None:
+    service, manager, storage, cameras = scene
+    # So short that only Follow itself can be what keeps the cue away.
+    manager._movements._manual_hold_seconds = 0.0
+    await _follow(service, storage, "alr-1", "trk-1")
+    for node_id, alert_id in (("cam-1", "cue-1"), ("cam-2", "cue-2")):
+        await store_alert(storage, alert_id, status="sent")
+        assert await manager.queue_request(_cue(node_id, alert_id, kind)) is None
+    await _until(lambda: not manager._automatic_aim.busy_node_ids)
+    skipped = await stored_alert(storage, "cue-1")
+    assert (skipped["payload"]["failure_class"], skipped["payload"]["skipped"], skipped["status"]) == ("held_by_follow", True, "sent")
+    assert (len(cameras["cam-1"].executed), len(cameras["cam-2"].executed)) == (1, 1)
+    await asyncio.sleep(0.1)
+    assert cameras["cam-1"].went_home is False
+    assert manager._runtimes["cam-1"].movement.follow is not None, "a cue does not end it"
+
+
+async def test_a_cue_in_its_safety_check_when_follow_begins_does_not_turn_the_camera(scene) -> None:
+    service, manager, storage, cameras = scene
+    manager._movements._manual_hold_seconds = 0.0
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def _held_open(target_m) -> set[str]:
+        # Only the cue waits; the aim of Follow gets its answer at once.
+        if not asked.is_set():
+            asked.set()
+            await answer.wait()
+        return set()
+
+    manager._target_zone_resolver = _held_open
+    manager._runtimes["cam-1"].spec.safety.no_go_zone_ids = ["neighbor"]
+    cue = asyncio.create_task(manager.slew_to_target("cam-1", (0.0, -9.0, 0.0), owner=MovementOwner.AUTOMATIC))
+    await asyncio.wait_for(asked.wait(), 5.0)
+    follow = asyncio.create_task(_follow(service, storage, "alr-1", "trk-1"))
+    await _until(lambda: manager._runtimes["cam-1"].movement.follow is not None)
+    answer.set()
+    assert (await cue).failure_class == "held_by_follow"
+    assert (await follow)["running"] is True
+    assert len(cameras["cam-1"].executed) == 1
+
+
+async def test_a_cue_that_was_turning_the_camera_is_replaced_and_does_not_send_it_home(scene) -> None:
+    service, manager, storage, cameras = scene
+    await store_alert(storage, "cue-1", status="sent")
+    await manager.queue_request(_cue("cam-1", "cue-1"))
+    await _until(lambda: not manager._automatic_aim.busy_node_ids)
+    await _follow(service, storage, "alr-1", "trk-1")
+    await asyncio.sleep(0.15)
+    assert cameras["cam-1"].went_home is False
+
+
+async def test_a_second_follow_replaces_the_first(scene) -> None:
+    service, manager, storage, cameras = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+    assert (await _follow(service, storage, "alr-2", "trk-2"))["running"] is True
+    assert await _ending(service, "alr-1") == ("COMPLETED", None, "replaced_by_follow")
+    already = len(cameras["cam-1"].executed)
+    await _put_track(storage, 90.0, "trk-1")
+    await asyncio.sleep(0.3)
+    assert len(cameras["cam-1"].executed) == already, "the first track is not followed any more"
+    await _put_track(storage, 45.0, "trk-2")
+    await _until(lambda: len(cameras["cam-1"].executed) == already + 1)
+
+
+async def test_a_second_follow_that_is_not_possible_leaves_the_first_alone(scene) -> None:
+    service, manager, storage, _ = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+    await storage.upsert_track(heard_track(id="gone", status="dropped"))
+    await store_alert(storage, "alr-2", track_id="gone", heard=evidence())
+    assert (await service.run("alr-2", _FOLLOW, "cam-1"))["failure_class"] == "track_lost"
+    assert manager._runtimes["cam-1"].movement.follow.subject.alert_id == "alr-1"
+
+
+async def test_two_cameras_follow_apart_from_each_other(scene) -> None:
+    service, manager, storage, _ = scene
+    await _follow(service, storage, "alr-1", "trk-1", "cam-1")
+    await _follow(service, storage, "alr-2", "trk-2", "cam-2")
+    await manager.stop_movement("cam-1")
+    assert await _ending(service, "alr-1") == ("COMPLETED", None, "stopped")
+    assert manager._runtimes["cam-2"].movement.follow is not None
+
+
+async def test_an_error_while_it_looks_for_the_track_ends_it(scene, monkeypatch) -> None:
+    service, manager, storage, cameras = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+
+    async def _broken(track_id: str):
+        raise TimeoutError
+
+    monkeypatch.setattr(storage, "get_track", _broken)
+    await _until(lambda: manager._runtimes["cam-1"].movement.follow is None)
+    monkeypatch.undo()
+    assert await _ending(service, "alr-1") == ("FAILED", "timeout", "followed_until_refused")
+    assert len(cameras["cam-1"].executed) == 1
+
+
+@pytest.mark.parametrize(
+    ("alert", "reason"), [({"track_id": None}, "no_track"), ({"track_id": "gone"}, "track_lost")]
+)
+async def test_without_a_live_track_it_is_not_offered(scene, alert: dict, reason: str) -> None:
+    service, _, storage, cameras = scene
+    await storage.upsert_track(heard_track(id="gone", status="dropped"))
+    await store_alert(storage, heard=evidence(), **alert)
+    offers = (await service.describe("alr-1"))["actions"]
+    assert [(offer["available"], offer["failure_class"]) for offer in offers] == [(False, reason)] * 2
+    answer = await service.run("alr-1", _FOLLOW, "cam-1")
+    assert (answer["status"], answer["failure_class"], answer["running"]) == ("REJECTED", reason, False)
+    assert cameras["cam-1"].executed == []
+
+
+@pytest.mark.parametrize(
+    "field", ["effector_follow_reaim_interval_seconds", "effector_follow_time_limit_seconds", "effector_follow_minimum_turn_degrees"]
+)
+def test_the_settings_reach_it_and_must_be_numbers(field: str) -> None:
+    config = Settings(**{field: 7.0}).effector_manager_config().follow
+    assert getattr(config, field.removeprefix("effector_follow_")) == 7.0
+    for unusable in (-1.0, math.nan, math.inf):
+        with pytest.raises(ValueError):
+            Settings(**{field: unusable}).validate()

@@ -1213,6 +1213,21 @@ class ContextSnapshot(BaseModel):
     system_health: str = "ok"
 
 
+class PtzFollowStatus(BaseModel):
+    """The camera follows this track, or did and says why it ended."""
+
+    active: bool
+    track_id: str
+    label: str | None = None
+    alert_id: str | None = None
+    started_ns: int
+    # It ends then at the latest.
+    until_ns: int
+    ended_ns: int | None = None
+    ended_reason: str | None = None
+    ended_reason_text: str | None = None
+
+
 class PtzStatus(BaseModel):
     node_id: str
     state: Literal["idle", "slewing", "streaming", "error", "offline"] = "offline"
@@ -1225,6 +1240,7 @@ class PtzStatus(BaseModel):
     armed: bool = False
     last_seen_ns: int | None = None
     active_track_id: str | None = None
+    follow: PtzFollowStatus | None = None
     # Short code for why the camera is offline or in error; never exception text.
     failure_reason: str | None = None
 

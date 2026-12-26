@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from minimappr.core.effectors.base import Effector
 from minimappr.core.effectors.error_redaction import describe_error_safely, short_failure_reason
+from minimappr.core.effectors.follow_endings import CAMERA_RECONNECTED
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
 from minimappr.core.effectors.shared_live_frame import SharedLiveFrame
 from minimappr.models import PtzStatus
@@ -91,6 +92,8 @@ class PtzConnectionKeeper:
         if runtime.shut_down:
             await self._close_driver(runtime, driver)
             return
+        # Also between two aims. The person asked for the camera as it was connected then.
+        runtime.movement.end_follow(CAMERA_RECONNECTED)
         previous_driver = runtime.driver
         # The settings may have changed while it was connecting.
         runtime.apply_settings_to(driver)

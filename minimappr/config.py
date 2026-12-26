@@ -2080,6 +2080,10 @@ class Settings:
     # Automatic aiming: see ``core/effectors/automatic_aim.py``.
     effector_aim_max_target_age_seconds: float = 20.0
     effector_aim_bearing_only_max_node_distance_m: float = 3.0
+    # A person's Follow: see ``core/effectors/follow_session.py``.
+    effector_follow_reaim_interval_seconds: float = 4.0
+    effector_follow_time_limit_seconds: float = 300.0
+    effector_follow_minimum_turn_degrees: float = 2.0
 
     # BLE-device-as-track subsystem. A background loop periodically trilaterates
     # BLE observations and feeds a dedicated TrackManager so BLE devices show up
@@ -3192,6 +3196,13 @@ class Settings:
             raise ValueError("MINIMAPPR_EFFECTOR_AIM_MAX_TARGET_AGE_SECONDS must be > 0")
         if self.effector_aim_bearing_only_max_node_distance_m < 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M must be >= 0")
+        # Written so that NaN fails too: without a limit Follow would not end by itself.
+        if not 0.0 < self.effector_follow_reaim_interval_seconds < math.inf:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_REAIM_INTERVAL_SECONDS must be > 0")
+        if not 0.0 < self.effector_follow_time_limit_seconds < math.inf:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_TIME_LIMIT_SECONDS must be > 0")
+        if not 0.0 <= self.effector_follow_minimum_turn_degrees < 180.0:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_MINIMUM_TURN_DEGREES must be in [0, 180)")
         if self.effector_status_poll_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_STATUS_POLL_INTERVAL_SECONDS must be > 0")
         if self.hass_mqtt_port < 1 or self.hass_mqtt_port > 65535:
@@ -4218,6 +4229,11 @@ class Settings:
             effector_aim_bearing_only_max_node_distance_m=_env_float(
                 "MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M", 3.0
             ),
+            effector_follow_reaim_interval_seconds=_env_float(
+                "MINIMAPPR_EFFECTOR_FOLLOW_REAIM_INTERVAL_SECONDS", 4.0
+            ),
+            effector_follow_time_limit_seconds=_env_float("MINIMAPPR_EFFECTOR_FOLLOW_TIME_LIMIT_SECONDS", 300.0),
+            effector_follow_minimum_turn_degrees=_env_float("MINIMAPPR_EFFECTOR_FOLLOW_MINIMUM_TURN_DEGREES", 2.0),
             ble_tracking_enabled=_env_bool("MINIMAPPR_BLE_TRACKING_ENABLED", True),
             ble_tracking_period_s=_env_float("MINIMAPPR_BLE_TRACKING_PERIOD_S", 2.0),
             ble_track_association_distance_m=_env_float(
@@ -5131,6 +5147,7 @@ class Settings:
 
     def effector_manager_config(self) -> EffectorManagerConfig:
         from minimappr.core.effectors.automatic_aim import AutomaticAimConfig
+        from minimappr.core.effectors.follow_session import FollowConfig
         from minimappr.core.effectors.registry import EffectorManagerConfig
 
         return EffectorManagerConfig(
@@ -5142,5 +5159,10 @@ class Settings:
             automatic_aim=AutomaticAimConfig(
                 max_target_age_seconds=self.effector_aim_max_target_age_seconds,
                 bearing_only_max_node_distance_m=self.effector_aim_bearing_only_max_node_distance_m,
+            ),
+            follow=FollowConfig(
+                reaim_interval_seconds=self.effector_follow_reaim_interval_seconds,
+                time_limit_seconds=self.effector_follow_time_limit_seconds,
+                minimum_turn_degrees=self.effector_follow_minimum_turn_degrees,
             ),
         )

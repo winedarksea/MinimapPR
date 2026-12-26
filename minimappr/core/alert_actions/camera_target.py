@@ -11,8 +11,19 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from minimappr.core.alert_actions.contract import AlertSubject
-from minimappr.core.effector_aim_target import PLACED_AT_NODE_REASON, track_is_located
+from minimappr.core.effector_aim_target import (
+    PLACED_AT_NODE_REASON,
+    detection_is_direction_only,
+    track_is_located,
+)
 from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, target_age_refusal
+from minimappr.core.effectors.follow_endings import (
+    NO_TRACK,
+    TRACK_DIRECTION_ONLY,
+    TRACK_HEARD_ONLY,
+    TRACK_LOST,
+    TRACK_NOT_MEASURED,
+)
 from minimappr.core.federation import ACTIVE_TRACK_STATUSES
 from minimappr.core.heard_call_evidence import direction_of_position
 from minimappr.core.range_projection import RANGE_REFINED, normalize_range_mode, range_mode_is_unobservable
@@ -72,27 +83,40 @@ async def camera_target_for_alert(
 async def _live_track_target(
     alert: AlertSubject, *, storage: Any, config: AutomaticAimConfig, now_ns: int
 ) -> CameraTarget | None:
+    target = await live_track_target(alert, storage=storage, config=config, now_ns=now_ns)
+    return target if isinstance(target, CameraTarget) else None
+
+
+async def live_track_target(
+    alert: AlertSubject, *, storage: Any, config: AutomaticAimConfig, now_ns: int
+) -> CameraTarget | str:
+    """Where the alert's track is now, or why that is not known. Never another track."""
     if alert.track_id is None:
-        return None
+        return NO_TRACK
     track = await storage.get_track(alert.track_id)
-    if track is None or track.status not in ACTIVE_TRACK_STATUSES or not track_is_located(track):
-        return None
+    if track is None or track.status not in ACTIVE_TRACK_STATUSES:
+        return TRACK_LOST
     if track.first_seen_ns > alert.timestamp_ns:
         # Track numbers start again with the server: this is another track.
-        return None
-    if target_age_refusal(track.last_seen_ns, now_ns=now_ns, max_age_seconds=config.max_target_age_seconds):
-        return None
+        return TRACK_LOST
+    age_refusal = target_age_refusal(track.last_seen_ns, now_ns=now_ns, max_age_seconds=config.max_target_age_seconds)
+    if age_refusal is not None:
+        return TRACK_LOST if age_refusal == "target_too_old" else age_refusal
+    if not track_is_located(track):
+        return TRACK_HEARD_ONLY
     # Tracks also take positions with an assumed distance, and do not say so themselves. The
     # detection that placed it does; if something else moved it since, nobody can tell.
-    placed_by = await storage.newest_localized_detection_of_track(track.id)
+    placed_by = await storage.newest_detection_of_track(track.id)
     if placed_by is None or placed_by.timestamp_ns < track.last_seen_ns:
-        return None
+        return TRACK_NOT_MEASURED
+    if placed_by.reporting_modality != "localized":
+        return TRACK_HEARD_ONLY
+    if detection_is_direction_only(placed_by):
+        return TRACK_DIRECTION_ONLY
     range_mode = placed_by.feature_summary.get("localization_range_projection_mode")
-    if not _distance_was_measured(range_mode, placed_by.spatial_display_mode):
-        return None
     position_m = _position(track.position_m)
-    if position_m is None:
-        return None
+    if position_m is None or not _distance_was_measured(range_mode, placed_by.spatial_display_mode):
+        return TRACK_NOT_MEASURED
     return CameraTarget(
         basis=LIVE_TRACK, position_m=position_m, heard_ns=track.last_seen_ns, label=track.label, track_id=track.id
     )

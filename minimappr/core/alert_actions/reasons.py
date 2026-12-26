@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from minimappr.core.effectors.follow_endings import FOLLOW_ENDINGS_IN_WORDS
+
 _REASONS = {
+    **FOLLOW_ENDINGS_IN_WORDS,
     # Where to point
     "no_position": "This alert has no stored position. Alerts from speech text and older alerts have none.",
     "evidence_unreadable": "The stored details of this alert cannot be read.",
@@ -25,6 +28,7 @@ _REASONS = {
     "interlock:no_go_zone": "The camera may not point there: it is a no-go zone.",
     "rate_limited": "The camera moved a moment ago. Try again in a few seconds.",
     "not_calibrated": "The camera is not calibrated.",
+    "held_by_follow": "The camera is following a track for someone.",
     "held_by_calibration": "The camera is being calibrated.",
     "superseded": "Another movement took over the camera.",
     "stopped": "The camera was stopped, disarmed or reconnected.",

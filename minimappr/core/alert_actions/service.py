@@ -10,7 +10,7 @@ import asyncio
 import logging
 import time
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, Coroutine
 
 from minimappr.core.alert_actions.contract import (
     ActionOffer,
@@ -18,11 +18,14 @@ from minimappr.core.alert_actions.contract import (
     AlertActionConfig,
     AlertActionHandler,
     AlertSubject,
+    OngoingAction,
     refused,
 )
 from minimappr.core.alert_actions.reasons import reason_in_words
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.follow_endings import FOLLOW_ENDINGS_IN_WORDS
+from minimappr.storage.alert_action_store import UNFINISHED
 
 logger = logging.getLogger(__name__)
 
@@ -58,24 +61,38 @@ class AlertActionService:
             "alert_id": alert_id,
             "actions": [_offer_view(offer) for offer in offers],
             "history": [
-                {**row, "reason": _reason(row["failure_class"]), "running": row["id"] in self._running_action_ids}
+                {**row, "reason": _reason(row["failure_class"], row["detail"]), "running": row["id"] in self._running_action_ids}
                 for row in history
             ],
         }
 
     async def run(self, alert_id: str, action: str, target_id: str | None) -> dict[str, Any] | None:
-        """Record the request, run it, record and return the outcome; None for an unknown alert."""
+        """Record the request, run it, record and return the outcome; None for an unknown alert.
+
+        For an action that goes on, returns when it has started and records its ending later.
+        """
         state_at_arrival = self._handler_by_action[action].state_at_arrival()
         alert = await self._alert(alert_id)
         if alert is None:
             return None
         # A task of its own: a browser that goes away must not leave a move without its outcome.
-        task = asyncio.create_task(
-            self._run_and_record(alert, action, target_id, state_at_arrival), name=f"alert-action-{action}"
+        return await asyncio.shield(
+            self._keep(self._run_and_record(alert, action, target_id, state_at_arrival), f"alert-action-{action}")
         )
+
+    async def finish(self) -> None:
+        """At shutdown, after the cameras were let go: wait until the outcomes are stored."""
+        if self._tasks:
+            _, unfinished = await asyncio.wait(set(self._tasks), timeout=self._config.shutdown_wait_seconds)
+            for task in unfinished:
+                logger.warning("%s did not end at shutdown; its record stays unfinished", task.get_name())
+                task.cancel()
+
+    def _keep(self, work: Coroutine[Any, Any, Any], name: str) -> asyncio.Task[Any]:
+        task = asyncio.create_task(work, name=name)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return await asyncio.shield(task)
+        return task
 
     async def _run_and_record(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
@@ -86,6 +103,7 @@ class AlertActionService:
         is_duplicate = request in self._running_requests
         self._running_requests.add(request)
         self._running_action_ids.add(action_id)
+        goes_on = False
         try:
             row = {
                 "id": action_id,
@@ -100,11 +118,34 @@ class AlertActionService:
                 outcome = ActionOutcome(refused("already_running"), target_id=target_id)
             else:
                 outcome = await self._carry_out(handler, alert, action, target_id, state_at_arrival)
+            if isinstance(outcome, OngoingAction):
+                self._keep(self._record_ending(row, outcome), f"alert-action-{action}-ending")
+                goes_on = True
+                return self._still_running(row, outcome.started)
             return await self._record(row, outcome)
         finally:
-            self._running_action_ids.discard(action_id)
+            if not goes_on:
+                self._running_action_ids.discard(action_id)
             if not is_duplicate:
                 self._running_requests.discard(request)
+
+    async def _record_ending(self, row: dict[str, Any], action: OngoingAction) -> None:
+        try:
+            await self._record(row, await action.ending())
+        finally:
+            self._running_action_ids.discard(row["id"])
+
+    def _still_running(self, row: dict[str, Any], started: ActionOutcome) -> dict[str, Any]:
+        """The answer has the fields of a finished one, and the status that the row has now."""
+        return {
+            **row,
+            **_result_fields(started),
+            "finished_ns": None,
+            "status": UNFINISHED,
+            "reason": None,
+            "recorded": True,
+            "running": True,
+        }
 
     async def _carry_out(
         self,
@@ -113,7 +154,7 @@ class AlertActionService:
         action: str,
         target_id: str | None,
         state_at_arrival: Any,
-    ) -> ActionOutcome:
+    ) -> ActionOutcome | OngoingAction:
         try:
             return await handler.run(alert, action, target_id, state_at_arrival)
         except Exception as exc:  # noqa: BLE001 - becomes the recorded outcome
@@ -123,32 +164,39 @@ class AlertActionService:
             return ActionOutcome(ExecutionResult(status="FAILED", failure_class=reason), target_id=target_id)
 
     async def _record(self, row: dict[str, Any], outcome: ActionOutcome) -> dict[str, Any]:
-        result = outcome.result
-        finished = {
-            "target_id": outcome.target_id,
-            "finished_ns": time.time_ns(),
-            "status": result.status,
-            "execution_id": result.execution_id,
-            "failure_class": result.failure_class,
-            "detail": result.detail,
-            "result_refs": list(result.result_refs),
-            "aimed_at": outcome.aimed_at,
-        }
+        finished = {**_result_fields(outcome), "finished_ns": time.time_ns()}
         recorded = True
         try:
             await self._storage().finish_alert_action(row["id"], **finished)
         except Exception:  # noqa: BLE001 - it has happened, so the caller must hear how it went
             logger.exception("could not record the outcome of alert action %s", row["id"])
             recorded = False
-        return {**row, **finished, "reason": _reason(result.failure_class), "recorded": recorded}
+        reason = _reason(finished["failure_class"], finished["detail"])
+        return {**row, **finished, "reason": reason, "recorded": recorded, "running": False}
 
     async def _alert(self, alert_id: str) -> AlertSubject | None:
         row = await self._storage().get_alert(alert_id)
         return AlertSubject.from_row(row) if row is not None else None
 
 
-def _reason(failure_class: str | None) -> str | None:
-    return reason_in_words(failure_class) if failure_class is not None else None
+def _result_fields(outcome: ActionOutcome) -> dict[str, Any]:
+    result = outcome.result
+    return {
+        "target_id": outcome.target_id,
+        "status": result.status,
+        "execution_id": result.execution_id,
+        "failure_class": result.failure_class,
+        "detail": result.detail,
+        "result_refs": list(result.result_refs),
+        "aimed_at": outcome.aimed_at,
+    }
+
+
+def _reason(failure_class: str | None, detail: str | None = None) -> str | None:
+    """Why it did not work, or why an action that went on is over."""
+    if failure_class is not None:
+        return reason_in_words(failure_class)
+    return FOLLOW_ENDINGS_IN_WORDS.get(detail) if detail is not None else None
 
 
 def _offer_view(offer: ActionOffer) -> dict[str, Any]:
