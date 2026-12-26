@@ -1,20 +1,23 @@
 //! Warnings on the live map, below the status ribbon. Absent while all is well.
 
-use crate::live_status::detection_state::DetectionState;
+use crate::live_status::detection_state::detection_state_memo;
+use crate::live_status::node_counts::NodeCounts;
 use crate::live_status::warnings::{map_warnings, MapWarning, WarningKind, WATCHED_FEEDS};
 use crate::panels::live_clock::ticking_now_ms;
-use crate::state::AppState;
+use crate::state::{AppState, PolledFeed};
 use leptos::prelude::*;
 
 #[component]
 pub fn MapWarningBanner() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
-    let (fusion_status, feed_health) = (state.fusion_status, state.feed_health);
+    let (nodes, feed_health) = (state.nodes, state.feed_health);
     let now_ms = ticking_now_ms();
+    let detection = detection_state_memo(&state, now_ms);
     let warnings = Memo::new(move |_| {
         let feeds = WATCHED_FEEDS.map(|feed| (feed, feed_health.of(feed).get()));
-        let detection = fusion_status.with(|status| status.as_ref().map(DetectionState::of));
-        map_warnings(&feeds, detection.as_ref(), now_ms.get())
+        let nodes_have_loaded = feed_health.of(PolledFeed::Nodes).with(|health| health.last_success_ms.is_some());
+        let node_counts = nodes_have_loaded.then(|| nodes.with(|nodes| NodeCounts::of(nodes)));
+        detection.with(|detection| map_warnings(&feeds, detection.as_ref(), node_counts, now_ms.get()))
     });
     let kinds = Memo::new(move |_| warnings.with(|warnings| warnings.iter().map(|warning| warning.kind).collect::<Vec<_>>()));
 

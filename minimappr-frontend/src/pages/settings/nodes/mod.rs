@@ -17,7 +17,9 @@ pub use detail::NodeDetailView;
 
 use crate::components::encoded_link::EncodedLink;
 use crate::panels::node_delete::NodeDeleteControl;
-use crate::state::{AppState, NodeStatus};
+use crate::state::{AppState, NodeStatus, PolledFeed};
+use crate::workspace::dock_section::{section_status_memo, FeedNotice};
+use crate::workspace::section_status::SectionStatus;
 use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
 use wizard::AddNodeWizard;
@@ -86,13 +88,20 @@ pub fn NodesView() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let nodes = state.nodes;
     let show_wizard = RwSignal::new(false);
+    let node_count = Signal::derive(move || nodes.with(Vec::len));
+    let status = section_status_memo(Some(PolledFeed::Nodes), node_count);
+    let count_text = move || match status.get() {
+        SectionStatus::Loading => "Loading…".to_string(),
+        SectionStatus::Failed { .. } => "Not loaded".to_string(),
+        _ => format!("{} registered", node_count.get()),
+    };
 
     view! {
         <div class="nodes-page">
             <div class="nodes-toolbar">
                 <div>
                     <h2>"Nodes"</h2>
-                    <span class="muted">{move || format!("{} registered", nodes.get().len())}</span>
+                    <span class="muted">{count_text}</span>
                 </div>
                 <button class="btn-primary" on:click=move |_| show_wizard.update(|value| *value = !*value)>
                     {move || if show_wizard.get() { "Close" } else { "＋ Add Node" }}
@@ -103,12 +112,16 @@ pub fn NodesView() -> impl IntoView {
                 <AddNodeWizard nodes=nodes on_close=Callback::new(move |_| show_wizard.set(false)) />
             })}
 
-            <Show when=move || !nodes.with(Vec::is_empty) fallback=|| view! {
-                <div class="node-empty">
-                    <span class="material-symbols-rounded" aria-hidden="true">"sensors"</span>
-                    <p>"No nodes yet."</p>
-                    <p class="muted">"Add a camera, or point a sensor's firmware at this server's ingest endpoint."</p>
-                </div>
+            <FeedNotice feed=PolledFeed::Nodes status />
+
+            <Show when=move || !nodes.with(Vec::is_empty) fallback=move || view! {
+                <Show when=move || { status.get() == SectionStatus::Empty }>
+                    <div class="node-empty">
+                        <span class="material-symbols-rounded" aria-hidden="true">"sensors"</span>
+                        <p>"No nodes yet."</p>
+                        <p class="muted">"Add a camera, or point a sensor's firmware at this server's ingest endpoint."</p>
+                    </div>
+                </Show>
             }>
                 <div class="node-table-wrap">
                     <table class="node-table">
