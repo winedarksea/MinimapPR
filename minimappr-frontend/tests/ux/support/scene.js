@@ -13,7 +13,10 @@ function loadFixture(name) {
 /** A fresh, editable copy of the whole scene. Change it before `open`, or later: polls see the change. */
 function loadScene() {
   const names = fs.readdirSync(FIXTURE_DIRECTORY).map((fileName) => path.basename(fileName, ".json"));
-  return Object.fromEntries(names.map((name) => [name, loadFixture(name)]));
+  const scene = Object.fromEntries(names.map((name) => [name, loadFixture(name)]));
+  // The recorded server had just started; the scene's has worked for a while.
+  scene.fusion_status.health.has_examined_a_sound = true;
+  return scene;
 }
 
 const SCENE_NOW_NS = loadFixture("clock").now_ns;

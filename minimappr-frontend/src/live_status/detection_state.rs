@@ -11,6 +11,8 @@ const LAG_WARNING_SECONDS: f64 = 3.0;
 const LAG_DANGER_SECONDS: f64 = 10.0;
 /// One missed answer proves nothing. A server process that is gone answers no more.
 const REPORT_TRUSTED_SECONDS: f64 = 15.0;
+/// Longer ago than this, the last sound is no proof of how it is now, and its age is told.
+const LAST_SOUND_PROVES_FOR_SECONDS: f64 = 300.0;
 
 /// Why the server says that detection has stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +54,21 @@ pub enum DetectionState {
     /// The last report is too old to tell what is so now.
     ReportTooOld { seconds: f64 },
     /// `None`: no detection since the server started.
-    Stopped { reason: StopReason, seconds_since_last_detection: Option<f64> },
+    Stopped {
+        reason: StopReason,
+        seconds_since_last_detection: Option<f64>,
+        /// `None`: not known.
+        seconds_since_stop_began: Option<f64>,
+    },
     Behind { seconds: f64 },
     /// It works, but there is nothing to hear with.
     NoSensorOnline,
     /// Sounds are processed, and none was a call: usual on a quiet site.
     NothingRecognised,
+    /// No fault is known, but no sound went through yet either.
+    NothingExaminedYet,
+    /// It worked when there was something to hear, which is long ago.
+    NothingHeardLately { seconds: f64 },
     KeepingUp,
 }
 
@@ -70,6 +81,7 @@ impl DetectionState {
                 return Self::Stopped {
                     reason: StopReason::of(health.detection_stop_reason.as_deref()),
                     seconds_since_last_detection: health.seconds_since_last_emission,
+                    seconds_since_stop_began: health.seconds_since_stop_began,
                 }
             }
             Some(false) => {}
@@ -77,8 +89,12 @@ impl DetectionState {
         // No value: nothing is waiting to be processed.
         match status.realtime.pipeline_seconds_behind_realtime {
             Some(seconds) if seconds > LAG_WARNING_SECONDS => Self::Behind { seconds },
-            _ if health.sounds_heard_none_recognised => Self::NothingRecognised,
-            _ => Self::KeepingUp,
+            _ if health.has_examined_a_sound == Some(false) => Self::NothingExaminedYet,
+            _ => match health.seconds_since_last_examined_sound {
+                Some(seconds) if seconds > LAST_SOUND_PROVES_FOR_SECONDS => Self::NothingHeardLately { seconds },
+                _ if health.sounds_heard_none_recognised => Self::NothingRecognised,
+                _ => Self::KeepingUp,
+            },
         }
     }
 
@@ -89,9 +105,13 @@ impl DetectionState {
             // A stop that was reported is not taken back by silence.
             (stopped @ Self::Stopped { .. }, _) => stopped,
             (_, Some(seconds)) if seconds > REPORT_TRUSTED_SECONDS => Self::ReportTooOld { seconds },
-            (Self::KeepingUp | Self::NothingRecognised, _) if nodes.is_some_and(NodeCounts::hears_nothing) => {
-                Self::NoSensorOnline
-            }
+            (
+                Self::KeepingUp
+                | Self::NothingRecognised
+                | Self::NothingExaminedYet
+                | Self::NothingHeardLately { .. },
+                _,
+            ) if nodes.is_some_and(NodeCounts::hears_nothing) => Self::NoSensorOnline,
             (state, _) => state,
         }
     }
@@ -104,6 +124,8 @@ impl DetectionState {
             Self::Behind { seconds } => format!("{} behind", duration_text(*seconds)),
             Self::NoSensorOnline => "No sensor online".to_string(),
             Self::NothingRecognised => "Sounds heard, none recognised".to_string(),
+            Self::NothingExaminedYet => "No sounds processed yet".to_string(),
+            Self::NothingHeardLately { seconds } => format!("Running, last sound {} ago", duration_text(*seconds)),
             Self::KeepingUp => "Running".to_string(),
         }
     }
@@ -114,8 +136,8 @@ impl DetectionState {
             Self::Stopped { .. } => StatusTone::Danger,
             Self::Behind { .. } if self.is_far_behind() => StatusTone::Danger,
             Self::Behind { .. } => StatusTone::Warning,
-            Self::NothingRecognised => StatusTone::Neutral,
-            Self::KeepingUp => StatusTone::Ok,
+            Self::NothingRecognised | Self::NothingExaminedYet => StatusTone::Neutral,
+            Self::NothingHeardLately { .. } | Self::KeepingUp => StatusTone::Ok,
         }
     }
 
@@ -164,11 +186,34 @@ mod tests {
     fn a_drought_is_a_stop_however_small_the_lag() {
         let drought = serde_json::json!({
             "active_drought": true, "seconds_since_last_emission": 700.0, "detection_stop_reason": "processing_fails",
+            "seconds_since_stop_began": 90.0,
         });
         let stopped = state(drought, Some(0.2));
         let reason = StopReason::ProcessingFails;
-        assert_eq!(stopped, DetectionState::Stopped { reason, seconds_since_last_detection: Some(700.0) });
+        let expected = DetectionState::Stopped {
+            reason,
+            seconds_since_last_detection: Some(700.0),
+            seconds_since_stop_began: Some(90.0),
+        };
+        assert_eq!(stopped, expected);
         assert_eq!((stopped.text().as_str(), stopped.tone()), ("Stopped (drought)", StatusTone::Danger));
+    }
+
+    #[test]
+    fn without_a_recent_sound_running_is_not_all_that_is_said() {
+        let after = |health: serde_json::Value| {
+            let mut all = serde_json::json!({"active_drought": false});
+            all.as_object_mut().unwrap().extend(health.as_object().unwrap().clone());
+            state(all, None)
+        };
+        let none_yet = after(serde_json::json!({"has_examined_a_sound": false}));
+        assert_eq!((none_yet.text().as_str(), none_yet.tone()), ("No sounds processed yet", StatusTone::Neutral));
+        assert_eq!(after(serde_json::json!({"has_examined_a_sound": null})), DetectionState::KeepingUp);
+        let recent = serde_json::json!({"has_examined_a_sound": true, "seconds_since_last_examined_sound": 20.0});
+        assert_eq!(after(recent), DetectionState::KeepingUp);
+        let old = serde_json::json!({"has_examined_a_sound": true, "seconds_since_last_examined_sound": 7200.0,
+            "sounds_heard_none_recognised": true});
+        assert_eq!((after(old.clone()).text().as_str(), after(old).tone()), ("Running, last sound 2 h ago", StatusTone::Ok));
     }
 
     #[test]

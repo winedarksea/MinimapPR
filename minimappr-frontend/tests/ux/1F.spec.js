@@ -257,6 +257,19 @@ test("a quiet site where every sound was rejected is neither stopped nor alarmin
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
 });
 
+test("a fault tells its age, and no or old sounds are not proof that it runs", async ({ page, open, scene }) => {
+  const show = (health) => { scene.fusion_status = fusionWith(scene, health); };
+  show({ active_drought: true, detection_stop_reason: "processing_fails", seconds_since_last_emission: 1800, seconds_since_stop_began: 1200 });
+  await open("/cop");
+  await expect(warnings(page)).toContainText("It began 20 min ago.");
+  show({ active_drought: false, detection_stop_reason: null, has_examined_a_sound: false });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("No sounds processed yet");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  show({ has_examined_a_sound: true, seconds_since_last_examined_sound: 7200 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Running, last sound 2 h ago");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
 test("a pipeline that mostly fails is reported, but not as if nothing came out", async ({ page, open, scene }) => {
   scene.fusion_status = fusionWith(scene, {
     active_drought: true, detection_stop_reason: "processing_mostly_fails", seconds_since_last_emission: 5,
@@ -349,6 +362,45 @@ test("dismissing one of more open alerts than the list holds never shows a small
   await expect(cards(page)).toHaveCount(OPEN_ALERT_LIST_LIMIT);
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
+});
+
+test("an answer that was asked for before a dismissal does not bring the alert back", async ({ page, open, api, scene }) => {
+  const answerAsNow = ({ query }) => ({
+    json: structuredClone(scene.alerts.filter(({ status }) => query.getAll("status").includes(status))),
+    delayMs: 3000,
+  });
+  const seen = await noteOpenAlertCounts(page);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("3");
+  api.override("GET /api/v1/alerts", answerAsNow);
+  const askedBefore = api.requestsTo("GET /api/v1/alerts").length;
+  await expect.poll(() => api.requestsTo("GET /api/v1/alerts").length, { intervals: [50] }).toBeGreaterThan(askedBefore + 1);
+  await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("2");
+  seen.length = 0;
+  await page.waitForTimeout(9000);
+  await expect(cards(page)).toHaveCount(2);
+  expect(seen.filter((text) => text !== "2")).toEqual([]);
+});
+
+test("dismissing one of exactly as many open alerts as the list holds never says that rows are missing", async ({ page, open, api, scene }) => {
+  scene.alerts = Array.from({ length: OPEN_ALERT_LIST_LIMIT }, (_, index) => alertLike(scene, `open-${index}`, { status: "sent" }));
+  api.override("GET /api/v1/cop/status", () => ({
+    json: { ...scene.cop_status, open_alerts: scene.alerts.filter(({ status }) => status === "sent").length },
+  }));
+  const texts = [];
+  await page.exposeFunction("noteListText", (text) => texts.push(text));
+  await page.addInitScript(() => new MutationObserver(() => {
+    const note = document.body?.innerText.match(/Shows \d+[^\n]*/)?.[0];
+    if (note) window.noteListText(note);
+  }).observe(document, { childList: true, subtree: true, characterData: true }));
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("100");
+  texts.length = 0;
+  await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("99");
+  await page.waitForTimeout(5000);
+  expect(texts).toEqual([]);
 });
 
 function answerRecordingPage(api) {
