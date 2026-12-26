@@ -16,21 +16,26 @@ from minimappr.core.alert_actions.service import AlertActionService
 from minimappr.core.effectors import registry as registry_module
 from minimappr.core.effectors.automatic_aim import CameraRequest, CameraRequestKind
 from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.follow_session import FollowSubject
 from minimappr.core.effectors.ptz_movement import MovementOwner
 from tests.alert_action_helpers import evidence, store_alert, store_located_track
 from tests.effector_test_helpers import MockCameraDriver, effector_manager, heard_track, register_ptz_node, stored_alert
 
 _FOLLOW = "follow_with_camera"
+# The rate limit uses the wall clock and the test the monotonic one.
+_CLOCK_STEP_SECONDS = 0.002
 
 
 class _Camera(MockCameraDriver):
     def __init__(self) -> None:
         super().__init__()
-        self.aimed_monotonic: list[float] = []
+        # Of each aim: when the session last asked whether it may look, and when the aim came.
+        self.asked_and_aimed_monotonic: list[tuple[float, float]] = []
+        self.last_asked_monotonic = 0.0
         self.went_home = False
 
     async def execute(self, command) -> ExecutionResult:
-        self.aimed_monotonic.append(time.monotonic())
+        self.asked_and_aimed_monotonic.append((self.last_asked_monotonic, time.monotonic()))
         return await super().execute(command)
 
     async def go_home(self) -> None:
@@ -96,16 +101,25 @@ async def _walk(storage, steps: int, step_deg: float) -> None:
     ("reaim_seconds", "camera_seconds", "expected_seconds"), [(0.3, 0.0, 0.3), (0.05, 0.3, 0.3)], ids=["interval", "rate limit"]
 )
 async def test_it_is_no_faster_than_its_interval_and_the_cameras_rate_limit(
-    scene, reaim_seconds: float, camera_seconds: float, expected_seconds: float
+    scene, monkeypatch, reaim_seconds: float, camera_seconds: float, expected_seconds: float
 ) -> None:
     service, manager, storage, cameras = scene
+    seconds_until_next_slew = manager.seconds_until_next_slew
+
+    def _asked(node_id: str) -> float:
+        cameras[node_id].last_asked_monotonic = time.monotonic()
+        return seconds_until_next_slew(node_id)
+
+    monkeypatch.setattr(manager, "seconds_until_next_slew", _asked)
     manager._config.min_slew_interval_seconds = camera_seconds
     manager._config.follow = replace(manager._config.follow, reaim_interval_seconds=reaim_seconds)
     assert (await _follow(service, storage, "alr-1", "trk-1"))["running"] is True
     await _walk(storage, 50, 10.0)
-    aimed = cameras["cam-1"].aimed_monotonic
-    gaps = [later - earlier for earlier, later in zip(aimed, aimed[1:])]
-    assert len(gaps) >= 2 and min(gaps) >= expected_seconds - 0.01
+    aims = cameras["cam-1"].asked_and_aimed_monotonic
+    # Both limits count from after the question. From one arrival to the next would be shorter
+    # than the limit when a busy computer delays the first; from the question a delay only adds.
+    gaps = [next_aimed - asked for (asked, _), (_, next_aimed) in zip(aims, aims[1:])]
+    assert len(gaps) >= 2 and min(gaps) >= expected_seconds - _CLOCK_STEP_SECONDS
 
 
 async def test_a_turn_too_small_to_matter_is_not_made(scene) -> None:
@@ -161,18 +175,84 @@ async def test_a_cue_in_its_safety_check_when_follow_begins_does_not_turn_the_ca
     follow = asyncio.create_task(_follow(service, storage, "alr-1", "trk-1"))
     await _until(lambda: manager._runtimes["cam-1"].movement.follow is not None)
     answer.set()
-    assert (await cue).failure_class == "held_by_follow"
+    assert (await cue).failure_class == "replaced_by_follow"
     assert (await follow)["running"] is True
     assert len(cameras["cam-1"].executed) == 1
 
 
-async def test_a_cue_that_was_turning_the_camera_is_replaced_and_does_not_send_it_home(scene) -> None:
+async def test_follow_calls_off_the_home_return_that_a_cue_left_behind(scene) -> None:
     service, manager, storage, cameras = scene
+    # So long that it is still waiting when Follow begins, however busy the computer is.
+    manager._config.slew_dwell_seconds = 60.0
     await store_alert(storage, "cue-1", status="sent")
     await manager.queue_request(_cue("cam-1", "cue-1"))
     await _until(lambda: not manager._automatic_aim.busy_node_ids)
+    home_return = manager._runtimes["cam-1"].home_return_task
+    assert home_return is not None and not home_return.done()
     await _follow(service, storage, "alr-1", "trk-1")
-    await asyncio.sleep(0.15)
+    await _until(home_return.done)
+    assert home_return.cancelled() and manager._runtimes["cam-1"].home_return_task is None
+    assert cameras["cam-1"].went_home is False
+
+
+@pytest.mark.parametrize("kind", [CameraRequestKind.CUE, CameraRequestKind.CUE_AND_CAPTURE])
+@pytest.mark.parametrize("ends", ["stop", "track lost"])
+async def test_a_cue_that_finishes_while_follow_begins_never_sends_the_camera_home(scene, monkeypatch, kind, ends) -> None:
+    """The cue learns only after Follow began that its own move is done, and plans its home return then."""
+    service, manager, storage, cameras = scene
+    # So short that nothing but the order of the requests keeps the camera from going home.
+    manager._movements._manual_hold_seconds = 0.0
+    run, runtime = manager._movements.run, manager._runtimes["cam-1"]
+
+    async def _follow_begins_before_the_cue_goes_on(state, owner, *args, **kwargs):
+        result = await run(state, owner, *args, **kwargs)
+        if owner == MovementOwner.AUTOMATIC and not cameras["cam-1"].went_home and state.follow is None and not begun:
+            begun.append(True)
+            assert (await _follow(service, storage, "alr-1", "trk-1"))["running"] is True
+            if ends == "stop":
+                await manager.stop_movement("cam-1")
+            else:
+                await storage.upsert_track(heard_track(id="trk-1", status="dropped"))
+            await _until(lambda: state.follow is None)
+        return result
+
+    begun: list[bool] = []
+    monkeypatch.setattr(manager._movements, "run", _follow_begins_before_the_cue_goes_on)
+    await store_alert(storage, "cue-1", status="sent")
+    await manager.queue_request(_cue("cam-1", "cue-1", kind))
+    await _until(lambda: begun and not manager._automatic_aim.busy_node_ids)
+    if runtime.home_return_task is not None:
+        await asyncio.wait({runtime.home_return_task}, timeout=5.0)
+    await asyncio.sleep(0.1)
+    assert cameras["cam-1"].went_home is False
+
+
+async def test_a_home_return_that_is_about_to_turn_gives_way_to_follow(scene, monkeypatch) -> None:
+    """Follow begins between the last check of the home return and its first command."""
+    service, manager, storage, cameras = scene
+    manager._movements._manual_hold_seconds = 0.0
+    start, sessions = manager._movements._start, []
+    await _put_track(storage, 0.0)
+
+    async def _where() -> tuple[float, float, float]:
+        return (0.0, 20.0, 0.0)
+
+    async def _follow_begins(state, owner, *args, **kwargs):
+        task = await start(state, owner, *args, **kwargs)
+        # The first automatic movement is the cue, the second one its home return.
+        if owner == MovementOwner.AUTOMATIC and cameras["cam-1"].executed and not sessions:
+            sessions.append(
+                manager.start_follow(
+                    "cam-1", permit=manager.movement_permit("cam-1"), subject=FollowSubject("trk-1"), locate=_where
+                )
+            )
+        return task
+
+    monkeypatch.setattr(manager._movements, "_start", _follow_begins)
+    await store_alert(storage, "cue-1", status="sent")
+    await manager.queue_request(_cue("cam-1", "cue-1"))
+    await _until(lambda: sessions)
+    assert (await sessions[0].first_aim).status == "COMPLETED"
     assert cameras["cam-1"].went_home is False
 
 
@@ -187,6 +267,18 @@ async def test_a_second_follow_replaces_the_first(scene) -> None:
     assert len(cameras["cam-1"].executed) == already, "the first track is not followed any more"
     await _put_track(storage, 45.0, "trk-2")
     await _until(lambda: len(cameras["cam-1"].executed) == already + 1)
+
+
+async def test_the_same_follow_asked_for_again_is_not_started_twice(scene) -> None:
+    service, manager, storage, cameras = scene
+    await _follow(service, storage, "alr-1", "trk-1")
+    running = manager._runtimes["cam-1"].movement.follow
+    again = await service.run("alr-1", _FOLLOW, "cam-1")
+    assert (again["status"], again["failure_class"], again["running"]) == ("REJECTED", "already_running", False)
+    assert manager._runtimes["cam-1"].movement.follow is running and running.status().active
+    assert len(cameras["cam-1"].executed) == 1
+    await manager.stop_movement("cam-1")
+    assert (await service.run("alr-1", _FOLLOW, "cam-1"))["running"] is True, "it is over, so it may start again"
 
 
 async def test_a_second_follow_that_is_not_possible_leaves_the_first_alone(scene) -> None:

@@ -6,6 +6,7 @@
 //! shows Stop when its destination is a camera.
 
 mod action_text;
+mod lost_answers;
 mod menu;
 mod work;
 

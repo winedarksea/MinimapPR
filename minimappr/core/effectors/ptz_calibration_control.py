@@ -95,7 +95,7 @@ class PtzCalibrationControlMixin:
             MovementOwner.CALIBRATION,
             move,
             on_started=lambda: self._movement_started(runtime),
-            refusal=self._permit_check(runtime, permit),
+            refusal=self._permit_check_of_person(runtime, permit, MovementOwner.CALIBRATION, CALIBRATION),
         )
         self._refresh_status_in_background(runtime)
         return result
@@ -232,7 +232,7 @@ class PtzCalibrationControlMixin:
         runtime = self._runtimes.get(node_id)
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
-        runtime.movement.end_follow(CALIBRATION)
+        self._permit_check_of_person(runtime, None, MovementOwner.CALIBRATION, CALIBRATION)
         runtime.tag_sightings.clear()
         return await self._save_calibration(node_id, None)
 
@@ -241,7 +241,7 @@ class PtzCalibrationControlMixin:
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
         # The fit reads where the camera points, so nothing may turn it meanwhile.
-        runtime.movement.end_follow(CALIBRATION)
+        self._permit_check_of_person(runtime, None, MovementOwner.CALIBRATION, CALIBRATION)
         if not hasattr(runtime.driver, "survey_angles"):
             return ExecutionResult(status="REJECTED", failure_class="calibration_unsupported")
         if runtime.spec.position_m is None:

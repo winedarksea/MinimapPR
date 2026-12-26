@@ -43,13 +43,16 @@ class _HeldCamera:
             self.ended += 1
         return self.result
 
-    async def slew_to_target(self, node_id, target, *, track_id, detection_id):
+    def next_arrival(self) -> int:
+        return 1
+
+    async def slew_to_target(self, node_id, target, *, track_id, detection_id, arrival):
         return await self._act("cue", detection_id)
 
     async def capture(self, node_id, *, track_id, detection_id):
         return await self._act("capture", detection_id)
 
-    async def aim_and_capture(self, node_id, target, *, track_id, detection_id):
+    async def aim_and_capture(self, node_id, target, *, track_id, detection_id, arrival):
         return await self._act("cue_and_capture", detection_id)
 
 

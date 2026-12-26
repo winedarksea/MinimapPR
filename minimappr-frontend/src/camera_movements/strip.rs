@@ -1,18 +1,25 @@
 //! One line per camera that turns, or may turn, with its Stop.
 
 use super::follow::show_running_follows;
+use super::known_cameras::missing_list_reason;
 use super::stopping::use_camera_movements;
+use crate::api::refresh_nodes;
+use crate::state::AppState;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 
 /// Mounted once, outside the pages.
 #[component]
 pub fn CameraStrip() -> impl IntoView {
     let movements = use_camera_movements();
     show_running_follows(movements);
-    let lines = movements.lines();
+    movements.known_cameras.follow_the_list_of_devices();
+    let missing_list = missing_list_reason();
+    let lines = movements.lines(Memo::new(move |_| missing_list.with(Option::is_some)));
     view! {
-        <Show when=move || lines.with(|lines| !lines.is_empty())>
+        <Show when=move || missing_list.with(Option::is_some) || lines.with(|lines| !lines.is_empty())>
             <section class="camera-strip" aria-label="Moving cameras">
+                {move || missing_list.get().map(|reason| view! { <MissingListNotice reason /> })}
                 <For
                     each=move || lines.get()
                     key=|line| line.camera_id.clone()
@@ -45,6 +52,24 @@ pub fn CameraStrip() -> impl IntoView {
                 />
             </section>
         </Show>
+    }
+}
+
+#[component]
+fn MissingListNotice(reason: String) -> impl IntoView {
+    let state = use_context::<AppState>().expect("AppState");
+    let try_again = move |_| {
+        let state = state.clone();
+        spawn_local(async move { refresh_nodes(&state).await });
+    };
+    view! {
+        <div class="camera-strip-line">
+            <div class="camera-strip-text" role="status">
+                <strong>"It is not known whether a camera moves"</strong>
+                <span>{format!("The list of devices was not loaded: {reason}.")}</span>
+            </div>
+            <button type="button" class="btn-sm" on:click=try_again>"Try again"</button>
+        </div>
     }
 }
 
