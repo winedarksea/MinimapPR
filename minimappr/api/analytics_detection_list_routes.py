@@ -30,7 +30,7 @@ async def list_analytics_detections(
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=LARGEST_PAGE_SIZE),
     cursor: str | None = Query(default=None, description="`next_cursor` of the page before, with the same filters"),
 ) -> dict:
-    """Calls heard in a period, newest first, faint ones included.
+    """Calls heard in a period, newest first, those with a low ID score included.
 
     `total` counts the distinct calls over all pages; calls stored after the
     first page are in none of them. `next_cursor` is null on the last page.

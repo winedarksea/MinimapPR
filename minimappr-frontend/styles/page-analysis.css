@@ -191,6 +191,7 @@
 .labels-table tr td .btn-sm { text-decoration: none; }
 .labels-table .label-count { text-align: right; }
 .labels-table .label-links { white-space: nowrap; }
+.labels-table .label-links a + a { margin-left: 6px; }
 .label-share {
   display: flex;
   align-items: center;

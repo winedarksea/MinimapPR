@@ -380,7 +380,7 @@ Checked: `label` is `NOT NULL`, so `COALESCE(label,'unknown')` only defeats an i
 
 **What it provides.** The bases are defined in `minimappr/storage/analytics_detection_filter.py`. Every counting route
 (`/api/v1/analytics/daily`, `labels`, `labels/{label}`, `heatmap`, `detections`) takes `basis`, `classifier` and `min_label_confidence`
-and answers with the `basis` used. No ID score is left out by default: a count and its list both include faint calls, so they agree.
+and answers with the `basis` used. No ID score is left out by default: a count and its list both include calls with a low ID score, so they agree.
 
 `GET /api/v1/analytics/detections`, newest heard first:
 
@@ -545,6 +545,10 @@ Owns: `src/pages/analysis/`, `styles/page-analysis.css`.
 9. Every count shows its basis and zone. Heatmap shows excluded counts. (A2)
 10. Choose A, then B, with A's answer slower: the page shows B. (new)
 11. Back returns to the page and filters. Exact map extent and arrow keys are deferred.
+
+**What it provides.** `/analysis/calls?label=…` lists the calls behind a count; `start` and `end` in the address are the part of the period
+that was counted (one Daily cell). `labels`, `labels/{label}` and `heatmap` take `start`, `end` and `tz` like `detections`; a bare date is
+midnight in `tz`, so a local day is `start=<day>&end=<next day>`. Links between the pages are built in `src/pages/analysis/links.rs`.
 
 ### 2C · Alerts and playback
 

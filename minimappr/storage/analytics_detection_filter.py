@@ -2,7 +2,7 @@
 
 The only place that turns the Analysis filters into SQL: queries that share a
 filter count the same calls. Times are when the sound was heard, never when it
-was reported. No ID score is left out unless asked: a faint call is a call.
+was reported. No ID score is left out unless asked: an uncertain call is a call.
 
 A review is stored beside the model's result, which it never changes:
 ``review_state`` is ``unreviewed``, ``confirmed`` or ``rejected``. A correction is

@@ -100,11 +100,11 @@ async def test_totals_cover_all_labels_not_only_those_shown(served) -> None:
     assert (labels["total"], labels["label_count"], len(labels["labels"])) == (71, 70, 70)
 
 
-async def test_faint_calls_are_counted_and_listed_unless_a_score_is_asked_for(served) -> None:
+async def test_calls_with_a_low_id_score_are_counted_and_listed_unless_a_score_is_asked_for(served) -> None:
     client, storage = served
-    faint = await store_call(storage, score=0.05)
+    uncertain = await store_call(storage, score=0.05)
     clear = await store_call(storage, score=0.8)
-    assert set(ids_of(await all_pages(client))) == {faint, clear}
+    assert set(ids_of(await all_pages(client))) == {uncertain, clear}
     assert (await answer_of(client, "daily"))["total"] == 2
     for route in ("daily", "labels", "labels/American Robin", "detections"):
         assert (await answer_of(client, route, min_label_confidence=0.4))["total"] == 1, route

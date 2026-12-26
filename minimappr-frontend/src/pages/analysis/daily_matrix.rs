@@ -15,7 +15,7 @@ const HOUR_TOTAL_BAR_HEIGHT_PX: f64 = 56.0;
 const FEWEST_HOURS_FOR_A_FULL_DATE: usize = 3;
 /// How much of the primary colour a cell gets. Above the brightest, the count is
 /// no longer readable (4.5 : 1) in the dark theme.
-const FAINTEST_CELL: f64 = 0.10;
+const DIMMEST_CELL: f64 = 0.10;
 const BRIGHTEST_CELL: f64 = 0.45;
 
 pub fn call_count_text(count: u32) -> String {
@@ -24,7 +24,7 @@ pub fn call_count_text(count: u32) -> String {
 
 fn cell_brightness(count: u32, highest_count: u32) -> f64 {
     let share = f64::from(count) / f64::from(highest_count.max(1));
-    FAINTEST_CELL + share.clamp(0.0, 1.0) * (BRIGHTEST_CELL - FAINTEST_CELL)
+    DIMMEST_CELL + share.clamp(0.0, 1.0) * (BRIGHTEST_CELL - DIMMEST_CELL)
 }
 
 /// The bucket's own instants: the two 01:00 hours of an autumn day differ by offset only.
@@ -177,6 +177,6 @@ mod tests {
     #[test]
     fn brightness_stays_where_the_count_is_readable() {
         assert!((cell_brightness(100, 100) - BRIGHTEST_CELL).abs() < 1e-9);
-        assert!(cell_brightness(1, 1_000_000) >= FAINTEST_CELL);
+        assert!(cell_brightness(1, 1_000_000) >= DIMMEST_CELL);
     }
 }
