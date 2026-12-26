@@ -66,6 +66,30 @@ function labelDetail(scene, { params }) {
   return params.label === scene.analytics_label_detail.label ? json(scene.analytics_label_detail) : null;
 }
 
+const isDecided = (scene, id) => (findDetection(scene, id)[0]?.review_state ?? "unreviewed") !== "unreviewed";
+
+/** One page with the recorded calls that have no decision yet. The toggles are only echoed. */
+function listReviewQueue(scene, { query }) {
+  const calls = scene.review_queue.calls.filter((call) => !isDecided(scene, call.id));
+  const toggles = { include_faint: query.get("include_faint") === "true", all_sounds: query.get("all_sounds") === "true" };
+  return json({ ...scene.review_queue, scope: { ...scene.review_queue.scope, ...toggles }, calls, total: calls.length });
+}
+
+function reviewQueueCall(scene, { params }) {
+  const [detection] = findDetection(scene, params.id);
+  if (!detection) return notFound("Detection not found");
+  const { id, label, label_category, label_confidence, timestamp_ns, source_node_id, review_updated_ns } = detection;
+  const listed = scene.review_queue.calls.find((call) => call.id === id);
+  return json({
+    scope: scene.review_queue.scope,
+    call: listed ?? {
+      id, label, label_category, label_confidence, timestamp_ns, source_node_id, review_updated_ns,
+      has_clip: Boolean(detection.snippet_path), is_alert_linked: false,
+    },
+    not_listed_because: isDecided(scene, id) ? ["decided"] : [],
+  });
+}
+
 const byId = (list, id, name) => {
   const found = list.find((candidate) => candidate.id === id);
   return found ? json(found) : notFound(`${name} not found`);
@@ -104,6 +128,8 @@ const SCENE_ROUTES = {
   "GET /api/v1/analytics/labels/:label": labelDetail,
   "GET /api/v1/analytics/heatmap": (scene) => json(scene.analytics_heatmap),
   "GET /api/v1/analytics/detections": (scene) => json(scene.analytics_detections),
+  "GET /api/v1/review/queue": listReviewQueue,
+  "GET /api/v1/review/queue/calls/:id": reviewQueueCall,
 };
 
 function parseRoute([key, answer]) {

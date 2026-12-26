@@ -25,9 +25,10 @@ function secondsAgoNs(seconds) {
 }
 
 function findDetection(scene, detectionId) {
-  return [...scene.detections, ...scene.analytics_label_detail.recent].filter(
-    (detection) => detection.id === detectionId,
-  );
+  const recorded = [
+    ...scene.detections, ...scene.analytics_label_detail.recent, ...scene.analytics_detections.detections,
+  ];
+  return recorded.filter((detection) => detection.id === detectionId);
 }
 
 /** A new detection made from a recorded one, heard and reported `heardSecondsAgo` before "now". */
