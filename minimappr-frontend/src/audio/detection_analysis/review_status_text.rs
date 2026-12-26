@@ -27,9 +27,22 @@ pub(super) fn draft_status_text(
         ReviewDraftStatus::Dirty => Some("Unsaved changes.".to_string()),
         ReviewDraftStatus::NotLoaded
         | ReviewDraftStatus::Loaded
+        | ReviewDraftStatus::SaveRefused
         | ReviewDraftStatus::SaveFailed { .. }
         | ReviewDraftStatus::SaveUnanswered { .. } => None,
     }
+}
+
+pub(super) fn has_decision_text(decision: ReviewState) -> String {
+    format!("This call has a decision: {}.", decision.as_text().to_lowercase())
+}
+
+pub(super) fn refused_save_text(has_entries: bool) -> String {
+    let mut text = "Not saved: the review was changed elsewhere since it was opened here.".to_string();
+    if has_entries {
+        text.push_str(" What you entered is kept; the rest shows the newer review.");
+    }
+    text
 }
 
 /// One sentence per field that was edited here and also changed on the server.

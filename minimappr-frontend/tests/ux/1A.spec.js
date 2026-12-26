@@ -143,6 +143,7 @@ test("nothing can be sent before the detection has loaded", async ({ page, open,
   expect(api.requestsTo(REVIEW)).toHaveLength(0);
   await expect(page.getByLabel("Notes")).toHaveValue("saved earlier", { timeout: SLOW_ANSWER_MS * 2 });
   await expect(labelField(page)).toHaveValue("Veery");
+  await button(page, "Change decision").click();
   await expect(button(page, "Confirm")).toBeEnabled();
   expect(api.requestsTo(REVIEW)).toHaveLength(0);
 });
@@ -325,8 +326,12 @@ test("reopening waits for the server before anything can be sent", async ({ page
     await button(drawer, name).click({ force: true });
   }
   expect(api.requestsTo(REVIEW)).toHaveLength(0);
-  await expect(button(drawer, "Confirm")).toBeEnabled({ timeout: SLOW_ANSWER_MS * 2 });
+  await expect(button(drawer, "Change decision")).toBeEnabled({ timeout: SLOW_ANSWER_MS * 2 });
   await expect(drawer.getByLabel("Notes")).toHaveValue("written on the phone");
+  await button(drawer, "Confirm").click({ force: true });
+  await expect(reviewForms(page)).toContainText("This call has a decision: confirmed.");
+  expect(api.requestsTo(REVIEW)).toHaveLength(0);
+  await button(drawer, "Change decision").click();
   await button(drawer, "Confirm").click();
   await expect.poll(() => api.requestsTo(REVIEW).length).toBe(1);
   expect(api.requestsTo(REVIEW)[0].body).toMatchObject({ review_label: "Veery", review_notes: "written on the phone" });
@@ -349,6 +354,7 @@ test("a change made elsewhere joins an unsaved draft, and a clash is said", asyn
   await expect(reviewForms(page).getByRole("alert")).toContainText(
     "Label was also changed elsewhere, to “Lawn mower (machinery)”",
   );
+  await button(drawer, "Change decision").click();
   await button(drawer, "Confirm").click();
   await expect(reviewForms(page)).toContainText("Review saved");
   await expect(reviewForms(page).getByRole("alert")).toHaveCount(0);
@@ -397,6 +403,7 @@ test("a save from an open form does not overwrite a newer review", async ({ page
   await expect(page.getByLabel("Notes")).toHaveValue("written while open");
   expect(findDetection(scene, "call-0")[0].review_label).toBe("Veery");
 
+  await button(page, "Change decision").click();
   await button(page, "Confirm").click(); // Now knowingly.
   await expect(reviewForms(page)).toContainText("Stored: confirmed as American Robin (sparrow)");
   await expect(alerts).toHaveCount(0);
@@ -421,7 +428,7 @@ test("a save with a lost answer is found saved on reopening", async ({ page, ope
   await expect(reviewForms(page)).toContainText("Not saved: HTTP 502");
   await button(drawer, "Close").click();
   drawer = await analyze(page);
-  await expect(button(drawer, "Confirm")).toBeEnabled();
+  await expect(button(drawer, "Change decision")).toBeEnabled();
   await expect(reviewForms(page)).toContainText("Stored: confirmed as American Robin (wildlife).");
   await expect(reviewForms(page)).not.toContainText(/Unsaved|Not saved|elsewhere/);
 });

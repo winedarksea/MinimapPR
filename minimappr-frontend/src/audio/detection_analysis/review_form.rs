@@ -11,9 +11,9 @@ use super::review_request::{
 };
 use super::review_save::{save_review, ReviewSaveOutcome};
 use super::review_state_badge::ReviewStateBadge;
-use super::review_status_text::{changed_elsewhere_text, draft_status_text};
+use super::review_status_text::{changed_elsewhere_text, draft_status_text, has_decision_text, refused_save_text};
 use crate::state::review_drafts::{ReviewDraft, ReviewDraftStatus, TrainingUse};
-use crate::state::AppState;
+use crate::state::{AppState, ReviewState};
 use leptos::prelude::*;
 
 const TRAINING_CHOICES: [(TrainingUse, &str, &str); 3] = [
@@ -47,6 +47,7 @@ pub fn DetectionReviewForm(
     let badge_detection_id = detection_id.clone();
     let id = StoredValue::new(detection_id);
     let datalist_id = format!("{element_id_prefix}-review-label-options");
+    let decision_buttons = NodeRef::<leptos::html::Div>::new();
     let label_input = NodeRef::<leptos::html::Input>::new();
 
     let known_labels = LabelSuggestionSignals::new();
@@ -100,11 +101,38 @@ pub fn DetectionReviewForm(
             }
         });
     };
+    let stored_decision = Memo::new(move |_| {
+        saved.with(|saved| {
+            let saved = saved.as_ref()?;
+            matches!(saved.review_state, ReviewState::Confirmed | ReviewState::Rejected)
+                .then_some((saved.review_state, saved.review_updated_ns))
+        })
+    });
+    // The time of the stored decision that may be replaced here: made in this form, or released
+    // with "Change decision". A newer one from elsewhere is locked again.
+    let changeable_decision_ns = RwSignal::new(None::<Option<i64>>);
+    let is_decision_locked = Memo::new(move |_| {
+        stored_decision.get().is_some_and(|(_, updated_ns)| changeable_decision_ns.get() != Some(updated_ns))
+    });
+    let release_decision = move || {
+        changeable_decision_ns.set(stored_decision.get_untracked().map(|(_, updated_ns)| updated_ns));
+    };
+    let on_saved = Callback::new(move |()| {
+        was_just_saved.set(true);
+        release_decision();
+    });
+    let looks_disabled = move || (is_saving() || is_decision_locked.get()).to_string();
     let submit = move |decision: ReviewDecision| {
-        save_review(drafts, id.get_value(), decision, was_just_saved, on_outcome);
+        if !is_decision_locked.get_untracked() {
+            was_just_saved.set(false);
+            save_review(drafts, id.get_value(), decision, on_saved, on_outcome);
+        }
     };
     // A correction needs another label than the model's; without one, ask for it.
     let correct = move || {
+        if is_decision_locked.get_untracked() {
+            return;
+        }
         let is_model_label = saved.with_untracked(|saved| {
             let model_label = saved.as_ref().and_then(|saved| saved.label.as_deref()).unwrap_or_default();
             draft.with_untracked(|draft| {
@@ -118,6 +146,10 @@ pub fn DetectionReviewForm(
             input.select();
         }
     };
+    on_cleanup(move || {
+        let detection_id = id.get_value();
+        drafts.try_update(|drafts| drafts.leave_refused_decision(&detection_id));
+    });
     let is_hosted = queue_host.is_some();
     if let Some(host) = queue_host {
         Effect::new(move |_| {
@@ -279,16 +311,53 @@ pub fn DetectionReviewForm(
                         .map(|text| view! { <p class="muted detection-review-explanation">{text}</p> })
                 }}
             </div>
-            // `aria-disabled` while saving: a disabled button would lose the keyboard focus, and
-            // the store refuses a second save anyway.
-            <div class="detection-review-actions">
+            {move || {
+                let (decision, _) = stored_decision.get()?;
+                let is_locked = is_decision_locked.get();
+                (is_locked || is_hosted).then(|| view! {
+                    <div class="review-decision-notice" role="note">
+                        <span>{has_decision_text(decision)}</span>
+                        {is_locked.then(|| view! {
+                            <button
+                                type="button"
+                                class="btn-sm"
+                                disabled=move || record_load.with(|load| *load != ReviewRecordLoad::Loaded)
+                                on:click=move |_| {
+                                    release_decision();
+                                    // This button goes; the keys and the buttons below work now.
+                                    if let Some(buttons) = decision_buttons.get_untracked() {
+                                        let _ = buttons.focus();
+                                    }
+                                }
+                            >
+                                "Change decision"
+                            </button>
+                        })}
+                        {queue_host.map(|host| view! {
+                            <button type="button" class="btn-sm" on:click=move |_| host.on_next.run(())>
+                                "Next call"
+                            </button>
+                        })}
+                    </div>
+                })
+            }}
+            // `aria-disabled` while saving, or while the stored decision is locked: a disabled
+            // button would lose the keyboard focus. `submit` and the store do nothing then.
+            <div
+                class="detection-review-actions"
+                class:is-locked=is_decision_locked
+                role="group"
+                aria-label="Decision"
+                tabindex="-1"
+                node_ref=decision_buttons
+            >
                 <button
                     type="button"
                     class="btn-sm btn-primary"
                     title="The call is what the label above says"
                     aria-keyshortcuts=is_hosted.then(|| DecisionKey::Confirm.letter())
                     disabled=move || cannot_send(ReviewDecision::Confirm)
-                    aria-disabled=move || is_saving().to_string()
+                    aria-disabled=looks_disabled
                     on:click=move |_| submit(ReviewDecision::Confirm)
                 >
                     "Confirm"
@@ -300,7 +369,7 @@ pub fn DetectionReviewForm(
                     title="Save the changed label as confirmed; goes to the label first when it is still the model's"
                     aria-keyshortcuts=is_hosted.then(|| DecisionKey::Correct.letter())
                     disabled=cannot_correct
-                    aria-disabled=move || is_saving().to_string()
+                    aria-disabled=looks_disabled
                     on:click=move |_| correct()
                 >
                     "Correct"
@@ -312,7 +381,7 @@ pub fn DetectionReviewForm(
                     title="The model was wrong; stores no label"
                     aria-keyshortcuts=is_hosted.then(|| DecisionKey::Reject.letter())
                     disabled=move || cannot_send(ReviewDecision::Reject)
-                    aria-disabled=move || is_saving().to_string()
+                    aria-disabled=looks_disabled
                     on:click=move |_| submit(ReviewDecision::Reject)
                 >
                     "Reject"
@@ -335,7 +404,7 @@ pub fn DetectionReviewForm(
                     class="btn-sm"
                     title="Keep label and notes, decide later"
                     disabled=move || cannot_send(ReviewDecision::LeaveUnreviewed)
-                    aria-disabled=move || is_saving().to_string()
+                    aria-disabled=looks_disabled
                     on:click=move |_| submit(ReviewDecision::LeaveUnreviewed)
                 >
                     "Save unconfirmed"
@@ -362,6 +431,11 @@ pub fn DetectionReviewForm(
                     .map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
             }}
             {move || match status.get() {
+                ReviewDraftStatus::SaveRefused => Some(view! {
+                    <div class="daily-error" role="alert">
+                        {move || refused_save_text(unsaved_fields.with(|fields| !fields.is_empty()))}
+                    </div>
+                }.into_any()),
                 ReviewDraftStatus::SaveFailed { reason } => Some(view! {
                     <div class="daily-error" role="alert">
                         {format!("Not saved: {reason}. What you entered is kept; try again.")}
