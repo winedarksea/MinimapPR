@@ -7,7 +7,7 @@ use gloo_timers::future::TimeoutFuture;
 
 const MILLISECONDS_PER_SECOND: u32 = 1_000;
 
-pub(super) struct Answer {
+pub struct Answer {
     pub status: u16,
     pub body: String,
 }
@@ -23,7 +23,7 @@ impl Answer {
 }
 
 /// `Err`: no answer. The server may have carried the request out all the same.
-pub(super) async fn send_within(
+pub async fn send_within(
     limit_ms: u32,
     request: RequestBuilder,
     json_body: Option<String>,
