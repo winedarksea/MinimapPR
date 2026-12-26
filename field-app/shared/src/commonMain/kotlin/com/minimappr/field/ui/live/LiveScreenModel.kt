@@ -40,9 +40,9 @@ fun liveScreenModel(
     val picture = session?.picture
     // This phone's label files first, then the names the host logged (a joiner without the model).
     val names = serviceStatus.sessionSpeciesNames()
-    val rows = picture?.speciesRows(names, liveViewConfiguration, serviceStatus.regional).orEmpty()
+    val rows = picture?.speciesRows(names, liveViewConfiguration, serviceStatus.regional, captureTimesNs = session.callCaptureTimesNs).orEmpty()
     val scene = picture?.liveSceneModel(
-        LiveSceneInputs(session.sync, names, liveViewConfiguration, screenConfiguration, entityPositionUncertainty),
+        LiveSceneInputs(session.sync, names, liveViewConfiguration, screenConfiguration, entityPositionUncertainty, session.callCaptureTimesNs),
     ) ?: thisPhoneOnlyLiveScene(liveViewConfiguration, screenConfiguration)
     // An unlikely-here card keeps its place: moved down, the newest bird would fall past the row cap.
     val cards = picture?.liveSpeciesCards(rows, scene, liveViewConfiguration).orEmpty()
@@ -54,7 +54,7 @@ fun liveScreenModel(
         problemChips = liveProblemChips(session, serviceStatus.classifier, solo),
         scene = scene,
         sceneHints = liveSceneHints(scene),
-        headlineCall = picture?.headlineCall(names, liveViewConfiguration, serviceStatus.regional),
+        headlineCall = serviceStatus.headlineCall(liveViewConfiguration),
         droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty(),
         gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty(),
         birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN },

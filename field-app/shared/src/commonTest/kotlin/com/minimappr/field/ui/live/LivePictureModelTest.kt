@@ -22,7 +22,6 @@ import com.minimappr.field.ui.live.LiveTestPictures.picture
 import com.minimappr.field.ui.live.LiveTestPictures.sceneOf
 import com.minimappr.field.ui.live.LiveTestPictures.selfId
 import com.minimappr.field.ui.live.LiveTestPictures.syncStatus
-import com.minimappr.field.ui.notificationSpecies
 import com.minimappr.field.ui.phoneName
 import com.minimappr.field.ui.theme.FieldStatusTone
 import kotlin.math.PI

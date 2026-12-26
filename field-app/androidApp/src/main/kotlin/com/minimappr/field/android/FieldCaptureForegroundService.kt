@@ -233,7 +233,7 @@ class FieldCaptureForegroundService : Service() {
             }
         }
         val newestBirds = FieldServiceStatusBoard.status
-            .map { status -> status.session?.picture?.notificationSpecies(status.sessionSpeciesNames(), appConfiguration.liveView, status.regional) }
+            .map { status -> status.notificationSpecies(appConfiguration.liveView) }
             .distinctUntilChanged()
             .dropWhile { it == null } // startForeground already posted the idle text
         combine(newestBirds, ageTicks) { newestBird, _ ->

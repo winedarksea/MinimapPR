@@ -5,7 +5,10 @@ import com.minimappr.field.classify.FieldRegionalLikelihood
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
+import com.minimappr.field.classify.sessionSpeciesNames
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.session.callCaptureTimesNs
 import com.minimappr.field.ui.phoneName
 
 /**
@@ -44,8 +47,9 @@ fun FieldSessionPicture.headlineCall(
     names: FieldSpeciesNameLookup,
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+    captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
 ): LiveHeadlineCall? {
-    val newest = callsNewestFirst(LiveCallOrder.CAPTURE_TIME).firstOrNull { names.isHeadlineEligible(it.call.labelId) } ?: return null
+    val newest = callsNewestFirst(LiveCallOrder.CAPTURE_TIME, captureTimesNs).firstOrNull { names.isHeadlineEligible(it.call.labelId) } ?: return null
     val call = newest.call
     val labelId = call.labelId ?: return null
     val captureNs = newest.captureSessionTimeNs?.takeIf { sessionTimeNs != null }
@@ -65,6 +69,10 @@ fun FieldSessionPicture.headlineCall(
         unusualHere = regional.likelihoodFor(labelId) == FieldRegionalLikelihood.UNLIKELY,
     )
 }
+
+/** The running session's headline, with the capture times the session remembers. Screen and notification both use this one. */
+fun FieldServiceStatus.headlineCall(configuration: FieldLiveViewConfiguration): LiveHeadlineCall? =
+    session?.picture?.headlineCall(sessionSpeciesNames(), configuration, regional, session.callCaptureTimesNs)
 
 /** Shared with any list that must match the headline's privacy rule. */
 fun FieldSpeciesNameLookup.isHeadlineEligible(labelId: UInt?): Boolean =

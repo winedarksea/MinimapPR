@@ -1,9 +1,8 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalPicture
-import com.minimappr.field.classify.FieldSpeciesNameLookup
-import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.ui.live.LiveHeadlineCall
 import com.minimappr.field.ui.live.LiveUserFacingText
 import com.minimappr.field.ui.live.headlineCall
 
@@ -34,12 +33,10 @@ fun NotificationSpeciesSummary?.rendersSameAs(other: NotificationSpeciesSummary?
  * the lock screen is the headline's own, so the two cannot disagree. A bird
  * the range model calls unlikely here is suffixed "(unusual here)".
  */
-fun FieldSessionPicture.notificationSpecies(
-    names: FieldSpeciesNameLookup,
-    configuration: FieldLiveViewConfiguration,
-    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
-): NotificationSpeciesSummary? {
-    val headline = headlineCall(names, configuration, regional) ?: return null
+fun FieldServiceStatus.notificationSpecies(configuration: FieldLiveViewConfiguration): NotificationSpeciesSummary? =
+    headlineCall(configuration)?.let(::notificationSpeciesOf)
+
+internal fun notificationSpeciesOf(headline: LiveHeadlineCall): NotificationSpeciesSummary {
     val score = headline.score?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
     val unusualSuffix = if (headline.unusualHere) LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX else ""
     return NotificationSpeciesSummary(

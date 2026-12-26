@@ -63,6 +63,8 @@ data class FieldSessionStatus(
     val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
     /** Latest polled `session_picture()`; null until the first poll. */
     val picture: FieldSessionPicture? = null,
+    /** Capture time by call id for the calls in [picture], also where the picture no longer carries it ([FieldCallCaptureTimeMemory]). */
+    val callCaptureTimesNs: Map<ULong, Long> = emptyMap(),
     /** Session-wide settings this phone runs (`session_settings()`): the host's on a joiner; null before they arrive. */
     val sessionSettings: FieldSessionSettings? = null,
 )
@@ -159,9 +161,11 @@ class FieldSessionController(
             }
         }
         jobs += scope.launch {
+            val captureTimeMemory = FieldCallCaptureTimeMemory()
             while (isActive && !closed.value) {
                 val picture = sessionPictureNow() ?: break
-                mutableStatus.update { it.copy(picture = picture) }
+                val callCaptureTimesNs = captureTimeMemory.remember(picture)
+                mutableStatus.update { it.copy(picture = picture, callCaptureTimesNs = callCaptureTimesNs) }
                 delay(sessionConfiguration.sessionPictureRefreshIntervalMilliseconds)
             }
         }

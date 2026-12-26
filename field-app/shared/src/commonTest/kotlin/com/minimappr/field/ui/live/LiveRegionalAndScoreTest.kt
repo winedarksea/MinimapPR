@@ -8,6 +8,7 @@ import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.session.callCaptureTimesNs
 import com.minimappr.field.session.toSessionPictureJson
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.call
@@ -18,7 +19,6 @@ import com.minimappr.field.ui.live.LiveTestPictures.picture
 import com.minimappr.field.ui.live.LiveTestPictures.robinId
 import com.minimappr.field.ui.live.LiveTestPictures.selfId
 import com.minimappr.field.ui.live.LiveTestPictures.wrenId
-import com.minimappr.field.ui.notificationSpecies
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,7 +50,7 @@ class LiveRegionalAndScoreTest {
     )
 
     private fun screen(picture: com.minimappr.field.ffi.FieldSessionPicture, regionalPicture: FieldRegionalPicture) = liveScreenModel(
-        FieldServiceStatus(mode = FieldServiceMode.CAPTURE, session = FieldSessionStatus(isHost = true, picture = picture), speciesNames = names, regional = regionalPicture),
+        FieldServiceStatus(mode = FieldServiceMode.CAPTURE, session = FieldSessionStatus(isHost = true, picture = picture, callCaptureTimesNs = picture.callCaptureTimesNs()), speciesNames = names, regional = regionalPicture),
         configuration, LiveTestPictures.screenConfiguration, LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     )
 

@@ -5,8 +5,8 @@ import com.minimappr.field.classify.FieldRegionalLikelihood
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
-import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.session.callCaptureTimesNs
 import com.minimappr.field.ui.phoneName
 import kotlin.math.abs
 
@@ -44,26 +44,6 @@ data class SpeciesRow(
     val regionalLikelihood: FieldRegionalLikelihood = FieldRegionalLikelihood.UNKNOWN,
 )
 
-/**
- * A call's time: its onset, else the earliest window start among its listed
- * detections. A hop window without a Stage-1 onset gives an anchorless call
- * with no onset, but its window still has a session time, so its row can
- * still be aged and matched to a bearing.
- */
-private fun FieldPictureCall.sessionTimeNs(earliestWindowStartNsByCallId: Map<ULong, Long>): Long? =
-    onsetSessionTimeNs ?: earliestWindowStartNsByCallId[callId]
-
-private fun FieldSessionPicture.earliestWindowStartNsByCallId(): Map<ULong, Long> = recentDetections
-    .mapNotNull { detection -> detection.callId?.let { callId -> detection.sessionTimeNs?.let { callId to it } } }
-    .groupBy({ it.first }, { it.second })
-    .mapValues { (_, windowStartsNs) -> windowStartsNs.min() }
-
-/** Every call's session time (see [sessionTimeNs]), by call id; absent when unknown. */
-internal fun FieldSessionPicture.callSessionTimesNs(): Map<ULong, Long> {
-    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
-    return calls.mapNotNull { call -> call.sessionTimeNs(earliestWindowStartNsByCallId)?.let { call.callId to it } }.toMap()
-}
-
 /** Picture time minus [eventSessionTimeNs], seconds; null when either is unknown. */
 internal fun FieldSessionPicture.ageSecondsOf(eventSessionTimeNs: Long?): Double? =
     sessionTimeNs?.let { now -> eventSessionTimeNs?.let { (now - it) / NANOSECONDS_PER_SECOND } }
@@ -83,11 +63,12 @@ fun FieldSessionPicture.speciesRows(
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
     order: LiveCallOrder = LiveCallOrder.CAPTURE_TIME,
+    captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
 ): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
     val bearingsByCallId = coupleBearings.associateBy { it.callId }
     // groupBy keeps first-seen order, so rows come out by their newest call.
-    return callsNewestFirst(order)
+    return callsNewestFirst(order, captureTimesNs)
         .groupBy { it.call.labelId }
         .map { (labelId, callsOfLabel) ->
             val newest = callsOfLabel.first().call

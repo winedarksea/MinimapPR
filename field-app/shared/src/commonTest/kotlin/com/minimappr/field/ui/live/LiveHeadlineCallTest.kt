@@ -15,6 +15,7 @@ import com.minimappr.field.ffi.sessionLabelId
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.session.callCaptureTimesNs
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.bearing
 import com.minimappr.field.ui.live.LiveTestPictures.call
@@ -26,7 +27,6 @@ import com.minimappr.field.ui.live.LiveTestPictures.partnerId
 import com.minimappr.field.ui.live.LiveTestPictures.picture
 import com.minimappr.field.ui.live.LiveTestPictures.selfId
 import com.minimappr.field.ui.live.LiveTestPictures.wrenId
-import com.minimappr.field.ui.notificationSpecies
 import com.minimappr.field.ui.soundAlerts
 import com.minimappr.field.ui.withAgeText
 import kotlin.math.PI
@@ -48,7 +48,7 @@ class LiveHeadlineCallTest {
         regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
     ): LiveHeadlineCall? {
         val status = FieldServiceStatus(
-            mode = FieldServiceMode.SESSION, session = FieldSessionStatus(isHost = true, picture = picture), speciesNames = lookup, regional = regional,
+            mode = FieldServiceMode.SESSION, session = FieldSessionStatus(isHost = true, picture = picture, callCaptureTimesNs = picture.callCaptureTimesNs()), speciesNames = lookup, regional = regional,
         )
         val headline = liveScreenModel(status, configuration, LiveTestPictures.screenConfiguration, LiveEntityPositionUncertaintyReader.FROM_PICTURE).headlineCall
         assertEquals(headline?.callId, picture.notificationSpecies(lookup, configuration, regional)?.callId, "headline and lock screen name the same call")
