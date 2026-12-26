@@ -131,10 +131,7 @@ test("recent calls offer Analyze without audio and show when the sound was heard
   const [call] = scene.analytics_label_detail.recent;
   Object.assign(call, { snippet_path: null, timestamp_ns: call.timestamp_ns - 180_000_000_000 });
   scene.analytics_label_detail.recent = [call];
-  // One path level deep: from a deeper address the player's scripts are missing until 1B (R2).
-  await open("/analysis");
-  await page.getByRole("link", { name: "Labels", exact: true }).click();
-  await page.getByRole("row", { name: /American Robin/ }).getByRole("link", { name: /Detail/ }).click();
+  await open("/analysis/labels/American%20Robin");
   const row = page.locator(".label-recent-table tbody tr");
   await expect(row).toContainText("3 min ago");
   await expect(row).toContainText("No audio");

@@ -12,10 +12,7 @@ const ribbonValue = (page, label) =>
   page.locator(".workspace-status-ribbon .strip-chip").filter({ hasText: label }).locator(".value");
 
 test("R1: Confirm sends what the open editor shows", async ({ page, open, api }) => {
-  // One path level deep: from a deeper address the player's scripts are missing until 1B (R2).
-  await open("/analysis");
-  await page.getByRole("link", { name: "Labels" }).click();
-  await page.getByRole("row").filter({ hasText: "American Robin" }).getByRole("link", { name: /Detail/ }).click();
+  await open("/analysis/labels/American%20Robin");
   await page.getByRole("button", { name: "Analyze" }).first().click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer.getByLabel("Label", { exact: true })).toHaveValue("American Robin");
@@ -76,7 +73,6 @@ test("M1: a failed status summary does not turn Ridge online", async ({ page, op
 test("R2: a pasted detection link loads its scripts", async ({ page, open }) => {
   await open("/audio/d/call-0");
   await expect(page.getByLabel("Label", { exact: true })).toHaveValue("American Robin");
-  faultUntil("1B");
   expect(await page.evaluate(() => [typeof globalThis.audioInterop, typeof globalThis.mapInterop])).toEqual([
     "object", "object",
   ]);
