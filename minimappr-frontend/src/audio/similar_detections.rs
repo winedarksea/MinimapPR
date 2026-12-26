@@ -6,8 +6,8 @@
 //! (recorded before embeddings were stored, or not a YAMNet render).
 
 use crate::audio::detection_actions::{audio_analysis_href, detection_audio_url};
+use crate::event_text::age_text;
 use crate::state::SimilarDetectionMatch;
-use crate::ui::classify_age_from_ns;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use std::collections::HashMap;
@@ -67,7 +67,7 @@ fn similar_match_row(similar: SimilarDetectionMatch) -> impl IntoView {
     let detection = similar.detection;
     let label = detection.label.clone().unwrap_or_else(|| "—".to_string());
     let similarity_text = format!("{:.0}%", similar.similarity.clamp(-1.0, 1.0) * 100.0);
-    let (age_text, age_class) = classify_age_from_ns(detection.report_time_ns, 30.0, 300.0);
+    let heard_text = age_text(detection.sound_time_ns, js_sys::Date::now());
     let play_url = detection_audio_url(&detection.event_id);
     let analysis_href = audio_analysis_href(&detection.event_id);
     view! {
@@ -79,7 +79,7 @@ fn similar_match_row(similar: SimilarDetectionMatch) -> impl IntoView {
                 <span class="row-label" title="Open this detection">{label}</span>
             </A>
             <span class="conf-pill" title="Embedding cosine similarity">{similarity_text}</span>
-            <span class=age_class>{age_text}</span>
+            <span class="muted">{heard_text}</span>
         </li>
     }
 }

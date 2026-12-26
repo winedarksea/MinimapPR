@@ -119,6 +119,22 @@ pub(super) fn stored_review_text(saved: &SavedReview) -> String {
     format!("Stored: {decision}{training}")
 }
 
+/// What a person decided, to be read beside the model's own label.
+pub(super) fn person_decision_text(saved: &SavedReview) -> String {
+    let person_label = saved.review_label.as_ref();
+    match (saved.review_state, person_label, saved.label.as_ref()) {
+        (ReviewState::Confirmed, Some(person), Some(model)) if person != model => format!("Corrected to {person}"),
+        (ReviewState::Confirmed, Some(label), _) | (ReviewState::Confirmed, None, Some(label)) => {
+            format!("Confirmed as {label}")
+        }
+        (ReviewState::Confirmed, None, None) => "Confirmed".to_string(),
+        (ReviewState::Rejected, _, _) => "Rejected".to_string(),
+        (ReviewState::Unreviewed, Some(label), _) => format!("Not decided; label noted: {label}"),
+        (ReviewState::Unreviewed, None, _) => "Not reviewed".to_string(),
+        (ReviewState::Unknown, _, _) => "The server did not say".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +146,24 @@ mod tests {
             notes: "  ".to_string(),
             training_use,
         }
+    }
+
+    #[test]
+    fn a_correction_reads_differently_from_a_confirmation() {
+        let decision = |state: ReviewState, person: Option<&str>| {
+            person_decision_text(&SavedReview {
+                label: Some("Robin".to_string()),
+                review_state: state,
+                review_label: person.map(str::to_string),
+                ..SavedReview::default()
+            })
+        };
+        assert_eq!(decision(ReviewState::Confirmed, Some("Song Sparrow")), "Corrected to Song Sparrow");
+        assert_eq!(decision(ReviewState::Confirmed, Some("Robin")), "Confirmed as Robin");
+        assert_eq!(decision(ReviewState::Confirmed, None), "Confirmed as Robin");
+        assert_eq!(decision(ReviewState::Rejected, None), "Rejected");
+        assert_eq!(decision(ReviewState::Unreviewed, None), "Not reviewed");
+        assert_eq!(decision(ReviewState::Unknown, None), "The server did not say");
     }
 
     #[test]

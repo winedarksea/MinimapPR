@@ -1,8 +1,14 @@
-//! Read-only metadata panel: event, audio quality and classifier hits.
+//! Read-only metadata panel: event, the model's label beside the person's decision, audio
+//! quality and classifier scores.
 
-use super::detection_record::{Detection, LabelHit};
-use super::review_state_badge::ReviewStateBadge;
+use super::classifier_scores::{ClassifierScore, ClassifierScoreEvidence};
+use super::detection_record::{AudioQuality, Detection, DetectionRecordLoad};
+use super::review_request::person_decision_text;
+use crate::event_text::{id_score_text, percent_text};
+use crate::state::AppState;
 use leptos::prelude::*;
+
+const NOT_RECORDED_TEXT: &str = "Not recorded";
 
 fn fmt_ts_ns(ns: i64) -> String {
     let ms = (ns as f64) / 1e6;
@@ -13,82 +19,103 @@ fn fmt_ts_ns(ns: i64) -> String {
 #[component]
 pub(super) fn DetectionMetaPanel(
     detection_id: String,
-    detection: RwSignal<Option<Detection>>,
+    record_load: RwSignal<DetectionRecordLoad>,
 ) -> impl IntoView {
+    let drafts = use_context::<AppState>().expect("AppState").review_drafts;
+    // From the store, so that a decision made in the form shows here at once.
+    let decision = Memo::new(move |_| {
+        drafts.with(|drafts| drafts.saved(&detection_id).map(person_decision_text)).unwrap_or_default()
+    });
     view! {
-        <aside class="audio-meta">
-            {move || match detection.get() {
-                None => view! { <div class="muted">"Loading detection..."</div> }.into_any(),
-                Some(d) => {
-                    let ts = fmt_ts_ns(d.timestamp_ns);
-                    let node = d.node_id.clone().unwrap_or_else(|| "-".into());
-                    let primary = d.label.clone().unwrap_or_else(|| "-".into());
-                    let primary_conf = d.label_confidence
-                        .map(|c| format!("{:.1}%", c * 100.0))
-                        .unwrap_or_default();
-                    let hits: Vec<LabelHit> = if !d.label_hits.is_empty() {
-                        d.label_hits.clone()
-                    } else {
-                        d.classification_label_hits.clone().unwrap_or_default()
-                    };
-                    let audio_quality = d.feature_summary.as_ref().and_then(|f| f.audio_quality.clone());
-                    view! {
-                        <h3>"Metadata"</h3>
-                        <dl class="audio-meta-dl">
-                            <dt>"Event"</dt><dd><code>{d.event_id.clone()}</code></dd>
-                            <dt>"Timestamp"</dt><dd>{ts}</dd>
-                            <dt>"Node"</dt><dd>{node}</dd>
-                            <dt>"Primary label"</dt><dd>{primary} " " <span class="muted">{primary_conf}</span></dd>
-                            <dt>"Review"</dt><dd>
-                                <ReviewStateBadge detection_id=detection_id.clone() />
-                            </dd>
-                        </dl>
-                        {audio_quality.map(|q| {
-                            let missing = q.missing_ratio.unwrap_or(0.0);
-                            let gap_ms = q.max_gap_seconds.unwrap_or(0.0) * 1000.0;
-                            let status = if q.degraded.unwrap_or(false) {
-                                "Degraded"
-                            } else if q.warning.unwrap_or(false) || missing > 0.0 || gap_ms > 0.0 {
-                                "Warning"
-                            } else {
-                                "Clean"
-                            };
-                            let source = q.source_window_type.unwrap_or_else(|| "-".into());
-                            view! {
-                                <h3>"Audio quality"</h3>
-                                <dl class="audio-meta-dl">
-                                    <dt>"Status"</dt><dd>{status}</dd>
-                                    <dt>"Missing"</dt><dd>{format!("{:.1}%", missing * 100.0)}</dd>
-                                    <dt>"Max gap"</dt><dd>{format!("{:.0} ms", gap_ms)}</dd>
-                                    <dt>"Window"</dt><dd>{source}</dd>
-                                </dl>
-                            }
-                        })}
-                        <h3>"Classifier hits"</h3>
-                        {if hits.is_empty() {
-                            view! { <p class="muted">"No additional hits."</p> }.into_any()
-                        } else {
-                            view! {
-                                <ul class="audio-hits">
-                                    {hits.into_iter().map(|h| {
-                                        let bar_pct = (h.confidence.clamp(0.0, 1.0) * 100.0) as u32;
-                                        view! {
-                                            <li>
-                                                <div class="audio-hit-row">
-                                                    <span class="audio-hit-label">{h.label.clone()}</span>
-                                                    <span class="audio-hit-conf">{format!("{:.1}%", h.confidence * 100.0)}</span>
-                                                </div>
-                                                <div class="tqi-bar"><div class="tqi-bar-fill" style=format!("width:{bar_pct}%")></div></div>
-                                                {h.source.clone().map(|s| view! { <span class="muted" style="font-size:11px">{s}</span> })}
-                                            </li>
-                                        }
-                                    }).collect_view()}
-                                </ul>
-                            }.into_any()
-                        }}
-                    }.into_any()
-                }
+        <aside class="audio-meta" aria-label="Detection metadata">
+            {move || match record_load.get() {
+                DetectionRecordLoad::NotApplicable => ().into_any(),
+                DetectionRecordLoad::Loading => view! { <div class="muted">"Loading detection..."</div> }.into_any(),
+                DetectionRecordLoad::Failed { reason } => view! {
+                    <div class="daily-error">{format!("The detection could not be loaded: {reason}")}</div>
+                }.into_any(),
+                DetectionRecordLoad::Loaded(detection) => detection_facts(detection, decision).into_any(),
             }}
         </aside>
+    }
+}
+
+fn detection_facts(detection: Detection, decision: Memo<String>) -> impl IntoView {
+    let quality = detection.audio_quality();
+    let scores = detection.classifier_scores();
+    let or_not_recorded = |value: Option<String>| value.unwrap_or_else(|| NOT_RECORDED_TEXT.to_string());
+    view! {
+        <h3>"Metadata"</h3>
+        <dl class="audio-meta-dl">
+            <dt>"Event"</dt><dd><code>{detection.event_id}</code></dd>
+            <dt>"Timestamp"</dt><dd>{fmt_ts_ns(detection.timestamp_ns)}</dd>
+            <dt>"Node"</dt><dd>{or_not_recorded(detection.source_node_id)}</dd>
+            <dt>"Model label"</dt>
+            <dd>
+                {or_not_recorded(detection.label)} " "
+                <span class="muted">{id_score_text(detection.label_confidence)}</span>
+            </dd>
+            <dt>"Decision"</dt><dd>{decision}</dd>
+        </dl>
+        {quality.map(audio_quality_facts)}
+        <h3>"Classifier scores"</h3>
+        {classifier_scores_view(scores)}
+    }
+}
+
+fn audio_quality_facts(quality: AudioQuality) -> impl IntoView {
+    let missing = quality.missing_ratio.unwrap_or(0.0);
+    let gap_ms = quality.max_gap_seconds.unwrap_or(0.0) * 1000.0;
+    let status = if quality.degraded.unwrap_or(false) {
+        "Degraded"
+    } else if quality.warning.unwrap_or(false) || missing > 0.0 || gap_ms > 0.0 {
+        "Warning"
+    } else {
+        "Clean"
+    };
+    let source = quality.source_window_type.unwrap_or_else(|| "-".into());
+    view! {
+        <h3>"Audio quality"</h3>
+        <dl class="audio-meta-dl">
+            <dt>"Status"</dt><dd>{status}</dd>
+            <dt>"Missing"</dt><dd>{format!("{:.1}%", missing * 100.0)}</dd>
+            <dt>"Max gap"</dt><dd>{format!("{:.0} ms", gap_ms)}</dd>
+            <dt>"Window"</dt><dd>{source}</dd>
+        </dl>
+    }
+}
+
+fn classifier_scores_view(evidence: ClassifierScoreEvidence) -> AnyView {
+    let sentence = |text: String| view! { <p class="muted">{text}</p> }.into_any();
+    match evidence {
+        ClassifierScoreEvidence::NotRecorded => sentence("Classifier scores were not recorded.".to_string()),
+        ClassifierScoreEvidence::ClassificationInterrupted { reason } => {
+            sentence(format!("The classification did not finish: {reason}. There are no scores."))
+        }
+        ClassifierScoreEvidence::KnownEmpty => sentence("No additional hits.".to_string()),
+        ClassifierScoreEvidence::Scored(scores) => view! {
+            <p class="muted">
+                "How strongly each classifier heard each sound. The scores do not add up to 100%, and those of different classifiers are not comparable."
+            </p>
+            <ul class="audio-hits" aria-label="Classifier scores">
+                {scores.into_iter().map(classifier_score_row).collect_view()}
+            </ul>
+        }.into_any(),
+    }
+}
+
+fn classifier_score_row(entry: ClassifierScore) -> impl IntoView {
+    let bar_width_percent = entry.score.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0;
+    view! {
+        <li>
+            <div class="audio-hit-row">
+                <span class="audio-hit-label">{entry.label}</span>
+                <span class="audio-hit-conf">
+                    {entry.score.map_or_else(|| "not recorded".to_string(), percent_text)}
+                </span>
+            </div>
+            <div class="tqi-bar"><div class="tqi-bar-fill" style=format!("width:{bar_width_percent:.0}%")></div></div>
+            <span class="muted" style="font-size:11px">{entry.origin}</span>
+        </li>
     }
 }
