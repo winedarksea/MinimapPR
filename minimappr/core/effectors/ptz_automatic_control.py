@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 
 from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, CameraRequest
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.ptz_connection import describe_camera_error
 from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
 from minimappr.models import Vec3
 
@@ -53,8 +55,9 @@ class PtzAutomaticControlMixin:
     ) -> ExecutionResult:
         """Aim, and once the camera has arrived save a still linked to what was aimed at."""
         runtime = self._runtimes.get(node_id)
+        permit = self._permit_of_cue(node_id, arrival)
         aim = await self.slew_to_target(
-            node_id, target_pos, track_id=track_id, detection_id=detection_id, returns_home=False, arrival=arrival
+            node_id, target_pos, track_id=track_id, detection_id=detection_id, returns_home=False, permit=permit
         )
         if aim.status != "COMPLETED":
             return aim
@@ -76,7 +79,7 @@ class PtzAutomaticControlMixin:
         finally:
             # Counted from the still, so a short dwell cannot turn the camera during it.
             if self._movements.automatic_aim_stands(runtime.movement):
-                self._schedule_home_return(runtime)
+                self._schedule_home_return(runtime, permit)
 
     async def _arrival_failure(self, runtime: PtzRuntime) -> str | None:
         """For drivers whose move command answers before the camera has arrived."""
@@ -89,21 +92,24 @@ class PtzAutomaticControlMixin:
             logger.warning("ptz node %s arrival check failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
             return short_failure_reason(exc)
 
-    def _schedule_home_return(self, runtime: PtzRuntime) -> None:
+    def _schedule_home_return(self, runtime: PtzRuntime, permit: MovementPermit) -> None:
         """After a configurable dwell on the slewed-to target, return the
         camera to its home bearing. A newer slew supersedes (cancels) any
-        pending return; dwell <= 0 disables the behavior."""
+        pending return; dwell <= 0 disables the behavior.
+
+        ``permit`` is the cue's own. The return belongs to it: a Stop or a person's request that
+        came before the cue noticed that its move was done must keep the camera where it is."""
         runtime.cancel_home_return()
         if self._config.slew_dwell_seconds <= 0.0:
             return
         if runtime.driver is None or not hasattr(runtime.driver, "go_home"):
             return
         runtime.home_return_task = asyncio.create_task(
-            self._home_return_after_dwell(runtime, self.next_arrival()),
+            self._home_return_after_dwell(runtime, permit),
             name=f"ptz-home-return-{runtime.spec.id}",
         )
 
-    async def _home_return_after_dwell(self, runtime: PtzRuntime, arrival: int) -> None:
+    async def _home_return_after_dwell(self, runtime: PtzRuntime, permit: MovementPermit) -> None:
         await asyncio.sleep(self._config.slew_dwell_seconds)
         driver = runtime.driver
         # A still that was being taken during a disarm schedules this after it.
@@ -116,7 +122,8 @@ class PtzAutomaticControlMixin:
 
         # Detached first: starting any movement cancels a pending home return.
         runtime.home_return_task = None
-        permit = self._permit_of_cue(runtime.spec.id, arrival)
+        # Arming only adds permission, and a disarm counts as a stop.
+        permit = replace(permit, armed=runtime.armed)
         result = await self._movements.run(
             runtime.movement, MovementOwner.AUTOMATIC, _go_home, refusal=self._permit_check(runtime, permit)
         )

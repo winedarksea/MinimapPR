@@ -16,6 +16,7 @@ from minimappr.core.alert_actions.service import AlertActionService
 from minimappr.core.effectors import registry as registry_module
 from minimappr.core.effectors.automatic_aim import CameraRequest, CameraRequestKind
 from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.follow_session import FollowSubject
 from minimappr.core.effectors.ptz_movement import MovementOwner
 from tests.alert_action_helpers import evidence, store_alert, store_located_track
 from tests.effector_test_helpers import MockCameraDriver, effector_manager, heard_track, register_ptz_node, stored_alert
@@ -179,13 +180,79 @@ async def test_a_cue_in_its_safety_check_when_follow_begins_does_not_turn_the_ca
     assert len(cameras["cam-1"].executed) == 1
 
 
-async def test_a_cue_that_was_turning_the_camera_is_replaced_and_does_not_send_it_home(scene) -> None:
+async def test_follow_calls_off_the_home_return_that_a_cue_left_behind(scene) -> None:
     service, manager, storage, cameras = scene
+    # So long that it is still waiting when Follow begins, however busy the computer is.
+    manager._config.slew_dwell_seconds = 60.0
     await store_alert(storage, "cue-1", status="sent")
     await manager.queue_request(_cue("cam-1", "cue-1"))
     await _until(lambda: not manager._automatic_aim.busy_node_ids)
+    home_return = manager._runtimes["cam-1"].home_return_task
+    assert home_return is not None and not home_return.done()
     await _follow(service, storage, "alr-1", "trk-1")
-    await asyncio.sleep(0.15)
+    await _until(home_return.done)
+    assert home_return.cancelled() and manager._runtimes["cam-1"].home_return_task is None
+    assert cameras["cam-1"].went_home is False
+
+
+@pytest.mark.parametrize("kind", [CameraRequestKind.CUE, CameraRequestKind.CUE_AND_CAPTURE])
+@pytest.mark.parametrize("ends", ["stop", "track lost"])
+async def test_a_cue_that_finishes_while_follow_begins_never_sends_the_camera_home(scene, monkeypatch, kind, ends) -> None:
+    """The cue learns only after Follow began that its own move is done, and plans its home return then."""
+    service, manager, storage, cameras = scene
+    # So short that nothing but the order of the requests keeps the camera from going home.
+    manager._movements._manual_hold_seconds = 0.0
+    run, runtime = manager._movements.run, manager._runtimes["cam-1"]
+
+    async def _follow_begins_before_the_cue_goes_on(state, owner, *args, **kwargs):
+        result = await run(state, owner, *args, **kwargs)
+        if owner == MovementOwner.AUTOMATIC and not cameras["cam-1"].went_home and state.follow is None and not begun:
+            begun.append(True)
+            assert (await _follow(service, storage, "alr-1", "trk-1"))["running"] is True
+            if ends == "stop":
+                await manager.stop_movement("cam-1")
+            else:
+                await storage.upsert_track(heard_track(id="trk-1", status="dropped"))
+            await _until(lambda: state.follow is None)
+        return result
+
+    begun: list[bool] = []
+    monkeypatch.setattr(manager._movements, "run", _follow_begins_before_the_cue_goes_on)
+    await store_alert(storage, "cue-1", status="sent")
+    await manager.queue_request(_cue("cam-1", "cue-1", kind))
+    await _until(lambda: begun and not manager._automatic_aim.busy_node_ids)
+    if runtime.home_return_task is not None:
+        await asyncio.wait({runtime.home_return_task}, timeout=5.0)
+    await asyncio.sleep(0.1)
+    assert cameras["cam-1"].went_home is False
+
+
+async def test_a_home_return_that_is_about_to_turn_gives_way_to_follow(scene, monkeypatch) -> None:
+    """Follow begins between the last check of the home return and its first command."""
+    service, manager, storage, cameras = scene
+    manager._movements._manual_hold_seconds = 0.0
+    start, sessions = manager._movements._start, []
+    await _put_track(storage, 0.0)
+
+    async def _where() -> tuple[float, float, float]:
+        return (0.0, 20.0, 0.0)
+
+    async def _follow_begins(state, owner, *args, **kwargs):
+        task = await start(state, owner, *args, **kwargs)
+        # The first automatic movement is the cue, the second one its home return.
+        if owner == MovementOwner.AUTOMATIC and cameras["cam-1"].executed and not sessions:
+            sessions.append(
+                manager.start_follow(
+                    "cam-1", permit=manager.movement_permit("cam-1"), subject=FollowSubject("trk-1"), locate=_where
+                )
+            )
+        return task
+
+    monkeypatch.setattr(manager._movements, "_start", _follow_begins)
+    await store_alert(storage, "cue-1", status="sent")
+    await manager.queue_request(_cue("cam-1", "cue-1"))
+    await _until(lambda: sessions)
+    assert (await sessions[0].first_aim).status == "COMPLETED"
     assert cameras["cam-1"].went_home is False
 
 

@@ -278,7 +278,8 @@ class EffectorManager(
         if owner >= MovementOwner.MANUAL and follow is None:
             permit_refusal = self._permit_check_of_person(runtime, permit, owner, MANUAL_MOVE)
         else:
-            permit_refusal = self._permit_check(runtime, permit or self._permit_of_cue(node_id, arrival))
+            permit = permit or self._permit_of_cue(node_id, arrival)
+            permit_refusal = self._permit_check(runtime, permit)
         rejection = permit_refusal()
         if rejection is None and owner == MovementOwner.AUTOMATIC and runtime.movement.follow is not None:
             rejection = HELD_BY_FOLLOW_REASON
@@ -310,7 +311,7 @@ class EffectorManager(
             runtime.active_track_id = track_id
             # A person who aimed the camera wants it to stay there.
             if owner == MovementOwner.AUTOMATIC and returns_home:
-                self._schedule_home_return(runtime)
+                self._schedule_home_return(runtime, permit)
         await self._broadcast_status(node_id)
         self._refresh_status_in_background(runtime)
         return result
