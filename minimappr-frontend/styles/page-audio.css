@@ -61,6 +61,7 @@
   line-height: 1.5;
 }
 .audio-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.audio-hits .tqi-bar { display: block; }
 .audio-hit-row { display: flex; justify-content: space-between; font-size: var(--md-sys-typescale-body-medium-size); }
 .audio-hit-conf { font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--md-sys-color-on-surface) 70%, transparent); }
 

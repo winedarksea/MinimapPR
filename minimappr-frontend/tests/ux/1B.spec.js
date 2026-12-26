@@ -74,6 +74,15 @@ test("the waveform is drawn after a pasted link, a reload and an in-app visit", 
   await expectDrawnClip(page);
 });
 
+test("the play button follows the player", async ({ page, open }) => {
+  await open("/audio/d/call-0");
+  await expectDrawnClip(page);
+  const play = page.getByTitle("Play / Pause audio");
+  await play.click();
+  await expect(play).toHaveText("⏸");
+  await expect(play).toHaveText("▶"); // The clip lasts one second.
+});
+
 test("a pasted transcript draws its audio", async ({ page, open, api, clock }) => {
   const startNs = (clock.nowMs() - 60_000) * 1e6;
   api.override("GET /api/v1/transcripts/:id", { status: 200, json: {
@@ -99,6 +108,8 @@ test("the detail shows the node and every score with its classifier", async ({ p
   await expect(scoreRows(page).nth(1)).toContainText(/Wood Thrush.*31%.*birdnet/);
   await expect(scoreRows(page).nth(2)).toContainText(/Veery.*8%.*birdnet/);
   await expect(metadata(page)).not.toContainText("No additional hits");
+  const barWidth = async (position) => (await scoreRows(page).nth(position).locator(".tqi-bar").boundingBox()).width;
+  expect((await barWidth(1)) / (await barWidth(0))).toBeCloseTo(0.31 / 0.95, 1);
 });
 
 test("scores of several classifiers keep their own names", async ({ page, open, scene }) => {

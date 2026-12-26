@@ -114,7 +114,7 @@ fn classifier_score_row(entry: ClassifierScore) -> impl IntoView {
                     {entry.score.map_or_else(|| "not recorded".to_string(), percent_text)}
                 </span>
             </div>
-            <div class="tqi-bar"><div class="tqi-bar-fill" style=format!("width:{bar_width_percent:.0}%")></div></div>
+            <div class="tqi-bar" style=format!("width:{bar_width_percent:.0}%")></div>
             <span class="muted" style="font-size:11px">{entry.origin}</span>
         </li>
     }
