@@ -38,9 +38,13 @@ async def _start_endless_read(storage: Storage) -> asyncio.Task:
 
 async def test_a_write_finishes_while_a_long_analytics_read_runs(storage) -> None:
     read = await _start_endless_read(storage)
-    await asyncio.wait_for(store_call(storage), WRITE_DEADLINE_S)
-    assert not read.done()
+    write = asyncio.create_task(store_call(storage))
+    finished_beside_the_read, _ = await asyncio.wait({write}, timeout=WRITE_DEADLINE_S)
+    read_still_ran = not read.done()
+    # Before the assertions: a write that waits for the read would hold up the whole run.
     await storage._require_analytics_read_db().interrupt()
+    await write
+    assert finished_beside_the_read and read_still_ran
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         await read
     assert len(await storage.label_summaries(EVERY_CALL)) == 1
