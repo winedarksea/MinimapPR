@@ -593,8 +593,8 @@ Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_
 
 **The camera strip, for 2G.** Take `use_camera_movements()` in a component body (not in an event handler). Whoever calls it must live as long as the page, not as long as a card (`work.rs` does).
 
-- Follow is on: `show(CameraMovement { key, camera_id, camera_name, text, phase: MovementPhase::Running })`. The strip shows "Running: {text}" and "Stop {camera_name}". Call `show` again with the same `key` to change the text.
-- Follow has ended: `end(key)`; the line goes 1.5 s later. The strip does not keep why it ended: show that in the menu and the camera panel.
+- Follow itself is done (`camera_movements/follow.rs`, from the camera's status). For another movement that goes on: `show(CameraMovement { key, camera_id, camera_name, text, phase: MovementPhase::Running })`. The strip shows "Running: {text}" and "Stop {camera_name}". Call `show` again with the same `key` to change the text.
+- It has ended: `end(key)`; the line goes 1.5 s later. The strip does not keep why it ended: show that in the menu and the camera panel.
 - Nobody knows whether it ended (no answer, status not loaded): `show` with `MovementPhase::Unknown`. It stays until a Stop is confirmed.
 - Stop is repeated each second until it is confirmed and every movement shown when it was pressed has ended, so call `end` as soon as the server says Follow is off. `is_stopping(camera_id)` is true meanwhile: start nothing new for that camera.
 - For a Stop elsewhere (camera panel) use `<StopCameraButton camera_id camera_name text on_press?>` and `stop_state(camera_id)`: the same path, with "Stop not confirmed: …" after 2 s without an answer.

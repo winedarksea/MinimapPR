@@ -13,9 +13,11 @@
 //! that was shown when it was pressed has ended.
 
 mod board;
+mod follow;
 mod stopping;
 mod strip;
 
 pub use board::{CameraMovement, MovementPhase, StopState};
+pub use follow::FOLLOW_TEXT;
 pub use stopping::{provide_camera_movements, use_camera_movements, CameraMovements};
 pub use strip::{StopCameraButton, CameraStrip};

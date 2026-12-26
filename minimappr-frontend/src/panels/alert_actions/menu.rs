@@ -27,6 +27,7 @@ fn tone_class(tone: OutcomeTone) -> &'static str {
         OutcomeTone::Good => "alert-action-outcome is-good",
         OutcomeTone::Bad => "alert-action-outcome is-bad",
         OutcomeTone::Unknown => "alert-action-outcome is-unknown",
+        OutcomeTone::Running => "alert-action-outcome is-running",
     }
 }
 

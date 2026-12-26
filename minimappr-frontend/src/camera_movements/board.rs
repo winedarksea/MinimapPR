@@ -81,6 +81,15 @@ impl MovementBoard {
         }
     }
 
+    /// The same movement under another key. A Stop pressed for it stays its Stop.
+    pub fn take_over(&mut self, key: &str, movement: CameraMovement) {
+        for press in self.stops.values_mut() {
+            press.movement_keys.iter_mut().filter(|pressed| *pressed == key).for_each(|pressed| *pressed = movement.key.clone());
+        }
+        self.movements.retain(|shown| shown.key != key);
+        self.show(movement);
+    }
+
     /// True when it was shown and had not ended.
     pub fn end(&mut self, key: &str) -> bool {
         match self.movements.iter_mut().find(|shown| shown.key == key && shown.phase != MovementPhase::Ended) {
@@ -201,11 +210,15 @@ impl MovementBoard {
                 movement_texts: Vec::new(),
                 stop: None,
             });
-            line.movement_texts.push(match movement.phase {
+            let text = match movement.phase {
                 MovementPhase::Running => format!("Running: {}", movement.text),
                 MovementPhase::Unknown => format!("Outcome unknown, it may still turn: {}", movement.text),
                 MovementPhase::Ended => format!("Ended: {}", movement.text),
-            });
+            };
+            // The alert and the camera's status can both tell of one Follow.
+            if !line.movement_texts.contains(&text) {
+                line.movement_texts.push(text);
+            }
         }
         for (camera_id, press) in &self.stops {
             let stop = self.stop_state(camera_id);
@@ -266,6 +279,25 @@ mod tests {
         board.end_stop("cam", 1);
         assert!(!board.is_stopping("cam"));
         assert!(board.is_open("later"));
+    }
+
+    #[test]
+    fn a_stop_stays_with_a_movement_that_gets_another_key() {
+        let mut board = board(&[("request", "cam", MovementPhase::Running)]);
+        board.press_stop(1, "cam", "cam");
+        board.stop_answered("cam", 1, 1, Ok(()));
+        board.take_over("request", movement("row", "cam", MovementPhase::Running));
+        assert!(!board.is_open("request"));
+        assert!(board.needs_another_stop("cam", 1), "it may have overtaken the request");
+        board.end("row");
+        assert!(!board.needs_another_stop("cam", 1));
+    }
+
+    #[test]
+    fn one_movement_known_from_two_sides_is_one_text() {
+        let mut board = board(&[("row", "cam", MovementPhase::Running)]);
+        board.show(CameraMovement { key: "status".into(), ..movement("row", "cam", MovementPhase::Running) });
+        assert_eq!(board.lines()[0].movement_texts, ["Running: row"]);
     }
 
     #[test]

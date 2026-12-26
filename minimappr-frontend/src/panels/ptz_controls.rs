@@ -1,8 +1,10 @@
 //! Hold-to-move buttons, Stop and the live angle readout for a PTZ camera.
 
 use crate::api::move_ptz_node;
+use crate::audio::clip_name::local_time_text;
 use crate::camera_movements::{use_camera_movements, CameraMovements, StopCameraButton, StopState};
-use crate::state::AppState;
+use crate::ptz_messages::describe_ptz_failure;
+use crate::state::{AppState, PtzFollowData};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -177,6 +179,50 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
     }
 }
 
+fn follow_state_text(follow: &PtzFollowData, time_text: impl Fn(i64) -> String) -> String {
+    let what = follow.label.as_deref().unwrap_or("a sound");
+    if follow.active {
+        let until = follow.until_ns.map(|ns| format!(", until {} at the latest", time_text(ns))).unwrap_or_default();
+        return format!("Following {what}{until}.");
+    }
+    let ended = follow.ended_ns.map(|ns| format!(" at {}", time_text(ns))).unwrap_or_default();
+    let reason = follow
+        .ended_reason_text
+        .clone()
+        .or_else(|| follow.ended_reason.as_deref().map(describe_ptz_failure))
+        .unwrap_or_else(|| "The server gave no reason.".to_string());
+    format!("Follow of {what} ended{ended}. {reason}")
+}
+
+/// Whom the camera follows, with Stop, or why it does not any more. Nothing when it never did.
+#[component]
+pub fn PtzFollowState(node_id: String) -> impl IntoView {
+    let state = use_context::<AppState>().expect("AppState");
+    let followed_node_id = node_id.clone();
+    let follow = Memo::new(move |_| {
+        state.ptz_nodes.with(|nodes| {
+            nodes.iter().find(|node| node.node_id == followed_node_id)?.ptz_status.as_ref()?.follow.clone()
+        })
+    });
+    // Apart from the text, so that Stop stays the same button while the status changes.
+    let is_following = Memo::new(move |_| follow.with(|follow| follow.as_ref().is_some_and(|follow| follow.active)));
+    view! {
+        <Show when=move || follow.with(Option::is_some)>
+            <div class="ptz-follow-state">
+                <span role="status">
+                    {move || follow.with(|follow| follow.as_ref().map(|follow| follow_state_text(follow, local_time_text)))}
+                </span>
+                {
+                    let node_id = node_id.clone();
+                    move || is_following.get().then(|| view! {
+                        <StopCameraButton camera_id=node_id.clone() camera_name=node_id.clone() text="Stop following" />
+                    })
+                }
+            </div>
+        </Show>
+    }
+}
+
 /// Where the camera points now, from the live status events.
 #[component]
 pub fn PtzAngleReadout(node_id: String) -> impl IntoView {
@@ -200,5 +246,25 @@ pub fn PtzAngleReadout(node_id: String) -> impl IntoView {
         >
             {move || readout.get().unwrap_or_else(|| "angle unknown".to_string())}
         </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ended_follow_has_its_reason_in_words() {
+        let mut follow =
+            PtzFollowData { active: true, label: Some("Coyote".into()), until_ns: Some(7), ..Default::default() };
+        let text = |follow: &PtzFollowData| follow_state_text(follow, |ns| format!("time {ns}"));
+        assert_eq!(text(&follow), "Following Coyote, until time 7 at the latest.");
+        follow.active = false;
+        follow.ended_ns = Some(5);
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. The server gave no reason.");
+        follow.ended_reason = Some("interlock:no_go_zone".into());
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. That point is in a no-go zone.");
+        follow.ended_reason_text = Some("The camera was stopped.".into());
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. The camera was stopped.");
     }
 }

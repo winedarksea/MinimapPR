@@ -2,7 +2,7 @@
 //! card: a card is rebuilt when its list changes, and a camera may still be turning then.
 
 use super::action_text::{
-    answer_text, offer_name, record_action_words, record_target_name, OutcomeTone, CAMERA_DESTINATION,
+    answer_text, offer_movement_text, offer_name, record_action_words, record_target_name, OutcomeTone, CAMERA_DESTINATION,
 };
 use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
 use crate::api::{ActionAnswer, ActionOffer, AlertActions, RequestProblem};
@@ -71,10 +71,23 @@ pub(super) struct AlertWork {
     pub is_settling: bool,
     /// The last one, after all earlier ones of which nobody knows how they went.
     pub outcomes: Vec<(RequestedAction, ActionAnswer)>,
-    /// Shown in the camera strip, and asked about until they end.
+    /// Shown in the camera strip, and asked about until they end. Also those of this page
+    /// that go on after their answer.
     moved_elsewhere: Vec<CameraMovement>,
     pub is_status_change_pending: bool,
     pub status_change_problem: Option<String>,
+}
+
+impl AlertWork {
+    /// The answer to a request that goes on says only that it began; its row says how it ended.
+    fn update_running_outcomes(&mut self, actions: &AlertActions) {
+        for (_, answer) in &mut self.outcomes {
+            let ActionAnswer::Recorded(shown) = answer else { continue };
+            if let Some(row) = actions.history.iter().find(|row| shown.running && row.id == shown.id) {
+                *shown = row.clone();
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +99,23 @@ pub struct AlertWorkBoard {
 
 fn is_unknown(request: &RequestedAction, answer: &ActionAnswer) -> bool {
     answer_text(answer, request.is_camera).tone == OutcomeTone::Unknown
+}
+
+/// Nothing says yet how it ended.
+fn is_open(request: &RequestedAction, answer: &ActionAnswer) -> bool {
+    matches!(answer_text(answer, request.is_camera).tone, OutcomeTone::Unknown | OutcomeTone::Running)
+}
+
+/// The row of an action that goes on after its answer, as Follow does.
+fn running_row_key(answer: &ActionAnswer) -> Option<String> {
+    match answer {
+        ActionAnswer::Recorded(record) if record.running => Some(row_key(&record.id)),
+        _ => None,
+    }
+}
+
+fn row_key(record_id: &str) -> String {
+    format!("row-{record_id}")
 }
 
 /// Call once in the app, after `provide_camera_movements`; views get it with `use_alert_work`.
@@ -161,6 +191,7 @@ impl AlertWorkBoard {
                 work.is_loading = false;
                 match answer {
                     Ok(actions) => {
+                        work.update_running_outcomes(&actions);
                         work.offered = Some(actions);
                         work.load_problem = None;
                     }
@@ -205,7 +236,7 @@ impl AlertWorkBoard {
             .filter(|record| Some((record.action.clone(), record.target_id.clone())) != own_request)
             .filter_map(|record| {
                 Some(CameraMovement {
-                    key: format!("row-{}", record.id),
+                    key: row_key(&record.id),
                     camera_id: record.target_id.clone()?,
                     camera_name: record_target_name(record, &actions.actions)?,
                     text: record_action_words(record),
@@ -245,7 +276,7 @@ impl AlertWorkBoard {
             }
             work.running = Some(request.clone());
             // One without a known end may still be going on.
-            work.outcomes.retain(|(request, answer)| is_unknown(request, answer));
+            work.outcomes.retain(|(request, answer)| is_open(request, answer));
             true
         });
         if !has_started {
@@ -255,7 +286,7 @@ impl AlertWorkBoard {
             key: format!("request-{}", request.number),
             camera_name: offer.target_name.clone().unwrap_or_else(|| camera_id.clone()),
             camera_id,
-            text: offer.label.clone(),
+            text: offer_movement_text(offer),
             phase: MovementPhase::Running,
         });
         if let Some(movement) = &movement {
@@ -264,20 +295,27 @@ impl AlertWorkBoard {
         let (alert_id, action, target_id) = (alert_id.to_string(), offer.action.clone(), offer.target_id.clone());
         spawn_local(async move {
             let answer = run_alert_action(&alert_id, &action, target_id.as_deref()).await;
+            // From here on the history tells when it ends.
+            let going_on = movement
+                .as_ref()
+                .and_then(|movement| Some(CameraMovement { key: running_row_key(&answer)?, ..movement.clone() }));
             if let Some(movement) = movement {
-                if is_unknown(&request, &answer) {
+                if let Some(going_on) = &going_on {
+                    self.cameras.take_over(&movement.key, going_on.clone());
+                } else if is_unknown(&request, &answer) {
                     self.cameras.show(CameraMovement { phase: MovementPhase::Unknown, ..movement });
                 } else {
                     self.cameras.end(&movement.key);
                 }
             }
-            let is_menu_open = self.change(&alert_id, |work| {
+            let must_load = self.change(&alert_id, |work| {
                 work.running = None;
                 work.is_settling = true;
                 work.outcomes.push((request, answer));
-                work.is_menu_open
+                work.moved_elsewhere.extend(going_on);
+                work.is_menu_open || !work.moved_elsewhere.is_empty()
             });
-            if is_menu_open {
+            if must_load {
                 self.load(&alert_id);
             }
             TimeoutFuture::new(SETTLING_MS).await;

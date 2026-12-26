@@ -1,9 +1,11 @@
 //! The words for an action: what it will do, and what became of it.
 
 use crate::api::{ActionAnswer, ActionOffer, ActionRecord, AimedAt};
+use crate::camera_movements::FOLLOW_TEXT;
 use crate::event_text::age_text;
 
 pub const CAMERA_DESTINATION: &str = "camera";
+pub const FOLLOW_ACTION: &str = "follow_with_camera";
 const PHOTO_ACTION: &str = "point_camera_and_save_photo";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +13,8 @@ pub enum OutcomeTone {
     Good,
     Bad,
     Unknown,
+    /// It has begun well and goes on.
+    Running,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +42,7 @@ pub fn record_action_words(record: &ActionRecord) -> String {
     match record.action.as_str() {
         "point_camera" => "Point camera".to_string(),
         PHOTO_ACTION => "Point camera and save photo".to_string(),
+        FOLLOW_ACTION => FOLLOW_TEXT.to_string(),
         "send_to_home_assistant" => "Send to Home Assistant".to_string(),
         other => other.replace('_', " "),
     }
@@ -54,6 +59,11 @@ pub fn record_target_name(record: &ActionRecord, offers: &[ActionOffer]) -> Opti
     Some(offered_name.unwrap_or_else(|| target_id.clone()))
 }
 
+/// For the camera strip.
+pub fn offer_movement_text(offer: &ActionOffer) -> String {
+    if offer.action == FOLLOW_ACTION { FOLLOW_TEXT.to_string() } else { offer.label.clone() }
+}
+
 /// What will move and to where, before anybody presses it.
 pub fn offer_effect(offer: &ActionOffer, now_ms: f64) -> Option<String> {
     if offer.destination != CAMERA_DESTINATION {
@@ -61,6 +71,13 @@ pub fn offer_effect(offer: &ActionOffer, now_ms: f64) -> Option<String> {
             .then(|| "Sends this alert to Home Assistant, also if it has it already.".to_string());
     }
     let camera = offer.target_name.as_deref().or(offer.target_id.as_deref()).unwrap_or("the camera");
+    if offer.action == FOLLOW_ACTION {
+        let what = offer.aimed_at.as_ref().and_then(|aimed_at| aimed_at.label.as_deref()).unwrap_or("the sound");
+        let heard = age_text(offer.aimed_at.as_ref().and_then(|aimed_at| aimed_at.heard_ns), now_ms);
+        return Some(format!(
+            "Keeps {camera} on {what}, last heard {heard}, until somebody stops it, the track is lost or the time is over."
+        ));
+    }
     let turn = match &offer.aimed_at {
         Some(aimed_at) => format!("Turns {camera} {}", direction_text(aimed_at, now_ms)),
         None => format!("Turns {camera}."),
@@ -99,14 +116,39 @@ fn unknown(why: &str, is_camera: bool) -> OutcomeText {
     OutcomeText { tone: OutcomeTone::Unknown, verdict: "Outcome unknown", explanation: format!("{why}{consequence}") }
 }
 
+/// Endings that say nothing against the request, only that it is over.
+const FOLLOW_ENDED_FROM_OUTSIDE: [&str; 9] = [
+    "manual_move", "calibration", "disarmed", "camera_reconnected", "camera_replaced", "camera_removed",
+    "server_shutdown", "replaced_by_follow", "follow_time_limit",
+];
+
+/// Tone, verdict and what comes before the reason, for a Follow that is over. None: as for any action.
+fn follow_ending(record: &ActionRecord) -> Option<(OutcomeTone, &'static str)> {
+    if record.action != FOLLOW_ACTION {
+        return None;
+    }
+    let failure_class = record.failure_class.as_deref().unwrap_or_default();
+    match record.status.as_str() {
+        "COMPLETED" => Some((OutcomeTone::Good, "")),
+        "REJECTED" | "FAILED" if record.detail.as_deref() == Some("followed_until_refused") => {
+            Some((OutcomeTone::Bad, "The next aim was not possible. "))
+        }
+        "REJECTED" if FOLLOW_ENDED_FROM_OUTSIDE.contains(&failure_class) => {
+            Some((OutcomeTone::Bad, "It had not aimed yet. "))
+        }
+        _ => None,
+    }
+}
+
 pub fn record_text(record: &ActionRecord) -> OutcomeText {
     let reason = record
         .reason
         .clone()
         .or_else(|| record.failure_class.clone())
         .unwrap_or_else(|| "No reason was recorded.".to_string());
-    let (tone, verdict, explanation) = match record.status.as_str() {
-        "COMPLETED" => {
+    let (tone, verdict, explanation) = match (follow_ending(record), record.status.as_str()) {
+        (Some((tone, before)), _) => (tone, "Ended", format!("{before}{reason}")),
+        (None, "COMPLETED") => {
             let remark = match record.detail.as_deref() {
                 Some("camera_moved_during_still") => "The camera was moved while the photo was taken.",
                 Some("handed_to_bridge") => "Handed over; Home Assistant does not confirm that it arrived.",
@@ -114,7 +156,7 @@ pub fn record_text(record: &ActionRecord) -> OutcomeText {
             };
             (OutcomeTone::Good, "Done", remark.to_string())
         }
-        "REJECTED" | "FAILED" => {
+        (None, "REJECTED" | "FAILED") => {
             let half_done = match record.detail.as_deref() {
                 Some("aimed_without_still") => "The camera turned, but no photo was saved. ",
                 Some("not_aimed") => "No photo was taken. ",
@@ -128,7 +170,10 @@ pub fn record_text(record: &ActionRecord) -> OutcomeText {
             };
             (OutcomeTone::Bad, verdict, format!("{half_done}{reason}"))
         }
-        "UNFINISHED" if record.running => (OutcomeTone::Unknown, "Still running", String::new()),
+        (None, "UNFINISHED") if record.running => {
+            let verdict = if record.action == FOLLOW_ACTION { "Following" } else { "Still running" };
+            (OutcomeTone::Running, verdict, String::new())
+        }
         _ => return unknown("The server ended before it stored a result.", record.destination == CAMERA_DESTINATION),
     };
     let unstored = if record.recorded { "" } else { " The server could not store this result." };
@@ -169,6 +214,26 @@ mod tests {
         assert!(said(json!({"status": "PAUSED"})).starts_with("Outcome unknown|"));
         let unknown = answer_text(&ActionAnswer::Unknown("HTTP 502".into()), true);
         assert!(unknown.explanation.contains("may have moved"));
+    }
+
+    #[test]
+    fn an_ended_follow_says_why_and_is_never_just_done() {
+        let follow = |changes: Value| {
+            let mut row = json!({"action": "follow_with_camera", "reason": "Why."});
+            row.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+            said(row)
+        };
+        assert_eq!(follow(json!({"detail": "stopped"})), "Ended|Why.");
+        assert_eq!(follow(json!({"detail": "new", "reason": null})), "Ended|No reason was recorded.");
+        assert_eq!(
+            follow(json!({"status": "FAILED", "failure_class": "timeout", "detail": "followed_until_refused"})),
+            "Ended|The next aim was not possible. Why."
+        );
+        assert_eq!(follow(json!({"status": "REJECTED", "failure_class": "disarmed"})), "Ended|It had not aimed yet. Why.");
+        assert_eq!(follow(json!({"status": "REJECTED", "failure_class": "stopped"})), "Stopped|Why.");
+        assert_eq!(follow(json!({"status": "REJECTED", "failure_class": "track_lost"})), "Refused|Why.");
+        assert_eq!(follow(json!({"status": "UNFINISHED", "running": true})), "Following|");
+        assert!(follow(json!({"status": "UNFINISHED"})).starts_with("Outcome unknown|"));
     }
 
     #[test]

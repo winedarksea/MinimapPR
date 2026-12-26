@@ -1,5 +1,5 @@
 use crate::api::{center_ptz_node, ptz_has_manual_controls, snapshot_ptz_node};
-use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzMoveControls};
+use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzFollowState, PtzMoveControls};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -136,6 +136,7 @@ pub fn PtzLiveView(
         }
     };
     let controls_node_id = node_id.clone();
+    let followed_node_id = node_id.clone();
 
     let on_capture = {
         let node_id = node_id.clone();
@@ -178,6 +179,7 @@ pub fn PtzLiveView(
             {move || frame_failed.get().then(|| view! {
                 <span class="daily-error" role="status">"No picture from the camera. Retrying."</span>
             })}
+            <PtzFollowState node_id=followed_node_id />
             {move || manual_controls.get().then(|| view! {
                 <PtzMoveControls node_id=controls_node_id.clone() message=move_message />
             })}

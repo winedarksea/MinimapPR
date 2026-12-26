@@ -1,5 +1,6 @@
 //! One line per camera that turns, or may turn, with its Stop.
 
+use super::follow::show_running_follows;
 use super::stopping::use_camera_movements;
 use leptos::prelude::*;
 
@@ -7,6 +8,7 @@ use leptos::prelude::*;
 #[component]
 pub fn CameraStrip() -> impl IntoView {
     let movements = use_camera_movements();
+    show_running_follows(movements);
     let lines = movements.lines();
     view! {
         <Show when=move || lines.with(|lines| !lines.is_empty())>

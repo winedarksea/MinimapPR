@@ -45,6 +45,11 @@ impl CameraMovements {
         self.change(|board| board.show(movement));
     }
 
+    /// Goes on as `movement`, without a moment in which it is not shown.
+    pub fn take_over(self, key: &str, movement: CameraMovement) {
+        self.change(|board| board.take_over(key, movement));
+    }
+
     /// Known to have ended. Nothing happens for a key that is not shown.
     pub fn end(self, key: &str) {
         if !self.is_shown(key) {
