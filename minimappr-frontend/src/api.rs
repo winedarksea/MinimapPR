@@ -10,6 +10,7 @@ mod linked_call;
 mod overlays;
 mod polling;
 mod ptz;
+mod config_save;
 mod refusal_text;
 mod rules;
 mod transcript_feed;
@@ -30,6 +31,7 @@ pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node,
 };
+pub use config_save::{patch_config, ConfigSaveProblem};
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
@@ -84,27 +86,6 @@ pub async fn delete_node(node_id: &str) -> Result<(), String> {
         } else {
             body
         })
-    }
-}
-
-pub async fn patch_config(
-    updates: serde_json::Value,
-) -> Result<crate::state::ConfigSnapshot, String> {
-    let resp = Request::patch("/api/v1/config")
-        .header("Content-Type", "application/json")
-        .body(serde_json::to_string(&updates).unwrap_or_default())
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if resp.ok() {
-        resp.json::<crate::state::ConfigSnapshot>()
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        let body = resp.text().await.unwrap_or_default();
-        Err(body)
     }
 }
 

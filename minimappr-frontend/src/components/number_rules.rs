@@ -2,6 +2,9 @@
 
 /// Above this, whole numbers no longer survive the trip through JSON in a browser.
 const LARGEST_EXACT_WHOLE_NUMBER: f64 = 9_007_199_254_740_991.0;
+/// Limit of every whole-number setting; `LARGEST_WHOLE_SETTING` of the server's
+/// `config_patch_field_rules.py`.
+const LARGEST_WHOLE_SETTING: f64 = u32::MAX as f64;
 
 /// Limits are those the server enforces: the form must not refuse what the server accepts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -57,7 +60,7 @@ impl NumberRules {
         if number.is_nan() || text.trim_start_matches(['+', '-']).starts_with(['i', 'I']) {
             return Err("is not a number".to_string());
         }
-        if number.is_infinite() || (self.whole && number.abs() > LARGEST_EXACT_WHOLE_NUMBER) {
+        if number.is_infinite() || (self.whole && number.abs() > LARGEST_WHOLE_SETTING) {
             return Err("is too large".to_string());
         }
         if self.whole && number.fract() != 0.0 {
@@ -97,6 +100,14 @@ pub fn json_number(number: f64) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_whole_number_rule_has_an_upper_limit() {
+        for rules in [NumberRules::required().whole(), NumberRules::optional().at_least(1.0).whole()] {
+            assert_eq!(rules.parse("4294967295"), Ok(Some(4_294_967_295.0)));
+            assert_eq!(rules.parse("5000000000"), Err("is too large".to_string()));
+        }
+    }
 
     #[test]
     fn typed_numbers_are_read_exactly() {

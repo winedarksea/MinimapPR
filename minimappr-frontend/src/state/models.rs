@@ -360,7 +360,7 @@ pub struct ConfigSnapshot {
     pub detection_min_confidence: f64,
     pub beamformer_type: String,
     pub tracking_filter: String,
-    pub fusion_worker_count: u32,
+    pub fusion_worker_count: f64,
     pub coordinate_mode: String,
     #[serde(default)]
     pub hass: HassConfigSnapshot,
@@ -377,7 +377,8 @@ fn default_classification_audio_source() -> String {
 
 /// Every field is `#[serde(default)]` with a default matching the backend, so an
 /// older backend that does not yet send the MQTT-bridge fields still
-/// deserializes rather than blanking the whole config snapshot.
+/// deserializes rather than blanking the whole config snapshot. Whole numbers are
+/// `f64` for the same reason: any stored value has to load to be corrected.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct HassConfigSnapshot {
     #[serde(default)]
@@ -389,8 +390,8 @@ pub struct HassConfigSnapshot {
     pub token: String,
     #[serde(default)]
     pub mqtt_host: String,
-    #[serde(default = "default_hass_mqtt_port")]
-    pub mqtt_port: u32,
+    #[serde(default = "default_hass_config_mqtt_port")]
+    pub mqtt_port: f64,
     #[serde(default)]
     pub mqtt_username: String,
     #[serde(default)]
@@ -398,7 +399,7 @@ pub struct HassConfigSnapshot {
     #[serde(default = "default_hass_client_id")]
     pub mqtt_client_id: String,
     #[serde(default = "default_hass_keepalive")]
-    pub mqtt_keepalive_seconds: u32,
+    pub mqtt_keepalive_seconds: f64,
     #[serde(default)]
     pub mqtt_tls_enabled: bool,
     #[serde(default)]
@@ -418,17 +419,17 @@ pub struct HassConfigSnapshot {
     #[serde(default = "default_hass_reconcile_interval")]
     pub reconcile_interval_seconds: f64,
     #[serde(default = "default_hass_queue_size")]
-    pub queue_size: u32,
+    pub queue_size: f64,
     #[serde(default = "default_hass_backoff_initial")]
     pub reconnect_backoff_initial_seconds: f64,
     #[serde(default = "default_hass_backoff_max")]
     pub reconnect_backoff_max_seconds: f64,
     #[serde(default = "default_hass_off_delay")]
-    pub detection_off_delay_seconds: u32,
+    pub detection_off_delay_seconds: f64,
     #[serde(default)]
     pub detection_classes: Vec<String>,
     #[serde(default = "default_hass_track_slot_count")]
-    pub track_slot_count: u32,
+    pub track_slot_count: f64,
     #[serde(default = "default_hass_spl_window")]
     pub zone_spl_window_seconds: f64,
     #[serde(default = "default_true")]
@@ -451,12 +452,16 @@ fn default_hass_mqtt_port() -> u32 {
     1883
 }
 
+fn default_hass_config_mqtt_port() -> f64 {
+    f64::from(default_hass_mqtt_port())
+}
+
 fn default_hass_client_id() -> String {
     "minimappr".to_string()
 }
 
-fn default_hass_keepalive() -> u32 {
-    60
+fn default_hass_keepalive() -> f64 {
+    60.0
 }
 
 fn default_hass_discovery_prefix() -> String {
@@ -483,8 +488,8 @@ fn default_hass_reconcile_interval() -> f64 {
     60.0
 }
 
-fn default_hass_queue_size() -> u32 {
-    2000
+fn default_hass_queue_size() -> f64 {
+    2000.0
 }
 
 fn default_hass_backoff_initial() -> f64 {
@@ -495,12 +500,12 @@ fn default_hass_backoff_max() -> f64 {
     60.0
 }
 
-fn default_hass_off_delay() -> u32 {
-    30
+fn default_hass_off_delay() -> f64 {
+    30.0
 }
 
-fn default_hass_track_slot_count() -> u32 {
-    8
+fn default_hass_track_slot_count() -> f64 {
+    8.0
 }
 
 fn default_hass_spl_window() -> f64 {
