@@ -13,6 +13,7 @@ use minimappr_core::protocol::wire_codes::{BirdEntityState, SpeciesScore};
 use minimappr_core::protocol::{FieldMessage, NodeId};
 
 use super::calls::{PictureCallAggregate, PictureDetectionEntry};
+use super::entities::PictureEntityEntry;
 use super::SessionPictureLimits;
 use crate::mesh_device_classification::FieldSpeciesScore;
 
@@ -45,7 +46,7 @@ pub(crate) struct SessionPictureBuilder {
     pub(super) clock_models: BTreeMap<u32, ClockModel>,
     /// Latest clock epoch per island, as the log stood when each entry applied.
     pub(super) island_clock_epochs: BTreeMap<u32, u32>,
-    pub(super) entities: BTreeMap<u64, (BirdEntityUpdate, Option<u32>)>,
+    pub(super) entities: BTreeMap<u64, PictureEntityEntry>,
     pub(super) couple_bearings: VecDeque<(u64, CoupleBearingRecord, Option<u32>)>,
     pub(super) detections: VecDeque<PictureDetectionEntry>,
     pub(super) calls: VecDeque<PictureCallAggregate>,
@@ -118,7 +119,8 @@ impl SessionPictureBuilder {
             self.entities.remove(&update.bird_entity_id);
         } else {
             let logged_epoch = self.island_clock_epochs.get(&update.island_id).copied();
-            self.entities.insert(update.bird_entity_id, (update, logged_epoch));
+            let entry = PictureEntityEntry::following(self.entities.get(&update.bird_entity_id), update, logged_epoch);
+            self.entities.insert(entry.update.bird_entity_id, entry);
         }
     }
 

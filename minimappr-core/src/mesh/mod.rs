@@ -48,6 +48,8 @@ mod host_couple_bearing;
 pub mod host_entity_restoration;
 pub mod host_entity_tracking;
 mod host_entity_call_attribution;
+#[cfg(test)]
+mod host_entity_position_tests;
 pub mod host_membership;
 pub mod host_message_handling;
 pub mod host_restoration;
