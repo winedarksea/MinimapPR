@@ -28,6 +28,7 @@ import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionEntryState
+import com.minimappr.field.session.entry.withoutAbandonedPermissionWait
 import com.minimappr.field.session.sessionLaunchParametersFromSettings
 import com.minimappr.field.ui.FieldApp
 import com.minimappr.field.ui.FieldAppActions
@@ -102,15 +103,20 @@ class FieldMainActivity : ComponentActivity() {
                 )
             }
         }
-        if (savedInstanceState == null) {
-            handleLaunchIntent(intent)
-        } else {
+        if (savedInstanceState != null) {
             // A rotation while the permission dialog is up must not drop the launch: the result
             // arrives at this new instance, and the Start flow would otherwise sit in Preparing.
             pendingLaunch = savedInstanceState.getBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
             pendingLaunch?.let { permissionFlow.restoreEntry(permissionsRequiredToEnter(it.sessionTransport(), launchIsAttended)) }
             launchAwaitingFocus = savedInstanceState.getBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
         }
+        // The board outlives an activity discarded with its prompt open.
+        val aStartIsWaiting = pendingLaunch != null || launchAwaitingFocus != null
+        val entryState = FieldSessionEntryBoard.state.value
+        val currentEntryState = entryState.withoutAbandonedPermissionWait(aStartIsWaiting)
+        // Only on a change: a running service publishes to the board from its own threads.
+        if (currentEntryState != entryState) FieldSessionEntryBoard.publish(currentEntryState)
+        if (savedInstanceState == null) handleLaunchIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
