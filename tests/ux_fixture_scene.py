@@ -39,8 +39,7 @@ METRES_PER_DEGREE_LON = 85_180.2
 NODE_POSITIONS_M = {"creek": (0.0, 0.0, 0.0), "orchard": (150.0, 40.0, 0.0), "ridge": (60.0, 170.0, 5.0)}
 NODE_LAST_SEEN_AGO_NS = {"creek": SECOND_NS, "orchard": 2 * SECOND_NS, "ridge": 2 * HOUR_NS}
 
-# The server has no separate status for a failed action at this base; package 0D adds one.
-FAILED_ACTION_ALERT_STATUS = AlertStatus.ESCALATED.value
+FAILED_ACTION_ALERT_STATUS = AlertStatus.ACTION_FAILED.value
 
 
 def geo_of(position_m: tuple[float, float, float]) -> GeoPoint:

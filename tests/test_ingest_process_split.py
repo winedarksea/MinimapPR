@@ -894,6 +894,14 @@ def test_split_api_role_proxies_fusion_status_to_ingest_worker(
             "offline_replay_mode": False,
             "drop_on_backpressure": True,
             "backpressure_drop_policy": "oldest",
+            "health": {"active_drought": True},
+            "trigger_funnel": {"opened_by_kind": {"onset": 4}},
+            "buffer_state": [{"sensor_id": "creek:ch0", "present": True}],
+            "omni_scanner": {"enabled": True, "running": True},
+            "alert_evidence": {},
+            "coyote_candidates": {},
+            "ingest_metadata_writer": {},
+            "audio_outage_recorder": {},
         },
     )
 
@@ -902,6 +910,10 @@ def test_split_api_role_proxies_fusion_status_to_ingest_worker(
 
     assert response.status_code == 200
     assert response.json()["realtime"]["pipeline_seconds_behind_realtime"] == 638.25
+    assert response.json()["health"] == {"active_drought": True}
+    assert response.json()["trigger_funnel"] == {"opened_by_kind": {"onset": 4}}
+    assert response.json()["buffer_state"] == [{"sensor_id": "creek:ch0", "present": True}]
+    assert response.json()["omni_scanner"] == {"enabled": True, "running": True}
     assert observed["url"] == "http://127.0.0.1:19091/api/v1/fusion/status"
     assert observed["method"] == "GET"
 

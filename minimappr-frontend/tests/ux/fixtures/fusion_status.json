@@ -1,6 +1,36 @@
 {
+ "alert_evidence": {
+  "clips_refused_by_memory_limit": 0,
+  "disk_space_low": false,
+  "held_audio_bytes": 0,
+  "outcomes": {},
+  "pending_clips": 0
+ },
+ "audio_outage_recorder": {
+  "failed_writes": 0,
+  "nodes_with_unsaved_changes": 0,
+  "waiting_records": 0
+ },
  "backpressure_drop_policy": "oldest",
+ "buffer_state": [],
+ "coyote_candidates": {
+  "candidates_seen": 0,
+  "clips_scored": 0,
+  "clips_without_score": 0
+ },
  "drop_on_backpressure": true,
+ "health": {
+  "active_drought": false,
+  "seconds_since_last_emission": null,
+  "seconds_since_last_trigger": null
+ },
+ "ingest_metadata_writer": {
+  "dropped_bit_reports": 0,
+  "failed_writes": 0,
+  "pending_bit_reports": 0,
+  "pending_nodes": 0,
+  "replaced_environment_entries": 0
+ },
  "last_error": null,
  "last_trigger_ns": 0,
  "metrics": {
@@ -149,6 +179,31 @@
   "triggers_enqueued": 0
  },
  "offline_replay_mode": false,
+ "omni_scanner": {
+  "clearest_channel_gate_enabled": false,
+  "enabled": true,
+  "errors": 0,
+  "high_band_reference_mic_enabled": false,
+  "high_band_reference_renders": 0,
+  "high_band_reference_skipped_no_geometry": 0,
+  "interval_seconds": 30.0,
+  "last_noise_floor_peak_excess_db": null,
+  "min_rms": 0.001,
+  "noise_floor_relative_db": 10.0,
+  "noise_floor_relative_gate_enabled": true,
+  "overruns": 0,
+  "running": true,
+  "scans_admitted_noise_floor_relative": 0,
+  "scans_completed": 0,
+  "scans_listening_concealed": 0,
+  "scans_new_part_only": 0,
+  "scans_skipped_no_audio": 0,
+  "scans_skipped_no_new_audio": 0,
+  "scans_skipped_node_position_missing": 0,
+  "scans_skipped_rms": 0,
+  "shortest_clip_seconds": 3.0,
+  "window_seconds": 21.0
+ },
  "queue": {
   "absorbed_call_rules_depth": 0,
   "absorbed_call_rules_max": 512,
@@ -206,6 +261,10 @@
  },
  "registered_nodes": 0,
  "started": true,
+ "trigger_funnel": {
+  "trigger_rejections_by_reason": {},
+  "triggers_opened_by_kind": {}
+ },
  "workers": {
   "classification_running": 2,
   "configured": 2,

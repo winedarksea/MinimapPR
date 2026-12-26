@@ -187,8 +187,13 @@ async def test_a_target_waits_out_the_rate_limit_and_can_still_be_replaced(stora
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answer", ["acknowledged", "dismissed", "escalated"])
-async def test_an_answer_given_while_the_camera_moves_is_kept(storage: Storage, answer: str) -> None:
+@pytest.mark.parametrize(
+    ("answer", "camera_status"),
+    [("acknowledged", "REJECTED"), ("dismissed", "REJECTED"), ("acknowledged", "COMPLETED")],
+)
+async def test_an_answer_given_while_the_camera_moves_is_kept(
+    storage: Storage, answer: str, camera_status: str
+) -> None:
     camera = _HeldCamera()
     workers = _workers(camera, storage)
     await workers.queue(await _request(storage, "alert"))
@@ -196,9 +201,7 @@ async def test_an_answer_given_while_the_camera_moves_is_kept(storage: Storage, 
     await storage.update_alert_status(
         alert_id="alert", status=answer, updated_ns=time.time_ns(), payload_patch={"operator_reason": "seen"}
     )
-    camera.result = ExecutionResult(
-        status="COMPLETED" if answer == "escalated" else "REJECTED", failure_class="held_by_manual"
-    )
+    camera.result = ExecutionResult(status=camera_status, failure_class="held_by_manual")
     camera.release.set()
     await _until(lambda: not workers.busy_node_ids)
     alert = await stored_alert(storage, "alert")
@@ -216,8 +219,8 @@ async def test_a_stuck_or_failing_request_does_not_end_the_worker(storage: Stora
     await workers.queue(await _request(storage, "next"))
     await _until(lambda: not workers.busy_node_ids)
     assert camera.ended == 2
-    assert await _outcome(storage, "stuck") == ("escalated", "FAILED", "timeout")
-    assert await _outcome(storage, "next") == ("escalated", "FAILED", "timeout")
+    assert await _outcome(storage, "stuck") == ("action_failed", "FAILED", "timeout")
+    assert await _outcome(storage, "next") == ("action_failed", "FAILED", "timeout")
 
     async def _broken(*args, **kwargs):
         raise RuntimeError("http://user:secret@camera/ broke")
@@ -225,7 +228,7 @@ async def test_a_stuck_or_failing_request_does_not_end_the_worker(storage: Stora
     camera.slew_to_target = _broken  # type: ignore[method-assign]
     await workers.queue(await _request(storage, "broken"))
     await _until(lambda: not workers.busy_node_ids)
-    assert await _outcome(storage, "broken") == ("escalated", "FAILED", "RuntimeError")
+    assert await _outcome(storage, "broken") == ("action_failed", "FAILED", "RuntimeError")
     assert "secret" not in str(await stored_alert(storage, "broken"))
 
 

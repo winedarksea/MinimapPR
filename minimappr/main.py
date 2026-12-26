@@ -52,6 +52,7 @@ from minimappr.api.capture_route_support import (  # recording objects contract 
     capture_pipeline_status as _capture_pipeline_status,
     sensor_ids_from_node_row as _sensor_ids_from_node_row,
 )
+from minimappr.api.frontend_navigation import is_page_address
 from minimappr.api.hass_routes import (
     HASS_ROUTE_PREFIX,
     hass_router,
@@ -63,6 +64,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
+from minimappr.api.plain_json_values import plain_json_value
 from minimappr.api.process_memory_routes import collect_process_memory_by_role, process_memory_router
 from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
 from minimappr.api.config_patch_validation import (
@@ -226,6 +228,7 @@ from minimappr.calibration.bundle import build_ground_truth_payload, write_bundl
 from minimappr.calibration.bundle_validation import validate_calibration_artifact_directory
 from minimappr.calibration.embeddings import extract_embedding_npy
 from minimappr.models import (
+    OPEN_ALERT_STATUSES,
     BITReport,
     CalibrationGroundTruthEvent,
     CalibrationGroundTruthIn,
@@ -1795,13 +1798,12 @@ async def spa_fallback_404_handler(request: Request, exc: StarletteHTTPException
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     index = frontend_dir / "index.html"
-    request_path = request.url.path
+    # Decoded, unlike ``request.url.path``.
+    request_path = request.scope["path"]
     is_frontend_navigation = (
         request.method == "GET"
         and index.is_file()
-        and not request_path.startswith("/api/")
-        and not request_path.startswith("/ws/")
-        and "." not in Path(request_path).name
+        and is_page_address(request_path)
     )
     if is_frontend_navigation:
         return FileResponse(index)
@@ -3576,7 +3578,7 @@ async def fusion_status(request: Request) -> dict:
                 endpoint_path="/api/v1/fusion/status",
             )
         raise HTTPException(status_code=503, detail="Fusion pipeline runs in the ingest process")
-    return await state.fusion_node.status()
+    return plain_json_value(await state.fusion_node.status())
 
 
 @app.get("/api/v1/diagnostics/summary")
@@ -4154,11 +4156,13 @@ async def cop_status(request: Request) -> CopStatusResponse:
     )
     recent_window_ns = now_ns - 300_000_000_000
     recent_alert_count = await state.storage.recent_alert_count(since_ns=recent_window_ns)
+    open_alerts = await state.storage.count_alerts(statuses=OPEN_ALERT_STATUSES)
     return CopStatusResponse(
         active_nodes=node_counts["online_nodes"],
         degraded_nodes=node_counts["degraded_nodes"],
         offline_nodes=node_counts["offline_nodes"],
         active_tracks=active_tracks,
+        open_alerts=open_alerts,
         recent_alert_count=recent_alert_count,
     )
 

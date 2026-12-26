@@ -82,8 +82,7 @@ test("the static server treats paths as the real one does", async ({ request, ba
   expect(await type("/audio-interop.js")).toContain("javascript");
   expect(await status("/audio/d/audio-interop.js")).toBe(404);
   expect(await status("/api/v1/nope")).toBe(404);
-  // As the server does today; package 0D changes both together.
-  expect(await status("/analysis/labels/St.%20Vincent%20Amazon")).toBe(404);
+  expect(await type("/analysis/labels/St.%20Vincent%20Amazon")).toContain("text/html");
 });
 
 test("an address without an answer and a foreign host are reported", async ({ page, open, api }) => {

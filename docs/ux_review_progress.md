@@ -559,7 +559,7 @@ without detection or track, two zones, and older calls behind the Analysis pages
 `tests/ux_fixture_recorder.py` stores it in a real database and saves what the API answers. `tests/test_ux_fixture_contract.py` fails
 when the server's answer changes. After a deliberate change, or a merge conflict in `fixtures/`, run
 `UX_FIXTURES_UPDATE=1 python -m pytest tests/test_ux_fixture_contract.py` and commit the difference. Never edit the JSON by hand.
-A field the server does not send yet (`health` before 0D) belongs in a test's override, not in the fixtures.
+A field the server does not send yet belongs in a test's override, not in the fixtures.
 
 **Known faults** (`known-faults.spec.js`): R1 (1A), R2 (1B), M4 (1C), M2 and the dropped map data (1E), M1 (1F). The package that repairs one removes
 its `faultUntil` line; a repaired fault with the line still there fails the run.
