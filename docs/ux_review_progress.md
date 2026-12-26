@@ -21,26 +21,26 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | fix round 3 | open: label and category must merge as one; stale form can overwrite a newer edit |
+| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
 | 1C | fix round 3 | `1C.spec.js:220` (dock scroll position after rows move) fails on the stack, not on the branch |
 | 1D | done | checked; small defects fixed |
 | 1E | done | checked; small defects fixed |
-| 1F | fix round 2 | open: false "Detection has stopped" on a quiet site; failed-feed texts |
+| 1F | in recheck | round 2 stacked; new `core/detection_progress.py` |
 | 1G | done | checked |
-| 1H | fix round 2 | open: heat weight; double count in paging; read-only analytics connection; also owns the flaky map specs 1C:38 and 1H:58 |
+| 1H | in recheck | round 2 stacked; read-only analytics connection; both flaky map specs were app faults, fixed |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
 | 1L | done | checked; nothing run on the phone |
 | 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Open for the user: relay tokens in a header are probably readable in `wrangler tail` |
-| 2A | in work |  |
+| 2A | in work | toggle is named "Include uncertain": it selects by ID score, not loudness |
 | 2B | in work |  |
-| 2C | in check |  |
-| 2D | in check |  |
-| 2E | fix round 2 | conditions 1-9 pass off the device; open: headline can give a new call an older position; bird label covered in the scene |
-| 2F | in work | same implementer as 2E, branch started from `ux/2E` |
-| 2G | not started | |
+| 2C | fix round 2 | open: Stop must stay reachable whatever the list shows; Stop without an answer; missing-clip text in the review player |
+| 2D | fix round 2 | open: condition 6, outline can be lost during a slow save |
+| 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
+| 2F | in work | built; now: unusual species from the 0.25 floor, marked uncertain below 0.7 |
+| 2G | in work | server part first; page part uses 2C's Stop strip |
 | 3 | not started | |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
@@ -72,6 +72,22 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 | Browser Field | fix and reorder; no redesign |
 | Field Stop | confirm only when hosting others; then a text-only "Heard this session" list |
 | Extra scope | settings data loss, phone-size UI, zone editing, alerts and playback |
+
+**Decided by the user during the build**
+
+- "Uncertain" means classifier probability plus how unlikely the species is at that place. Loudness, level or SNR alone never makes a call uncertain.
+- The old debug app on the Pixel was replaced; its data is not restored.
+- Relay tokens may be readable in `wrangler tail` for now.
+
+**Release notes**
+
+- Deploy the relay Worker before, or together with, the web page: a new page cannot connect to an old Worker. No deploy is part of this work.
+- Improve log security later: since 1M the relay tokens travel in the `Sec-WebSocket-Protocol` header, which Cloudflare's log redaction does not cover.
+- Do not mix an old server with the new bundle or the reverse: the alert count field changed.
+- Analysis totals rise: counts now include calls below `detection_min_confidence`.
+- Fusion Workers is limited to 1-64.
+
+**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower. The server has no location-unlikeliness marking; only the Field app has.
 
 **Choices in the approved plan. A checker must not report these as faults.**
 
