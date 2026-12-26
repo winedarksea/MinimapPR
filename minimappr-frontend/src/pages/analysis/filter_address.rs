@@ -3,6 +3,7 @@
 
 use crate::analysis_filters::{AnalysisFilterValues, AnalysisPeriod, RollingWindow};
 use crate::browser_time_zone::browser_time_zone;
+use crate::pages::analysis::count_basis::basis_name;
 use crate::url_encoding::{decode_query_component, encode_uri_component_pure};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_location, use_navigate};
@@ -134,22 +135,23 @@ fn label_in_history_path(path: &str) -> Option<String> {
     decode_query_component(&encoded.replace('+', "%2B")).filter(|label| !label.is_empty())
 }
 
-/// The filters every counting request carries besides its period: "&tz=…&classifier=…".
+/// The filters every counting request carries besides its period: "&basis=…&tz=…&classifier=…".
 pub fn shared_request_parameters(values: &AnalysisFilterValues) -> String {
-    [("tz", &values.time_zone), ("classifier", &values.classifier)]
+    let basis = Some(values.basis.as_parameter().to_string());
+    [("basis", &basis), ("tz", &values.time_zone), ("classifier", &values.classifier)]
         .into_iter()
         .filter_map(|(name, value)| Some(format!("&{name}={}", encode_uri_component_pure(value.as_ref()?))))
         .collect()
 }
 
-/// "Last 7 days · classifier BirdNET · time zone America/Chicago"
+/// "Last 7 days · classifier BirdNET · corrected names · time zone America/Chicago"
 pub fn filter_summary_text(period_text: &str, values: &AnalysisFilterValues) -> String {
     let classifier = match &values.classifier {
         Some(classifier) => format!("classifier {classifier}"),
         None => "all classifiers".to_string(),
     };
     let zone = values.time_zone.as_deref().unwrap_or("unknown");
-    format!("{period_text} · {classifier} · time zone {zone}")
+    format!("{period_text} · {classifier} · {} · time zone {zone}", basis_name(values.basis).to_lowercase())
 }
 
 /// Changes the period in the address.
@@ -170,6 +172,7 @@ pub fn WindowButton(filters: AnalysisFilters, window: RollingWindow) -> impl Int
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis_filters::CountBasis;
 
     #[test]
     fn a_label_survives_its_history_path() {
@@ -202,10 +205,17 @@ mod tests {
     fn the_summary_names_period_classifier_and_zone() {
         let mut values = AnalysisFilterValues::with_default_window(RollingWindow::SevenDays);
         values.time_zone = Some("America/Chicago".to_string());
-        assert_eq!(filter_summary_text("Last 7 days", &values), "Last 7 days · all classifiers · time zone America/Chicago");
-        assert_eq!(shared_request_parameters(&values), "&tz=America%2FChicago");
+        assert_eq!(
+            filter_summary_text("Last 7 days", &values),
+            "Last 7 days · all classifiers · corrected names · time zone America/Chicago"
+        );
+        assert_eq!(shared_request_parameters(&values), "&basis=corrected&tz=America%2FChicago");
+        values.basis = CountBasis::Model;
         values.classifier = Some("birdnet".to_string());
-        assert_eq!(shared_request_parameters(&values), "&tz=America%2FChicago&classifier=birdnet");
-        assert_eq!(filter_summary_text("Last 7 days", &values), "Last 7 days · classifier birdnet · time zone America/Chicago");
+        assert_eq!(shared_request_parameters(&values), "&basis=model&tz=America%2FChicago&classifier=birdnet");
+        assert_eq!(
+            filter_summary_text("Last 7 days", &values),
+            "Last 7 days · classifier birdnet · model names · time zone America/Chicago"
+        );
     }
 }

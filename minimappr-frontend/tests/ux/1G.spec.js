@@ -10,7 +10,7 @@ const filtersOf = (request) => Object.fromEntries(["window", "classifier", "tz"]
 const dailyAnswer = (starts, end, overrides = {}) => ({
   mode: "calendar", tz: "America/Chicago", today: "2026-12-02", hours: starts.length, start: starts[0], end,
   bucket_starts: starts, labels: ["American Robin"], counts: [starts.map(() => 1)], label_totals: [starts.length],
-  bucket_totals: starts.map(() => 1), ...overrides,
+  bucket_totals: starts.map(() => 1), label_count: 1, total: starts.length, basis: "corrected", ...overrides,
 });
 
 test("label detail keeps the period, classifier and zone of the list, and says so", async ({ page, open, api }) => {
@@ -21,17 +21,17 @@ test("label detail keeps the period, classifier and zone of the list, and says s
   await row.getByRole("link", { name: /Detail/ }).click();
 
   const summary = page.locator(".analysis-filter-summary");
-  await expect(summary).toHaveText("Last 7 days · classifier birdnet · time zone America/Chicago");
+  await expect(summary).toHaveText("Last 7 days · classifier birdnet · corrected names · time zone America/Chicago");
   await expect(page.getByText("Hour of day")).toBeVisible();
   const asked = { window: "7d", classifier: "birdnet", tz: "America/Chicago" };
   expect(api.requestsTo(LABEL_DETAIL).map(filtersOf)).toEqual([asked]);
 
   await page.getByRole("button", { name: "24h", exact: true }).click();
-  await expect(summary).toHaveText("Last 24 hours · classifier birdnet · time zone America/Chicago");
+  await expect(summary).toHaveText("Last 24 hours · classifier birdnet · corrected names · time zone America/Chicago");
   expect(filtersOf(last(api.requestsTo(LABEL_DETAIL)))).toEqual({ ...asked, window: "24h" });
 
   await page.reload();
-  await expect(summary).toHaveText("Last 24 hours · classifier birdnet · time zone America/Chicago");
+  await expect(summary).toHaveText("Last 24 hours · classifier birdnet · corrected names · time zone America/Chicago");
   await expect(page.locator(".classifier-chip.active")).toContainText("birdnet");
   expect(filtersOf(last(api.requestsTo(LABEL_DETAIL)))).toEqual({ ...asked, window: "24h" });
 });

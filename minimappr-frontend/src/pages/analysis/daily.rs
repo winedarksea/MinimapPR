@@ -1,5 +1,6 @@
 use crate::analysis_filters::{AnalysisPeriod, CalendarDay, RollingWindow};
 use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::count_basis::call_total_text;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::hour_headings::{date_and_minute, hour_headings, HourHeading};
 use leptos::prelude::*;
@@ -20,7 +21,11 @@ struct DailyResponse {
     /// Local start of every bucket with its offset; as many as each row of
     /// `counts`: 23 to 25 for a calendar day.
     bucket_starts: Vec<String>,
+    /// The most heard of `label_count` labels.
     labels: Vec<String>,
+    label_count: u32,
+    /// The calls of all labels, shown or not.
+    total: u32,
     counts: Vec<Vec<u32>>,
     label_totals: Vec<u32>,
     bucket_totals: Vec<u32>,
@@ -111,6 +116,14 @@ pub fn DailyDetectionsView() -> impl IntoView {
                     {move || match answer.get() {
                         AnalysisAnswer::Loaded(daily) => daily.period_text(),
                         AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => "—".into(),
+                    }}
+                </span>
+                <span class="analysis-count-summary">
+                    {move || match answer.get() {
+                        AnalysisAnswer::Loaded(daily) => {
+                            call_total_text(daily.total, daily.label_count, daily.labels.len())
+                        }
+                        AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => String::new(),
                     }}
                 </span>
                 <span
