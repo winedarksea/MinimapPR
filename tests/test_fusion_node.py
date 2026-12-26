@@ -1111,13 +1111,17 @@ async def test_birdnet_chunked_dispatch_limits_same_chunk_retries(tmp_path: Path
         )
         assert response.triggered is True
 
-    await asyncio.sleep(0.25)
-
-    status = await fusion.status()
-    assert classifier.calls == 2
-    assert status["metrics"]["birdnet_chunk_dispatches_suppressed"] == 1
-
+    # Each of the three frames ends as a classifier call or as a suppressed dispatch.
+    deadline = asyncio.get_running_loop().time() + 20.0
+    while True:
+        status = await fusion.status()
+        suppressed = status["metrics"]["birdnet_chunk_dispatches_suppressed"]
+        if classifier.calls + suppressed >= 3 or asyncio.get_running_loop().time() > deadline:
+            break
+        await asyncio.sleep(0.02)
     await fusion.stop()
+    assert (classifier.calls, suppressed) == (2, 1)
+
     await storage.close()
 
 

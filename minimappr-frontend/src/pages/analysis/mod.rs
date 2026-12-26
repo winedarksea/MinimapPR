@@ -2,6 +2,7 @@ mod answer;
 mod call_table;
 pub mod calls;
 mod count_basis;
+mod current_request;
 pub mod daily;
 mod daily_matrix;
 mod filter_address;
@@ -12,6 +13,7 @@ mod keyboard_place;
 mod label_history;
 pub mod labels;
 mod links;
+mod loading_notice;
 mod period;
 mod zoned_time;
 

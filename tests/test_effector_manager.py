@@ -439,7 +439,7 @@ async def test_disarming_drops_a_pending_home_return(tmp_path: Path, monkeypatch
     assert (await manager.slew_to_target("cam-1", (10.0, 0.0, 0.0))).status == "COMPLETED"
     await manager.disarm("cam-1")
     # As after a still that was being taken during the disarm.
-    manager._schedule_home_return(manager._runtimes["cam-1"])
+    manager._schedule_home_return(manager._runtimes["cam-1"], manager.movement_permit("cam-1"))
     await asyncio.sleep(0.15)
     assert driver.home_calls == 0
     await manager.stop()

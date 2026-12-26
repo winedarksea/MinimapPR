@@ -167,18 +167,6 @@ test("a slow record is waited for before a call decided elsewhere could be confi
   expect(api.requestsTo(REVIEW)).toHaveLength(1);
 });
 
-test("a decided call that a person opens is shown with its decision and a way on", async ({ page, open, scene }) => {
-  await openReview(page, open);
-  decideElsewhere(scene, "call-2", "rejected");
-  await rows(page).nth(2).getByRole("button").click();
-  await expect(panelOf(page)).toContainText("This call has a decision: rejected.");
-  await expect(openCall(page)).toHaveText("call-2");
-  await button(panelOf(page), "Next call").focus();
-  await page.keyboard.press("Enter");
-  await expect(openCall(page)).toHaveText("call-3");
-  await expect(panelOf(page)).toBeFocused();
-});
-
 test("a call ahead of the server's clock is not called old", async ({ page, open, api, scene }) => {
   const call = scene.review_queue.calls[0];
   api.override(LOOKUP, { status: 200, json: { scope: scene.review_queue.scope, call, not_listed_because: ["ahead_of_clock"] } });

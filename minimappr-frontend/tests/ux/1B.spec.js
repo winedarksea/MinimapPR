@@ -255,6 +255,7 @@ test("the model's label and the person's decision stand side by side", async ({ 
   await open("/audio/d/call-0");
   await expect(fact(page, "Model label")).toHaveText(/^American Robin\s+ID score 95%$/);
   await expect(fact(page, "Decision")).toHaveText("Corrected to Song Sparrow");
+  await page.getByRole("button", { name: "Change decision", exact: true }).click();
   await page.getByRole("button", { name: "Reject", exact: true }).click();
   await expect(fact(page, "Decision")).toContainText("Rejected");
   await expect(fact(page, "Model label")).toContainText("American Robin");

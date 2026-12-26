@@ -215,6 +215,18 @@ class HeardSessionCollectorTest {
         assertEquals(emptyList(), collector.finishAt(7, poll(7, listOf(robin(1)))).calls)
     }
 
+    /** The other phone's late report alone, of a sound that is not listed, is no better window. */
+    @Test
+    fun aThinnerRecordOfAnUnlistedSoundRemovesNoBird() {
+        for (otherLabel in listOf(dogId, humanId, 9_999u, null)) {
+            val collector = collector()
+            collector.absorbAt(5, poll(5, listOf(call(1u, SECOND_NS, 0.8f, listOf(selfId, partnerId), windowCount = 2u))))
+            collector.absorbAt(6, poll(6, emptyList()))
+            val thinner = call(1u, SECOND_NS, 0.9f, listOf(partnerId), label = otherLabel, windowCount = 1u)
+            assertEquals(listOf("American Robin"), collector.finishAt(7, poll(7, listOf(thinner))).calls.map { it.commonName }, "label $otherLabel")
+        }
+    }
+
     @Test
     fun aCallLeftOutAtTheLimitStaysOutWhenItReturns() {
         val collector = collector(HeardSessionConfiguration(maximumCallCount = 3))

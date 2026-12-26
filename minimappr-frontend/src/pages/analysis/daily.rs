@@ -4,6 +4,7 @@ use crate::pages::analysis::count_basis::{basis_name, call_total_text};
 use crate::pages::analysis::daily_matrix::DailyMatrix;
 use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
 use crate::pages::analysis::hour_headings::date_and_minute;
+use crate::pages::analysis::loading_notice::LoadingNotice;
 use leptos::prelude::*;
 use serde::Deserialize;
 
@@ -138,7 +139,7 @@ pub fn DailyDetectionsView() -> impl IntoView {
             </div>
 
             {move || match answer.get() {
-                AnalysisAnswer::Loading => view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                AnalysisAnswer::Loading => view! { <div class="empty-state"><LoadingNotice slow_text=" The server needs longer than usual." /></div> }.into_any(),
                 AnalysisAnswer::Failed(_) => ().into_any(),
                 AnalysisAnswer::Loaded(daily) if daily.labels.is_empty() => {
                     view! { <div class="empty-state">"No detections in this period"</div> }.into_any()

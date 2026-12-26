@@ -15,7 +15,7 @@ use leptos_router::NavigateOptions;
 use open_call::OpenCall;
 use queue_list::ReviewQueueList;
 use queue_state::ReviewQueue;
-use queue_text::{not_saved_text, passed_over_text};
+use queue_text::{passed_over_text, unfinished_text};
 pub use review_address::review_address;
 use review_address::{read_review_query, REVIEW_PATH};
 use wasm_bindgen::JsCast;
@@ -65,18 +65,25 @@ pub fn ReviewPage() -> impl IntoView {
                 true
             });
         }),
+        on_next: Callback::new(move |()| {
+            keep_focus_through(&|| {
+                queue.go_to_next_call();
+                true
+            });
+        }),
         may_decide: queue.may_decide.into(),
         on_record_loaded: Callback::new(move |call_id: String| queue.take_loaded_record(&call_id)),
     };
-    let on_next_call = Callback::new(move |()| {
-        keep_focus_through(&|| {
-            queue.go_to_next_call();
-            true
-        });
-    });
     let on_review_outcome = Callback::new(move |outcome| {
         keep_focus_through(&|| queue.take_save_outcome(&outcome));
     });
+    let discard = move |detection_id: String| {
+        drafts.update(|drafts| drafts.discard(&detection_id));
+        // The button went with its message.
+        if let Some(panel) = panel.get_untracked() {
+            let _ = panel.focus();
+        }
+    };
     let leave_text_field = move |event: web_sys::KeyboardEvent| {
         let is_in_text_field = event
             .target()
@@ -97,19 +104,26 @@ pub fn ReviewPage() -> impl IntoView {
                 node_ref=panel
                 on:keydown=leave_text_field
             >
-                {move || queue.calls_not_saved().into_iter().map(|(call, status)| view! {
-                    <div class="daily-error" role="alert">
-                        {not_saved_text(&call.label, &status)}
-                        " "
-                        <button type="button" class="btn-sm" on:click=move |_| queue.open(call.id.clone())>
-                            "Go back to it"
-                        </button>
-                    </div>
+                {move || queue.unfinished_elsewhere().into_iter().map(|review| {
+                    let id = StoredValue::new(review.detection_id);
+                    view! {
+                        <div class="daily-error" role="alert">
+                            {unfinished_text(&review.label, &review.status)}
+                            " "
+                            <button type="button" class="btn-sm" on:click=move |_| queue.open(id.get_value())>
+                                "Go back to it"
+                            </button>
+                            " "
+                            <button type="button" class="btn-sm" on:click=move |_| discard(id.get_value())>
+                                "Discard"
+                            </button>
+                        </div>
+                    }
                 }).collect_view()}
                 <p class="review-passed-over" role="status">
                     {move || queue.passed_over.with(|calls| passed_over_text(calls))}
                 </p>
-                <OpenCall queue queue_host on_review_outcome on_next_call />
+                <OpenCall queue queue_host on_review_outcome />
             </section>
         </div>
     }

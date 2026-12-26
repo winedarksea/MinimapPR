@@ -79,6 +79,8 @@ test("a zone is added with the mouse, point by point", async ({ page, open, api,
   expect(await drawnRing(map)).toEqual([]);
 });
 
+const FINGER_REST_MS = 300;
+
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
@@ -107,10 +109,11 @@ test.describe("touch", () => {
     for (const part of [0.3, 0.6, 1]) {
       await touch("touchMove", { x: from.x + (60 - from.x) * part, y: from.y + (below + 230 - from.y) * part });
     }
+    // The finger rests before it lifts. Else Chromium takes the drag for a fling, and the next tap only stops that.
+    await page.waitForTimeout(FINGER_REST_MS);
+    await touch("touchMove", { x: 60, y: below + 230 });
     await touch("touchEnd");
     await expect(points(page)).toHaveCount(3);
-    // A tap in the same moment as the end of the drag can get lost while the map is redrawn.
-    await waitForStillMap(page);
     await editor(page).getByLabel("Name", { exact: true }).fill("Gate");
     await button(editor(page), "Save zone").tap();
     await expect(editor(page)).toHaveCount(0);

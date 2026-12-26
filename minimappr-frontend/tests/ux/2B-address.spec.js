@@ -6,7 +6,7 @@ const HEATMAP = "GET /api/v1/analytics/heatmap";
 const CALLS = "GET /api/v1/analytics/detections";
 const LABELS = "GET /api/v1/analytics/labels";
 const CALL_PAGE = "/audio/d/call-0";
-const REQUEST_LIMIT_MS = 10_000;
+const SLOW_NOTICE_MS = 10_000;
 const topBarLink = (page, name) => page.locator(".topbar-nav").getByRole("link", { name });
 const last = (requests) => requests[requests.length - 1];
 const focused = (page) => page.locator(":focus");
@@ -119,17 +119,75 @@ test("a readable address has no such notice, and a new choice ends it", async ({
   await expect(notice(page)).toHaveCount(0);
 });
 
-test("without an answer the page stops waiting and says so", async ({ page, open, api, scene }) => {
-  test.setTimeout(REQUEST_LIMIT_MS * 6);
-  const undo = [
-    api.override(CALLS, () => ({ json: scene.analytics_detections, delayMs: REQUEST_LIMIT_MS * 1.5 })),
-    api.override(LABELS, () => ({ json: scene.analytics_labels, delayMs: REQUEST_LIMIT_MS * 1.5 })),
-  ];
-  for (const address of ["/analysis/calls?label=American%20Robin", "/analysis/labels"]) {
+/** Timers of 10 s and more run ten times as fast. */
+const hurryLongTimers = (page) =>
+  page.addInitScript((shortestMs) => {
+    const original = window.setTimeout;
+    window.setTimeout = (callback, delay, ...rest) => original(callback, delay >= shortestMs ? delay / 10 : delay, ...rest);
+  }, SLOW_NOTICE_MS);
+
+test("a slow answer is explained, and without one the page stops waiting", async ({ page, open, api, scene }) => {
+  await hurryLongTimers(page);
+  const slowly = (json) => () => ({ json, delayMs: 9_000 });
+  api.override(CALLS, slowly(scene.analytics_detections));
+  api.override(LABELS, slowly(scene.analytics_labels));
+  api.override(HEATMAP, slowly(scene.analytics_heatmap));
+  for (const address of ["/analysis/calls?label=American%20Robin", "/analysis/labels", "/analysis/heatmap"]) {
     await open(address);
-    await expect(page.getByText("Loading…")).toBeVisible();
-    await expect(page.getByRole("alert").filter({ hasText: "no answer within 10 s" })).toBeVisible({ timeout: REQUEST_LIMIT_MS + 3_000 });
+    await expect(page.getByText("A long period can take a while")).toBeVisible();
+    await expect(page.getByText("no answer within 60 s")).toBeVisible();
     await expect(page.getByText("Loading…")).toHaveCount(0);
   }
-  undo.forEach((restore) => restore());
+});
+
+test("another choice, or leaving the page, aborts the request that is no longer wanted", async ({ page, open, api, scene }) => {
+  const aborted = [];
+  page.on("requestfailed", (request) => aborted.push(new URL(request.url())));
+  const abortedWindows = (path) => aborted.filter((url) => url.pathname.endsWith(path)).map((url) => url.searchParams.get("window"));
+  const slowFor = (window, json) => ({ query }) => ({ json, delayMs: query.get("window") === window ? 5_000 : 0 });
+  api.override(LABELS, slowFor("365d", scene.analytics_labels));
+  await open("/analysis/labels?window=365d");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await page.getByRole("button", { name: "7d", exact: true }).click();
+  await expect(page.locator(".label-share-text").first()).toBeVisible();
+  await expect.poll(() => abortedWindows("/labels")).toEqual(["365d"]);
+  // The page is left while it loads.
+  api.override(HEATMAP, slowFor("1h", scene.analytics_heatmap));
+  await open("/analysis/heatmap?tz=America%2FChicago");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  await topBarLink(page, "Review").click();
+  await expect.poll(() => abortedWindows("/heatmap")).toEqual(["1h"]);
+  // The next page of a list.
+  api.override(CALLS, ({ query }) => ({ json: { ...scene.analytics_detections, next_cursor: "1" }, delayMs: query.has("cursor") ? 5_000 : 0 }));
+  await open("/analysis/calls?label=American%20Robin&window=30d");
+  await page.getByRole("button", { name: "Show more calls" }).click();
+  await expect.poll(() => api.requestsTo(CALLS).length).toBe(2);
+  await page.getByRole("button", { name: "7d", exact: true }).click();
+  await expect.poll(() => abortedWindows("/detections")).toEqual(["30d"]);
+});
+
+test.describe("addresses that lead on to another page", () => {
+  test.beforeEach(({ api }) => {
+    api.override("GET /api/v1/cameras", { json: [] });
+    api.override("GET /api/v1/recordings", { json: [] });
+  });
+
+  for (const [address, destination] of [["/", /\/cop$/], ["/audio", /\/audio\/record$/]]) {
+    test(`Back leaves ${address} opened directly`, async ({ page, open }) => {
+      await open("/settings");
+      await open(address);
+      await expect(page).toHaveURL(destination);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/settings$/);
+    });
+  }
+
+  test("the Recordings link keeps the page it was clicked on in the history", async ({ page, open }) => {
+    await open(CALL_PAGE);
+    await expect(page.getByLabel("Notes")).toBeVisible();
+    await topBarLink(page, "Recordings").click();
+    await expect(page).toHaveURL(/\/audio\/record$/);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${CALL_PAGE}$`));
+  });
 });

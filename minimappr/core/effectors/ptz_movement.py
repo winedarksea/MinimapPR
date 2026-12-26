@@ -57,6 +57,11 @@ class MovementState:
     manual_until_monotonic: float = 0.0
     # Counts stops, so a move that was waiting its turn does not start after one.
     stop_count: int = 0
+    # Why the last of them: Stop itself, or what ended the movement in its place.
+    stop_reason: str = STOPPED
+    # The newest request by a person, as numbered on arrival, and what it was for.
+    taken_by_arrival: int = 0
+    taken_for: str = MANUAL_MOVE
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hold_id: str | None = None
     hold_renewed_monotonic: float = 0.0
@@ -69,6 +74,18 @@ class MovementState:
         follow, self.follow = self.follow, None
         if follow is not None:
             follow.end(reason)
+
+    def take(self, arrival: int, owner: MovementOwner, reason: str) -> None:
+        """A person wants the camera now: what was asked for earlier may not move it any more."""
+        if arrival <= self.taken_by_arrival:
+            return
+        self.taken_by_arrival, self.taken_for = arrival, reason
+        self.end_follow(reason)
+        if self.is_moving and self.owner <= owner:
+            self.task.cancel()
+
+    def is_new_hold(self, hold_id: str) -> bool:
+        return hold_id != self.hold_id and hold_id not in self.ended_hold_ids
 
     @property
     def is_moving(self) -> bool:
@@ -115,7 +132,7 @@ class PtzMovementControl:
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
         if task.cancelled():
-            return _rejected("superseded" if state.stop_count == stop_count else "stopped")
+            return _rejected("superseded" if state.stop_count == stop_count else state.stop_reason)
         error = task.exception()
         if error is not None:
             logger.warning("camera movement failed: %s", short_failure_reason(error))
@@ -129,7 +146,7 @@ class PtzMovementControl:
 
         def _refusal() -> str | None:
             if state.stop_count != stop_count:
-                return STOPPED
+                return state.stop_reason
             if follow is not None and state.follow is not follow:
                 return STOPPED
             return refusal() if refusal is not None else None
@@ -212,6 +229,7 @@ class PtzMovementControl:
         """Stop now. Skips every queue, lock and interlock."""
         state.end_follow(STOPPED)
         state.stop_count += 1
+        state.stop_reason = STOPPED
         for ended in {hold_id, state.hold_id} - {None}:
             state.ended_hold_ids.append(ended)
         state.hold_id = None
@@ -243,6 +261,7 @@ class PtzMovementControl:
         """For disarm and shutdown: end Follow and the running move, and drop one still waiting."""
         state.end_follow(reason)
         state.stop_count += 1
+        state.stop_reason = reason
         await self._cancel_current(state)
 
     async def _cancel_current(self, state: MovementState) -> None:

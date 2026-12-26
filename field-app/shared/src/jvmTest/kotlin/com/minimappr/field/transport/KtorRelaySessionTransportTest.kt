@@ -151,8 +151,8 @@ class KtorRelaySessionTransportTest {
             host.transport.send(null, fieldFrameLanEnvelope(harness.hostIdentity.nodeId, null, sequence + 1L, byteArrayOf(1)), isBulkTraffic = false)
         }
         awaitCondition("the relay rejects frames over the cap") { relay.framesRejected.get() >= CAPPED_SENDS }
-        awaitCondition("the host hears the typed cap") { harness.hostListener.relaySessionCapReports.get() == 1 }
-        assertTrue(host.transport.state.value.relaySessionCapReached)
+        // The state last: it changes only after the listener was told.
+        awaitCondition("the state shows the cap") { host.transport.state.value.relaySessionCapReached }
         assertEquals(1, harness.hostListener.relaySessionCapReports.get(), "reported once, not once per rejected frame")
     }
 
@@ -162,8 +162,8 @@ class KtorRelaySessionTransportTest {
         awaitRelayAdmission(host)
         relay.maximumInboundMessagesPerSession.set(0)
         relay.dropPeerSocket(harness.hostIdentity.nodeId)
-        awaitCondition("the reconnect is refused with 429 and reported") { harness.hostListener.relaySessionCapReports.get() == 1 }
-        assertTrue(host.transport.state.value.relaySessionCapReached)
+        awaitCondition("the reconnect is refused with 429") { host.transport.state.value.relaySessionCapReached }
+        assertEquals(1, harness.hostListener.relaySessionCapReports.get(), "reported before the state shows it")
         assertFalse(host.transport.state.value.socketWelcomed)
         // The cap never resets: several backoff periods later there was still only the one refused connect.
         kotlinx.coroutines.delay(LIFETIME_CAP_NO_RECONNECT_WAIT_MILLISECONDS)

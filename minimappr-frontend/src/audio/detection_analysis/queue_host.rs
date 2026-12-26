@@ -8,6 +8,8 @@ use wasm_bindgen::JsCast;
 #[derive(Clone, Copy)]
 pub struct ReviewQueueHost {
     pub on_skip: Callback<()>,
+    /// Leaves a call that has a decision.
+    pub on_next: Callback<()>,
     /// False for a moment after another call was opened: the second click of a double click
     /// would otherwise decide a call nobody has seen.
     pub may_decide: Signal<bool>,

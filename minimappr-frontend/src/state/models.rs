@@ -198,6 +198,8 @@ pub struct PtzStatusData {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
 pub struct PtzFollowData {
     pub active: bool,
+    pub alert_id: Option<String>,
+    pub started_ns: Option<i64>,
     pub label: Option<String>,
     /// It ends then at the latest.
     pub until_ns: Option<i64>,

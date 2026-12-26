@@ -16,12 +16,13 @@ pub enum ReviewSaveOutcome {
 }
 
 /// Does nothing while the detection is not loaded or a save is running.
-/// The outcome reaches the store even when the form is gone by then.
+/// The outcome reaches the store even when the form is gone by then. `on_saved` runs once the
+/// store holds the saved review.
 pub(super) fn save_review(
     drafts: RwSignal<ReviewDrafts>,
     detection_id: String,
     decision: ReviewDecision,
-    was_just_saved: RwSignal<bool>,
+    on_saved: Callback<()>,
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) {
     let draft_to_send = drafts.try_update(|drafts| {
@@ -34,11 +35,10 @@ pub(super) fn save_review(
     let Some((draft, reviewed_ns)) = draft_to_send.flatten() else {
         return;
     };
-    was_just_saved.set(false);
     spawn_local(async move {
         let outcome = if send_until_answered(drafts, &detection_id, decision, &draft, reviewed_ns).await {
             // The form may be gone.
-            was_just_saved.try_set(true);
+            on_saved.try_run(());
             ReviewSaveOutcome::Saved { detection_id, decision }
         } else {
             ReviewSaveOutcome::NotSaved
