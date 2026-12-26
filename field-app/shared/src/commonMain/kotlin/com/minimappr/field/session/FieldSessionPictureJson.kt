@@ -182,6 +182,7 @@ private fun JsonObjectBuilder.pictureCall(call: FieldPictureCall, names: FieldSp
     put("detection_count", call.detectionCount.toLong())
     put("onset_session_time_ns", call.onsetSessionTimeNs)
     put("localizable", call.localizable)
+    put("regionally_unlikely", call.regionallyUnlikely)
     put("bearing_call_id", call.coupleBearingCallId?.toLong())
     put("bird_entity_id", call.birdEntityId?.toLong())
     putLongs("bird_entity_ids", call.birdEntityIds.map { it.toLong() })

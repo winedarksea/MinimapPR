@@ -1,7 +1,11 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.FieldRegionalLikelihoodConfiguration
+import com.minimappr.field.classify.FieldRegionalLikelihoodEstimator
 import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
+import com.minimappr.field.classify.birdnetRowOfSessionLabelId
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
@@ -73,6 +77,24 @@ class LiveRegionalAndScoreTest {
     fun theNotificationShowsTheNewestBirdAndMarksAnUnusualOne() {
         assertEquals("House Wren 0.8 (unusual here)", robinThenWren.notificationSpecies(names, configuration, regional)?.title)
         assertEquals("House Wren 0.8", robinThenWren.notificationSpecies(names, configuration)?.title)
+    }
+
+    /** This phone has no range model; the mark came with the other phone's report. */
+    @Test
+    fun aPhoneWithoutTheModelShowsAnotherPhonesMark() {
+        fun phoneWithoutModel(region: FieldSessionRegion?) = FieldRegionalLikelihoodEstimator(FieldRegionalLikelihoodConfiguration(), null, null, ::birdnetRowOfSessionLabelId).update(region, enabled = true)
+        fun robinAndWren(wrenScore: Float) = picture(
+            emptyList(), emptyList(),
+            listOf(
+                call(1u, 80 * SECOND_NS, 0.3f, listOf(selfId), label = robin),
+                call(2u, 90 * SECOND_NS, wrenScore, listOf(selfId), label = wren).copy(regionallyUnlikely = true),
+            ),
+        )
+        for (regionalHere in listOf(phoneWithoutModel(FieldSessionRegion(45.0, -93.3, 48u)), FieldRegionalPicture.INACTIVE, regional)) {
+            assertEquals("American Robin", robinAndWren(0.6f).headlineCall(names, configuration, regionalHere)?.commonName, "${regionalHere.state}")
+            assertEquals(FieldRegionalMark.UNCERTAIN, screen(robinAndWren(0.6f), regionalHere).birdCards.first().regionalMark, "${regionalHere.state}")
+            assertEquals(FieldRegionalMark.UNUSUAL, robinAndWren(0.7f).headlineCall(names, configuration, regionalHere)?.regionalMark, "${regionalHere.state}")
+        }
     }
 
     @Test
