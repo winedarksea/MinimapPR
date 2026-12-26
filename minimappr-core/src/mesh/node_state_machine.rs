@@ -42,6 +42,8 @@ pub struct LocalClassification {
     /// the scheduler reported them; they ride the `DetectionEvent`.
     pub anchor_onset_device_sample_index: Option<u64>,
     pub onset_device_sample_indices: Vec<u64>,
+    /// `RegionallyUncertainLabels::is_led_by_unlikely_label` on this phone.
+    pub regionally_unlikely: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +335,7 @@ impl FieldNodeStateMachine {
             stage1_active_band: classification.stage1_active_band,
             anchor_onset_device_sample_index: classification.anchor_onset_device_sample_index,
             onset_device_sample_indices: Some(classification.onset_device_sample_indices),
+            regionally_unlikely: classification.regionally_unlikely,
         };
         self.outbox.push(detection.clone());
         if !self.link.connected() {

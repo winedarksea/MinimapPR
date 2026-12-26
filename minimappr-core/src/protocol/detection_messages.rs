@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::field_message::AppendedWireFields;
 use super::wire_codes::{BirdEntityState, FrequencyBandHz, NodeId, RescoreOutcomeCode, SpeciesScore};
 
 /// Node -> host: one classification window's result. `(node_id,
@@ -35,6 +36,26 @@ pub struct DetectionEvent {
     /// the host can match a song whose loudest note differs per phone.
     #[serde(default)]
     pub onset_device_sample_indices: Option<Vec<u64>>,
+    /// The reporting phone's range model calls the leading species unlikely
+    /// where the session is. Not part of the struct's own body: kinds 7 and
+    /// 21 carry it behind the body ([`AppendedWireFields`]), so phones with
+    /// and without it understand each other within minor 4.
+    #[serde(skip)]
+    pub regionally_unlikely: bool,
+}
+
+impl AppendedWireFields for DetectionEvent {
+    fn append_wire_fields(&self, frame_body: &mut Vec<u8>) -> Result<(), postcard::Error> {
+        frame_body.extend(postcard::to_allocvec(&self.regionally_unlikely)?);
+        Ok(())
+    }
+
+    fn read_appended_wire_fields(&mut self, trailing: &[u8]) -> Result<(), postcard::Error> {
+        if !trailing.is_empty() {
+            (self.regionally_unlikely, _) = postcard::take_from_bytes(trailing)?;
+        }
+        Ok(())
+    }
 }
 
 /// Host -> session (rides the event log, minor 4): the display name and
@@ -322,4 +343,23 @@ pub struct CoupleBearingRecord {
 pub struct QueuedDetectionUpload {
     pub node_id: NodeId,
     pub detections: Vec<DetectionEvent>,
+}
+
+/// One mark per detection, in order.
+impl AppendedWireFields for QueuedDetectionUpload {
+    fn append_wire_fields(&self, frame_body: &mut Vec<u8>) -> Result<(), postcard::Error> {
+        let marks: Vec<bool> = self.detections.iter().map(|detection| detection.regionally_unlikely).collect();
+        frame_body.extend(postcard::to_allocvec(&marks)?);
+        Ok(())
+    }
+
+    fn read_appended_wire_fields(&mut self, trailing: &[u8]) -> Result<(), postcard::Error> {
+        if !trailing.is_empty() {
+            let (marks, _) = postcard::take_from_bytes::<Vec<bool>>(trailing)?;
+            for (detection, mark) in self.detections.iter_mut().zip(marks) {
+                detection.regionally_unlikely = mark;
+            }
+        }
+        Ok(())
+    }
 }

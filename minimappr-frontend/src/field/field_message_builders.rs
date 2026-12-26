@@ -57,5 +57,7 @@ pub fn build_detection_event(
             .map(|(low_hz, high_hz)| FrequencyBandHz { low_hz, high_hz }),
         anchor_onset_device_sample_index: window.anchor_onset_device_sample_index,
         onset_device_sample_indices: Some(window.onset_device_sample_indices.clone()),
+        // The browser runs no range model.
+        regionally_unlikely: false,
     })
 }

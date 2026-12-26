@@ -76,3 +76,23 @@ fn a_phone_that_learns_the_labels_late_shows_the_same_calls() {
     assert_eq!(all_ids(&joiner), all_ids(&host));
     assert_eq!((call_ids(&joiner, ROBIN).len(), call_ids(&joiner, VAGRANT).len()), (50, 10));
 }
+
+/// Host without the model, or an older one: both labels sit in one call. The likely one keeps the headline.
+#[test]
+fn an_uncertain_label_never_takes_a_calls_headline_from_a_likely_one() {
+    for vagrant_first in [true, false] {
+        let mut reports = [(1, ROBIN, 0.3), (2, VAGRANT, 0.6)];
+        if vagrant_first {
+            reports.reverse();
+        }
+        let mut log = SessionEventLog::from_mirror(&[]);
+        for (sequence, label, score) in reports {
+            log.append(1, &detection(NODE, sequence, label, score)).expect("logged");
+            log.append(1, &membership(1, NODE, sequence, 1, label, false)).expect("logged");
+        }
+        let mut builder = SessionPictureBuilder::default();
+        builder.set_regionally_uncertain_labels(labels());
+        builder.absorb(log.entries());
+        assert_eq!(call_ids(&builder, ROBIN), vec![1]);
+    }
+}

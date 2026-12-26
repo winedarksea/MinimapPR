@@ -46,6 +46,7 @@ fn detection(local_sequence: u64) -> DetectionEvent {
         stage1_active_band: Some(band()),
         anchor_onset_device_sample_index: Some(9_876_567_210),
         onset_device_sample_indices: Some(vec![9_876_567_210, 9_876_590_000]),
+        regionally_unlikely: false,
     }
 }
 
@@ -616,4 +617,90 @@ fn readiness_query_stays_tiny() {
         "readiness query is {} bytes",
         frame.len()
     );
+}
+
+/// `DetectionEvent` and the upload as every minor 4 build before
+/// `regionally_unlikely` lays them out.
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+struct DetectionWithoutMark {
+    node_id: NodeId,
+    local_sequence: u64,
+    window_first_device_sample_index: u64,
+    window_sample_count: u32,
+    classifier_model_id: u16,
+    species_scores: Vec<SpeciesScore>,
+    stage1_contrast_db: f32,
+    stage1_active_band: Option<FrequencyBandHz>,
+    anchor_onset_device_sample_index: Option<u64>,
+    onset_device_sample_indices: Option<Vec<u64>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+struct UploadWithoutMarks {
+    node_id: NodeId,
+    detections: Vec<DetectionWithoutMark>,
+}
+
+fn without_mark(event: DetectionEvent) -> DetectionWithoutMark {
+    DetectionWithoutMark {
+        node_id: event.node_id,
+        local_sequence: event.local_sequence,
+        window_first_device_sample_index: event.window_first_device_sample_index,
+        window_sample_count: event.window_sample_count,
+        classifier_model_id: event.classifier_model_id,
+        species_scores: event.species_scores,
+        stage1_contrast_db: event.stage1_contrast_db,
+        stage1_active_band: event.stage1_active_band,
+        anchor_onset_device_sample_index: event.anchor_onset_device_sample_index,
+        onset_device_sample_indices: event.onset_device_sample_indices,
+    }
+}
+
+fn marked(local_sequence: u64) -> DetectionEvent {
+    DetectionEvent { regionally_unlikely: true, ..detection(local_sequence) }
+}
+
+fn upload_of_marked_and_unmarked() -> QueuedDetectionUpload {
+    QueuedDetectionUpload { node_id: NodeId(3), detections: vec![detection(1), marked(2), detection(3)] }
+}
+
+fn decoded(frame: &[u8]) -> FieldMessage {
+    match decode_field_message_frame(frame).expect("decodes") {
+        DecodedFrame::Known { message, .. } => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_regional_mark_travels_live_and_in_an_upload() {
+    for message in [FieldMessage::DetectionEvent(marked(5)), FieldMessage::DetectionEvent(detection(5)), FieldMessage::QueuedDetectionUpload(upload_of_marked_and_unmarked())] {
+        assert_eq!(decoded(&message.encode_frame().unwrap()), message);
+    }
+}
+
+#[test]
+fn a_phone_that_does_not_know_the_mark_reads_the_same_detections() {
+    let frame = FieldMessage::DetectionEvent(marked(5)).encode_frame().unwrap();
+    let (header, body) = postcard::take_from_bytes::<WireHeader>(&frame).unwrap();
+    assert!(peer_runs_same_protocol_minor(&header) && header.minor_version == 4, "the join gate lets both builds in");
+    let (read, _) = postcard::take_from_bytes::<DetectionWithoutMark>(body).expect("older build decodes");
+    assert_eq!(read, without_mark(detection(5)));
+
+    let frame = FieldMessage::QueuedDetectionUpload(upload_of_marked_and_unmarked()).encode_frame().unwrap();
+    let (_, body) = postcard::take_from_bytes::<WireHeader>(&frame).unwrap();
+    let (read, _) = postcard::take_from_bytes::<UploadWithoutMarks>(body).expect("older build decodes");
+    assert_eq!(read.detections, [1, 2, 3].map(|sequence| without_mark(detection(sequence))));
+}
+
+#[test]
+fn a_detection_from_a_phone_that_does_not_know_the_mark_is_unmarked() {
+    let older_frame = |message_kind_id: u16, body: Vec<u8>| {
+        let header = WireHeader { major_version: FIELD_PROTOCOL_MAJOR_VERSION, minor_version: FIELD_PROTOCOL_MINOR_VERSION, message_kind_id };
+        [postcard::to_allocvec(&header).unwrap(), body].concat()
+    };
+    let live = older_frame(7, postcard::to_allocvec(&without_mark(detection(5))).unwrap());
+    assert_eq!(decoded(&live), FieldMessage::DetectionEvent(detection(5)));
+    let upload = UploadWithoutMarks { node_id: NodeId(3), detections: vec![without_mark(detection(1)), without_mark(detection(2))] };
+    let expected = QueuedDetectionUpload { node_id: NodeId(3), detections: vec![detection(1), detection(2)] };
+    assert_eq!(decoded(&older_frame(21, postcard::to_allocvec(&upload).unwrap())), FieldMessage::QueuedDetectionUpload(expected));
 }

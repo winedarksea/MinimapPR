@@ -160,6 +160,29 @@ fn a_successor_host_schedules_the_session_chirp_not_its_own_config() {
     assert_eq!(successor.config.scheduler, host.config.scheduler);
 }
 
+/// The model-less host's marks came with reports; its successor reads them back from the log.
+#[test]
+fn a_successor_host_knows_the_species_other_phones_marked() {
+    use super::regionally_uncertain_labels::tests::{report, shared_region, VAGRANT};
+    let mut host = host_with_periodic_schedule();
+    let FieldMessage::SessionSettings(with_region) = shared_region() else { unreachable!() };
+    host.publish_session_settings(SessionSettings { region: with_region.region, ..host.session_settings.clone().unwrap() }).unwrap();
+    let logged = report(VAGRANT, 0.4, true);
+    host.handle(50, HostInput::MessageReceived { from: JOINER, message: logged }, &UnusedLocalizer);
+    assert!(host.calls.regionally_uncertain_labels.is_unlikely_label(VAGRANT));
+    let mirror = host.event_log.entries().to_vec();
+    let takeover = super::host_state_machine::HostTakeover {
+        host_node_id: JOINER,
+        mirror_entries: &mirror,
+        host_term: 2,
+        reason: crate::protocol::wire_codes::SessionChangeReasonCode::HostSilent,
+        preference: SessionTransportPreference::LocalOnly,
+        cell: CellLinkQuality::NoSignal,
+    };
+    let (successor, _) = FieldHostStateMachine::take_over(takeover, MeshConfig::default(), 100);
+    assert!(successor.calls.regionally_uncertain_labels.is_unlikely_label(VAGRANT));
+}
+
 #[test]
 fn settings_from_a_discarded_log_tail_are_rolled_back_so_the_successor_epoch_applies() {
     let mut host = host_with_periodic_schedule();

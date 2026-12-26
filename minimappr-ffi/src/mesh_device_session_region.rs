@@ -72,12 +72,13 @@ impl FieldMeshDevice {
     /// the region they share (empty withdraws them). A detection led by one
     /// of them below `unusual_species_report_score` is uncertain: the host
     /// lists it as a call of its own that changes no other call, clip, chirp
-    /// round or bird, and each phone's picture counts it apart.
+    /// round or bird, and each phone's picture counts it apart. This phone
+    /// also marks its reports of these species, for phones without the model.
     pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32) {
         let labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score);
         let mut state = self.lock();
         if let Some(host) = state.host.as_mut() {
-            host.calls.regionally_uncertain_labels = labels.clone();
+            host.calls.regionally_uncertain_labels = host.calls.regionally_uncertain_labels.with_own_labels_of(labels.clone());
         }
         state.picture.set_regionally_uncertain_labels(labels);
     }

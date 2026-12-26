@@ -18,6 +18,9 @@
 //!     inside kind 21 `QueuedDetectionUpload`) shifts every later byte.
 //! - Fields are still only *appended* within a major, so a minor bump keeps
 //!   a decoder for the older layout possible if mixed builds ever matter.
+//! - A field both sides of one minor may lack goes behind the whole body
+//!   (`AppendedWireFields`): an older build skips the bytes, and a frame
+//!   without them reads as the field's absence.
 //! - An unknown `kind` decodes to `DecodedFrame::UnknownKind` with its raw
 //!   body, so hosts can log/relay it and peers keep running.
 //! - Kind ids are never reused or renumbered.
@@ -49,7 +52,8 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 /// 4: kind 36 `SessionSettings` (logged; entry 1 of every session log);
 ///    `JoinRequest.available_classifier_model_ids` and
 ///    `SessionMemberRecord.available_classifier_model_ids` appended;
-///    `Heartbeat.available_classifier_model_ids` appended.
+///    `Heartbeat.available_classifier_model_ids` appended. Later, readable
+///    by every minor 4 build: `DetectionEvent.regionally_unlikely`.
 pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 4;
 /// Kind id of `JoinRequest` (the `field_messages!` table below), named so a
 /// receiver can refuse a join by its header alone.
@@ -103,8 +107,15 @@ pub enum DecodedFrame {
     },
 }
 
+/// Fields a body carries behind its postcard bytes (module notes). New ones
+/// go after the ones already there.
+pub(super) trait AppendedWireFields {
+    fn append_wire_fields(&self, frame_body: &mut Vec<u8>) -> Result<(), postcard::Error>;
+    fn read_appended_wire_fields(&mut self, trailing: &[u8]) -> Result<(), postcard::Error>;
+}
+
 macro_rules! field_messages {
-    ($( $kind_id:literal => $variant:ident($payload:ty) ),* $(,)?) => {
+    ($( $kind_id:literal => $variant:ident($payload:ty) $(+ $appended:ident)? ),* $(,)?) => {
         /// Every Field Mode message kind.
         #[derive(Debug, Clone, PartialEq)]
         pub enum FieldMessage {
@@ -123,19 +134,27 @@ macro_rules! field_messages {
 
             fn encode_body(&self) -> Result<Vec<u8>, postcard::Error> {
                 match self {
-                    $( Self::$variant(body) => postcard::to_allocvec(body), )*
+                    $( Self::$variant(body) => {
+                        #[allow(unused_mut)]
+                        let mut encoded = postcard::to_allocvec(body)?;
+                        $( $appended::append_wire_fields(body, &mut encoded)?; )?
+                        Ok(encoded)
+                    } )*
                 }
             }
 
-            /// `None` for an unknown kind; trailing bytes are ignored.
+            /// `None` for an unknown kind; other trailing bytes are ignored.
             fn decode_body(
                 message_kind_id: u16,
                 body: &[u8],
             ) -> Option<Result<Self, postcard::Error>> {
                 match message_kind_id {
                     $( $kind_id => Some(
-                        postcard::take_from_bytes::<$payload>(body)
-                            .map(|(decoded, _ignored_newer_fields)| Self::$variant(decoded)),
+                        #[allow(unused_mut, unused_variables)]
+                        postcard::take_from_bytes::<$payload>(body).and_then(|(mut decoded, trailing)| {
+                            $( $appended::read_appended_wire_fields(&mut decoded, trailing)?; )?
+                            Ok(Self::$variant(decoded))
+                        }),
                     ), )*
                     _ => None,
                 }
@@ -151,7 +170,7 @@ field_messages! {
     4 => ChirpSchedule(ChirpSchedule),
     5 => ChirpArrivalReport(ChirpArrivalReport),
     6 => IslandMembership(IslandMembership),
-    7 => DetectionEvent(DetectionEvent),
+    7 => DetectionEvent(DetectionEvent) + AppendedWireFields,
     8 => ReadinessQuery(ReadinessQuery),
     9 => ReadinessAnswer(ReadinessAnswer),
     10 => DoaBearing(DoaBearing),
@@ -165,7 +184,7 @@ field_messages! {
     18 => LayoutModel(LayoutModel),
     19 => ClockModel(ClockModel),
     20 => BirdEntityUpdate(BirdEntityUpdate),
-    21 => QueuedDetectionUpload(QueuedDetectionUpload),
+    21 => QueuedDetectionUpload(QueuedDetectionUpload) + AppendedWireFields,
     22 => Heartbeat(Heartbeat),
     23 => PeopleNearbySummary(PeopleNearbySummary),
     // Reserved in Phase 2 so the status UI can land without a wire change.
