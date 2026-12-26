@@ -97,7 +97,7 @@ async def read_detection_page(
 
     With a `cursor`, `where` must be the condition of the first page, with the
     cursor's own period in it; any other condition is refused. All statements
-    must see one state of the database (``AnalyticsReadConnection.snapshot``).
+    must see one state of the database (``AnalyticsReadPool.snapshot``).
     """
     fingerprint = _fingerprint(where, parameters)
     if cursor is not None and cursor.condition_fingerprint != fingerprint:

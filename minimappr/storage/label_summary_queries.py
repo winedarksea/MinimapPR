@@ -19,7 +19,7 @@ class LabelSummaryQueriesMixin:
         where, parameters = detection_filter.where()
         # Named, because SQLite cannot see how short the period is: with planner
         # statistics it may walk the whole history in label order to spare a sort.
-        async with self._analytics_snapshot() as db:
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
             rows = await db.execute_fetchall(
                 f"""
                 SELECT
@@ -41,7 +41,7 @@ class LabelSummaryQueriesMixin:
 
     async def list_classifiers(self) -> list[dict]:
         """Every classifier that ever produced a stored detection, with counts, for the page's filter."""
-        async with self._analytics_snapshot() as db:
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
             rows = await db.execute_fetchall(
                 f"""
                 SELECT {CLASSIFIER_SQL} AS classifier, COUNT(*) AS count

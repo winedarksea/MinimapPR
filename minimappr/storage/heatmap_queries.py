@@ -36,7 +36,7 @@ class HeatmapQueriesMixin:
         # Grouped by the evidence too, so one scan gives bins and excluded counts.
         # MATERIALIZED: merged into the outer query, the evidence would be worked
         # out several times per call, and it reads the call's JSON.
-        async with self._analytics_snapshot() as db:
+        async with self._analytics_snapshot(reads_many_calls=True) as db:
             rows = await db.execute_fetchall(
                 f"""
                 WITH heard AS MATERIALIZED (

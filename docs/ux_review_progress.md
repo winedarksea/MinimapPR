@@ -425,9 +425,20 @@ newer than the last call sent. The cursor needs the changes since the first page
 `retention_detection_list_changes_seconds` and `detection_list_changes_kept`) and names at most 100 calls that crossed its place. Beyond that the
 answer is 400 and the list has to be begun again; the page says so and offers it.
 
-Analytics queries run on a read-only connection of their own, so they never delay the ingest. A request takes its turn with
-`async with self._analytics_snapshot() as db`: all its statements see the database at one moment, with everything committed before. Use it for any
-new query that can read many calls, with `execute_fetchall`, and do work on the rows after it. Requests wait for each other there.
+Known limit: a call that is relabelled or reviewed into the filter while the list is read, and whose time also moves from among the sent
+calls to later in the list, is left out until the list is begun again. The change log holds times, not whether a call met the filter before.
+
+Analytics queries run on read-only connections of their own (`analytics_read_connections`, default 3), so they never delay the ingest. A
+request gets one with `async with self._analytics_snapshot() as db`: all its statements see the database at one moment, with everything
+committed before. Use it for any new query that can read many calls, with `execute_fetchall`, and do work on the rows after it.
+
+- `_analytics_snapshot(reads_many_calls=True)` when the time grows with all the calls stored in the period: the label counts, the Daily grid,
+  the heatmap, the classifier list and a call list without a label. Such requests never hold the last connection. Without it for one label,
+  one page of a short period, or one call: these wait only for each other. A query marked wrongly holds up everybody else.
+- The log of the database (`-wal`) is copied back up to the oldest request that still reads, and starts over at the first write when nobody
+  does. Under heavy requests without any pause it grows by all that is stored (about 90 kB a call, as with one connection); afterwards it is
+  cut back to `sqlite_journal_size_limit_bytes`.
+- The first start with `idx_detections_classifier_heard` reads every stored call once (8 s for 300,000 calls on the development machine).
 
 - 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it such a snapshot.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.
