@@ -9,6 +9,7 @@ pattern, core/setting_spec.py). Read when ``FusionNode`` is built.
 
 from __future__ import annotations
 
+import logging
 import math
 from types import SimpleNamespace
 from typing import Any
@@ -17,9 +18,11 @@ from minimappr.core.detection_progress import DetectionProgressLimits
 from minimappr.core.setting_spec import SettingSpec, settings_values_from_environment
 
 DEFAULT_DETECTION_HEALTH_QUIET_SECONDS = 60.0
-# Twice the classifier_stage_timeout_seconds default: work that only runs into that
-# timeout is a failure, not a stuck worker.
-DEFAULT_DETECTION_HEALTH_STALL_SECONDS = 60.0
+# 0: follow classifier_stage_timeout_seconds, so that no value of that one is a contradiction.
+DEFAULT_DETECTION_HEALTH_STALL_SECONDS = 0.0
+# Work that only runs into the stage timeout is a failure, not a stuck worker.
+AUTOMATIC_STALL_STAGE_TIMEOUTS = 2.0
+MIN_AUTOMATIC_STALL_SECONDS = 60.0
 # At 150 results a stage that fails at 40 % is 5 standard errors below the 60 % at which
 # a fault begins, and one that fails at 70 % is 6 above the 45 % at which it ends.
 DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS = 150
@@ -32,6 +35,8 @@ DEFAULT_DETECTION_HEALTH_FAILURE_RUN_ITEMS = 15
 DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS = 4
 DEFAULT_DETECTION_HEALTH_FAILURE_SPARSE_SECONDS = 900.0
 
+logger = logging.getLogger(__name__)
+
 _NOTE = " Changes only what the status says, not what is detected. Read when the fusion node is built (restart required)."
 DETECTION_PROGRESS_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -43,7 +48,9 @@ DETECTION_PROGRESS_SETTING_SPECS: tuple[SettingSpec, ...] = (
         "detection_health_stall_seconds", float, DEFAULT_DETECTION_HEALTH_STALL_SECONDS, True,
         "Detection is reported as stopped when every worker of one stage has been on the same item for this long,"
         " and at the earliest when failures have lasted this long."
-        " Not below classifier_stage_timeout_seconds: work that hangs ends as a failure after that timeout."
+        " 0 (default): twice classifier_stage_timeout_seconds, at least 60 s."
+        " A value below that timeout is refused, because work that hangs ends as a failure after it;"
+        " at start-up the timeout is used instead, with a warning in the log."
         " Expect the report of a pipeline that always fails after about 1 min with a sound every 5 s or less,"
         " 5 to 8 min with one every 30 s (or when each sound runs into a 30 s timeout), and"
         " detection_health_failure_sparse_seconds or a little more on a quiet site." + _NOTE,
@@ -88,10 +95,28 @@ def detection_progress_settings_from_env() -> dict[str, Any]:
     return settings_values_from_environment(DETECTION_PROGRESS_SETTING_SPECS)
 
 
+def _is_stall_below_stage_timeout(values) -> bool:
+    return 0.0 < values.detection_health_stall_seconds < values.classifier_stage_timeout_seconds
+
+
+def _effective_stall_seconds(settings) -> float:
+    stage_timeout_seconds = float(settings.classifier_stage_timeout_seconds)
+    if settings.detection_health_stall_seconds == 0.0:
+        return max(MIN_AUTOMATIC_STALL_SECONDS, AUTOMATIC_STALL_STAGE_TIMEOUTS * stage_timeout_seconds)
+    if _is_stall_below_stage_timeout(settings):
+        # Not an error: settings that were saved earlier must not keep the server from starting.
+        logger.warning(
+            "detection_health_stall_seconds (%.1f) is below classifier_stage_timeout_seconds; using that, %.1f",
+            settings.detection_health_stall_seconds, stage_timeout_seconds,
+        )
+        return stage_timeout_seconds
+    return float(settings.detection_health_stall_seconds)
+
+
 def detection_progress_limits_from_settings(settings) -> DetectionProgressLimits:
     return DetectionProgressLimits(
         quiet_seconds=float(settings.detection_health_quiet_seconds),
-        stall_seconds=float(settings.detection_health_stall_seconds),
+        stall_seconds=_effective_stall_seconds(settings),
         failure_window_max_items=int(settings.detection_health_failure_window_max_items),
         failure_share=float(settings.detection_health_failure_share),
         failure_end_share=float(settings.detection_health_failure_end_share),
@@ -110,14 +135,14 @@ def detection_progress_setting_errors(values) -> list[str]:
     errors: list[str] = []
     for key in (
         "detection_health_quiet_seconds",
-        "detection_health_stall_seconds",
         "detection_health_failure_sparse_seconds",
     ):
         value = getattr(values, key)
         if not (_is_finite_number(value) and value > 0.0):
             errors.append(f"{key} must be a finite value > 0")
-    if not errors and values.detection_health_stall_seconds < values.classifier_stage_timeout_seconds:
-        errors.append("detection_health_stall_seconds must be >= classifier_stage_timeout_seconds")
+    stall_seconds = values.detection_health_stall_seconds
+    if not (_is_finite_number(stall_seconds) and stall_seconds >= 0.0):
+        errors.append("detection_health_stall_seconds must be a finite value >= 0")
     item_counts = (
         values.detection_health_failure_min_items,
         values.detection_health_failure_run_items,
@@ -143,8 +168,14 @@ def detection_progress_flat_config_entries(settings) -> dict[str, object]:
 
 def detection_progress_patch_errors(coerced: dict[str, object], settings) -> list[str]:
     """Validate the PATCH-merged view so a persisted override cannot fail the next startup."""
-    checked_keys = (*DETECTION_PROGRESS_SETTING_KEYS, "classifier_stage_timeout_seconds")
-    if not any(key in coerced for key in checked_keys):
+    stall_keys = ("detection_health_stall_seconds", "classifier_stage_timeout_seconds")
+    if not any(key in coerced for key in (*DETECTION_PROGRESS_SETTING_KEYS, *stall_keys)):
         return []
-    merged_view = SimpleNamespace(**{key: coerced.get(key, getattr(settings, key)) for key in checked_keys})
-    return detection_progress_setting_errors(merged_view)
+    merged_view = SimpleNamespace(
+        **{key: coerced.get(key, getattr(settings, key)) for key in (*DETECTION_PROGRESS_SETTING_KEYS, *stall_keys)}
+    )
+    errors = detection_progress_setting_errors(merged_view)
+    # Only when this change makes it: an old contradiction must not block other settings.
+    if not errors and any(key in coerced for key in stall_keys) and _is_stall_below_stage_timeout(merged_view):
+        errors.append("detection_health_stall_seconds must be 0 (automatic) or >= classifier_stage_timeout_seconds")
+    return errors

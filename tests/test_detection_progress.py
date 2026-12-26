@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import math
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,11 @@ import pytest
 import minimappr.core.fusion_node as fusion_module
 from minimappr.config import Settings
 from minimappr.core.detection_progress import DetectionProgressLimits, DetectionProgressTracker
+from minimappr.core.detection_progress_settings import (
+    DETECTION_PROGRESS_SETTING_SPECS,
+    detection_progress_limits_from_settings,
+    detection_progress_patch_errors,
+)
 from minimappr.core.fusion_node import EventCandidate, LocalizedCandidate
 from minimappr.models import TimeQuality
 from tests.test_fusion_node import _make_minimal_fusion
@@ -173,15 +179,11 @@ def test_drops_by_others_than_the_workers_leave_nothing_behind() -> None:
 
 
 def test_the_limits_come_from_the_settings_and_are_validated() -> None:
-    from minimappr.core.detection_progress_settings import (
-        DETECTION_PROGRESS_SETTING_SPECS,
-        detection_progress_limits_from_settings,
-        detection_progress_patch_errors,
-    )
-
     assert detection_progress_limits_from_settings(Settings()) == DetectionProgressLimits()
     for spec in DETECTION_PROGRESS_SETTING_SPECS:
         assert getattr(Settings(), spec.key) == spec.default
+        if spec.key == "detection_health_stall_seconds":
+            continue  # 0 is its default: follow the stage timeout
         with pytest.raises(ValueError, match="detection_health_"):
             Settings(**{spec.key: spec.value_type(0)})
     for wrong in (
@@ -189,13 +191,43 @@ def test_the_limits_come_from_the_settings_and_are_validated() -> None:
         {"detection_health_failure_window_max_items": 14},
         {"detection_health_failure_window_max_items": 2001},
         {"detection_health_failure_end_share": 0.6},
-        {"detection_health_stall_seconds": 29.0},
-        {"classifier_stage_timeout_seconds": 61.0},
+        {"detection_health_stall_seconds": -1.0},
+        {"detection_health_stall_seconds": math.nan},
     ):
         with pytest.raises(ValueError, match="detection_health_"):
             Settings(**wrong)
         assert detection_progress_patch_errors(wrong, Settings()), wrong
     assert detection_progress_patch_errors({"trigger_rms": 0.1}, Settings()) == []
+
+
+@pytest.mark.parametrize(
+    ("stage_timeout_s", "stall_s", "effective_s", "warns"),
+    [
+        (30.0, None, 60.0, False),
+        (0.1, None, 60.0, False),
+        (90.0, None, 180.0, False),
+        (90.0, 90.0, 90.0, False),
+        (30.0, 45.0, 45.0, False),
+        (90.0, 60.0, 90.0, True),
+    ],
+)
+def test_no_stage_timeout_stops_the_server_from_starting(caplog, stage_timeout_s, stall_s, effective_s, warns) -> None:
+    given = {} if stall_s is None else {"detection_health_stall_seconds": stall_s}
+    settings = Settings(classifier_stage_timeout_seconds=stage_timeout_s, **given)
+    with caplog.at_level("WARNING"):
+        assert detection_progress_limits_from_settings(settings).stall_seconds == effective_s
+    assert ("detection_health_stall_seconds" in caplog.text) is warns
+
+
+def test_only_a_change_that_makes_a_contradiction_is_refused() -> None:
+    assert detection_progress_patch_errors({"detection_health_stall_seconds": 29.0}, Settings())
+    assert detection_progress_patch_errors({"classifier_stage_timeout_seconds": 90.0}, Settings()) == []
+    chosen = Settings(detection_health_stall_seconds=60.0)
+    assert detection_progress_patch_errors({"classifier_stage_timeout_seconds": 61.0}, chosen)
+    together = {"classifier_stage_timeout_seconds": 90.0, "detection_health_stall_seconds": 0.0}
+    assert detection_progress_patch_errors(together, chosen) == []
+    already_wrong = Settings(classifier_stage_timeout_seconds=90.0, detection_health_stall_seconds=60.0)
+    assert detection_progress_patch_errors({"detection_health_quiet_seconds": 30.0}, already_wrong) == []
 
 
 # --- The workers -------------------------------------------------------------
