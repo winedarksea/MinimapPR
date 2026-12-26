@@ -9,7 +9,7 @@ use crate::components::draft::Draft;
 use crate::components::form_row::FormRow;
 use crate::components::number_field::NumberField;
 use crate::components::number_rules::NumberRules;
-use crate::panels::config_form::{ConfigForm, ConfigFormFooter, WhenConfigLoaded};
+use crate::panels::config_form::{ConfigForm, ConfigFormFooter, SecretInput, WhenConfigLoaded};
 use leptos::prelude::*;
 
 const PORT: NumberRules = NumberRules::required().whole().between(1.0, 65_535.0);
@@ -58,7 +58,7 @@ fn HassFields() -> impl IntoView {
     let base_url = form.text("hass_base_url", |c| c.hass.base_url.clone());
     let token = form.secret("hass_token", |c| c.hass.token.clone());
     let mqtt_host = form.text("hass_mqtt_host", |c| c.hass.mqtt_host.clone());
-    let mqtt_port = form.number("hass_mqtt_port", "MQTT port", PORT, |c| f64::from(c.hass.mqtt_port));
+    let mqtt_port = form.number("hass_mqtt_port", "MQTT port", PORT, |c| c.hass.mqtt_port);
     let mqtt_username = form.text("hass_mqtt_username", |c| c.hass.mqtt_username.clone());
     let mqtt_password = form.secret("hass_mqtt_password", |c| c.hass.mqtt_password.clone());
     let mqtt_client_id = form.text("hass_mqtt_client_id", |c| c.hass.mqtt_client_id.clone());
@@ -77,10 +77,10 @@ fn HassFields() -> impl IntoView {
         "hass_detection_off_delay_seconds",
         "Detection off delay (s)",
         AT_LEAST_ONE_SECOND.whole(),
-        |c| f64::from(c.hass.detection_off_delay_seconds),
+        |c| c.hass.detection_off_delay_seconds,
     );
     let track_slot_count =
-        form.number("hass_track_slot_count", "Track slot count", TRACK_SLOTS, |c| f64::from(c.hass.track_slot_count));
+        form.number("hass_track_slot_count", "Track slot count", TRACK_SLOTS, |c| c.hass.track_slot_count);
     let publish_zone_occupancy = form.flag("hass_publish_zone_occupancy", |c| c.hass.publish_zone_occupancy);
     let publish_zone_spl = form.flag("hass_publish_zone_spl", |c| c.hass.publish_zone_spl);
     let publish_detection_classes = form.flag("hass_publish_detection_classes", |c| c.hass.publish_detection_classes);
@@ -111,12 +111,14 @@ fn HassFields() -> impl IntoView {
             <TextRow label="MQTT host" draft=mqtt_host placeholder="mqtt.local" />
             <FormRow label="MQTT port"><NumberField draft=mqtt_port class="settings-field-input" /></FormRow>
             <TextRow label="MQTT username" draft=mqtt_username placeholder="Leave blank for an anonymous broker" />
-            <TextRow
-                label="MQTT password"
-                draft=mqtt_password
-                input_type="password"
-                placeholder="Stored server-side; redacted after save"
-            />
+            <FormRow label="MQTT password">
+                <SecretInput
+                    label="MQTT password"
+                    draft=mqtt_password
+                    class="settings-field-input"
+                    placeholder="Stored server-side; redacted after save"
+                />
+            </FormRow>
             <TextRow label="MQTT client id" draft=mqtt_client_id />
             <FlagRow draft=mqtt_tls_enabled label="Connect over TLS" />
             <TextRow label="Discovery prefix" draft=discovery_prefix placeholder="homeassistant" />
@@ -135,12 +137,14 @@ fn HassFields() -> impl IntoView {
                 input_type="url"
                 placeholder="http://homeassistant.local:8123"
             />
-            <TextRow
-                label="Long-lived access token"
-                draft=token
-                input_type="password"
-                placeholder="Stored server-side; redacted after save"
-            />
+            <FormRow label="Long-lived access token">
+                <SecretInput
+                    label="Long-lived access token"
+                    draft=token
+                    class="settings-field-input"
+                    placeholder="Stored server-side; redacted after save"
+                />
+            </FormRow>
             <p class="muted">
                 "The base URL and access token are used by the not-yet-implemented inbound enrichment client. The MQTT bridge does not read them."
             </p>

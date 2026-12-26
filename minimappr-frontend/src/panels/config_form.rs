@@ -4,7 +4,7 @@
 //! has changed since, and sending it would also pin it as an override.
 
 use super::restart_notice::RestartNotice;
-use crate::api::{patch_config, readable_refusal_without_secrets};
+use crate::api::{patch_config, readable_refusal_without_secrets, ConfigSaveProblem};
 use crate::components::draft::{not_saved, Draft, NumberDraft};
 use crate::components::number_field::NumberField;
 use crate::components::number_rules::{json_number, NumberRules};
@@ -14,6 +14,9 @@ use leptos::task::spawn_local;
 use serde_json::Value;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
+/// What the server sends in place of a stored secret, and ignores when it comes back.
+const STORED_SECRET_MASK: &str = "***";
+const SAVED_BUT_UNREADABLE: &str = "Saved, but the server's answer could not be read. Reload the page.";
 
 #[derive(Clone, Copy)]
 enum FieldDraft {
@@ -222,9 +225,14 @@ impl ConfigForm {
                     let _ = self.is_saving.try_set(false);
                     self.restart_notice.settings_saved(saved_keys, restart_required).await;
                 }
-                Err(reason) => {
-                    let reason = readable_refusal_without_secrets(&reason, &secrets);
-                    let _ = self.error.try_set(Some(not_saved(&[reason])));
+                Err(problem) => {
+                    let text = match problem {
+                        ConfigSaveProblem::Refused(reason) => {
+                            not_saved(&[readable_refusal_without_secrets(&reason, &secrets)])
+                        }
+                        ConfigSaveProblem::SavedWithUnreadableAnswer => SAVED_BUT_UNREADABLE.to_string(),
+                    };
+                    let _ = self.error.try_set(Some(text));
                     let _ = self.is_saving.try_set(false);
                 }
             }
@@ -304,6 +312,35 @@ pub fn ConfigSelect(label: &'static str, draft: Draft<String>, options: &'static
                 }).collect_view()}
             </select>
         </div>
+    }
+}
+
+/// A stored secret is shown as a mask. The first edit replaces all of it: a character
+/// typed beside the mask would otherwise be saved as "***x".
+#[component]
+pub fn SecretInput(
+    label: &'static str,
+    draft: Draft<String>,
+    #[prop(optional)] class: &'static str,
+    #[prop(optional)] placeholder: &'static str,
+) -> impl IntoView {
+    let clear_mask = move |event: web_sys::InputEvent| {
+        if draft.get_untracked() == STORED_SECRET_MASK {
+            // Before the edit happens, so the browser applies it to an empty field.
+            event_target::<web_sys::HtmlInputElement>(&event).set_value("");
+            draft.change(String::new());
+        }
+    };
+    view! {
+        <input
+            type="password"
+            class=class
+            aria-label=label
+            placeholder=placeholder
+            prop:value=move || draft.get()
+            on:beforeinput=clear_mask
+            on:input=move |event| draft.change(event_target_value(&event))
+        />
     }
 }
 

@@ -9,13 +9,23 @@ use super::location_section::LocationSection;
 use super::node_detail_store::NodeDetailStore;
 use super::ptz_section::PtzSection;
 use super::safety_section::SafetySection;
+use crate::url_encoding::decode_path_part;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_router::hooks::use_location;
+
+const NODE_PAGE_PATH: &str = "/settings/nodes/";
+
+fn node_id_in_path(path: &str) -> Option<String> {
+    // A "/" in an id is written "%2F".
+    decode_path_part(path.strip_prefix(NODE_PAGE_PATH)?.trim_end_matches('/'))
+}
 
 #[component]
 pub fn NodeDetailView() -> impl IntoView {
-    let params = leptos_router::hooks::use_params_map();
-    let node_id = Memo::new(move |_| params.with(|params| params.get("id").unwrap_or_default()));
+    let path = use_location().pathname;
+    // Empty when the address names no node.
+    let node_id = Memo::new(move |_| path.with(|path| node_id_in_path(path)).unwrap_or_default());
     provide_context(CalibrationDrafts::new());
     let store = NodeDetailStore::new(node_id);
     let loaded_id = store.loaded_id();
@@ -23,6 +33,9 @@ pub fn NodeDetailView() -> impl IntoView {
     Effect::new(move |_| {
         let id = node_id.get();
         store.clear();
+        if id.is_empty() {
+            return;
+        }
         spawn_local(async move {
             // Shown on the page by the store.
             let _ = store.reload(id).await;
@@ -35,6 +48,9 @@ pub fn NodeDetailView() -> impl IntoView {
             {move || store.load_error().map(|problem| view! { <p class="daily-error" role="alert">{problem}</p> })}
             {move || match loaded_id.get() {
                 Some(id) => view! { <DetailBody node_id=id store=store /> }.into_any(),
+                None if node_id.with(String::is_empty) => view! {
+                    <p class="daily-error" role="alert">"This address names no node."</p>
+                }.into_any(),
                 None => store.load_error().is_none().then(|| view! {
                     <div class="node-empty"><p class="muted">"Loading…"</p></div>
                 }).into_any(),

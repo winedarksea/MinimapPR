@@ -4,7 +4,7 @@
 use crate::analysis_filters::{AnalysisFilterValues, AnalysisPeriod, RollingWindow};
 use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::count_basis::basis_name;
-use crate::url_encoding::{decode_query_component, encode_uri_component_pure};
+use crate::url_encoding::{decode_path_part, encode_uri_component_pure};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_location, use_navigate};
 use leptos_router::NavigateOptions;
@@ -130,9 +130,7 @@ fn default_window_of_path(path: &str) -> RollingWindow {
 }
 
 fn label_in_history_path(path: &str) -> Option<String> {
-    let encoded = path.strip_prefix(LABEL_HISTORY_PATH)?;
-    // `+` is a space only in a query.
-    decode_query_component(&encoded.replace('+', "%2B")).filter(|label| !label.is_empty())
+    decode_path_part(path.strip_prefix(LABEL_HISTORY_PATH)?)
 }
 
 /// The filters every counting request carries besides its period: "&basis=…&tz=…&classifier=…".

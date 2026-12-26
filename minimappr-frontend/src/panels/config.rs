@@ -9,7 +9,8 @@ use leptos::prelude::*;
 const NOT_NEGATIVE: NumberRules = NumberRules::required().at_least(0.0);
 const POSITIVE: NumberRules = NumberRules::required().above(0.0);
 const FRACTION: NumberRules = NumberRules::required().between(0.0, 1.0);
-const AT_LEAST_ONE: NumberRules = NumberRules::required().whole().at_least(1.0);
+/// The server starts this many workers at once; its `MAX_FUSION_WORKER_COUNT`.
+const WORKER_COUNT: NumberRules = NumberRules::required().whole().between(1.0, 64.0);
 
 #[component]
 pub fn ConfigPane() -> impl IntoView {
@@ -212,7 +213,7 @@ fn ClassificationGroup() -> impl IntoView {
 fn TrackingFusionGroup() -> impl IntoView {
     let form = ConfigForm::new();
     let filter = form.text("tracking_filter", |c| c.tracking_filter.clone());
-    let workers = form.number("fusion_worker_count", "Fusion Workers", AT_LEAST_ONE, |c| f64::from(c.fusion_worker_count));
+    let workers = form.number("fusion_worker_count", "Fusion Workers", WORKER_COUNT, |c| c.fusion_worker_count);
     let coordinates = form.text("coordinate_mode", |c| c.coordinate_mode.clone());
     view! {
         <ConfigGroup title="Tracking & Fusion" form=form>

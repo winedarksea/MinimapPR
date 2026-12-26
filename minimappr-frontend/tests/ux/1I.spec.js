@@ -389,6 +389,72 @@ test("a typed broker password is sent as typed; an untouched one is not sent", a
   await expect(page.locator("body")).not.toContainText("pa ss ");
 });
 
+test("more fusion workers than the server takes are not sent", async ({ page, open, api }) => {
+  await open("/settings/config");
+  const group = configGroup(page, "Tracking & Fusion");
+  await type(field(group, ".config-field", "Fusion Workers"), "5000000000");
+  await group.locator(".btn-save").click();
+  await expect(group.getByRole("alert").filter({ hasText: /^Not saved\. Fusion Workers/ })).toBeVisible();
+  await page.goto("/settings/integrations");
+  await type(field(page, ".settings-field-row", "Detection off delay"), "5000000000");
+  await FORMS["Home Assistant"].save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: /^Not saved\. Detection off delay/ })).toBeVisible();
+  expect(api.requestsTo("PATCH /api/v1/config")).toEqual([]);
+});
+
+test("a stored number beyond the limits can be corrected on its page", async ({ page, open, api, scene }) => {
+  scene.config.fusion_worker_count = 5000000000;
+  scene.config.hass.detection_off_delay_seconds = 5000000000;
+  await open("/settings/config");
+  const group = configGroup(page, "Tracking & Fusion");
+  const workers = field(group, ".config-field", "Fusion Workers");
+  await expect(workers).toHaveValue("5000000000");
+  await type(workers, "2");
+  await group.locator(".btn-save").click();
+  await expect.poll(() => api.requestsTo("PATCH /api/v1/config").length).toBe(1);
+  expect(api.requestsTo("PATCH /api/v1/config")[0].body).toEqual({ fusion_worker_count: 2 });
+  await page.goto("/settings/integrations");
+  await expect(field(page, ".settings-field-row", "Detection off delay")).toHaveValue("5000000000");
+});
+
+test("a save whose answer cannot be read is not called unsaved", async ({ page, open, api }) => {
+  api.override("PATCH /api/v1/config", { json: { trigger_rms: "loud" } });
+  await open("/settings/config");
+  const form = FORMS["config panel"];
+  await type(form.input(page), "75");
+  await form.save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Saved, but" })).toBeVisible();
+  await expect(page.getByText("Not saved")).toHaveCount(0);
+});
+
+for (const [where, key] of [["end", "End"], ["start", "Home"]]) {
+  test(`typing at the ${where} of a stored password replaces its mask`, async ({ page, open, api, scene }) => {
+    scene.config.hass.mqtt_password = "***";
+    await open("/settings/integrations");
+    const password = field(page, ".settings-field-row", "MQTT password");
+    await password.focus();
+    await password.press(key);
+    await password.pressSequentially("zz");
+    await expect(password).toHaveValue("zz");
+    await FORMS["Home Assistant"].save(page).click();
+    await expect.poll(() => api.requestsTo("PATCH /api/v1/config").length).toBe(1);
+    expect(api.requestsTo("PATCH /api/v1/config")[0].body).toEqual({ hass_mqtt_password: "zz" });
+  });
+}
+
+test("one backspace empties a stored password", async ({ page, open, api, scene }) => {
+  scene.config.hass.mqtt_password = "***";
+  await open("/settings/integrations");
+  const password = field(page, ".settings-field-row", "MQTT password");
+  await password.focus();
+  await password.press("End");
+  await password.press("Backspace");
+  await expect(password).toHaveValue("");
+  await FORMS["Home Assistant"].save(page).click();
+  await expect.poll(() => api.requestsTo("PATCH /api/v1/config").length).toBe(1);
+  expect(api.requestsTo("PATCH /api/v1/config")[0].body).toEqual({ hass_mqtt_password: "" });
+});
+
 test("rules that failed to load are not shown as none and cannot be saved", async ({ page, open, api }) => {
   api.override("GET /api/v1/rules", { status: 500, json: { detail: "rules file is unreadable" } });
   await open("/settings/rules");

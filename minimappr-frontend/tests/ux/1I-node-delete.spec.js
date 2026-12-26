@@ -2,7 +2,7 @@
 const { expect, test } = require("./support/harness");
 
 const NODES_POLL = "GET /api/v1/nodes";
-const ODD_ID = "barn/north #2 100%";
+const ODD_IDS = ["barn/north #2 100%", "p%41q", "odd id%2F?#é"];
 
 async function afterTwoPolls(api) {
   const before = api.requestsTo(NODES_POLL).length;
@@ -64,8 +64,8 @@ test("a deleted node leaves the list", async ({ page, open, api, scene }) => {
   await expect(PLACES["settings page"].container(page)).toHaveCount(0);
 });
 
-for (const address of ["/cop", "/settings/nodes"]) {
-  test(`${address}: the settings link works for an id that needs encoding`, async ({ page, open, api, scene }) => {
+for (const [address, ODD_ID] of ["/cop", "/settings/nodes"].flatMap((page) => ODD_IDS.map((id) => [page, id]))) {
+  test(`${address}: the settings link works for the id ${ODD_ID}`, async ({ page, open, api, scene }) => {
     scene.nodes[2].id = ODD_ID;
     api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
     await open(address);
@@ -77,3 +77,13 @@ for (const address of ["/cop", "/settings/nodes"]) {
     await expect(page.locator(".node-detail-header h2")).toHaveText(ODD_ID);
   });
 }
+
+test("an address with a broken escape names no node", async ({ page, open, api }) => {
+  api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
+  await open("/settings/nodes/creek");
+  await expect(page.locator(".node-detail-header h2")).toHaveText("creek");
+  const asked = () => api.requests.filter((request) => request.path.startsWith("/api/v1/nodes/%")).length;
+  await page.evaluate(() => { history.pushState(null, "", "/settings/nodes/%zz"); dispatchEvent(new PopStateEvent("popstate")); });
+  await expect(page.getByRole("alert").filter({ hasText: "names no node" })).toBeVisible();
+  expect(asked()).toBe(0);
+});
