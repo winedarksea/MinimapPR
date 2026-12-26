@@ -3,9 +3,10 @@ use crate::api::{ExcludedCalls, HeatmapResponse};
 use crate::layers::heatmap::draw_heatmap_bins;
 use crate::map::bindings as lfi;
 use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
-use crate::pages::analysis::filter_address::{
-    filter_summary_text, shared_request_parameters, AnalysisFilters, AnalysisPage, WindowButton,
-};
+use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
+use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons};
+use crate::pages::analysis::links::{calls_address, label_history_address, AddressLink};
+use crate::pages::analysis::period::period_request_parameters;
 use crate::url_encoding::encode_uri_component_pure;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -64,10 +65,10 @@ pub fn GeoHeatmapView() -> impl IntoView {
     let request_address = Memo::new(move |_| {
         filters.is_open(AnalysisPage::Heatmap).then(|| {
             let values = filters.values();
-            let window = filters.rolling_window().as_parameter();
             let label = values.label.as_deref().map(|label| format!("&label={}", encode_uri_component_pure(label)));
             format!(
-                "/api/v1/analytics/heatmap?window={window}&bin={BIN_DEGREES}&max_bins={MOST_BINS_DRAWN}{}{}",
+                "/api/v1/analytics/heatmap?{}&bin={BIN_DEGREES}&max_bins={MOST_BINS_DRAWN}{}{}",
+                period_request_parameters(&values),
                 shared_request_parameters(&values),
                 label.unwrap_or_default()
             )
@@ -110,14 +111,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
         lfi::clear_heatmap();
     });
 
-    let period_text = move || {
-        let values = filters.values();
-        let summary = filter_summary_text(filters.rolling_window().as_text(), &values);
-        match &values.label {
-            Some(label) => format!("{label} · {summary}"),
-            None => summary,
-        }
-    };
+    let label = Memo::new(move |_| filters.values().label);
     let map_message = move || {
         answer.with(|answer| match answer {
             AnalysisAnswer::Loading => Some("Loading…"),
@@ -129,8 +123,25 @@ pub fn GeoHeatmapView() -> impl IntoView {
     view! {
         <div class="heatmap-view">
             <div class="daily-toolbar">
-                {RollingWindow::ALL.map(|window| view! { <WindowButton filters window /> }).collect_view()}
-                <span class="analysis-filter-summary">{period_text}</span>
+                {move || label.get().map(|label| {
+                    let history_address = {
+                        let label = label.clone();
+                        Signal::derive(move || label_history_address(&filters.values(), &label))
+                    };
+                    let all_calls_address = Signal::derive(move || {
+                        let values = filters.values();
+                        calls_address(&values, &label, values.time_span.clone())
+                    });
+                    view! {
+                        <button type="button" class="btn-sm" on:click=move |_| filters.change(|values| values.label = None)>
+                            "Show all labels"
+                        </button>
+                        <AddressLink filters address=history_address><span class="btn-sm">"History"</span></AddressLink>
+                        <AddressLink filters address=all_calls_address><span class="btn-sm">"Calls"</span></AddressLink>
+                    }
+                })}
+                <WindowButtons filters windows=&RollingWindow::ALL />
+                <FilterSummary filters names_label=true />
                 <span class="analysis-count-summary">
                     {move || answer.with(|answer| match answer {
                         AnalysisAnswer::Loaded(heatmap) => located_calls_text(heatmap),

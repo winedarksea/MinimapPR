@@ -40,7 +40,7 @@ test("COP workspace renders full-bleed map chrome", async ({ page }) => {
 
   for (let routeCycle = 0; routeCycle < 2; routeCycle += 1) {
     await page.getByRole("link", { name: "Analysis" }).click();
-    await expect(page).toHaveURL(/\/analysis$/);
+    await expect(page).toHaveURL(/\/analysis(\?|$)/);
     await expect(page.locator(".subnav")).toBeVisible();
     await expect(page.locator("#mmp-map-parking-lot > [data-mmp-original-map-id]")).toHaveCount(1);
 

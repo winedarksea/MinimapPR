@@ -1,0 +1,214 @@
+//! The calls behind a count: same label, period, classifier, basis and zone.
+
+use crate::pages::analysis::answer::{fetch_analysis_answer, load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::call_table::CallTable;
+use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
+use crate::pages::analysis::filter_controls::{FilterSummary, WindowButtons, LABEL_WINDOWS};
+use crate::pages::analysis::links::{label_heatmap_address, label_history_address, AddressLink};
+use crate::pages::analysis::period::period_request_parameters;
+use crate::state::Detection;
+use crate::url_encoding::encode_uri_component_pure;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Deserialize;
+
+const CALLS_PER_PAGE: u32 = 50;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct CallPage {
+    /// Over all pages; the newest page knows best.
+    total: u32,
+    detections: Vec<Detection>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum NextPage {
+    NotAsked,
+    Loading,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ListedCalls {
+    total: u32,
+    calls: Vec<Detection>,
+    next_cursor: Option<String>,
+    next_page: NextPage,
+}
+
+impl ListedCalls {
+    fn first(page: CallPage) -> Self {
+        Self { total: page.total, calls: page.detections, next_cursor: page.next_cursor, next_page: NextPage::NotAsked }
+    }
+
+    /// The answer to `cursor`. Dropped when the list has moved on to other filters meanwhile.
+    fn continue_with(&mut self, cursor: &str, answer: Result<CallPage, String>) {
+        if self.next_cursor.as_deref() != Some(cursor) {
+            return;
+        }
+        match answer {
+            Ok(page) => {
+                self.total = page.total;
+                self.calls.extend(page.detections);
+                self.next_cursor = page.next_cursor;
+                self.next_page = NextPage::NotAsked;
+            }
+            Err(reason) => self.next_page = NextPage::Failed(reason),
+        }
+    }
+
+    /// "3 calls, all listed" or "120 calls, the newest 50 listed"
+    fn total_text(&self) -> String {
+        let calls = if self.total == 1 { "call" } else { "calls" };
+        match self.next_cursor {
+            None => format!("{} {calls}, all listed", self.total),
+            Some(_) => format!("{} {calls}, the newest {} listed", self.total, self.calls.len()),
+        }
+    }
+}
+
+#[component]
+pub fn CallListView() -> impl IntoView {
+    let filters = use_context::<AnalysisFilters>().expect("AnalysisFilters context provided by AnalysisLayout");
+    let request_address = Memo::new(move |_| {
+        filters.is_open(AnalysisPage::Calls).then(|| {
+            let values = filters.values();
+            let label = values.label.as_deref().map(|label| format!("&label={}", encode_uri_component_pure(label)));
+            format!(
+                "/api/v1/analytics/detections?{}{}{}&limit={CALLS_PER_PAGE}",
+                period_request_parameters(&values),
+                shared_request_parameters(&values),
+                label.unwrap_or_default()
+            )
+        })
+    });
+    let answer = load_analysis_answer::<CallPage>(request_address);
+    let listed = RwSignal::new(None::<ListedCalls>);
+    Effect::new(move |_| {
+        listed.set(match answer.get() {
+            AnalysisAnswer::Loaded(page) => Some(ListedCalls::first(page)),
+            AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => None,
+        });
+    });
+
+    let load_more = move |_| {
+        let Some(address) = request_address.get_untracked() else { return };
+        let cursor = listed.with_untracked(|listed| {
+            listed.as_ref().filter(|listed| listed.next_page != NextPage::Loading)?.next_cursor.clone()
+        });
+        let Some(cursor) = cursor else { return };
+        let set_next_page = |state| listed.update(|listed| {
+            if let Some(listed) = listed {
+                listed.next_page = state;
+            }
+        });
+        set_next_page(NextPage::Loading);
+        spawn_local(async move {
+            let next_address = format!("{address}&cursor={}", encode_uri_component_pure(&cursor));
+            let page = fetch_analysis_answer::<CallPage>(&next_address).await;
+            // Nothing happens when the page was left meanwhile.
+            let _ = listed.try_update(|listed| {
+                if let Some(listed) = listed {
+                    listed.continue_with(&cursor, page);
+                }
+            });
+        });
+    };
+
+    let label = Memo::new(move |_| filters.values().label);
+    let calls = Memo::new(move |_| listed.with(|listed| listed.as_ref().map(|listed| listed.calls.clone())).unwrap_or_default());
+    let has_calls = Memo::new(move |_| calls.with(|calls| !calls.is_empty()));
+    let has_more = Memo::new(move |_| listed.with(|listed| listed.as_ref().is_some_and(|listed| listed.next_cursor.is_some())));
+    let next_page = Memo::new(move |_| {
+        listed.with(|listed| listed.as_ref().map_or(NextPage::NotAsked, |listed| listed.next_page.clone()))
+    });
+
+    view! {
+        <div class="labels-view">
+            <div class="daily-toolbar">
+                <span class="daily-window-label call-list-name">
+                    {move || label.get().unwrap_or_else(|| "All labels".into())}
+                </span>
+                {move || label.get().map(|label| {
+                    let history_address = {
+                        let label = label.clone();
+                        Signal::derive(move || label_history_address(&filters.values(), &label))
+                    };
+                    let heatmap_name = format!("Heatmap of {label}");
+                    let heatmap_address = Signal::derive(move || label_heatmap_address(&filters.values(), &label));
+                    view! {
+                        <AddressLink filters address=history_address><span class="btn-sm">"History"</span></AddressLink>
+                        <AddressLink filters address=heatmap_address attr:aria-label=heatmap_name>
+                            <span class="btn-sm">"Map →"</span>
+                        </AddressLink>
+                    }
+                })}
+                <WindowButtons filters windows=LABEL_WINDOWS />
+                <FilterSummary filters />
+                <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
+            </div>
+            <p class="analysis-count-summary call-list-total" role="status">
+                {move || listed.with(|listed| listed.as_ref().map(ListedCalls::total_text))}
+            </p>
+            {move || match answer.get() {
+                AnalysisAnswer::Loading => Some(view! { <div class="empty-state">"Loading…"</div> }),
+                AnalysisAnswer::Loaded(page) if page.detections.is_empty() => {
+                    Some(view! { <div class="empty-state">"No calls with these filters"</div> })
+                }
+                AnalysisAnswer::Failed(_) | AnalysisAnswer::Loaded(_) => None,
+            }}
+            <Show when=move || has_calls.get()>
+                <CallTable filters calls />
+            </Show>
+            <Show when=move || has_more.get()>
+                <div class="daily-toolbar">
+                    // Not disabled while it loads: that would take the keyboard's place on the page.
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        aria-busy=move || (next_page.get() == NextPage::Loading).to_string()
+                        on:click=load_more
+                    >
+                        {move || if next_page.get() == NextPage::Loading { "Loading…" } else { "Show more calls" }}
+                    </button>
+                    <span class="daily-error" role="alert">
+                        {move || match next_page.get() {
+                            NextPage::Failed(reason) => reason,
+                            NextPage::NotAsked | NextPage::Loading => String::new(),
+                        }}
+                    </span>
+                </div>
+            </Show>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(total: u32, ids: &[&str], next_cursor: Option<&str>) -> CallPage {
+        let detections = ids.iter().map(|id| Detection { event_id: id.to_string(), ..Default::default() }).collect();
+        CallPage { total, detections, next_cursor: next_cursor.map(str::to_string) }
+    }
+
+    #[test]
+    fn pages_follow_each_other_and_the_newest_total_counts() {
+        let mut listed = ListedCalls::first(page(4, &["a", "b"], Some("1")));
+        assert_eq!(listed.total_text(), "4 calls, the newest 2 listed");
+        listed.continue_with("1", Err("busy".to_string()));
+        assert_eq!((listed.calls.len(), &listed.next_page), (2, &NextPage::Failed("busy".to_string())));
+        listed.continue_with("1", Ok(page(3, &["c"], None)));
+        assert_eq!((listed.total_text().as_str(), listed.calls.len()), ("3 calls, all listed", 3));
+        assert_eq!(ListedCalls::first(page(1, &["a"], None)).total_text(), "1 call, all listed");
+    }
+
+    #[test]
+    fn a_page_of_earlier_filters_is_dropped() {
+        let mut listed = ListedCalls::first(page(2, &["x"], Some("new")));
+        let before = listed.clone();
+        listed.continue_with("old", Ok(page(9, &["a"], None)));
+        assert_eq!(listed, before);
+    }
+}
