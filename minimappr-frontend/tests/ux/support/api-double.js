@@ -34,10 +34,14 @@ function reviewDetection(scene, { params, body }) {
     review_notes: body.review_notes ?? null,
     review_updated_ns: SCENE_NOW_NS,
     promote_to_training: body.promote_to_training ?? false,
-    training_example_kind: body.promote_to_training ? (body.training_example_kind ?? "positive") : null,
+    // As the server: without a promotion the kind is kept as a mark.
+    training_example_kind: body.training_example_kind ?? (body.promote_to_training ? "positive" : null),
   };
   if (reviewed.review_state === "rejected" && label) {
     return json({ detail: "Rejected detections cannot carry a review label" }, 400);
+  }
+  if (reviewed.promote_to_training && reviewed.review_state !== "confirmed") {
+    return json({ detail: "Training promotion requires confirmed review state" }, 400);
   }
   copies.forEach((detection) => Object.assign(detection, reviewed));
   return json(copies[0]);
