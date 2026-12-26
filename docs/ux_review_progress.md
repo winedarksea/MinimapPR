@@ -319,6 +319,16 @@ Checked: detections are suppressed by lowercase species name; `layers/tracks.rs`
 
 Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/polling.rs`, count text in `src/panels/alerts.rs`, one new node-health helper module, a new map banner component.
 
+**What it provides** (`src/`):
+
+| Module | Use |
+|---|---|
+| `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list, else what the summary says, else "or more". |
+| `live_status/chips.rs` | `LiveStatusChips`, the same on the ribbon and the strip. |
+| `workspace/map_warning_banner.rs` | Warnings below the ribbon; none while all is well. A new feed goes in `WATCHED_FEEDS`. |
+| `api/polling.rs`, `feed_request.rs`, `feed_records.rs` | One loop per feed, 10 s timeout, never two requests of a feed at once. `read_records` keeps the good records and counts the odd ones (`FeedHealth.unreadable_record_count`). Limits in `live_feed_settings.rs`. |
+| `state/alert_feed.rs` | Open (feed `Alerts`, up to 100) and handled alerts (feed `HandledAlerts`, newest 50) are asked for separately and share `state.alerts`. `is_open_alert`. |
+
 1. Creek and Orchard online, Ridge offline, `/api/v1/cop/status` 503, drought true, lag 0.2 s: the ribbon shows 2 online, 1 offline, says in words that the status summary could not be loaded and that detection has stopped (drought), and has no "ok" tone on either. (M1)
 2. One helper counts nodes by health; ribbon, status strip and node pane give the same numbers for online, degraded, offline and unknown nodes. `nodes.len()` is never shown as "online". (M1)
 3. Socket connection, sensor coverage and processing are three separate states with text. With the socket closed and polls working, only the first is bad. (M1)
@@ -656,7 +666,8 @@ Each worker serves on its own free port on 127.0.0.1.
 
 Default size is 1440 × 900; `describeEachViewport` runs a block at 390, 768, 1440 and 1920 px. The page's time zone is America/Chicago.
 A request without an answer, or to another host, fails the test with its address: add `api.override`, or a route in `support/api-double.js`
-when several packages need it. The double does not apply query filters (window, classifier): check the recorded request for those.
+when several packages need it. The double applies `status` and `limit` to alerts, but no other query filters (window, classifier):
+check the recorded request for those.
 Map tiles are blocked, so the map says "Basemap unavailable".
 
 **The scene** (now = 2026-06-10 10:00 Chicago): `call-0` American Robin, located near Creek, ID score 0.95, location confidence 0.12;
