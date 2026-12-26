@@ -1,13 +1,16 @@
 // Zones: adding, renaming, reshaping and deleting them, with mouse, touch and keyboard.
 const { expect, test } = require("./support/harness");
 const {
-  DELETE_ZONE, PUT_ZONE, TWO_POLLS_MS, ZONE_USAGE, button, centerOf, drag, drawnRing,
-  editor, expectSamePlaces, geoAt, openZone, openZones, points, serveZones, sides, waitForStillMap, zonesSection,
+  DELETE_ZONE, PUT_ZONE, ZONE_USAGE, button, centerOf, drag, drawnRing,
+  editor, expectSamePlaces, geoAt, openZone, openZones, points, serveZones, sides, waitForStillMap, waitForTwoPolls, zonesSection,
   zoneRow,
 } = require("./support/zones-page");
 
 /** Moves the map so that a bird's call is at `place`; answers where it and the nearest node are then. */
 async function showBirdAndNodeAt(page, place) {
+  const isCallDrawn = () => globalThis.__uxMaps.at(-1).queryRenderedFeatures()
+    .some((feature) => feature.geometry.type === "Point");
+  await expect.poll(() => page.evaluate(isCallDrawn)).toBe(true);
   await page.evaluate(({ x, y }) => {
     const map = globalThis.__uxMaps.at(-1);
     const call = map.queryRenderedFeatures().find((feature) => feature.geometry.type === "Point");
@@ -31,8 +34,8 @@ async function showBirdAndNodeAt(page, place) {
   return { bird: place, node };
 }
 
-test("a zone is added with the mouse, and the clicks place points instead of selecting birds", async ({
-  page, open, api, scene, map,
+test("while a zone is drawn, clicks on a bird and a node place points instead of selecting them", async ({
+  page, open, api, scene,
 }) => {
   serveZones(api, scene);
   await open("/cop");
@@ -41,18 +44,28 @@ test("a zone is added with the mouse, and the clicks place points instead of sel
   const { bird, node } = await showBirdAndNodeAt(page, { x: 680, y: 600 });
   await button(zonesSection(page), "Add zone").click();
   await expect(editor(page)).toContainText("0 points");
-  await expect(button(zonesSection(page), "Add zone")).toBeDisabled();
-  const corners = [bird, { x: 950, y: 600 }, { x: 950, y: 800 }, { x: 540, y: 800 }, node];
-  const expected = [];
-  for (const corner of corners) {
-    expected.push(await geoAt(page, corner.x, corner.y));
-    await page.mouse.click(corner.x, corner.y);
-    await expect(points(page)).toHaveCount(expected.length);
+  for (const [index, { x, y }] of [bird, node].entries()) {
+    await page.mouse.click(x, y);
+    await expect(points(page)).toHaveCount(index + 1);
   }
   await expect(page.getByRole("region", { name: "Selected entity inspector" })).toHaveCount(0);
+});
+
+test("a zone is added with the mouse, point by point", async ({ page, open, api, scene, map }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await openZones(page);
+  await waitForStillMap(page);
+  await button(zonesSection(page), "Add zone").click();
+  await expect(button(zonesSection(page), "Add zone")).toBeDisabled();
+  const expected = [];
+  for (const [x, y] of [[560, 560], [950, 600], [950, 800], [540, 800]]) {
+    expected.push(await geoAt(page, x, y));
+    await page.mouse.click(x, y);
+    await expect(points(page)).toHaveCount(expected.length);
+  }
   await editor(page).getByLabel("Name", { exact: true }).fill("Orchard edge");
   await editor(page).getByLabel("Type").selectOption("alert_zone");
-  await page.screenshot({ path: test.info().outputPath("adding.png") });
   await button(editor(page), "Save zone").click();
   await expect(editor(page)).toHaveCount(0);
 
@@ -94,8 +107,9 @@ test.describe("touch", () => {
     }
     await touch("touchEnd");
     await expect(points(page)).toHaveCount(3);
+    // A tap in the same moment as the end of the drag can get lost while the map is redrawn.
+    await waitForStillMap(page);
     await editor(page).getByLabel("Name", { exact: true }).fill("Gate");
-    await page.screenshot({ path: test.info().outputPath("phone.png") });
     await button(editor(page), "Save zone").tap();
     await expect(editor(page)).toHaveCount(0);
     const [request] = api.requestsTo(PUT_ZONE);
@@ -120,7 +134,7 @@ test("a rename sends the stored polygon, type and properties unchanged", async (
   scene.zones[0].polygon_geo[1] = [40.0002, -87.9996];
   scene.zones[0].properties = { note: "nesting", count: 3 };
   const stored = structuredClone(scene.zones[0]);
-  await page.waitForTimeout(TWO_POLLS_MS);
+  await waitForTwoPolls(api);
   await expect(name).toHaveValue("Duck pond");
   await name.press("Enter");
   await expect(zonesSection(page).getByText("Duck pond")).toBeVisible();
@@ -159,13 +173,12 @@ test("a moved point stays where it was dropped, whatever polls bring", async ({ 
   await button(row, "Edit outline").click();
   await expect(points(page)).toHaveCount(4);
   await waitForStillMap(page);
-  await page.screenshot({ path: test.info().outputPath("reshaping.png") });
   const original = structuredClone(scene.zones[0].polygon_geo);
   const target = await centerOf(points(page).nth(2));
   const moved = await geoAt(page, target.x - 40, target.y + 30);
   await drag(page, points(page).nth(2), -40, 30);
   await expect(button(editor(page), "Remove point 3")).toBeEnabled();
-  await page.waitForTimeout(TWO_POLLS_MS);
+  await waitForTwoPolls(api);
   await expect(points(page)).toHaveCount(4);
   await button(editor(page), "Save outline").click();
   await expect(editor(page)).toHaveCount(0);
@@ -276,7 +289,6 @@ test("deleting asks, names the zone and says who uses it; a refusal keeps it", a
   await expect(question).toContainText("the camera porch-camera may not aim into it. Once it is deleted, the camera can aim");
   await expect(question).toContainText("Speech is never captured in it");
   await expect(question).toContainText("“drone-alert”");
-  await page.screenshot({ path: test.info().outputPath("deleting.png") });
   await button(question, "Keep it").click();
   await expect(question).toHaveCount(0);
   expect(api.requestsTo(DELETE_ZONE)).toEqual([]);
@@ -323,7 +335,6 @@ test("a new outline for a camera no-go zone is confirmed first", async ({ page, 
   await drag(page, points(page).nth(1), 30, -30);
   await button(editor(page), "Save outline").click();
   await expect(editor(page).getByRole("alert")).toContainText("the camera can aim at everything outside it");
-  await page.screenshot({ path: test.info().outputPath("confirming.png") });
   await page.keyboard.press("Escape");
   await expect(button(editor(page), "Save outline")).toBeVisible();
   expect(api.requestsTo(PUT_ZONE)).toEqual([]);

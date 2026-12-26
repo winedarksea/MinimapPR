@@ -6,7 +6,7 @@ const {
 } = require("./support/zones-page");
 
 /** Long enough to try every control meanwhile, shorter than the page's own limit. */
-const SLOW_ANSWER_MS = 7_000;
+const SLOW_ANSWER_MS = 8_000;
 
 test("nothing changes the draft while a save runs, and its failure is shown", async ({ page, open, api, scene }) => {
   serveZones(api, scene);
@@ -18,31 +18,46 @@ test("nothing changes the draft while a save runs, and its failure is shown", as
   await button(editor(page), "Save zone").click();
   await expect(button(editor(page), "Saving…")).toBeDisabled();
 
-  const size = editor(page).getByLabel("Half-width in metres");
-  for (const field of [size, editor(page).getByLabel("Name", { exact: true }), editor(page).getByLabel("Type")]) {
-    await expect(field).toBeDisabled();
+  for (const field of ["Half-width in metres", "Name", "Type"]) {
+    // Not exact: the label of a select is followed by its options.
+    await expect(editor(page).getByLabel(field).first()).toBeDisabled();
   }
-  // Also when a field gets the text in spite of that.
-  await size.evaluate((input) => {
-    input.disabled = false;
-    input.value = "200";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+  // Also past the disabled fields: every way to change the draft, at once, since the answer is on its way.
+  await page.evaluate(() => {
+    const enter = (label, value, event) => {
+      const fields = [...document.querySelectorAll(".zone-editor input, .zone-editor select")];
+      const field = fields.find((one) => (one.ariaLabel || one.closest("label").firstChild.textContent) === label);
+      const parent = field.closest("fieldset");
+      parent.disabled = false;
+      field.value = value;
+      field.dispatchEvent(new Event(event, { bubbles: true }));
+      parent.disabled = true;
+    };
+    enter("Half-width in metres", "200", "input");
+    enter("Name", "Typed meanwhile", "input");
+    enter("Type", "alert_zone", "change");
+    const press = (target, key) => target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const point = document.querySelectorAll(".zone-point")[1];
+    point.click();
+    press(point, "ArrowUp");
+    press(point, "Delete");
+    document.querySelector(".zone-side").click();
+    press(document.body, "Escape");
   });
-  await page.keyboard.press("Escape");
-  await drag(page, points(page).nth(0), 40, 40);
-  await points(page).nth(1).focus();
-  await page.keyboard.press("Delete");
-  await page.keyboard.press("ArrowUp");
   await page.mouse.click(980, 850);
   await expect(button(editor(page), "Saving…")).toBeDisabled();
   await expect(button(editor(page), "Cancel")).toBeDisabled();
+  expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
+  const asSent = api.requestsTo(PUT_ZONE)[0].body;
 
   await expect(editor(page).getByRole("alert")).toContainText("Not saved: HTTP 500: disk full");
   await expect(points(page)).toHaveCount(4);
   const after = await centerOf(points(page).nth(0));
   expect([after.x - before.x, after.y - before.y].map(Math.round)).toEqual([0, 0]);
-  await expect(button(editor(page), "Save zone")).toBeEnabled();
-  expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
+  // What is sent next is the same zone.
+  await button(editor(page), "Save zone").click();
+  await expect.poll(() => api.requestsTo(PUT_ZONE).length).toBe(2);
+  expect(api.requestsTo(PUT_ZONE)[1].body).toEqual(asSent);
 });
 
 test("a new zone whose answer was lost is saved by trying again, not twice", async ({ page, open, api, scene }) => {
@@ -135,6 +150,5 @@ test.describe("phone", () => {
       });
       expect(cutOff, zone.name).toEqual([]);
     }
-    await page.screenshot({ path: test.info().outputPath("phone-rows.png") });
   });
 });

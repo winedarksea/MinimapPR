@@ -8,8 +8,7 @@ const UNUSED = {
   zone_id: "", no_go_node_ids: [], speech_capture: null, rules: [], discards_sounds: "none",
   has_sounds_reported_only_inside: false,
 };
-/** Longer than two polls. */
-const TWO_POLLS_MS = 11_000;
+const LIST_ZONES = "GET /api/v1/zones";
 
 const zonesSection = (page) => page.getByRole("region", { name: "Zones", exact: true });
 const editor = (page) => page.locator(".zone-editor");
@@ -52,12 +51,30 @@ async function openZone(page, name) {
   return row;
 }
 
-/** The map stands still, so that places on the screen stay where they are. */
+/** Longer than it takes from a click to the start of the movement it causes. */
+const STILL_MAP_MS = 300;
+
+/**
+ * The map stands still, so that places on the screen stay where they are. Not `map.loaded()`: on a
+ * loaded machine that is hardly ever true, as each poll gives the map new data to draw.
+ */
 async function waitForStillMap(page) {
-  await expect.poll(() => page.evaluate(() => {
+  await expect.poll(() => page.evaluate(async (stillMs) => {
     const map = globalThis.__uxMaps.at(-1);
-    return map.loaded() && !map.isMoving();
-  })).toBe(true);
+    if (!map?.getSource("zone-draft")) return false;
+    const camera = () => JSON.stringify([map.getCenter(), map.getZoom()]);
+    const before = camera();
+    await new Promise((resolve) => setTimeout(resolve, stillMs));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return !map.isMoving() && camera() === before;
+  }, STILL_MAP_MS)).toBe(true);
+}
+
+/** Two more answers with the stored zones, asked for after this moment. */
+async function waitForTwoPolls(api) {
+  const before = api.requestsTo(LIST_ZONES).length;
+  // The third request is sent after the second answer.
+  await expect.poll(() => api.requestsTo(LIST_ZONES).length).toBeGreaterThanOrEqual(before + 3);
 }
 
 const geoAt = (page, x, y) => page.evaluate(([left, top]) => {
@@ -86,8 +103,9 @@ async function drag(page, locator, dx, dy) {
   const from = await centerOf(locator);
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 });
-  await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 });
+  // Each move redraws the map, which takes seconds on a loaded machine: no more than a drag needs.
+  await page.mouse.move(from.x + dx / 2, from.y + dy / 2);
+  await page.mouse.move(from.x + dx, from.y + dy);
   await page.mouse.up();
 }
 
@@ -101,7 +119,6 @@ function expectSamePlaces(actual, expected, digits = 6) {
 module.exports = {
   DELETE_ZONE,
   PUT_ZONE,
-  TWO_POLLS_MS,
   ZONE_USAGE,
   button,
   centerOf,
@@ -117,6 +134,7 @@ module.exports = {
   serveZones,
   sides,
   waitForStillMap,
+  waitForTwoPolls,
   zoneRow,
   zonesSection,
 };
