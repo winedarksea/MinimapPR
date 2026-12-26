@@ -74,13 +74,15 @@ class PtzMovementControl:
         move: Callable[[], Awaitable[ExecutionResult]],
         *,
         on_started: Callable[[], None] | None = None,
+        refusal: Callable[[], str | None] | None = None,
     ) -> ExecutionResult:
         """Run ``move`` as the only movement and return its result.
 
-        ``move`` must stop the camera itself when cancelled.
+        ``move`` must stop the camera itself when cancelled. ``refusal`` says why the
+        request no longer stands; it is asked again right before ``move`` begins.
         """
         stop_count = state.stop_count
-        task_or_rejection = await self._start(state, owner, move, on_started)
+        task_or_rejection = await self._start(state, owner, move, on_started, refusal)
         if isinstance(task_or_rejection, ExecutionResult):
             return task_or_rejection
         task = task_or_rejection
@@ -101,30 +103,39 @@ class PtzMovementControl:
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(error))
         return task.result()
 
-    async def _start(self, state, owner, move, on_started) -> asyncio.Task[ExecutionResult] | ExecutionResult:
+    async def _start(
+        self, state, owner, move, on_started, refusal
+    ) -> asyncio.Task[ExecutionResult] | ExecutionResult:
         stop_count = state.stop_count
-        async with state.start_lock:
+
+        def _refusal() -> str | None:
             if state.stop_count != stop_count:
-                return _rejected("stopped")
+                return "stopped"
+            return refusal() if refusal is not None else None
+
+        async with state.start_lock:
+            # Before anything is taken from a movement that may be newer than this request.
+            if (reason := _refusal()) is not None:
+                return _rejected(reason)
             if owner < MovementOwner.MANUAL and time.monotonic() < state.manual_until_monotonic:
                 return _rejected("held_by_manual")
             if state.is_moving:
                 if state.owner > owner:
                     return _rejected("held_by_" + state.owner.name.lower())
                 await self._cancel_current(state)
-                if state.stop_count != stop_count:
-                    return _rejected("stopped")
+                if (reason := _refusal()) is not None:
+                    return _rejected(reason)
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
             state.owner = owner
-            state.task = asyncio.create_task(_as_coroutine(move), name="ptz-movement")
+            state.task = asyncio.create_task(_move_unless_refused(move, _refusal), name="ptz-movement")
             if on_started is not None:
                 on_started()
             return state.task
 
     async def hold(
         self, state: MovementState, hold_id: str, move_until: Callable[[Callable[[], bool]], Awaitable[ExecutionResult]],
-        *, on_started: Callable[[], None] | None = None,
+        *, on_started: Callable[[], None] | None = None, refusal: Callable[[], str | None] | None = None,
     ) -> ExecutionResult:
         """Start a hold-to-move, or renew it when ``hold_id`` is already moving.
 
@@ -140,6 +151,10 @@ class PtzMovementControl:
             # It ended by itself: a limit, an error or another command.
             state.ended_hold_ids.append(hold_id)
             return _rejected(_why_it_ended(state.task))
+        if refusal is not None and (reason := refusal()) is not None:
+            # Before it takes the place of a hold that began after the Stop.
+            state.ended_hold_ids.append(hold_id)
+            return _rejected(reason)
         started = time.monotonic()
 
         def _expired() -> bool:
@@ -156,7 +171,7 @@ class PtzMovementControl:
         previous_hold_id, state.hold_id = state.hold_id, hold_id
         if previous_hold_id is not None:
             state.ended_hold_ids.append(previous_hold_id)
-        outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started)
+        outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started, refusal)
         if isinstance(outcome, ExecutionResult):
             # Or a renewal would take whatever is moving instead for this hold.
             state.ended_hold_ids.append(hold_id)
@@ -221,7 +236,12 @@ def _why_it_ended(task: asyncio.Task[ExecutionResult] | None) -> str:
     return task.result().failure_class or "hold_ended"
 
 
-async def _as_coroutine(move: Callable[[], Awaitable[ExecutionResult]]) -> ExecutionResult:
+async def _move_unless_refused(
+    move: Callable[[], Awaitable[ExecutionResult]], refusal: Callable[[], str | None]
+) -> ExecutionResult:
+    # A task starts one turn of the event loop after it is created. From here on a Stop cancels it.
+    if (reason := refusal()) is not None:
+        return _rejected(reason)
     return await move()
 
 

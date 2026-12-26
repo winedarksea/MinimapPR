@@ -29,7 +29,12 @@ class HomeAssistantAlertActions:
             )
         ]
 
-    async def run(self, alert: AlertSubject, action: str, target_id: str | None) -> ActionOutcome:
+    def state_at_arrival(self) -> None:
+        return None
+
+    async def run(
+        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: None
+    ) -> ActionOutcome:
         refusal = self._refusal()
         if refusal is not None:
             return ActionOutcome(refused(refusal))

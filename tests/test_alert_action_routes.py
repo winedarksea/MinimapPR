@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.reolink_ptz import ReolinkPtzDriver
 from minimappr.main import app
-from tests.alert_action_helpers import SECOND_NS, evidence, raw_alert, store_alert
-from tests.effector_test_helpers import heard_detection, heard_track
+from tests.alert_action_helpers import SECOND_NS, evidence, raw_alert, store_alert, store_located_track
+from tests.effector_test_helpers import heard_detection
 from tests.fake_reolink_camera import FakeReolinkCamera
 from tests.test_effector_routes import _node_body, camera, client  # noqa: F401
 
@@ -83,8 +83,7 @@ def _offers(server: TestClient) -> dict[str, dict]:
 
 @pytest.mark.parametrize("process_role", ["combined", "api"], indirect=True)
 def test_a_live_track_is_aimed_at_where_it_is_now(server: TestClient, turns) -> None:
-    track = heard_track(position_m=(10.0, 0.0, 2.0), status="confirmed", label="coyote")
-    _storage(server, "upsert_track", track)
+    _stored(server, store_located_track, position_m=(10.0, 0.0, 2.0), label="coyote")
     _stored(server, store_alert, track_id="trk-1", heard=evidence(position_m=[-10.0, 0.0, 2.0]))
 
     offer = _offers(server)["point_camera"]
@@ -150,9 +149,25 @@ def test_an_alert_that_was_not_located_moves_nothing(server: TestClient, turns, 
 def test_a_bearing_is_used_beside_the_microphone_that_heard_it(server: TestClient, turns) -> None:
     moved = server.patch("/api/v1/nodes/mic-1", json={"overrides": {"position_m": [0.0, 2.0, 2.0]}})
     assert moved.status_code == 200, moved.json()
-    _stored(server, store_alert, heard=evidence(range_projection_mode="range_bearing_projected"))
+    heard = evidence(range_projection_mode="range_bearing_projected", position_m=[10.0, 2.0, 2.0])
+    _stored(server, store_alert, heard=heard)
+    offered = _offers(server)["point_camera"]["aimed_at"]
     answer = server.post(_ACTIONS, json=_POINT).json()
-    assert (answer["status"], answer["aimed_at"]["basis"], len(turns)) == ("COMPLETED", "direction_heard", 1)
+    assert (answer["status"], len(turns)) == ("COMPLETED", 1)
+    (row,) = server.get(_ACTIONS).json()["history"]
+    for aimed_at in (offered, answer["aimed_at"], row["aimed_at"]):
+        assert aimed_at["basis"] == "direction_heard"
+        assert aimed_at["position_m"] is None, "the distance was assumed, so nobody knows the place"
+        assert (aimed_at["heard_from_node_id"], aimed_at["bearing_deg"]) == ("mic-1", 90.0)
+
+
+def test_a_bearing_to_the_microphone_itself_is_no_direction(server: TestClient, turns) -> None:
+    server.patch("/api/v1/nodes/mic-1", json={"overrides": {"position_m": [0.0, 2.0, 2.0]}})
+    heard = evidence(range_projection_mode="range_bearing_projected", position_m=[0.0, 2.0, 2.0])
+    _stored(server, store_alert, heard=heard)
+    assert _offers(server)["point_camera"]["failure_class"] == "placed_at_node"
+    assert server.post(_ACTIONS, json=_POINT).json()["failure_class"] == "placed_at_node"
+    assert turns == []
 
 
 def test_without_a_camera_or_with_an_unknown_one_nothing_moves(turns, client: TestClient) -> None:  # noqa: F811
@@ -199,6 +214,8 @@ def test_interlocks_refuse_with_the_same_reason_as_the_camera_routes(server: Tes
     refused = [server.post(_ACTIONS, json=_POINT), server.post(f"{_CAMERA}/effector/aim", json=aim)]
     assert [(r.status_code, r.json()["failure_class"]) for r in refused] == [(409, "rate_limited")] * 2
     assert _offers(server)["point_camera"]["available"] is True, "over before anyone has chosen"
+    server.patch(f"{_CAMERA}/safety", json={"no_go_zone_ids": ["neighbor"], "min_action_interval_seconds": 60.0})
+    assert _offers(server)["point_camera"]["failure_class"] == "interlock:no_go_zone", "this one stays"
     assert len(turns) == 1
 
     recorded = [row["failure_class"] for row in server.get(_ACTIONS).json()["history"]]

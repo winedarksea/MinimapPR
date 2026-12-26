@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
 from minimappr.models import Vec3
 
@@ -34,12 +35,13 @@ class PtzRequestedAimMixin:
     async def foreseeable_aim_refusal(self, node_id: str, target_pos: Vec3) -> str | None:
         """For a menu: why this aim would be refused, as far as that is known without trying.
 
-        The rate limit does not count: it is over before a person has chosen.
+        The rate limit does not count: it is over before a person has chosen. The
+        interlocks report it last, so it hides no reason that stays.
         """
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return "not_found"
-        rejection = await self._check_interlocks(node_id, runtime, target_pos)
+        rejection = await self._check_interlocks(runtime, target_pos)
         if rejection is not None and rejection != "rate_limited":
             return rejection
         driver_refusal = getattr(runtime.driver, "aim_refusal", None)
@@ -47,9 +49,18 @@ class PtzRequestedAimMixin:
         return refusal.failure_class if refusal is not None else None
 
     async def aim_for_person(
-        self, node_id: str, target_pos: Vec3, *, track_id: str | None = None, detection_id: str | None = None
+        self,
+        node_id: str,
+        target_pos: Vec3,
+        *,
+        permit: MovementPermit,
+        track_id: str | None = None,
+        detection_id: str | None = None,
     ) -> tuple[ExecutionResult, AimClaim | None]:
-        """A manual aim, and the claim on it that a following ``capture_on_arrival`` needs."""
+        """A manual aim, and the claim on it that a following ``capture_on_arrival`` needs.
+
+        ``permit`` has no default: a person can press Stop while their request is looked up.
+        """
         runtime = self._runtimes.get(node_id)
         claims: list[AimClaim] = []
 
@@ -63,6 +74,7 @@ class PtzRequestedAimMixin:
             detection_id=detection_id,
             owner=MovementOwner.MANUAL,
             on_started=_claim,
+            permit=permit,
         )
         return result, claims[0] if claims else None
 

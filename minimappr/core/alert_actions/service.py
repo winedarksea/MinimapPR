@@ -65,16 +65,21 @@ class AlertActionService:
 
     async def run(self, alert_id: str, action: str, target_id: str | None) -> dict[str, Any] | None:
         """Record the request, run it, record and return the outcome; None for an unknown alert."""
+        state_at_arrival = self._handler_by_action[action].state_at_arrival()
         alert = await self._alert(alert_id)
         if alert is None:
             return None
         # A task of its own: a browser that goes away must not leave a move without its outcome.
-        task = asyncio.create_task(self._run_and_record(alert, action, target_id), name=f"alert-action-{action}")
+        task = asyncio.create_task(
+            self._run_and_record(alert, action, target_id, state_at_arrival), name=f"alert-action-{action}"
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return await asyncio.shield(task)
 
-    async def _run_and_record(self, alert: AlertSubject, action: str, target_id: str | None) -> dict[str, Any]:
+    async def _run_and_record(
+        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
+    ) -> dict[str, Any]:
         handler = self._handler_by_action[action]
         action_id = f"act-{uuid.uuid4().hex[:16]}"
         request = (alert.id, action, target_id)
@@ -94,7 +99,7 @@ class AlertActionService:
             if is_duplicate:
                 outcome = ActionOutcome(refused("already_running"), target_id=target_id)
             else:
-                outcome = await self._carry_out(handler, alert, action, target_id)
+                outcome = await self._carry_out(handler, alert, action, target_id, state_at_arrival)
             return await self._record(row, outcome)
         finally:
             self._running_action_ids.discard(action_id)
@@ -102,10 +107,15 @@ class AlertActionService:
                 self._running_requests.discard(request)
 
     async def _carry_out(
-        self, handler: AlertActionHandler, alert: AlertSubject, action: str, target_id: str | None
+        self,
+        handler: AlertActionHandler,
+        alert: AlertSubject,
+        action: str,
+        target_id: str | None,
+        state_at_arrival: Any,
     ) -> ActionOutcome:
         try:
-            return await handler.run(alert, action, target_id)
+            return await handler.run(alert, action, target_id, state_at_arrival)
         except Exception as exc:  # noqa: BLE001 - becomes the recorded outcome
             reason = short_failure_reason(exc)
             # Without the exception's text: a camera's can hold its password.
