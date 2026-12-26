@@ -73,6 +73,7 @@ from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
 )
 from minimappr.storage import storage_limits as storage_limit_defaults
+from minimappr.storage.review_queue_limits import DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
 from minimappr.storage.storage_limits import StorageLimits
 from minimappr.utils.platform_compatibility import executable_file_name
 
@@ -2016,6 +2017,8 @@ class Settings:
     detection_list_changes_kept: int = storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
     # What the database's write-ahead log is cut back to after it had to grow; -1 never cuts it.
     sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
+    # How far ahead of the server's clock a node may stamp a call that the review queue still lists.
+    review_queue_clock_tolerance_seconds: float = DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -3147,6 +3150,8 @@ class Settings:
             raise ValueError("detection_list_changes_kept must be >= 1")
         if self.sqlite_journal_size_limit_bytes < -1:
             raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
+        if not 0.0 <= self.review_queue_clock_tolerance_seconds < math.inf:
+            raise ValueError("review_queue_clock_tolerance_seconds must be a finite number >= 0")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -4171,6 +4176,9 @@ class Settings:
             sqlite_journal_size_limit_bytes=_env_int(
                 "MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES",
                 storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
+            ),
+            review_queue_clock_tolerance_seconds=_env_float(
+                "MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS", DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
             ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
