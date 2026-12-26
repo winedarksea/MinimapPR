@@ -54,7 +54,7 @@ pub fn spatial_mismatch_score(entity: &BirdEntityRecord, config: &BirdEntityConf
             if entity.state == BirdEntitySpatialState::Pinpointed {
                 let distance_m = horizontal_distance_m(detection_position_m, entity_position_m);
                 return (distance_m <= config.absorption_max_fix_distance_m)
-                    .then(|| distance_m / config.absorption_max_fix_distance_m);
+                    .then_some(distance_m / config.absorption_max_fix_distance_m);
             }
             bearing_mismatch(entity, detection_position_m, config)
         }
@@ -65,13 +65,13 @@ pub fn spatial_mismatch_score(entity: &BirdEntityRecord, config: &BirdEntityConf
                 compass_bearing_deg(node_position_m, entity_position_m),
             );
             (difference_deg <= config.absorption_max_bearing_difference_deg)
-                .then(|| difference_deg / config.absorption_max_bearing_difference_deg)
+                .then_some(difference_deg / config.absorption_max_bearing_difference_deg)
         }
         _ => {
             // Unpositioned (node only): the reporting node must be near the bird.
             let node_position_m = detection.reporting_node_position_m?;
             let distance_m = horizontal_distance_m(node_position_m, entity_position_m);
-            (distance_m <= config.absorption_max_node_distance_m).then(|| distance_m / config.absorption_max_node_distance_m)
+            (distance_m <= config.absorption_max_node_distance_m).then_some(distance_m / config.absorption_max_node_distance_m)
         }
     }
 }
@@ -82,5 +82,5 @@ fn bearing_mismatch(entity: &BirdEntityRecord, detection_position_m: &Position3,
     let difference_deg =
         angular_difference_deg(compass_bearing_deg(&bearing.origin_position_m, detection_position_m), bearing.bearing_deg);
     let allowed_deg = bearing.half_width_deg + config.absorption_max_bearing_difference_deg;
-    (difference_deg <= allowed_deg).then(|| difference_deg / allowed_deg)
+    (difference_deg <= allowed_deg).then_some(difference_deg / allowed_deg)
 }

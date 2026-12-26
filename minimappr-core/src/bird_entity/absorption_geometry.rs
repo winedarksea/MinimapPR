@@ -82,14 +82,14 @@ pub fn covariance_gated_fix_score(
 ) -> Option<f64> {
     let distance_m = horizontal_distance_m(detection_position_m, entity_position_m);
     if detection_covariance_m2.is_none() {
-        return (distance_m <= config.absorption_max_fix_distance_m).then(|| distance_m / config.absorption_max_fix_distance_m);
+        return (distance_m <= config.absorption_max_fix_distance_m).then_some(distance_m / config.absorption_max_fix_distance_m);
     }
     if distance_m <= config.absorption_min_fix_distance_m {
         return Some(0.0);
     }
     let mahalanobis_squared =
         horizontal_mahalanobis_squared(detection_position_m, detection_covariance_m2, entity_position_m, entity_covariance_m2)?;
-    (mahalanobis_squared <= config.absorption_chi2_gate).then(|| mahalanobis_squared / config.absorption_chi2_gate)
+    (mahalanobis_squared <= config.absorption_chi2_gate).then_some(mahalanobis_squared / config.absorption_chi2_gate)
 }
 
 /// Concurrent (within the window) and inconsistent beyond their covariances.

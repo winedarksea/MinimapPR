@@ -14,7 +14,7 @@ use nalgebra::{DMatrix, DVector, Vector3};
 use super::cartesian_tdoa_solve::{CartesianTdoaSolveRequest, NodePositionUncertainty};
 use super::levenberg_marquardt_driver::PositionResidualModel;
 use super::measurement_types::PairTdoaMeasurement;
-use crate::onset_clustering::tdoa_votes::solve_reference_tdoas;
+use super::reference_tdoas::solve_reference_tdoas;
 
 /// Settings `localization_tdoa_outlier_scale_seconds` default: off.
 pub const DEFAULT_TDOA_OUTLIER_SCALE_S: f64 = 0.0;
