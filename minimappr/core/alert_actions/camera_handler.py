@@ -20,6 +20,7 @@ from minimappr.core.alert_actions.camera_target import (
 from minimappr.core.alert_actions.contract import ActionOffer, ActionOutcome, AlertSubject, refused
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.models import NodeCapability
 
@@ -58,7 +59,13 @@ class CameraAlertActions:
             ]
         return offers
 
-    async def run(self, alert: AlertSubject, action: str, target_id: str | None) -> ActionOutcome:
+    def state_at_arrival(self) -> dict[str, MovementPermit]:
+        # Of every camera: which one is meant can take a lookup.
+        return self._manager().movement_permits()
+
+    async def run(
+        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]
+    ) -> ActionOutcome:
         camera_ids = [camera["id"] for camera in await self._cameras()]
         if not camera_ids:
             return ActionOutcome(refused("no_camera"), target_id=target_id)
@@ -71,11 +78,17 @@ class CameraAlertActions:
         if isinstance(target, str):
             return ActionOutcome(refused(target), target_id=camera_id)
         aimed_at = target.described(now_ns=time.time_ns())
-        result = await self._aim(alert, camera_id, target, saves_photo=action == POINT_CAMERA_AND_SAVE_PHOTO)
+        result = await self._aim(
+            alert,
+            camera_id,
+            target,
+            permit=state_at_arrival.get(camera_id, MovementPermit()),
+            saves_photo=action == POINT_CAMERA_AND_SAVE_PHOTO,
+        )
         return ActionOutcome(result, target_id=camera_id, aimed_at=aimed_at)
 
     async def _aim(
-        self, alert: AlertSubject, camera_id: str, target: CameraTarget, *, saves_photo: bool
+        self, alert: AlertSubject, camera_id: str, target: CameraTarget, *, permit: MovementPermit, saves_photo: bool
     ) -> ExecutionResult:
         manager = self._manager()
         links = {"track_id": target.track_id, "detection_id": alert.detection_id}
@@ -83,7 +96,7 @@ class CameraAlertActions:
         limit_seconds = manager.automatic_aim_config.request_time_limit_seconds
         try:
             async with asyncio.timeout(limit_seconds):
-                aim, claim = await manager.aim_for_person(camera_id, target.position_m, **links)
+                aim, claim = await manager.aim_for_person(camera_id, target.position_m, permit=permit, **links)
         except Exception as exc:  # noqa: BLE001 - becomes the recorded outcome
             aim, claim = ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc)), None
         if not saves_photo:

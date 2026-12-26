@@ -23,6 +23,7 @@ from minimappr.core.effectors.ptz_automatic_control import PtzAutomaticControlMi
 from minimappr.core.effectors.ptz_calibration_control import PtzCalibrationControlMixin
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
 from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit, PtzMovementPermitMixin
 from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
 from minimappr.core.effectors.ptz_requested_aim import PtzRequestedAimMixin
 from minimappr.core.effectors.ptz_runtime import (
@@ -62,7 +63,11 @@ class EffectorManagerConfig:
 
 
 class EffectorManager(
-    PtzManualControlMixin, PtzRequestedAimMixin, PtzCalibrationControlMixin, PtzAutomaticControlMixin
+    PtzMovementPermitMixin,
+    PtzManualControlMixin,
+    PtzRequestedAimMixin,
+    PtzCalibrationControlMixin,
+    PtzAutomaticControlMixin,
 ):
     def __init__(
         self,
@@ -218,6 +223,8 @@ class EffectorManager(
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
         if accepted:
             runtime.armed = False
+            # One can have begun while the driver was asked.
+            await self._movements.end_current(runtime.movement)
         await self._broadcast_status(node_id)
         if not accepted:
             return ExecutionResult(status="REJECTED", failure_class="driver_refused")
@@ -234,7 +241,9 @@ class EffectorManager(
         owner: MovementOwner = MovementOwner.AUTOMATIC,
         returns_home: bool = True,
         on_started: Callable[[], None] | None = None,
+        permit: MovementPermit | None = None,
     ) -> ExecutionResult:
+        """``permit``: the camera as the request found it; without one, as it is now."""
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(
@@ -243,9 +252,10 @@ class EffectorManager(
                 failure_class="not_found",
             )
 
-        rejection = await self._check_interlocks(node_id, runtime, target_pos)
+        permit_refusal = self._permit_check(runtime, permit)
+        rejection = permit_refusal() or await self._check_interlocks(runtime, target_pos)
         if rejection is not None:
-            logger.info("ptz node %s slew rejected by interlock: %s", node_id, rejection)
+            logger.info("ptz node %s slew rejected: %s", node_id, rejection)
             return ExecutionResult(
                 status="REJECTED",
                 execution_id=execution_id or uuid.uuid4().hex,
@@ -261,7 +271,7 @@ class EffectorManager(
                 on_started()
 
         result = await self._movements.run(
-            runtime.movement, owner, lambda: driver.execute(command), on_started=_started
+            runtime.movement, owner, lambda: driver.execute(command), on_started=_started, refusal=permit_refusal
         )
         if execution_id is not None:
             result.execution_id = execution_id
@@ -347,61 +357,21 @@ class EffectorManager(
 
     # ------------------------------------------------------------------
 
-    async def _check_interlocks(
-        self,
-        node_id: str,
-        runtime: PtzRuntime,
-        target_pos: Vec3,
-    ) -> str | None:
-        """Pre-execution safety gate for camera movement commands."""
+    async def _check_interlocks(self, runtime: PtzRuntime, target_pos: Vec3) -> str | None:
+        """Pre-execution safety gate for camera movement commands. Reasons that stay come first."""
         safety = runtime.spec.safety
         if safety.require_arm_for_action and not runtime.armed:
             return "interlock:disarmed"
-
-        if runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) > 0.0:
-            return "rate_limited"
 
         if safety.no_go_zone_ids and self._target_zone_resolver is not None:
             target_zone_ids = await self._target_zone_resolver(target_pos)
             no_go_ids = {zone_id.strip().lower() for zone_id in safety.no_go_zone_ids}
             if {zone_id.strip().lower() for zone_id in target_zone_ids} & no_go_ids:
                 return "interlock:no_go_zone"
+
+        if runtime.seconds_until_next_slew(self._config.min_slew_interval_seconds) > 0.0:
+            return "rate_limited"
         return None
-
-    def _schedule_home_return(self, runtime: PtzRuntime) -> None:
-        """After a configurable dwell on the slewed-to target, return the
-        camera to its home bearing. A newer slew supersedes (cancels) any
-        pending return; dwell <= 0 disables the behavior."""
-        runtime.cancel_home_return()
-        if self._config.slew_dwell_seconds <= 0.0:
-            return
-        if runtime.driver is None or not hasattr(runtime.driver, "go_home"):
-            return
-        runtime.home_return_task = asyncio.create_task(
-            self._home_return_after_dwell(runtime),
-            name=f"ptz-home-return-{runtime.spec.id}",
-        )
-
-    async def _home_return_after_dwell(self, runtime: PtzRuntime) -> None:
-        await asyncio.sleep(self._config.slew_dwell_seconds)
-        driver = runtime.driver
-        # A still that was being taken during a disarm schedules this after it.
-        if driver is None or (runtime.spec.safety.require_arm_for_action and not runtime.armed):
-            return
-
-        async def _go_home() -> ExecutionResult:
-            await driver.go_home()  # type: ignore[attr-defined]
-            return ExecutionResult(status="COMPLETED")
-
-        # Detached first: starting any movement cancels a pending home return.
-        runtime.home_return_task = None
-        result = await self._movements.run(runtime.movement, MovementOwner.AUTOMATIC, _go_home)
-        if result.status != "COMPLETED":
-            logger.info("ptz node %s home return did not finish: %s", runtime.spec.id, result.failure_class)
-            return
-        runtime.active_track_id = None
-        await self._broadcast_status(runtime.spec.id)
-        self._refresh_status_in_background(runtime)
 
     async def _connect_and_register_runtime(self, spec: PtzNodeSpec, *, persist: bool) -> None:
         if persist:

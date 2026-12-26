@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from minimappr.api.effector_routes import require_ptz_manager
+from minimappr.api.effector_routes import require_ptz_manager, require_ptz_manager_to_move
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.effectors.tag_layout_fit import TagToTagDistance, TapedTag
@@ -105,8 +105,8 @@ async def get_calibration(node_id: str, request: Request) -> dict:
 
 @effector_calibration_router.post("/survey")
 async def survey_tags_in_view(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _response(manager, node_id, await manager.survey_tags(node_id))
+    manager, permit = await require_ptz_manager_to_move(request, node_id)
+    return _response(manager, node_id, await manager.survey_tags(node_id, permit=permit))
 
 
 @effector_calibration_router.post("/pointed-at")
@@ -142,8 +142,8 @@ async def calibrate_from_tape(node_id: str, payload: _TapeFitBody, request: Requ
 
 @effector_calibration_router.post("/check")
 async def check_calibration(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _response(manager, node_id, await manager.check_calibration(node_id))
+    manager, permit = await require_ptz_manager_to_move(request, node_id)
+    return _response(manager, node_id, await manager.check_calibration(node_id, permit=permit))
 
 
 @effector_calibration_router.delete("")

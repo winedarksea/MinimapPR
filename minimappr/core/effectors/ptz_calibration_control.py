@@ -21,6 +21,7 @@ from minimappr.core.effectors.ptz_mount_calibration import (
 )
 from minimappr.core.effectors.calibration_check import check_against_tags
 from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
 from minimappr.core.effectors.tag_layout_fit import TagLayoutFit, TagToTagDistance, TapedTag, fit_tag_layout
 from minimappr.models import Vec3
@@ -53,7 +54,7 @@ class PtzCalibrationControlMixin:
             "sightings": [asdict(sighting) for _, sighting in sorted(runtime.tag_sightings.items())],
         }
 
-    async def survey_tags(self, node_id: str) -> ExecutionResult:
+    async def survey_tags(self, node_id: str, *, permit: MovementPermit | None = None) -> ExecutionResult:
         """Center and record every tag in the current picture. Moves the camera."""
         runtime = self._runtimes.get(node_id)
         rejection = self._manual_rejection(runtime, "survey_angles")
@@ -67,7 +68,7 @@ class PtzCalibrationControlMixin:
             found.append(await survey_tags_in_view(driver))
             return ExecutionResult(status="COMPLETED")
 
-        result = await self._run_calibration_move(runtime, _survey)
+        result = await self._run_calibration_move(runtime, _survey, permit)
         if runtime.tag_sightings_count_epoch is not driver.count_epoch:
             # The motor count shifted, or a power cut may have shifted it.
             runtime.tag_sightings.clear()
@@ -83,18 +84,22 @@ class PtzCalibrationControlMixin:
         return result
 
     async def _run_calibration_move(
-        self, runtime: PtzRuntime, move: Callable[[], Awaitable[ExecutionResult]]
+        self,
+        runtime: PtzRuntime,
+        move: Callable[[], Awaitable[ExecutionResult]],
+        permit: MovementPermit | None,
     ) -> ExecutionResult:
         result = await self._movements.run(
             runtime.movement,
             MovementOwner.CALIBRATION,
             move,
             on_started=lambda: self._movement_started(runtime),
+            refusal=self._permit_check(runtime, permit),
         )
         self._refresh_status_in_background(runtime)
         return result
 
-    async def check_calibration(self, node_id: str) -> ExecutionResult:
+    async def check_calibration(self, node_id: str, *, permit: MovementPermit | None = None) -> ExecutionResult:
         """Look at a tag of the calibration: is it where the motor count says? Moves the camera."""
         runtime = self._runtimes.get(node_id)
         rejection = self._manual_rejection(runtime, "survey_angles")
@@ -107,7 +112,9 @@ class PtzCalibrationControlMixin:
         if changed:
             # The tags would look misplaced, and the motor count would get the blame.
             return ExecutionResult(status="REJECTED", failure_class=f"calibration_outdated:{changed[0]}")
-        result = await self._run_calibration_move(runtime, lambda: check_against_tags(driver, driver.calibration))
+        result = await self._run_calibration_move(
+            runtime, lambda: check_against_tags(driver, driver.calibration), permit
+        )
         await self._remember_motor_count_state(runtime)
         return result
 

@@ -77,7 +77,16 @@ class AlertActionHandler(Protocol):
         """At least one offer per action, also when it is unavailable."""
         ...
 
-    async def run(self, alert: AlertSubject, action: str, target_id: str | None) -> ActionOutcome:
+    def state_at_arrival(self) -> Any:
+        """What ``run`` must find unchanged; None if nothing.
+
+        Called when the request arrives, before anything is awaited: later a Stop would be missed.
+        """
+        ...
+
+    async def run(
+        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
+    ) -> ActionOutcome:
         """Do it now. Checks everything itself: the menu may be minutes old."""
         ...
 

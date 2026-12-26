@@ -1,13 +1,15 @@
-"""Automatic control for ``EffectorManager``: queued requests, and aim with a still on arrival."""
+"""Automatic control for ``EffectorManager``: queued requests, aim with a still on arrival, return home."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, CameraRequest
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.ptz_connection import describe_camera_error
+from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
 from minimappr.models import Vec3
 
@@ -76,3 +78,38 @@ class PtzAutomaticControlMixin:
         except Exception as exc:
             logger.warning("ptz node %s arrival check failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
             return short_failure_reason(exc)
+
+    def _schedule_home_return(self, runtime: PtzRuntime) -> None:
+        """After a configurable dwell on the slewed-to target, return the
+        camera to its home bearing. A newer slew supersedes (cancels) any
+        pending return; dwell <= 0 disables the behavior."""
+        runtime.cancel_home_return()
+        if self._config.slew_dwell_seconds <= 0.0:
+            return
+        if runtime.driver is None or not hasattr(runtime.driver, "go_home"):
+            return
+        runtime.home_return_task = asyncio.create_task(
+            self._home_return_after_dwell(runtime),
+            name=f"ptz-home-return-{runtime.spec.id}",
+        )
+
+    async def _home_return_after_dwell(self, runtime: PtzRuntime) -> None:
+        await asyncio.sleep(self._config.slew_dwell_seconds)
+        driver = runtime.driver
+        # A still that was being taken during a disarm schedules this after it.
+        if driver is None or (runtime.spec.safety.require_arm_for_action and not runtime.armed):
+            return
+
+        async def _go_home() -> ExecutionResult:
+            await driver.go_home()  # type: ignore[attr-defined]
+            return ExecutionResult(status="COMPLETED")
+
+        # Detached first: starting any movement cancels a pending home return.
+        runtime.home_return_task = None
+        result = await self._movements.run(runtime.movement, MovementOwner.AUTOMATIC, _go_home)
+        if result.status != "COMPLETED":
+            logger.info("ptz node %s home return did not finish: %s", runtime.spec.id, result.failure_class)
+            return
+        runtime.active_track_id = None
+        await self._broadcast_status(runtime.spec.id)
+        self._refresh_status_in_background(runtime)

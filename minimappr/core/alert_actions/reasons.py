@@ -27,7 +27,7 @@ _REASONS = {
     "not_calibrated": "The camera is not calibrated.",
     "held_by_calibration": "The camera is being calibrated.",
     "superseded": "Another movement took over the camera.",
-    "stopped": "The camera was stopped.",
+    "stopped": "The camera was stopped, disarmed or reconnected.",
     "target_out_of_range": "The camera cannot turn that far.",
     "timeout": "The camera did not finish in time.",
     "snapshot_unsupported": "This camera cannot take photos.",
