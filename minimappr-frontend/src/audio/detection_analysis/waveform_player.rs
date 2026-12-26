@@ -7,7 +7,7 @@ use leptos::task::spawn_local;
 use leptos_router::components::A;
 use wasm_bindgen::JsCast;
 
-/// Header bar: title and expand link, with play/pause and download while there is a clip.
+/// Header bar: title and expand link, with play/pause and download unless there is no clip to play.
 #[component]
 pub(super) fn AudioAnalysisHeader(
     analysis_title: String,
@@ -21,14 +21,16 @@ pub(super) fn AudioAnalysisHeader(
     expand_href: Option<String>,
 ) -> impl IntoView {
     let file_name = format!("{analysis_id}.wav");
+    let can_offer_clip = Memo::new(move |_| {
+        clip_availability.get() == ClipAvailability::Saved && !matches!(clip_load.get(), ClipLoad::Failed { .. })
+    });
     let transport = move || {
-        (clip_availability.get() == ClipAvailability::Saved).then(|| {
+        can_offer_clip.get().then(|| {
             let player_id = player_id.clone();
             view! {
                 <button
                     class="play-btn"
                     title="Play / Pause audio"
-                    disabled=move || matches!(clip_load.get(), ClipLoad::Failed { .. })
                     on:click=move |_| toggle_player(&player_id)
                 >
                     {move || if is_playing.get() { "⏸" } else { "▶" }}

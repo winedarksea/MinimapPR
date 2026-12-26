@@ -93,14 +93,24 @@ fn classifier_scores_view(evidence: ClassifierScoreEvidence) -> AnyView {
             sentence(format!("The classification did not finish: {reason}. There are no scores."))
         }
         ClassifierScoreEvidence::KnownEmpty => sentence("No additional hits.".to_string()),
-        ClassifierScoreEvidence::Scored(scores) => view! {
-            <p class="muted">
-                "How strongly each classifier heard each sound. The scores do not add up to 100%, and those of different classifiers are not comparable."
+        ClassifierScoreEvidence::NotAttributed(scores) => view! {
+            <p>
+                "These scores could not be attributed to this call. The clip may hold another caller, so none of them says what this call is."
             </p>
-            <ul class="audio-hits" aria-label="Classifier scores">
-                {scores.into_iter().map(classifier_score_row).collect_view()}
-            </ul>
+            {score_list("Scores not attributed to this call", scores)}
         }.into_any(),
+        ClassifierScoreEvidence::Scored(scores) => score_list("Classifier scores", scores).into_any(),
+    }
+}
+
+fn score_list(accessible_name: &'static str, scores: Vec<ClassifierScore>) -> impl IntoView {
+    view! {
+        <p class="muted">
+            "How strongly each classifier heard each sound. The scores do not add up to 100%, and those of different classifiers are not comparable."
+        </p>
+        <ul class="audio-hits" aria-label=accessible_name>
+            {scores.into_iter().map(classifier_score_row).collect_view()}
+        </ul>
     }
 }
 

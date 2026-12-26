@@ -83,11 +83,27 @@ test("the play button follows the player", async ({ page, open }) => {
   await expect(play).toHaveText("▶"); // The clip lasts one second.
 });
 
-test("a pasted transcript draws its audio", async ({ page, open, api, clock }) => {
+/** As the server sends it: `audio_path` is null when no clip was kept, which is its default. */
+function overrideTranscript(api, clock, audioPath) {
   const startNs = (clock.nowMs() - 60_000) * 1e6;
   api.override("GET /api/v1/transcripts/:id", { status: 200, json: {
-    id: "transcript-7", node_id: "creek", start_ns: startNs, end_ns: startNs + 1e9, text: "hello there", created_ns: startNs,
+    id: "transcript-7", node_id: "creek", start_ns: startNs, end_ns: startNs + 1e9, text: "hello there",
+    created_ns: startNs, audio_path: audioPath,
   } });
+}
+
+test("a transcript without a kept clip says so and asks for none", async ({ page, open, api, clock }) => {
+  overrideTranscript(api, clock, null);
+  await open("/audio/t/transcript-7");
+  await expect(page.getByText("hello there")).toBeVisible();
+  await expect(page.getByText("No clip was kept for this transcript")).toBeVisible();
+  await expect(page.getByTitle("Play / Pause audio")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Download WAV" })).toHaveCount(0);
+  expect(api.requestsTo("GET /api/v1/transcripts/:id/audio")).toEqual([]);
+});
+
+test("a pasted transcript draws its audio", async ({ page, open, api, clock }) => {
+  overrideTranscript(api, clock, "speech/transcript-7.wav");
   api.override("GET /api/v1/transcripts/:id/audio", { status: 200, body: chirpWav(), contentType: "audio/wav" });
   await open("/audio/t/transcript-7");
   await expect(page.getByText("hello there")).toBeVisible();
@@ -140,6 +156,25 @@ test("known empty, missing and interrupted scores read differently", async ({ pa
   await expect(metadata(page)).not.toContainText("No additional hits");
 });
 
+for (const stage of ["point_network_clip", "onset_attribution"]) {
+  test(`scores withheld by ${stage} are shown as not attributed`, async ({ page, open, scene }) => {
+    Object.assign(scene.detections[0], {
+      label: "unknown", label_confidence: 0, classifier_scores: {},
+      feature_summary: {
+        winner_member: "birdnet", ensemble: [{ member_id: "yamnet" }, { member_id: "birdnet" }],
+        [stage]: { unattributed_scores: { "birdnet:American Robin": 0.91, Bird: 0.6 } },
+      },
+    });
+    await open("/audio/d/call-0");
+    await expect(metadata(page)).toContainText("could not be attributed to this call");
+    await expect(metadata(page)).not.toContainText("No additional hits");
+    const rows = metadata(page).getByRole("list", { name: "Scores not attributed to this call" }).getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText(/American Robin.*91%.*birdnet/);
+    await expect(rows.nth(1)).toContainText(/Bird.*60%.*yamnet/);
+  });
+}
+
 test("a call without audio opens, can be reviewed and asks for no clip", async ({ page, open, api }) => {
   await open("/cop");
   const row = page.locator('details[id$="call-4"]');
@@ -164,11 +199,14 @@ for (const [status, detail] of [[404, "Snippet file no longer exists"], [500, "d
     await expect(clip(page).getByRole("alert")).toContainText("could not be loaded");
     await expect(clip(page).getByRole("alert")).toContainText(String(status));
     await expect(page.getByText("No clip available")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Download WAV" })).toHaveCount(0);
+    await expect(page.getByTitle("Play / Pause audio")).toHaveCount(0);
     await expect(fact(page, "Model label")).toContainText("American Robin");
     undo();
     await clip(page).getByRole("button", { name: "Try again" }).click();
     await expectDrawnClip(page);
     await expect(clip(page).getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Download WAV" })).toBeVisible();
   });
 }
 
