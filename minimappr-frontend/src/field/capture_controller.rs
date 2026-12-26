@@ -16,25 +16,24 @@ use wasm_bindgen_futures::spawn_local;
 use minimappr_core::field_classification::WindowedSincResampler;
 
 use super::browser_bindings::{
-    classify_with_birdnet, load_birdnet, publish_diagnostic, start_capture, stop_capture, BirdnetLoadOptions,
-    CaptureStartOptions,
+    classify_with_birdnet, load_birdnet, loaded_birdnet_label_count, publish_diagnostic, start_capture, stop_capture,
+    BirdnetLoadOptions, CaptureStartOptions,
 };
 use super::field_configuration::*;
 use super::field_message_builders::build_detection_event;
-use super::field_signals::{FieldSignals, LatestClassification};
+use super::field_results::{FieldResult, ResultSource};
+use super::field_signals::{FieldSignals, IdentificationProblem, LatestClassification};
 use super::relay_session_controller::{local_peer_id, send_sealed_message};
+use super::results_feed::list_result;
 use super::stage1_capture_pipeline::{ClassificationWindow, Stage1CapturePipeline};
-use crate::mock::field_shim::{self, FieldDetectionReport};
 use crate::state::AppState;
 
-/// Node label for detections before this phone has a relay peer id.
-const UNJOINED_NODE_LABEL: &str = "this-phone";
 const BYTES_PER_MEGABYTE: f64 = 1.0e6;
 
 struct CaptureRuntime {
     pipeline: Stage1CapturePipeline,
     resampler: WindowedSincResampler,
-    next_detection_sequence: u64,
+    listening_run: u32,
     app_state: AppState,
 }
 
@@ -43,6 +42,9 @@ thread_local! {
     /// flight must not start a second concurrent `session.run` on the one
     /// ORT session.
     static CLASSIFIER_BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Page-wide: receivers use it to tell this phone's calls apart, so a new
+    /// listening run must not repeat numbers.
+    static LAST_DETECTION_SEQUENCE: Cell<u64> = const { Cell::new(0) };
     static CAPTURE_RUNTIME: RefCell<Option<Rc<RefCell<CaptureRuntime>>>> = const { RefCell::new(None) };
     static CHUNK_CALLBACK: RefCell<Option<Closure<dyn FnMut(f64, js_sys::Float32Array)>>> = const { RefCell::new(None) };
 }
@@ -59,14 +61,24 @@ struct ClassificationDiagnostic<'a> {
     window_first_device_sample_index: u64,
 }
 
+fn next_detection_sequence() -> u64 {
+    LAST_DETECTION_SEQUENCE.with(|sequence| {
+        sequence.set(sequence.get() + 1);
+        sequence.get()
+    })
+}
+
 pub async fn load_classifier(signals: FieldSignals) {
+    signals.identification_problem.set(None);
     signals.birdnet_status.set("Loading BirdNET V3 FP16 (pruned)".to_string());
     let options = BirdnetLoadOptions {
         model_url: BIRDNET_MODEL_URL.to_string(),
         labels_url: BIRDNET_LABELS_URL.to_string(),
         ort_wasm_base_url: ORT_WASM_BASE_URL.to_string(),
     };
-    match load_birdnet(&options).await {
+    let loaded = load_birdnet(&options).await;
+    signals.birdnet_label_count.set(loaded_birdnet_label_count());
+    match loaded {
         Ok(report) => {
             let offline_note = if report.model_stored_for_offline { "" } else { " (not stored offline: storage full)" };
             signals.birdnet_status.set(format!(
@@ -81,14 +93,18 @@ pub async fn load_classifier(signals: FieldSignals) {
             pump_classifier(signals);
         }
         // Mic-only mode: capture and Stage-1 still run (plan: slow phones join as Mic-only).
-        Err(error) => signals.birdnet_status.set(format!("Model unavailable (Mic-only): {error}")),
+        Err(error) => {
+            signals.birdnet_status.set("Model unavailable (Mic-only)".to_string());
+            signals.identification_problem.set(Some(IdentificationProblem::ModelUnavailable(error)));
+        }
     }
 }
 
 pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
-    if signals.capture_running.get_untracked() {
+    if signals.capture_running.get_untracked() || signals.capture_changing.get_untracked() {
         return;
     }
+    signals.capture_changing.set(true);
     signals.capture_status.set("Requesting microphone".to_string());
     let runtime_slot: Rc<RefCell<Option<Rc<RefCell<CaptureRuntime>>>>> = Rc::new(RefCell::new(None));
     let callback_slot = runtime_slot.clone();
@@ -105,10 +121,11 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
     match start_capture(&options, &on_chunk).await {
         Ok(settings) => {
             let sample_rate_hz = settings.context_sample_rate_hz.round() as u32;
+            let listening_run = begin_listening_run(signals);
             let runtime = Rc::new(RefCell::new(CaptureRuntime {
                 pipeline: Stage1CapturePipeline::new(sample_rate_hz),
                 resampler: WindowedSincResampler::new(sample_rate_hz, BIRDNET_INPUT_SAMPLE_RATE_HZ),
-                next_detection_sequence: 0,
+                listening_run,
                 app_state: app_state.clone(),
             }));
             *runtime_slot.borrow_mut() = Some(runtime.clone());
@@ -129,14 +146,30 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
         }
         Err(error) => signals.capture_status.set(format!("Microphone failed: {error}")),
     }
+    signals.capture_changing.set(false);
+}
+
+/// Results of earlier runs become "previous"; Diagnostics starts empty.
+fn begin_listening_run(signals: FieldSignals) -> u32 {
+    signals.listening_run.update(|run| *run += 1);
+    signals.latest_classification.set(None);
+    signals.last_clip_bytes.set(None);
+    signals.stage1_trigger_count.set(0);
+    signals.stage1_onset_count.set(0);
+    signals.listening_run.get_untracked()
 }
 
 pub async fn stop_microphone(signals: FieldSignals) {
+    if signals.capture_changing.get_untracked() {
+        return;
+    }
+    signals.capture_changing.set(true);
     let _ = stop_capture().await;
     CHUNK_CALLBACK.with(|slot| slot.borrow_mut().take());
     CAPTURE_RUNTIME.with(|slot| slot.borrow_mut().take());
     signals.capture_running.set(false);
     signals.capture_status.set("Microphone off".to_string());
+    signals.capture_changing.set(false);
 }
 
 /// Device-clock index just past the newest captured sample (heartbeats).
@@ -150,7 +183,7 @@ pub fn device_sample_index_now() -> u64 {
 
 fn on_capture_chunk(runtime: &Rc<RefCell<CaptureRuntime>>, first_frame: u64, samples: &[f32], signals: FieldSignals) {
     let mut runtime = runtime.borrow_mut();
-    let outcome = runtime.pipeline.push_chunk(first_frame, samples);
+    let outcome = runtime.pipeline.push_chunk(first_frame, samples, js_sys::Date::now());
     let stage1 = runtime.pipeline.stage1_counters();
     let counters = runtime.pipeline.counters();
     if outcome.trigger_opened_count > 0 {
@@ -213,10 +246,13 @@ async fn classify_window(
     let classification = match classify_with_birdnet(&samples_32_khz, BIRDNET_TOP_CLASS_COUNT).await {
         Ok(classification) => classification,
         Err(error) => {
-            signals.birdnet_status.set(format!("Inference failed: {error}"));
+            signals.identification_problem.set(Some(IdentificationProblem::InferenceFailed(error)));
             return;
         }
     };
+    if signals.identification_problem.get_untracked().is_some() {
+        signals.identification_problem.set(None);
+    }
     let Some(best) = classification.top.first().cloned() else { return };
     let clip_bytes = runtime
         .borrow()
@@ -224,7 +260,6 @@ async fn classify_window(
         .encode_clip_centred_in(&window)
         .and_then(|encoded| encoded.ok())
         .map(|bytes| bytes.len());
-    signals.last_clip_bytes.set(clip_bytes);
     signals.classification_count.update(|count| *count += 1);
     publish_diagnostic("lastClassification", &ClassificationDiagnostic {
         common_name: &best.common_name,
@@ -235,37 +270,37 @@ async fn classify_window(
         clip_bytes,
         window_first_device_sample_index: window.first_device_sample_index,
     });
-    signals.latest_classification.set(Some(LatestClassification {
-        common_name: best.common_name.clone(),
-        scientific_name: best.scientific_name.clone(),
-        score: best.score,
-        inference_milliseconds: classification.inference_milliseconds,
-        window_first_device_sample_index: window.first_device_sample_index,
-    }));
-    if best.score < BIRDNET_REPORT_MINIMUM_SCORE {
+    let listening_run = runtime.borrow().listening_run;
+    // The answer can come after Stop and Start; it is not this run's guess then.
+    if listening_run == signals.listening_run.get_untracked() {
+        signals.last_clip_bytes.set(clip_bytes);
+        signals.latest_classification.set(Some(LatestClassification {
+            common_name: best.common_name.clone(),
+            scientific_name: best.scientific_name.clone(),
+            score: best.score,
+            inference_milliseconds: classification.inference_milliseconds,
+            window_first_device_sample_index: window.first_device_sample_index,
+        }));
+    }
+    if !is_reportable_score(best.score) {
         return;
     }
-    let sequence = {
-        let mut state = runtime.borrow_mut();
-        state.next_detection_sequence += 1;
-        state.next_detection_sequence
+    let sequence = next_detection_sequence();
+    let result = FieldResult {
+        listening_run,
+        source: ResultSource::ThisPhone,
+        sequence,
+        window_first_device_sample_index: window.first_device_sample_index,
+        label_row: best.class_index,
+        score: best.score,
+        unix_milliseconds: window.heard_at_unix_milliseconds,
     };
-    let peer_id = local_peer_id();
     let app_state = runtime.borrow().app_state.clone();
-    {
-        field_shim::publish_detection(
-            &app_state,
-            FieldDetectionReport {
-                event_id: format!("local-{sequence}"),
-                reporting_node_label: peer_id.map_or(UNJOINED_NODE_LABEL.to_string(), |id| format!("peer-{id}")),
-                label: best.common_name.to_lowercase(),
-                confidence: f64::from(best.score),
-                has_clip: clip_bytes.is_some(),
-            },
-            LOCAL_DETECTION_FEED_CAPACITY,
-        );
+    list_result(result, clip_bytes.is_some(), signals, &app_state);
+    if !signals.session_phase.get_untracked().session_key_installed() {
+        return;
     }
-    if let (Some(peer_id), true) = (peer_id, signals.relay_session_key_installed.get_untracked()) {
+    if let Some(peer_id) = local_peer_id() {
         let message = build_detection_event(peer_id, sequence, &window, &classification);
         if let Err(error) = send_sealed_message(&message) {
             signals.log_relay(format!("detection not sent: {error}"));

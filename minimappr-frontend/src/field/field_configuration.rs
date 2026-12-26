@@ -23,6 +23,11 @@ pub const BIRDNET_TOP_CLASS_COUNT: u32 = 5;
 /// Untuned for V3 (W3-birdnet-cutover re-tunes thresholds).
 pub const BIRDNET_REPORT_MINIMUM_SCORE: f32 = 0.25;
 
+/// False for NaN too, which a plain `<` test would let through.
+pub fn is_reportable_score(score: f32) -> bool {
+    score >= BIRDNET_REPORT_MINIMUM_SCORE
+}
+
 /// Asset URLs (same origin; the dev server mounts the gitignored model dir).
 pub const WORKLET_MODULE_URL: &str = "/field-mic-worklet.js";
 pub const ORT_WASM_BASE_URL: &str = "/";
@@ -42,3 +47,12 @@ pub const HOST_RELAY_PEER_ID: u32 = 1;
 pub const RELAY_MESSAGE_LOG_CAPACITY: usize = 30;
 /// Local detections kept in the shared feed.
 pub const LOCAL_DETECTION_FEED_CAPACITY: usize = 50;
+/// Detections from peers kept next to them.
+pub const RECEIVED_DETECTION_FEED_CAPACITY: usize = 50;
+/// Species scores accepted in one peer message; the app sends 5.
+pub const MAXIMUM_RECEIVED_SPECIES_SCORES: usize = 32;
+/// Hosting or joining gives up after this. A join takes a few round trips;
+/// this allows for a slow cellular link.
+pub const SESSION_ENTRY_TIMEOUT_MILLISECONDS: u32 = 20_000;
+/// Room for a code typed with spaces.
+pub const JOIN_CODE_INPUT_MAXIMUM_LENGTH: u32 = 24;

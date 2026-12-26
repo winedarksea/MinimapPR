@@ -6,22 +6,45 @@
 //! replaced by the local shim in `mock::field_shim`.
 
 mod browser_bindings;
-mod capture_controller;
 mod field_configuration;
 mod field_message_builders;
-mod field_panels;
+mod field_results;
 mod field_signals;
+mod group_coverage;
+mod peer_detection_check;
 mod relay_message_presenter;
-mod relay_session_controller;
+mod relay_message_receiver;
+mod results_feed;
+mod results_panel;
+mod session_phase;
 mod stage1_capture_pipeline;
 
+// The relay's browser adapter exists only on wasm32. Everything above also
+// builds for the host, so `cargo test --features field-pwa` can test it.
+#[cfg(target_arch = "wasm32")]
+mod capture_controller;
+#[cfg(target_arch = "wasm32")]
+mod field_panels;
+#[cfg(target_arch = "wasm32")]
+mod relay_session_controller;
+#[cfg(target_arch = "wasm32")]
+mod session_panel;
+
 use leptos::prelude::*;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen_futures::spawn_local;
 
 use crate::mock::field_shim;
 use crate::state::AppState;
 use field_signals::FieldSignals;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[component]
+pub fn FieldApp() -> impl IntoView {
+    "The Field page runs in a browser; this build is for unit tests."
+}
+
+#[cfg(target_arch = "wasm32")]
 #[component]
 pub fn FieldApp() -> impl IntoView {
     let app_state = AppState::new();
@@ -37,12 +60,13 @@ pub fn FieldApp() -> impl IntoView {
         <main class="field-app">
             <header class="field-header">
                 <h1>"MinimapPR Field"</h1>
-                <field_panels::ConnectionBadge />
+                <session_panel::ConnectionBadge />
             </header>
-            <field_panels::CapturePanel />
-            <field_panels::ClassifierPanel />
-            <field_panels::RelayPanel />
-            <field_panels::DetectionFeedPanel />
+            <field_panels::IdentificationProblemPanel />
+            <field_panels::ListeningPanel />
+            <results_panel::ResultsPanel />
+            <session_panel::SessionPanel />
+            <field_panels::DiagnosticsPanel />
         </main>
     }
 }

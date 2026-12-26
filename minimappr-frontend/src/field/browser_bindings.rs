@@ -19,6 +19,12 @@ extern "C" {
 
     #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = classify, catch)]
     fn birdnet_classify(samples: js_sys::Float32Array, top_count: u32) -> Result<js_sys::Promise, JsValue>;
+
+    #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = labelCount, catch)]
+    fn birdnet_label_count() -> Result<u32, JsValue>;
+
+    #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = labelFor, catch)]
+    fn birdnet_label_for(class_index: u32) -> Result<JsValue, JsValue>;
 }
 
 #[derive(Serialize)]
@@ -81,6 +87,13 @@ pub struct BirdnetClassification {
     pub top: Vec<BirdnetClassScore>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BirdnetLabel {
+    pub common_name: String,
+    pub scientific_name: String,
+}
+
 pub fn describe_error(value: &JsValue) -> String {
     value
         .as_string()
@@ -127,6 +140,16 @@ pub async fn load_birdnet(options: &BirdnetLoadOptions) -> Result<BirdnetLoadRep
 pub async fn classify_with_birdnet(samples_32_khz: &[f32], top_count: u32) -> Result<BirdnetClassification, String> {
     let array = js_sys::Float32Array::from(samples_32_khz);
     from_js(await_promise(birdnet_classify(array, top_count)).await?)
+}
+
+/// `None` until the label table has loaded; it can load without the model.
+pub fn loaded_birdnet_label_count() -> Option<u32> {
+    birdnet_label_count().ok().filter(|count| *count > 0)
+}
+
+/// `None` when the table has no such row or has not loaded.
+pub fn birdnet_label(class_index: u32) -> Option<BirdnetLabel> {
+    from_js(birdnet_label_for(class_index).ok()?).ok()
 }
 
 /// Registers the offline-shell service worker (no-op where unsupported).
