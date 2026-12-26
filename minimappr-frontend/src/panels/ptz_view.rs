@@ -1,5 +1,5 @@
 use crate::api::{center_ptz_node, ptz_has_manual_controls, snapshot_ptz_node};
-use crate::panels::ptz_controls::{PtzAngleReadout, PtzMoveControls};
+use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzMoveControls};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -105,9 +105,18 @@ pub fn PtzLiveView(
     let move_message: RwSignal<Option<String>> = RwSignal::new(None);
     {
         let node_id = node_id.clone();
-        spawn_local(async move {
-            let supported = ptz_has_manual_controls(&node_id).await;
-            manual_controls.try_set(supported);
+        let answering = camera_is_answering(node_id.clone());
+        Effect::new(move |_| {
+            answering.track();
+            if manual_controls.get_untracked() {
+                return;
+            }
+            let node_id = node_id.clone();
+            spawn_local(async move {
+                if ptz_has_manual_controls(&node_id).await {
+                    manual_controls.try_set(true);
+                }
+            });
         });
     }
     let center_on_click = {

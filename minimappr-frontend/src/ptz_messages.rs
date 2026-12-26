@@ -26,6 +26,7 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "tags_out_of_reach" => "The camera cannot look that low or high. Move the tag nearer to the camera's height.",
         "tags_lost_after_centering" => "The tag was lost while centering it. Try again.",
         "camera_not_at_rest" => "The camera was still moving. Try again.",
+        "mount_tilt_implausible" => "These positions would mean a strongly tilted camera, so nothing was saved. Check the heights, the distances and what they are measured from.",
         "point_too_close" => "That point is too close to the camera.",
         "zoom_changed_between_tags" => "The zoom changed between tags. Record them all at the same zoom.",
         "opencv_not_installed" => "The server lacks OpenCV, which finds the tags. Install the effector extra.",
@@ -57,6 +58,8 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "stalled" => "The camera did not move.",
         "timeout" => "The camera did not answer in time.",
         "did_not_converge" | "not_settled" => "The camera did not settle on the target.",
+        "unreachable" => "The camera cannot be reached on the network.",
+        "login_rejected" => "The camera refused the username or password.",
         "not_found" => "The camera is not connected.",
         other => other,
     }

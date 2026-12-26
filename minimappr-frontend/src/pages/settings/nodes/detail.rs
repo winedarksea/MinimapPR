@@ -3,7 +3,7 @@
 //! before the live poll populates the shared `nodes` signal.
 
 use super::audio_pipeline::AudioPipelineSection;
-use super::camera_calibration::CameraCalibration;
+use super::camera_calibration::{CalibrationDrafts, CameraCalibration};
 use super::camera_height::CameraHeightField;
 use super::placement::{placement_applies, PlacementField};
 use super::{capability_tone, patch_node};
@@ -123,6 +123,7 @@ pub fn NodeDetailView() -> impl IntoView {
     let params = leptos_router::hooks::use_params_map();
     let node_id = move || params.with(|params| params.get("id").unwrap_or_default());
 
+    provide_context(CalibrationDrafts::new());
     let detail: RwSignal<Option<NodeDetail>> = RwSignal::new(None);
     let load_error: RwSignal<Option<String>> = RwSignal::new(None);
 
@@ -532,7 +533,8 @@ struct SafetyConfig {
 #[component]
 fn SafetySection(node_id: String) -> impl IntoView {
     let require_arm = RwSignal::new(true);
-    let min_interval = RwSignal::new("0".to_string());
+    // Empty means the server's default, which is not the same as 0 (no limit).
+    let min_interval = RwSignal::new(String::new());
     // Preserve fields the form doesn't edit so a save doesn't wipe them.
     let no_go_zone_ids: RwSignal<Vec<String>> = RwSignal::new(Vec::new());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
@@ -553,7 +555,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
                     if let Ok(cfg) = resp.json::<SafetyConfig>().await {
                         require_arm.set(cfg.require_arm_for_action);
                         min_interval
-                            .set(cfg.min_action_interval_seconds.unwrap_or(0.0).to_string());
+                            .set(cfg.min_action_interval_seconds.map(|v| v.to_string()).unwrap_or_default());
                         no_go_zone_ids.set(cfg.no_go_zone_ids);
                     }
                 }
@@ -569,7 +571,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
             saved.set(false);
             let body = serde_json::json!({
                 "require_arm_for_action": require_arm.get_untracked(),
-                "min_action_interval_seconds": min_interval.get_untracked().trim().parse::<f64>().unwrap_or(0.0),
+                "min_action_interval_seconds": min_interval.get_untracked().trim().parse::<f64>().ok(),
                 "no_go_zone_ids": no_go_zone_ids.get_untracked(),
             });
             spawn_local(async move {
@@ -602,7 +604,7 @@ fn SafetySection(node_id: String) -> impl IntoView {
             </label>
             <label class="node-inline-field">
                 "Min action interval (s)"
-                <input type="number" step="0.5" min="0" prop:value=move || min_interval.get()
+                <input type="number" step="0.5" min="0" placeholder="default" prop:value=move || min_interval.get()
                     on:input=move |ev| min_interval.set(event_target_value(&ev)) />
             </label>
             <div class="node-field-actions">

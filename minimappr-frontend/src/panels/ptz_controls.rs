@@ -20,31 +20,47 @@ const MOVE_BUTTONS: [(&str, &str, &str, &str); 6] = [
     ("ZoomDec", "Zoom out", "zoom_out", "zoom-out"),
 ];
 
+/// True while the camera answers. Views ask again what a camera supports when this turns true:
+/// nothing is known about one that was not connected when the page opened.
+pub fn camera_is_answering(node_id: String) -> Memo<bool> {
+    let state = use_context::<AppState>().expect("AppState");
+    Memo::new(move |_| {
+        state.ptz_nodes.with(|nodes| {
+            nodes
+                .iter()
+                .find(|node| node.node_id == node_id)
+                .and_then(|node| node.ptz_status.as_ref())
+                .is_some_and(|status| !matches!(status.state.as_str(), "offline" | "error"))
+        })
+    })
+}
+
 /// The press being held, identified so a late request cannot restart it.
 #[derive(Clone, Copy)]
 struct HeldMove {
-    hold_id: StoredValue<Option<String>>,
+    /// The button's direction and the id of this press.
+    pressed: StoredValue<Option<(&'static str, String)>>,
     message: RwSignal<Option<String>>,
 }
 
 impl HeldMove {
     fn is_held(&self, hold_id: &str) -> bool {
-        self.hold_id
-            .try_with_value(|held| held.as_deref() == Some(hold_id))
+        self.pressed
+            .try_with_value(|pressed| pressed.as_ref().is_some_and(|(_, id)| id == hold_id))
             .unwrap_or(false)
     }
 
     fn press(self, node_id: String, direction: &'static str, speed: String) {
         let hold_id = format!("{:.0}-{:.0}", js_sys::Date::now(), js_sys::Math::random() * 1e9);
         self.release(node_id.clone());
-        self.hold_id.set_value(Some(hold_id.clone()));
+        self.pressed.set_value(Some((direction, hold_id.clone())));
         self.message.set(None);
         spawn_local(async move {
             while self.is_held(&hold_id) {
                 if let Err(reason) = move_ptz_node(&node_id, direction, &speed, &hold_id).await {
                     // After a release, "the move ended" is expected.
                     if self.is_held(&hold_id) {
-                        self.hold_id.set_value(None);
+                        self.pressed.set_value(None);
                         self.message.set(Some(reason));
                     }
                     return;
@@ -55,7 +71,7 @@ impl HeldMove {
     }
 
     fn release(self, node_id: String) {
-        let Some(hold_id) = self.hold_id.try_update_value(Option::take).flatten() else {
+        let Some((_, hold_id)) = self.pressed.try_update_value(Option::take).flatten() else {
             return;
         };
         spawn_local(async move {
@@ -64,11 +80,23 @@ impl HeldMove {
             }
         });
     }
+
+    /// Release only this button's press. Pressing a button takes the focus from the one
+    /// used before, and that one's late `blur` must not end the new move.
+    fn release_button(self, node_id: String, direction: &'static str) {
+        let is_this_button = self
+            .pressed
+            .try_with_value(|pressed| pressed.as_ref().is_some_and(|(held, _)| *held == direction))
+            .unwrap_or(false);
+        if is_this_button {
+            self.release(node_id);
+        }
+    }
 }
 
 #[component]
 pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> impl IntoView {
-    let held = HeldMove { hold_id: StoredValue::new(None), message };
+    let held = HeldMove { pressed: StoredValue::new(None), message };
     let speed = RwSignal::new("normal".to_string());
     let node_id = StoredValue::new(node_id);
     on_cleanup(move || {
@@ -78,7 +106,7 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
     });
 
     let stop_now = move || {
-        held.hold_id.set_value(None);
+        held.pressed.set_value(None);
         message.set(None);
         spawn_local(async move {
             if let Err(reason) = stop_ptz_node(&node_id.get_value(), None).await {
@@ -89,7 +117,7 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
 
     let move_buttons = MOVE_BUTTONS.map(|(direction, label, icon, area)| {
         let press = move || held.press(node_id.get_value(), direction, speed.get_untracked());
-        let release = move || held.release(node_id.get_value());
+        let release = move || held.release_button(node_id.get_value(), direction);
         view! {
             <button
                 type="button"
@@ -136,6 +164,8 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
                     on:keydown=move |ev| {
                         if matches!(ev.key().as_str(), " " | "Enter") { stop_now(); }
                     }
+                    // Screen readers and voice control send only a click. A second Stop does no harm.
+                    on:click=move |_| stop_now()
                 >
                     "Stop"
                 </button>

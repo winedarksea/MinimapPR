@@ -169,6 +169,15 @@ test("camera live view keeps refreshing, saves stills, and stops when closed", a
   expect(moves[0]).toMatchObject({ direction: "Left", speed: "normal" });
   expect(stops[0].hold_id).toBe(moves[0].hold_id);
 
+  // The button used before still has the focus and loses it now: that must not end this hold.
+  const stopsBeforeRight = stops.length;
+  await page.getByRole("button", { name: "Turn right" }).hover();
+  await page.mouse.down();
+  await expect.poll(() => moves.filter((move) => move.direction === "Right").length).toBeGreaterThan(2);
+  expect(stops.length).toBe(stopsBeforeRight);
+  await page.mouse.up();
+  await expect.poll(() => stops.length).toBeGreaterThan(stopsBeforeRight);
+
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect.poll(() => stops.at(-1).hold_id).toBe(null);
 

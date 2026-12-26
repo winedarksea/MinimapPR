@@ -4,10 +4,12 @@
 //! record printed AprilTags, enter their tape-measured positions, and fit.
 
 use crate::api::{camera_calibration_action, get_camera_calibration, CalibrationAction};
+use crate::panels::ptz_controls::camera_is_answering;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct CalibrationState {
@@ -69,12 +71,41 @@ fn describe_calibration(state: &CalibrationState) -> String {
         Some(_) => " Taken as level: the tags are too close together to find a lean.",
         None => "",
     };
+    // Its error is always 0 then, whatever was typed.
+    let single = if report.tags.len() == 1 { " With one tag a wrong measurement cannot be noticed." } else { "" };
     let check = if state.checked_since_connect {
         ""
     } else {
         " Not checked since the camera connected: after a power cut its motor count can be off."
     };
-    format!("Calibrated with {} tag(s).{accuracy}{mount}{check}", report.tags.len())
+    format!("Calibrated with {} tag(s).{accuracy}{mount}{single}{check}", report.tags.len())
+}
+
+/// What was typed for one camera but not yet used. The page rebuilds this form when
+/// another setting is saved, and the server forgets recorded tags when it restarts;
+/// tape measurements must survive both.
+#[derive(Clone, Default)]
+pub struct CalibrationDraft {
+    positions: HashMap<u32, [String; 3]>,
+    from_camera: Option<bool>,
+}
+
+/// Drafts by node id, provided by the page around the rebuilt part.
+#[derive(Clone, Copy)]
+pub struct CalibrationDrafts(StoredValue<HashMap<String, CalibrationDraft>>);
+
+impl CalibrationDrafts {
+    pub fn new() -> Self {
+        Self(StoredValue::new(HashMap::new()))
+    }
+
+    fn get(self, node_id: &str) -> CalibrationDraft {
+        self.0.with_value(|drafts| drafts.get(node_id).cloned()).unwrap_or_default()
+    }
+
+    fn change(self, node_id: String, change: impl FnOnce(&mut CalibrationDraft)) {
+        self.0.update_value(|drafts| change(drafts.entry(node_id).or_default()));
+    }
 }
 
 /// East, north and up as typed for one tag.
@@ -102,11 +133,15 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
     let busy = RwSignal::new(false);
     let message: RwSignal<Option<String>> = RwSignal::new(None);
     let pointed_at = [RwSignal::new(String::new()), RwSignal::new(String::new())];
-    let from_camera = RwSignal::new(false);
+    let drafts = use_context::<CalibrationDrafts>().unwrap_or_else(CalibrationDrafts::new);
+    let from_camera = RwSignal::new(drafts.get(&node_id).from_camera.unwrap_or(false));
+    let answering = camera_is_answering(node_id.clone());
+    let node_id = StoredValue::new(node_id);
     // Kept apart from the server's answers, so recording another tag does not clear them.
     let tag_inputs: RwSignal<Vec<(u32, PositionInputs)>> = RwSignal::new(Vec::new());
 
     let apply_state = move |new_state: CalibrationState| {
+        let draft = drafts.get(&node_id.get_value());
         tag_inputs.update(|inputs| {
             for tag_id in &new_state.recorded_tag_ids {
                 if inputs.iter().any(|(id, _)| id == tag_id) {
@@ -115,7 +150,12 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                 let saved = new_state.calibration.as_ref().and_then(|calibration| {
                     calibration.report.tags.iter().find(|tag| tag.tag_id == *tag_id).map(|tag| tag.position_m)
                 });
-                let texts = saved.map(|position| position.map(|value| value.to_string())).unwrap_or_default();
+                let texts = draft
+                    .positions
+                    .get(tag_id)
+                    .cloned()
+                    .or_else(|| saved.map(|position| position.map(|value| value.to_string())))
+                    .unwrap_or_default();
                 inputs.push((*tag_id, texts.map(RwSignal::new)));
             }
             inputs.retain(|(id, _)| new_state.recorded_tag_ids.contains(id));
@@ -124,17 +164,20 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
         state.set(Some(new_state));
     };
 
-    let node_id = StoredValue::new(node_id);
-    spawn_local(async move {
-        // An unsupported or unconnected camera shows no calibration at all.
-        if let Ok(loaded) = get_camera_calibration(&node_id.get_value()).await {
-            if let Some(calibration) = &loaded.calibration {
-                from_camera.try_set(calibration.report.relative_to_camera);
+    Effect::new(move |_| {
+        answering.track();
+        spawn_local(async move {
+            let Some(id) = node_id.try_get_value() else { return };
+            // An unsupported or unconnected camera shows no calibration at all.
+            let Ok(loaded) = get_camera_calibration(&id).await else { return };
+            if state.try_get_untracked().is_none() {
+                return; // The page was left.
             }
-            if state.try_get_untracked().is_some() {
-                apply_state(loaded);
+            if let (Some(calibration), None) = (&loaded.calibration, drafts.get(&id).from_camera) {
+                from_camera.set(calibration.report.relative_to_camera);
             }
-        }
+            apply_state(loaded);
+        });
     });
 
     let run = move |action: CalibrationAction, body: serde_json::Value, doing: &'static str| {
@@ -144,6 +187,9 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
             let (outcome, new_state) = camera_calibration_action(&node_id.get_value(), action, &body).await;
             if busy.try_set(false).is_some() {
                 return; // The page was left.
+            }
+            if action == CalibrationAction::Clear && outcome.is_ok() {
+                drafts.change(node_id.get_value(), |draft| *draft = CalibrationDraft::default());
             }
             if let Some(new_state) = new_state {
                 apply_state(new_state);
@@ -227,7 +273,11 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                 {move || (!tag_inputs.with(Vec::is_empty)).then(|| view! {
                     <label class="ptz-calibration-row">
                         <input type="checkbox" prop:checked=move || from_camera.get()
-                            on:change=move |ev| from_camera.set(event_target_checked(&ev)) />
+                            on:change=move |ev| {
+                                let checked = event_target_checked(&ev);
+                                from_camera.set(checked);
+                                drafts.change(node_id.get_value(), |draft| draft.from_camera = Some(checked));
+                            } />
                         "Positions are measured from the camera, not from the site origin"
                     </label>
                     <For each=move || tag_inputs.get() key=|(tag_id, _)| *tag_id let:row>
@@ -239,7 +289,13 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                                     <input type="number" step="0.01"
                                         aria-label=format!("Tag {} {label} (m)", row.0)
                                         prop:value=move || input.get()
-                                        on:input=move |ev| input.set(event_target_value(&ev)) />
+                                        on:input=move |ev| {
+                                            input.set(event_target_value(&ev));
+                                            let texts = row.1.map(|text| text.get_untracked());
+                                            drafts.change(node_id.get_value(), |draft| {
+                                                draft.positions.insert(row.0, texts);
+                                            });
+                                        } />
                                 </label>
                             }).collect_view()}
                             <span class="muted">{move || tag_errors(row.0)}</span>
@@ -293,7 +349,7 @@ mod tests {
             "tags": [{"tag_id": 0, "position_m": [1.0, 2.0, 3.0], "error_deg": 0.0, "error_deg_without_itself": null}],
         });
         let text = describe_calibration(&state(one_tag.clone(), &[]));
-        assert!(text.contains("1 tag(s)") && text.contains("0.6°") && text.contains("Taken as level"));
+        assert!(text.contains("1 tag(s)") && text.contains("0.6°") && text.contains("Taken as level") && text.contains("cannot be noticed"));
         assert!(describe_calibration(&state(one_tag, &["camera_position"])).contains("camera position changed"));
     }
 

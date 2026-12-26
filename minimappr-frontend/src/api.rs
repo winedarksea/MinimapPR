@@ -785,7 +785,9 @@ pub async fn camera_calibration_action(
             _ => Ok(()),
         }
     } else {
-        Err(describe_ptz_failure(text("failure_class").unwrap_or("action failed")))
+        Err(describe_ptz_failure(
+            text("failure_class").or_else(|| text("detail")).unwrap_or("action failed"),
+        ))
     };
     let state = answer.get("state").and_then(|state| serde_json::from_value(state.clone()).ok());
     (outcome, state)

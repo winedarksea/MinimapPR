@@ -96,8 +96,6 @@ pub fn MapContextMenu() -> impl IntoView {
                                         let armed = node.ptz_status.as_ref().map(|status| status.armed).unwrap_or(false);
                                         let disabled_reason = if target_m.is_none() {
                                             Some("Site origin required for lat/lon targeting")
-                                        } else if !armed {
-                                            Some("Camera is disarmed")
                                         } else {
                                             None
                                         };
@@ -115,7 +113,17 @@ pub fn MapContextMenu() -> impl IntoView {
                                                     let node_id = node_id.clone();
                                                     action_status.set(Some(format!("Aiming {node_id}...")));
                                                     spawn_local(async move {
-                                                        match aim_ptz_node_at_ground(&node_id, target_m).await {
+                                                        let result = aim_ptz_node_at_ground(&node_id, target_m).await;
+                                                        // An aim takes seconds; the menu may be open elsewhere by now.
+                                                        let still_this_point = menu.with_untracked(|open| {
+                                                            open.as_ref().is_some_and(|open| {
+                                                                (open.lat, open.lon) == (menu_state.lat, menu_state.lon)
+                                                            })
+                                                        });
+                                                        if !still_this_point {
+                                                            return;
+                                                        }
+                                                        match result {
                                                             Ok(()) => {
                                                                 menu.set(None);
                                                             }
