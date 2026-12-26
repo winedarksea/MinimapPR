@@ -18,6 +18,13 @@ pub fn encode_uri_component_pure(value: &str) -> String {
     encoded
 }
 
+/// Decode one part of a raw `use_location().pathname`. Not from a route parameter:
+/// the router has decoded that once more, which turns "p%41q" into "pAq".
+pub fn decode_path_part(part: &str) -> Option<String> {
+    // `+` is a space only in a query.
+    decode_query_component(&part.replace('+', "%2B")).filter(|decoded| !decoded.is_empty())
+}
+
 /// Decode one query value; `+` is a space, as browsers write it in forms.
 /// `None` for a broken escape or bytes that are not UTF-8.
 pub fn decode_query_component(value: &str) -> Option<String> {
@@ -35,4 +42,19 @@ pub fn decode_query_component(value: &str) -> Option<String> {
         });
     }
     String::from_utf8(decoded).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_part_is_decoded_once() {
+        for id in ["barn/north #2 100%", "p%41q", "odd id%2F?#é", "a+b"] {
+            assert_eq!(decode_path_part(&encode_uri_component_pure(id)).as_deref(), Some(id));
+        }
+        for broken in ["", "%zz", "100%", "%FF"] {
+            assert_eq!(decode_path_part(broken), None, "{broken}");
+        }
+    }
 }
