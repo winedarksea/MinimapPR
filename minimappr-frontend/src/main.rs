@@ -25,6 +25,7 @@ mod shell;
 mod state;
 mod ui;
 mod url_encoding;
+mod voice_labels;
 mod workspace;
 mod ws;
 
@@ -49,6 +50,7 @@ fn App() -> impl IntoView {
     audio::shared_player::provide_shared_player();
     camera_movements::provide_camera_movements();
     panels::alert_actions::provide_alert_work();
+    shell::unsaved_reviews::ask_before_losing_reviews(state.review_drafts);
 
     // Bootstrap WS + polling — live data flows regardless of which page is active.
     ws::start_ws(state.clone());
