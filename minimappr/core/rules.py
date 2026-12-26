@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from minimappr.core.rule_action_handlers import LoggingRuleActionHandler, WebsocketRuleActionHandler  # noqa: F401 - re-exported
+from minimappr.classifiers.coyote_score import COYOTE_LABEL
 from minimappr.core.coyote_candidate_config import DEFAULT_COYOTE_LABEL_MIN_SCORE
 from minimappr.core.rule_localization_choice import LOCALIZATION_CHOICE_NAMES, localization_choices_met_by
-from minimappr.core.rule_upgrades import COYOTE_ALERT_RULE_ID, with_conditions_added_since_saved
+from minimappr.core.rule_upgrades import COYOTE_ALERT_RULE_ID, saved_rule_as_read_now
 from minimappr.interfaces import (
     RULE_ALREADY_USED_UP_REASON,
     RULE_COOLDOWN_REASON,
@@ -57,7 +58,7 @@ class RuleCondition:
     track_statuses: set[str] = field(default_factory=set)
     source_types: set[str] = field(default_factory=set)
     min_confidence: float | None = None
-    # Replaces ``min_confidence`` for calls that have a candidate score: the confidence of
+    # Replaces ``min_confidence`` for coyote calls that have a candidate score: the confidence of
     # the weak label it checks says little (real coyotes 0.30-0.37, trains up to 0.97).
     # Calls without a score keep to ``min_confidence``, so a lost score source is not silence.
     min_candidate_score: float | None = None
@@ -227,7 +228,7 @@ class ConfigRuleEngine(RuleEngine):
             for item in raw.get("rules", []):
                 if not isinstance(item, dict):
                     continue
-                rule = RuleDef.from_dict(with_conditions_added_since_saved(item))
+                rule = RuleDef.from_dict(saved_rule_as_read_now(item))
                 if rule is not None:
                     parsed.append(rule)
             self._rules = self._transformed(parsed or default_rules())
@@ -372,7 +373,8 @@ def _matches(
         return False, "zone"
     if cond.track_statuses and status not in cond.track_statuses:
         return False, "status"
-    candidate_score = detection.candidate_score if detection is not None else None
+    # The score is a coyote's: a rule for several species judges the others by confidence.
+    candidate_score = detection.candidate_score if detection is not None and label == COYOTE_LABEL else None
     if cond.min_candidate_score is not None and candidate_score is not None:
         if candidate_score < cond.min_candidate_score:
             return False, "candidate_score"

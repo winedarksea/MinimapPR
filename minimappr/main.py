@@ -198,7 +198,8 @@ from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
 from minimappr.core.rule_upgrades import (
-    with_conditions_added_since_saved,
+    candidate_score_errors,
+    saved_rule_as_read_now,
     with_conditions_the_client_does_not_know,
 )
 from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
@@ -3517,7 +3518,7 @@ def _rules_config_payload_from_file(config_path: Path) -> tuple[list[dict[str, A
         for item in raw.get("rules", []):
             if not isinstance(item, dict):
                 continue
-            rule = RuleDef.from_dict(with_conditions_added_since_saved(item))
+            rule = RuleDef.from_dict(saved_rule_as_read_now(item))
             if rule is not None:
                 rules.append(rule.to_dict())
         return (rules or default_rules_as_dicts()), "file"
@@ -3618,6 +3619,7 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
         else:
             parsed_rules.append(parsed)
     errors.extend(reporting_modality_errors(parsed_rules, saved_rules=saved_rules))
+    errors.extend(candidate_score_errors([rule.to_dict() for rule in parsed_rules]))
     if errors:
         raise HTTPException(status_code=422, detail=errors)
     canonical_rules = [rule.to_dict() for rule in parsed_rules]

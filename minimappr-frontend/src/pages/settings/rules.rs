@@ -5,7 +5,7 @@ use leptos::task::spawn_local;
 
 mod candidate_score;
 mod localization_choice;
-use candidate_score::{candidate_score_error, MinCandidateScoreField};
+use candidate_score::{candidate_score_error, names_coyotes, MinCandidateScoreField};
 use localization_choice::LocalizationChoiceField;
 
 fn parse_csv(value: &str) -> Vec<String> {
@@ -81,6 +81,10 @@ fn validate_and_normalize_rules(input_rules: &[RuleModel]) -> Result<Vec<RuleMod
                     rule.id
                 ));
             }
+        }
+        if !names_coyotes(&rule) {
+            // Its field is hidden then, so nobody could clear it.
+            rule.when.min_candidate_score = None;
         }
         if let Some(message) = candidate_score_error(&rule) {
             return Err(message);

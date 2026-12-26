@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from minimappr import main
 from minimappr.core.rules import ConfigRuleEngine
@@ -44,6 +45,25 @@ def test_only_a_coyote_alert_saved_before_the_field_existed_gets_the_default(tmp
     before = path.read_bytes()
     assert _in_force(path) == expected
     assert path.read_bytes() == before  # an older server can still be put back
+
+
+def test_a_misplaced_minimum_in_a_saved_file_is_ignored_with_a_warning(tmp_path, caplog) -> None:
+    """It would judge every bird by its coyote score, and the rule would never fire."""
+    path = tmp_path / "rules.json"
+    when = {"labels": ["robin"], "min_confidence": 0.4, "min_candidate_score": 0.2}
+    path.write_text(json.dumps({"rules": [{"id": "robins", "when": when, "actions": ALERT}]}), encoding="utf-8")
+    assert _in_force(path) is None
+    assert "robins" in caplog.text and "min_candidate_score" in caplog.text
+
+
+async def test_the_api_refuses_a_minimum_on_a_rule_without_coyotes(tmp_path, monkeypatch) -> None:
+    path = _saved(tmp_path / "rules.json", {"min_candidate_score": 0.35})
+    for labels in (["robin"], []):
+        with pytest.raises(HTTPException) as refused:
+            await _put(path, monkeypatch, {"labels": labels, "min_candidate_score": 0.3})
+        assert "coyote" in str(refused.value.detail)
+    # An old page cannot see the saved minimum, so changing the labels there drops it.
+    assert await _put(path, monkeypatch, {"labels": ["robin"]}) is None
 
 
 async def _put(path: Path, monkeypatch, when: dict) -> float | None:

@@ -1140,7 +1140,7 @@ class RuleConditionModel(BaseModel):
     source_types: list[str] = Field(default_factory=list)
     transcript_contains: list[str] = Field(default_factory=list)
     min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
-    # For calls with a candidate score, and then instead of ``min_confidence``.
+    # Only for rules that name coyotes; judges scored coyote calls instead of ``min_confidence``.
     min_candidate_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
