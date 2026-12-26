@@ -499,6 +499,7 @@ $G :androidApp:assembleDebugAndroidTest     # 2 min
 ```
 
 - **Rust 1.92.0 is required, not the default 1.100.1.** Newer cargo lays out `target/*/build` differently and Gobley 0.3.7 (the newest) fails with `FileNotFoundException: …/target/release/build/quote/<hash>/output`. 1.92.0 is in its own `RUSTUP_HOME`; the default toolchain is unchanged.
+  Confirmed for CI with a clean checkout and no caches, all four Gradle tasks of `field-app.yml`: 1.101.0 fails with this error, 1.92.0 passes. `field-app.yml` therefore pins 1.92.0; the other workflows stay on stable.
   If a worktree was already built with 1.100.1 and this error appears, delete that worktree's `target` first.
 - `:androidApp` has no JVM unit tests (`testDebugUnitTest` is NO-SOURCE); its tests are the device tests.
 - Results: `field-app/shared/build/test-results/jvmTest/*.xml`. APKs: `field-app/androidApp/build/outputs/apk/debug/androidApp-debug.apk` and `…/apk/androidTest/debug/androidApp-debug-androidTest.apk`, arm64 only.
