@@ -1,4 +1,5 @@
 use crate::api::aim_ptz_node_at_track;
+use crate::audio::track_actions::TrackAudioActions;
 use crate::event_text::{
     age_class, age_text, id_score_text, located_coordinates_text, location_confidence_text, location_evidence_text,
 };
@@ -10,8 +11,6 @@ use crate::state::{AppState, CopItemKind, Track};
 use crate::ui::{short_id, track_status_chip_class, track_status_label};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use wasm_bindgen::JsCast;
-use web_sys::{HtmlAudioElement, Window};
 
 const STALE_AFTER_SECONDS: f64 = 30.0;
 const LOST_AFTER_SECONDS: f64 = 120.0;
@@ -21,39 +20,9 @@ const BLUETOOTH_TRACK_KIND: &str = "ble";
 /// (track_id, node_id) of the track shown by a live camera view.
 type ActiveLiveView = RwSignal<Option<(String, String)>>;
 
-fn audio_element() -> Option<HtmlAudioElement> {
-    web_sys::window()?
-        .document()?
-        .get_element_by_id("audio-player")?
-        .dyn_into::<HtmlAudioElement>()
-        .ok()
-}
-
-fn play_track_audio(track_id: &str) {
-    let url = format!(
-        "/api/v1/tracks/{}/audio",
-        js_sys::encode_uri_component(track_id),
-    );
-    if let Some(audio) = audio_element() {
-        audio.set_src(&url);
-        let _ = audio.play();
-    }
-}
-
-fn trigger_track_download(track_id: &str) {
-    let url = format!(
-        "/api/v1/tracks/{}/audio?download=true",
-        js_sys::encode_uri_component(track_id),
-    );
-    let window: Option<Window> = web_sys::window();
-    if let Some(win) = window {
-        let _ = win.open_with_url(&url);
-    }
-}
-
 /// An acoustic track carries the ID score of its best call. A Bluetooth track has
 /// no species: its number says how well the receivers agree on the place.
-fn track_score_text(track: &Track) -> String {
+pub fn track_score_text(track: &Track) -> String {
     match track.track_kind.as_deref() {
         Some(BLUETOOTH_TRACK_KIND) => location_confidence_text(track.confidence),
         _ => id_score_text(track.confidence),
@@ -172,12 +141,7 @@ fn TrackRowBody(
     #[prop(into)] map_anchor: Signal<Option<(f64, f64)>>,
     active_live_view: ActiveLiveView,
 ) -> impl IntoView {
-    let state = use_context::<AppState>().expect("AppState");
-    let audio_drawer_open = state.audio_drawer_open;
-    let audio_drawer_detection_id = state.audio_drawer_detection_id;
-    let audio_drawer_track_id = state.audio_drawer_track_id;
     let track_id = record.with_untracked(|track| track.track_id.clone());
-    let (play_id, download_id, analyze_id) = (track_id.clone(), track_id.clone(), track_id.clone());
     let heard_by = Memo::new(move |_| {
         record.with(|track| (track.contributors.clone(), track.contributor_count.max(track.contributors.len() as u32)))
     });
@@ -210,23 +174,7 @@ fn TrackRowBody(
             <dt>"Audio"</dt>
             <dd>
                 <div class="compact-detail-actions">
-                    <button class="play-btn" title="Play" on:click=move |_| play_track_audio(&play_id)>
-                        "▶"
-                    </button>
-                    <button class="btn-sm" title="Download" on:click=move |_| trigger_track_download(&download_id)>
-                        "↓ Download"
-                    </button>
-                    <button
-                        class="btn-sm"
-                        title="Analyze latest track audio"
-                        on:click=move |_| {
-                            audio_drawer_detection_id.set(None);
-                            audio_drawer_track_id.set(Some(analyze_id.clone()));
-                            audio_drawer_open.set(true);
-                        }
-                    >
-                        "Analyze"
-                    </button>
+                    <TrackAudioActions track_id=track_id.clone() />
                 </div>
             </dd>
 

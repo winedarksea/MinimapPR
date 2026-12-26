@@ -1,14 +1,48 @@
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_DOCK_WIDTH_PX: f64 = 360.0;
+/// Together they leave at least 700 px of map on a 1440 px screen.
+const DEFAULT_LEFT_DOCK_WIDTH_PX: f64 = 300.0;
+const DEFAULT_RIGHT_DOCK_WIDTH_PX: f64 = 380.0;
 pub const MIN_DOCK_WIDTH_PX: f64 = 280.0;
 pub const MAX_DOCK_WIDTH_PX: f64 = 520.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockSide {
+    Left,
+    Right,
+}
+
+impl DockSide {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    fn default_width_px(self) -> f64 {
+        match self {
+            Self::Left => DEFAULT_LEFT_DOCK_WIDTH_PX,
+            Self::Right => DEFAULT_RIGHT_DOCK_WIDTH_PX,
+        }
+    }
+
+    pub fn clamp_width(self, width_px: f64) -> f64 {
+        if width_px.is_finite() {
+            width_px.clamp(MIN_DOCK_WIDTH_PX, MAX_DOCK_WIDTH_PX)
+        } else {
+            self.default_width_px()
+        }
+    }
+}
 
 /// A stored layout may lack fields added later; each then takes its default.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct WorkspaceLayout {
-    pub nodes_open: bool,
+    /// The cards; the summary of the nodes' health always shows. Not the older
+    /// `nodes_open`, stored as true for everybody, which would open the cards.
+    pub node_cards_open: bool,
     pub tracks_open: bool,
     pub detections_open: bool,
     pub alerts_open: bool,
@@ -20,18 +54,10 @@ pub struct WorkspaceLayout {
     pub right_dock_width_px: f64,
 }
 
-pub fn clamp_dock_width(width_px: f64) -> f64 {
-    if width_px.is_finite() {
-        width_px.clamp(MIN_DOCK_WIDTH_PX, MAX_DOCK_WIDTH_PX)
-    } else {
-        DEFAULT_DOCK_WIDTH_PX
-    }
-}
-
 impl Default for WorkspaceLayout {
     fn default() -> Self {
         Self {
-            nodes_open: true,
+            node_cards_open: false,
             tracks_open: true,
             detections_open: true,
             alerts_open: true,
@@ -39,8 +65,8 @@ impl Default for WorkspaceLayout {
             rf_open: false,
             seismic_open: false,
             speech_open: false,
-            left_dock_width_px: DEFAULT_DOCK_WIDTH_PX,
-            right_dock_width_px: DEFAULT_DOCK_WIDTH_PX,
+            left_dock_width_px: DEFAULT_LEFT_DOCK_WIDTH_PX,
+            right_dock_width_px: DEFAULT_RIGHT_DOCK_WIDTH_PX,
         }
     }
 }
@@ -67,17 +93,31 @@ mod tests {
             "left_dock_width_px":300.0,"right_dock_width_px":480.0}"#;
         let layout: WorkspaceLayout = serde_json::from_str(stored).unwrap();
         assert_eq!((layout.left_dock_width_px, layout.right_dock_width_px), (300.0, 480.0));
-        assert!(!layout.nodes_open && !layout.detections_open && layout.zones_open);
+        assert!(!layout.detections_open && layout.tracks_open && layout.zones_open);
         assert!(!layout.speech_open);
     }
 
     #[test]
-    fn the_layout_of_the_previous_build_loads_unchanged() {
+    fn a_layout_of_the_360_px_build_keeps_its_widths_and_starts_with_closed_node_cards() {
         let stored = r#"{"nodes_open":true,"tracks_open":false,"detections_open":true,"alerts_open":false,
             "zones_open":true,"rf_open":true,"seismic_open":true,"speech_open":true,
-            "left_dock_width_px":281.0,"right_dock_width_px":519.0}"#;
+            "left_dock_width_px":360.0,"right_dock_width_px":519.0}"#;
         let layout: WorkspaceLayout = serde_json::from_str(stored).unwrap();
-        let stored: serde_json::Value = serde_json::from_str(stored).unwrap();
-        assert_eq!(serde_json::to_value(layout).unwrap(), stored);
+        let expected = WorkspaceLayout {
+            node_cards_open: false,
+            tracks_open: false,
+            detections_open: true,
+            alerts_open: false,
+            zones_open: true,
+            rf_open: true,
+            seismic_open: true,
+            speech_open: true,
+            left_dock_width_px: 360.0,
+            right_dock_width_px: 519.0,
+        };
+        assert_eq!(layout, expected);
+        let stored_again: WorkspaceLayout =
+            serde_json::from_str(&serde_json::to_string(&layout).unwrap()).unwrap();
+        assert_eq!(stored_again, expected);
     }
 }

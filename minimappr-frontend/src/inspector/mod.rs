@@ -1,294 +1,184 @@
-use crate::event_text::location_evidence_text;
-use crate::state::{
-    Alert, AppState, BirdEntity, CopRecord, CopSelection, Detection, NodeStatus, SelectedCopItem, Track, ZoneSpec,
-};
-use crate::ui::short_id;
-use crate::workspace::layout::clamp_dock_width;
+//! The selected item: a section at the foot of the right dock. It stays in place while
+//! polls renew the record, and after the record has left the live lists.
+
+mod parts;
+mod place;
+mod selected_alert;
+mod selected_call;
+mod selected_node;
+mod selected_track;
+mod selected_zone;
+mod uncertainty_text;
+
+use crate::audio::detection_actions::audio_analysis_href;
+use crate::components::encoded_link::EncodedLink;
+use crate::event_text::{id_score_text, location_evidence_text};
+use crate::panels::live_row::row_record_memo;
+use crate::state::{AppState, BirdEntity, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
+use crate::ui::cop_sidebar_element_id;
+use crate::workspace::dock_section::{section_status_memo, FeedNotice};
 use leptos::prelude::*;
+use parts::NameAndFacts;
+use selected_alert::SelectedAlert;
+use selected_call::SelectedCall;
+use selected_node::SelectedNode;
+use selected_track::SelectedTrack;
+use selected_zone::SelectedZone;
+use wasm_bindgen::JsCast;
 
-fn confidence_text(value: Option<f64>) -> String {
-    value
-        .map(|confidence| format!("{:.0}%", confidence * 100.0))
-        .unwrap_or_else(|| "-".to_string())
-}
-
-fn geo_text(lat: f64, lon: f64, alt_m: Option<f64>) -> String {
-    match alt_m {
-        Some(alt) => format!("{lat:.5}, {lon:.5}, {alt:.1} m"),
-        None => format!("{lat:.5}, {lon:.5}"),
+fn feed_of(kind: CopItemKind) -> PolledFeed {
+    match kind {
+        CopItemKind::Track => PolledFeed::Tracks,
+        CopItemKind::Detection => PolledFeed::Detections,
+        CopItemKind::Alert => PolledFeed::Alerts,
+        CopItemKind::Node => PolledFeed::Nodes,
+        CopItemKind::Zone => PolledFeed::Zones,
+        CopItemKind::Bird => PolledFeed::BirdEntities,
     }
 }
 
-fn covariance_text(covariance: Option<&Vec<Vec<f64>>>) -> String {
-    let Some(covariance) = covariance else {
-        return "-".to_string();
-    };
-    if covariance.len() < 2 || covariance[0].len() < 2 || covariance[1].len() < 2 {
-        return "provided".to_string();
-    }
-    format!(
-        "[{:.2}, {:.2}; {:.2}, {:.2}]",
-        covariance[0][0], covariance[0][1], covariance[1][0], covariance[1][1]
-    )
+/// The part of a row that takes the click; the row itself for the kinds without one.
+fn row_control(selection: &CopSelection) -> Option<web_sys::HtmlElement> {
+    let row = web_sys::window()?.document()?.get_element_by_id(&cop_sidebar_element_id(selection.kind, &selection.id))?;
+    let control = row.query_selector("summary, .alert-card-select").ok().flatten().unwrap_or(row);
+    control.dyn_into().ok()
 }
 
-fn selection_title(selection: &CopSelection) -> String {
-    format!(
-        "{} {}",
-        selection.kind.as_label(),
-        short_id(&selection.id, 12)
-    )
+/// The section takes room from the lists, which can push the chosen row out of view.
+fn keep_selected_row_in_view(selection: CopSelection) {
+    request_animation_frame(move || {
+        if let Some(control) = row_control(&selection) {
+            let nearest = web_sys::ScrollIntoViewOptions::new();
+            nearest.set_block(web_sys::ScrollLogicalPosition::Nearest);
+            control.scroll_into_view_with_scroll_into_view_options(&nearest);
+        }
+    });
 }
 
 #[component]
-pub fn EntityInspector(right_dock_width_px: RwSignal<f64>) -> impl IntoView {
+pub fn SelectedItemSection() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let selected_item = state.selected_item;
-    let inspector_style = move || {
-        format!(
-            "right: calc({:.0}px + var(--mmp-density-gap-lg) + var(--mmp-density-gap-sm));",
-            clamp_dock_width(right_dock_width_px.get())
-        )
-    };
-
-    view! {
-        {move || {
-            let Some(item) = selected_item.get() else {
-                return ().into_any();
-            };
-            let selection = item.selection.clone();
-            let close_state = state.clone();
-
-            view! {
-                <aside
-                    class="entity-inspector"
-                    style=inspector_style
-                    aria-label="Selected entity inspector"
-                >
-                    <div class="entity-inspector-header">
-                        <div>
-                            <div class="entity-inspector-eyebrow">{selection.kind.as_label()}</div>
-                            <h2>{selection_title(&selection)}</h2>
-                        </div>
-                        <button
-                            class="topbar-iconbtn"
-                            title="Close inspector"
-                            on:click=move |_| close_state.clear_cop_selection()
-                        >
-                            <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
-                        </button>
-                    </div>
-                    {render_selection_body(&state, item)}
-                </aside>
-            }.into_any()
-        }}
-    }
-}
-
-fn render_selection_body(state: &AppState, item: SelectedCopItem) -> AnyView {
-    let no_longer_updating = (!item.is_in_feed).then(|| render_missing(&item.selection));
-    let record = item.record.map(|record| match record {
-        CopRecord::Track(track) => render_track(track),
-        CopRecord::Detection(detection) => render_detection(detection),
-        CopRecord::Alert(alert) => render_alert(alert),
-        CopRecord::Node(node) => render_node(node),
-        CopRecord::Zone(zone) => render_zone(zone, &state.zone_occupancy.get()),
-        CopRecord::Bird(bird) => render_bird(bird),
+    // Rebuilt for another selection, or when its record arrives; not when it changes.
+    let shown = Memo::new(move |_| {
+        selected_item.with(|item| item.as_ref().map(|item| (item.selection.clone(), item.record.is_some())))
     });
-    view! { {no_longer_updating} {record} }.into_any()
+    let selection = Memo::new(move |_| shown.with(|shown| shown.as_ref().map(|(selection, _)| selection.clone())));
+    Effect::new(move |_| {
+        if let Some(selection) = selection.get() {
+            keep_selected_row_in_view(selection);
+        }
+    });
+
+    move || {
+        let (selection, _) = shown.get()?;
+        let kind = selection.kind;
+        let is_in_feed =
+            Memo::new(move |_| selected_item.with(|item| item.as_ref().is_some_and(|item| item.is_in_feed)));
+        let close = {
+            let (state, selection) = (state.clone(), selection.clone());
+            move |_| {
+                state.clear_cop_selection();
+                // The button is gone; without this the keyboard starts at the top again.
+                if let Some(control) = row_control(&selection) {
+                    let _ = control.focus();
+                }
+            }
+        };
+        Some(view! {
+            <section class="selected-item" aria-label="Selected entity inspector">
+                <header class="selected-item-header">
+                    <span class="selected-item-kind">{format!("Selected {}", kind.as_label().to_lowercase())}</span>
+                    <button type="button" class="topbar-iconbtn" title="Close inspector" on:click=close>
+                        <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
+                    </button>
+                </header>
+                <div class="selected-item-body">
+                    {update_notice(kind, is_in_feed, selected_item)}
+                    {selected_record_view(selection, is_in_feed, selected_item)}
+                </div>
+            </section>
+        })
+    }
 }
 
-fn render_alert(alert: Alert) -> AnyView {
-    let payload = match alert.payload.as_object() {
-        Some(fields) if !fields.is_empty() => {
-            serde_json::to_string_pretty(&alert.payload).unwrap_or_else(|_| "{}".to_string())
+/// Why the shown record may be old.
+fn update_notice(
+    kind: CopItemKind,
+    is_in_feed: Memo<bool>,
+    selected_item: Memo<Option<SelectedCopItem>>,
+) -> impl IntoView {
+    let has_record =
+        Memo::new(move |_| selected_item.with(|item| item.as_ref().is_some_and(|item| item.record.is_some())));
+    let status = section_status_memo(Some(feed_of(kind)), Signal::derive(|| 1));
+    move || match (is_in_feed.get(), has_record.get()) {
+        (true, _) => view! { <FeedNotice feed=feed_of(kind) status /> }.into_any(),
+        (false, true) => view! {
+            <p class="feed-notice" role="note">
+                {format!(
+                    "No longer updating: this {} is no longer in the live feed. Its last known state is shown.",
+                    kind.as_label().to_lowercase()
+                )}
+            </p>
         }
-        _ => "-".to_string(),
-    };
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Status" value=alert.status.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Severity" value=alert.severity.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Rule" value=alert.rule_name.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Detection" value=alert.detection_id.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Track" value=alert.track_id.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Destination" value=alert.destination.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Message" value=alert.message.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Payload" value=payload />
-        </div>
+        .into_any(),
+        (false, false) => ().into_any(),
     }
-    .into_any()
+}
+
+/// One view per kind of record. Each follows its record with a memo of its own.
+fn selected_record_view(
+    selection: CopSelection,
+    is_in_feed: Memo<bool>,
+    selected_item: Memo<Option<SelectedCopItem>>,
+) -> AnyView {
+    /// `$variant` of the selected record, renewed by every poll.
+    macro_rules! record_memo {
+        ($variant:ident, $first_copy:expr) => {
+            row_record_memo($first_copy, move || {
+                selected_item.with(|item| match item.as_ref()?.record.as_ref()? {
+                    CopRecord::$variant(record) => Some(record.clone()),
+                    _ => None,
+                })
+            })
+        };
+    }
+    let first_copy = selected_item.with_untracked(|item| item.as_ref().and_then(|item| item.record.clone()));
+    match first_copy {
+        Some(CopRecord::Detection(call)) => {
+            view! { <SelectedCall call=record_memo!(Detection, call) is_in_feed /> }.into_any()
+        }
+        Some(CopRecord::Track(track)) => view! { <SelectedTrack track=record_memo!(Track, track) /> }.into_any(),
+        Some(CopRecord::Alert(alert)) => view! { <SelectedAlert alert=record_memo!(Alert, alert) /> }.into_any(),
+        Some(CopRecord::Node(node)) => view! { <SelectedNode node=record_memo!(Node, node) /> }.into_any(),
+        Some(CopRecord::Zone(zone)) => view! { <SelectedZone zone=record_memo!(Zone, zone) /> }.into_any(),
+        // 1E: mount `selected_bird::SelectedBird` here, with `record_memo!(Bird, bird)`.
+        Some(CopRecord::Bird(bird)) => view! { <SelectedBirdName bird=record_memo!(Bird, bird) /> }.into_any(),
+        None => view! { <NotInTheLists selection /> }.into_any(),
+    }
 }
 
 /// Nothing selects a bird yet; 1E replaces this with its own section.
-fn render_bird(bird: BirdEntity) -> AnyView {
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Label" value=bird.species_top_label.clone() />
-            <Kv label="Location" value=location_evidence_text(bird.location_evidence()).to_string() />
-        </div>
-    }
-    .into_any()
-}
-
-fn render_node(node: NodeStatus) -> AnyView {
-    let geo = node
-        .position_geo
-        .as_ref()
-        .map(|point| geo_text(point.lat, point.lon, point.alt_m))
-        .unwrap_or_else(|| "-".to_string());
-    let local_position = node
-        .position_m
-        .as_ref()
-        .filter(|position| position.len() >= 3)
-        .map(|position| {
-            format!(
-                "[{:.2}, {:.2}, {:.2}] m",
-                position[0], position[1], position[2]
-            )
-        })
-        .unwrap_or_else(|| "-".to_string());
-    let audio_status = node
-        .audio_debug
-        .as_ref()
-        .and_then(|audio| audio.status.clone())
-        .unwrap_or_else(|| "-".to_string());
-    let rms = node
-        .audio_debug
-        .as_ref()
-        .and_then(|audio| audio.rms)
-        .map(|value| format!("{value:.5}"))
-        .unwrap_or_else(|| "-".to_string());
-    let time_quality = node
-        .latest_time_quality
-        .clone()
-        .unwrap_or_else(|| "-".to_string());
-    let ptz_state = node
-        .ptz_status
-        .as_ref()
-        .map(|status| status.state.clone())
-        .unwrap_or_else(|| "-".to_string());
-    let ptz_armed = node
-        .ptz_status
-        .as_ref()
-        .map(|status| status.armed.to_string())
-        .unwrap_or_else(|| "-".to_string());
-    let capabilities = node.capabilities.clone().unwrap_or_default().join(", ");
-    let node_type = node.node_type.clone().unwrap_or_else(|| "-".to_string());
-    let mobility = node.mobility.clone().unwrap_or_else(|| "-".to_string());
-    let health = node.health.clone();
-    let has_ptz = node.has_capability("ptz_camera");
-
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Health" value=health />
-            <Kv label="Type" value=node_type />
-            <Kv label="Mobility" value=mobility />
-            <Kv label="Geo" value=geo />
-            <Kv label="Local" value=local_position />
-            <Kv label="Audio" value=audio_status />
-            <Kv label="RMS" value=rms />
-            <Kv label="Clock" value=time_quality />
-            <Kv label="Capabilities" value=capabilities />
-            {has_ptz.then(|| view! {
-                <>
-                    <Kv label="PTZ State" value=ptz_state />
-                    <Kv label="Armed" value=ptz_armed />
-                </>
-            })}
-        </div>
-    }
-    .into_any()
-}
-
-fn render_zone(zone: ZoneSpec, occupancy: &[crate::state::ZoneOccupancyState]) -> AnyView {
-    let occupancy = occupancy.iter().find(|state| state.zone_id == zone.id);
-    let occupied = occupancy
-        .map(|state| state.occupied.to_string())
-        .unwrap_or_else(|| "false".to_string());
-    let tracks = occupancy
-        .map(|state| state.occupying_track_ids.join(", "))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "-".to_string());
-    let labels = occupancy
-        .map(|state| state.occupying_labels.join(", "))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "-".to_string());
-
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Name" value=zone.name />
-            <Kv label="Type" value=zone.zone_type />
-            <Kv label="Occupied" value=occupied />
-            <Kv label="Tracks" value=tracks />
-            <Kv label="Labels" value=labels />
-            <Kv label="Vertices" value=zone.polygon_geo.len().to_string() />
-        </div>
-    }
-    .into_any()
-}
-
-fn render_track(track: Track) -> AnyView {
-    let geo = track
-        .position_geo
-        .as_ref()
-        .map(|point| geo_text(point.lat, point.lon, point.alt_m))
-        .unwrap_or_else(|| "-".to_string());
-    let source = match track.track_kind.as_deref() {
-        Some("ble") => "Bluetooth",
-        _ => "Acoustic",
-    };
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Label" value=track.label.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Source" value=source.to_string() />
-            <Kv label="Confidence" value=confidence_text(track.confidence) />
-            <Kv label="TQI" value=track.tqi.map(|value| format!("{value:.2}")).unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Status" value=track.status.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Geo" value=geo />
-            <Kv label="Covariance" value=covariance_text(track.position_covariance_m2.as_ref()) />
-            <Kv label="Contributors" value=track.contributor_count.to_string() />
-        </div>
-    }.into_any()
-}
-
-fn render_detection(detection: Detection) -> AnyView {
-    let display_mode = detection.spatial_display_mode().to_string();
-    let geo = detection
-        .position_geo
-        .as_ref()
-        .map(|point| geo_text(point.lat, point.lon, point.alt_m))
-        .unwrap_or_else(|| "-".to_string());
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Label" value=detection.label.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Confidence" value=confidence_text(detection.label_confidence.or(detection.confidence)) />
-            <Kv label="Mode" value=display_mode />
-            <Kv label="Method" value=detection.localization_method.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Capability" value=detection.capability_tier.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Node" value=detection.node_id.unwrap_or_else(|| "-".to_string()) />
-            <Kv label="Geo" value=geo />
-            <Kv label="Covariance" value=covariance_text(detection.position_covariance_m2.as_ref()) />
-        </div>
-    }.into_any()
-}
-
-fn render_missing(selection: &CopSelection) -> AnyView {
-    view! {
-        <div class="entity-inspector-body">
-            <p class="muted">
-                {format!("{} {} is no longer in the live feed.", selection.kind.as_label(), selection.id)}
-            </p>
-        </div>
-    }.into_any()
-}
-
 #[component]
-fn Kv(label: &'static str, value: String) -> impl IntoView {
+fn SelectedBirdName(bird: Memo<BirdEntity>) -> impl IntoView {
     view! {
-        <div class="entity-inspector-kv">
-            <span>{label}</span>
-            <strong>{value}</strong>
-        </div>
+        <NameAndFacts name=Signal::derive(move || bird.with(|bird| bird.species_top_label.clone()))>
+            <span>{move || id_score_text(Some(bird.with(|bird| bird.species_top_probability)))}</span>
+            <span>{move || location_evidence_text(bird.with(BirdEntity::location_evidence))}</span>
+        </NameAndFacts>
+    }
+}
+
+/// Selected from an alert that refers to something older than the lists.
+#[component]
+fn NotInTheLists(selection: CopSelection) -> impl IntoView {
+    let kind = selection.kind.as_label().to_lowercase();
+    let call_page = (selection.kind == CopItemKind::Detection).then(|| audio_analysis_href(&selection.id));
+    view! {
+        <p class="selected-item-message">{format!("This {kind} is not in the live lists, which hold the newest only.")}</p>
+        <p class="selected-item-message"><code>{selection.id}</code></p>
+        {call_page.map(|href| view! {
+            <div class="selected-item-actions"><EncodedLink class="btn-sm" href>"Open this call"</EncodedLink></div>
+        })}
     }
 }
