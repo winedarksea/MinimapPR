@@ -146,7 +146,8 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClic
 
 private fun LiveSpeciesCard.newestPlaceText(): String {
     val newest = locations.first().where.text()
-    val others = locations.size - 1
+    // Where a bird was before it was heard again is not another place it is at; the detail tells it.
+    val others = locations.drop(1).count { !it.isLastPlaced }
     return if (others == 0) newest else "$newest, ${LiveUserFacingText.morePlaces(others)}"
 }
 

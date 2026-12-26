@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -62,7 +63,33 @@ internal object LiveScreenUiFixtures {
         emptyList(),
         listOf(wrenCall, call(4u, 98 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), birdEntityIds = listOf(5u))),
         nodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 10.0, 0.0), node(thirdId, false, 5.0, 8.0, displayName = "Pixel 3a")),
-        entities = listOf(entity(5u, 3.0, 4.0, relativeSigmaM = 1.0, lastHeardS = 98.0, lastHeardSessionNs = 98 * SECOND_NS)),
+        entities = listOf(entity(5u, 3.0, 4.0, relativeSigmaM = 1.0, lastHeardS = 98.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 4u)),
+    )
+
+    /** The same robin, placed at 40 s and heard again at 98 s by one phone, which cannot place it. */
+    val placedEarlier = located.copy(
+        calls = listOf(
+            call(3u, 40 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), birdEntityIds = listOf(5u)),
+            call(4u, 98 * SECOND_NS, 0.7f, listOf(partnerId), birdEntityIds = listOf(5u)),
+        ),
+        entities = listOf(
+            entity(5u, 3.0, 4.0, relativeSigmaM = 1.0, lastHeardS = 98.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 3u, positionSessionNs = 40 * SECOND_NS),
+        ),
+    )
+
+    /** Three phones within a few steps of each other and a robin among them; a wren far off, at the edge of the scene. */
+    val crowded = picture(
+        emptyList(),
+        emptyList(),
+        listOf(
+            call(3u, 90 * SECOND_NS, 0.8f, listOf(selfId, partnerId, thirdId), label = wrenId, birdEntityIds = listOf(6u)),
+            call(4u, 98 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), birdEntityIds = listOf(5u)),
+        ),
+        nodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 1.5, 0.0), node(thirdId, false, 0.7, 1.2, displayName = "Pixel 3a")),
+        entities = listOf(
+            entity(5u, 0.7, 0.4, relativeSigmaM = 0.4, lastHeardS = 98.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 4u),
+            entity(6u, 14.0, 9.0, label = wrenId, relativeSigmaM = 1.5, lastHeardS = 90.0, lastHeardSessionNs = 90 * SECOND_NS, positionCallId = 3u),
+        ),
     )
 
     /** The oldest of [longList]'s sounds, so its last row. */
@@ -96,9 +123,9 @@ private const val SMALL_PHONE_WIDTH_DP = 360
 private const val SMALL_PHONE_HEIGHT_DP = 740
 private const val PIXELS_PER_DP = 2f
 
-/** A 360 × 740 dp window at [fontScale]. */
-internal fun runSmallPhoneUiTest(fontScale: Float = 1f, block: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(
-    size = Size(SMALL_PHONE_WIDTH_DP * PIXELS_PER_DP, SMALL_PHONE_HEIGHT_DP * PIXELS_PER_DP),
+/** A 360 × 740 dp window at [fontScale], or the same phone held sideways. */
+internal fun runSmallPhoneUiTest(fontScale: Float = 1f, landscape: Boolean = false, block: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(
+    size = Size(SMALL_PHONE_WIDTH_DP * PIXELS_PER_DP, SMALL_PHONE_HEIGHT_DP * PIXELS_PER_DP).let { if (landscape) Size(it.height, it.width) else it },
     density = Density(PIXELS_PER_DP, fontScale),
     block = block,
 )
@@ -125,4 +152,12 @@ internal fun ComposeUiTest.assertNothingCutOffAndEveryTargetLargeEnough(minimumT
     onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach { node ->
         assertTrue(node.size.width >= minimumTouchTargetPx && node.size.height >= minimumTouchTargetPx, "touch target ${node.config} is ${node.size}")
     }
+}
+
+/** On screen from its first to its last pixel, not only a corner of it. */
+internal fun ComposeUiTest.assertWhollyOnScreen(testTag: String) {
+    val node = onNodeWithTag(testTag).fetchSemanticsNode()
+    val visible = node.boundsInRoot
+    val roundingPx = 1f
+    assertTrue(visible.height >= node.size.height - roundingPx && visible.width >= node.size.width - roundingPx, "$testTag: ${node.size} drawn, $visible visible")
 }

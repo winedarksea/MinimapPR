@@ -54,6 +54,7 @@ object LiveUserFacingText {
 
     // Species cards
     const val EITHER_SIDE_SUFFIX = ", either side"
+    fun lastPlaced(age: String?, where: String) = "last placed${if (age == null) ", time unknown" else " $age"}, $where"
     fun morePlaces(count: Int) = if (count == 1) "and 1 more place" else "and $count more places"
     const val DETAIL_SHOWN = "Details shown"
     const val DETAIL_HIDDEN = "Details hidden"
@@ -124,6 +125,7 @@ object LiveUserFacingText {
     // Scene hints
     const val MIRRORED_DIRECTION_HINT = "A direction from two phones is drawn on both sides: they can't tell which side of their line a sound is on."
     const val HEARD_NEARBY_HINT = "Rings mark phones that heard a sound with no direction."
+    const val HEARD_AGAIN_WITHOUT_POSITION_HINT = "A bird heard again without a new position stays where it was last placed."
     const val RELATIVE_TO_PHONES = "Relative to phones"
     const val RELATIVE_TO_PHONES_SUPPORTING = "Not a compass map: up is not north."
 

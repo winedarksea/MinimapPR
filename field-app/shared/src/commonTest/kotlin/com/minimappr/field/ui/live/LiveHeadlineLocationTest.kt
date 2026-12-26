@@ -1,6 +1,7 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.ffi.FieldPictureCall
+import com.minimappr.field.ffi.FieldPictureEntity
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
@@ -21,11 +22,12 @@ import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Where the headline says its call was: only what this call's own evidence supports. */
 class LiveHeadlineLocationTest {
     private val triangle = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 10.0, 0.0), node(thirdId, false, 5.0, 8.0, displayName = "Pixel 3a"))
-    private val robin = entity(5u, 3.0, 4.0, relativeSigmaM = 1.0, lastHeardSessionNs = 95 * SECOND_NS)
+    private val robin = entity(5u, 3.0, 4.0, relativeSigmaM = 1.0, lastHeardSessionNs = 95 * SECOND_NS, positionCallId = 1u)
 
     private fun modelOf(picture: FieldSessionPicture, state: FieldCaptureServiceState = FieldCaptureServiceState.RUNNING, failure: String? = null) = liveScreenModel(
         FieldServiceStatus(
@@ -38,8 +40,10 @@ class LiveHeadlineLocationTest {
         LiveTestPictures.liveViewConfiguration, LiveTestPictures.screenConfiguration, LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     )
 
-    private fun whereOf(call: FieldPictureCall): String? =
-        modelOf(picture(emptyList(), emptyList(), listOf(call), nodes = triangle, entities = listOf(robin))).headlineWhere?.text()
+    private fun modelOf(calls: List<FieldPictureCall>, bird: FieldPictureEntity) =
+        modelOf(picture(emptyList(), emptyList(), calls, nodes = triangle, entities = listOf(bird)))
+
+    private fun whereOf(call: FieldPictureCall): String? = modelOf(listOf(call), robin).headlineWhere?.text()
 
     @Test
     fun aLocatedCallSaysHowFarFromTheNearestPhone() {
@@ -47,13 +51,59 @@ class LiveHeadlineLocationTest {
     }
 
     @Test
-    fun anEarlierPositionOfTheBirdIsNotTheNewCalls() {
+    fun onlyAPositionOfThisVeryCallIsItsPosition() {
         val heardBy = listOf(selfId)
         val fed = listOf(5uL)
-        assertEquals("heard near this phone", whereOf(call(1u, 99 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), "the position is older than the call")
-        assertEquals("heard near this phone", whereOf(call(1u, 95 * SECOND_NS, 0.3f, heardBy, birdEntityIds = fed).copy(localizable = false)), "too weak to locate")
-        assertEquals("heard near this phone", whereOf(call(1u, null, 0.9f, heardBy, birdEntityIds = fed)), "no capture time to compare")
+        assertEquals("heard near this phone", whereOf(call(2u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), "another call's position, however close in time")
+        assertEquals("heard near this phone", modelOf(listOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), robin.copy(positionCallId = null)).headlineWhere?.text(), "not known whose position it is")
         assertEquals("heard near this phone", whereOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = listOf(5u, 6u))), "two birds: not known which")
+    }
+
+    /** Located at 40 s; heard again at 98 s by one phone. The host logs the old position with the new "last heard". */
+    @Test
+    fun aBirdHeardAgainIsNotPlacedWhereItWas() {
+        val firstCall = call(1u, 40 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), birdEntityIds = listOf(5u))
+        val secondCall = call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))
+        val model = modelOf(listOf(firstCall, secondCall), robin.copy(lastHeardSessionTimeNs = 98 * SECOND_NS, positionSessionTimeNs = 40 * SECOND_NS))
+        assertEquals("2 s ago", model.headlineCall?.timeText())
+        assertEquals("heard near Pixel 3a", model.headlineWhere?.text())
+        assertEquals("last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)", model.headlineLastPlaced?.text())
+        val row = model.birdCards.single()
+        assertEquals("2 s ago", row.lastHeardText())
+        assertEquals(listOf("heard near Pixel 3a · 2 s ago", "last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)"), row.locations.map { it.text() })
+        assertEquals("Last call 2 s ago: heard only", model.statusDetails.single { it.kind == LiveStatusDetailKind.LAST_CALL }.text)
+        assertTrue(LiveUserFacingText.HEARD_AGAIN_WITHOUT_POSITION_HINT in model.sceneHints, "the map still shows the old place")
+    }
+
+    /** An unnamed call can place a named bird, so the position can be newer than the newest named call. */
+    @Test
+    fun aLaterCallsPositionIsNotTheHeadlines() {
+        val named = call(1u, 90 * SECOND_NS, 0.9f, listOf(selfId), birdEntityIds = listOf(5u))
+        val unnamed = call(2u, 97 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), label = null, birdEntityIds = listOf(5u))
+        val model = modelOf(listOf(named, unnamed), robin.copy(positionCallId = 2u, lastHeardSessionTimeNs = 97 * SECOND_NS, positionSessionTimeNs = 97 * SECOND_NS))
+        assertEquals(1uL, model.headlineCall?.callId)
+        assertEquals("heard near this phone", model.headlineWhere?.text())
+        assertNull(model.headlineLastPlaced, "placed after this call, not before it")
+        assertEquals(listOf("heard near this phone · 10 s ago", "about 4.5 m from Pixel 3a (±1.0 m) · 3 s ago"), model.birdCards.first { it.commonName == "American Robin" }.locations.map { it.text() })
+    }
+
+    @Test
+    fun aPositionOfAnUnknownCallSaysItsTimeIsUnknown() {
+        val model = modelOf(listOf(call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))), robin.copy(positionCallId = null, positionSessionTimeNs = null))
+        assertNull(model.headlineLastPlaced)
+        assertEquals("last placed, time unknown, about 4.5 m from Pixel 3a (±1.0 m)", model.birdCards.single().locations.last().text())
+    }
+
+    @Test
+    fun anUnidentifiedBirdHeardAgainIsNotPlacedWhereItWasEither() {
+        val calls = listOf(
+            call(1u, 40 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), label = null, birdEntityIds = listOf(5u)),
+            call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), label = null, birdEntityIds = listOf(5u)),
+        )
+        val unidentified = entity(5u, 3.0, 4.0, label = null, relativeSigmaM = 1.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 1u, positionSessionNs = 40 * SECOND_NS)
+        val row = modelOf(calls, unidentified).birdCards.single()
+        assertEquals("2 s ago", row.lastHeardText())
+        assertEquals(listOf("heard near Pixel 3a · 2 s ago", "last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)"), row.locations.map { it.text() })
     }
 
     @Test

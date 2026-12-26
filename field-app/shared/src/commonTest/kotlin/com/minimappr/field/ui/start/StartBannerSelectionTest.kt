@@ -47,8 +47,9 @@ class StartBannerSelectionTest {
     @Test
     fun aFailedDownloadOffersRetry() {
         val banner = selectStartBanner(defaultChain, models(birdnet = FieldModelFileState.Failed("hash mismatch")))!!
+        assertEquals("The bird model could not be downloaded.", banner.message)
         // The aggregated reason names each failed file.
-        assertTrue(banner.message.startsWith("Bird model download failed. ") && "hash mismatch" in banner.message, banner.message)
+        assertTrue("hash mismatch" in banner.technicalDetail.orEmpty(), banner.technicalDetail)
         assertEquals(FieldStatusTone.PROBLEM, banner.tone)
         assertEquals(StartBannerAction.DownloadModel(FieldModelMemberIds.BIRDNET, "Retry"), banner.action)
     }

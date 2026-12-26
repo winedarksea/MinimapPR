@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -56,6 +57,8 @@ private val LABEL_EDGE_MARGIN = 4.dp
 private val LABEL_PILL_PADDING = 3.dp
 private val LABEL_PILL_CORNER = 4.dp
 private val SOUND_LABEL_GAP = 4.dp
+private val LABEL_LEADER_FROM = 16.dp
+private val LABEL_LEADER_STROKE = 1.dp
 private const val LABEL_PILL_ALPHA = 0.85f
 private const val WEDGE_ALPHA = 0.22f
 private const val RAY_ALPHA = 0.95f
@@ -77,8 +80,8 @@ private const val SOUND_LABEL_TEXT_SP = 11
 /**
  * Tile-free Canvas renderer: faint range rings at scale-bar steps, the array
  * (phones, their edges, layout uncertainty), direction rays with ±σ wedges
- * and near-field curves, gated positions with uncertainty circles, "heard
- * nearby" rings, phone labels that never overlap, and a scale bar. Colours
+ * and near-field curves, "heard nearby" rings, phones, a scale bar, and on
+ * top the gated positions with names no phone covers. Colours
  * come from the Material scheme, so light and dark follow the theme.
  */
 class CanvasLiveSceneRenderer(private val screenConfiguration: LiveScreenConfiguration = LiveScreenConfiguration()) : LiveSceneRenderer {
@@ -105,6 +108,9 @@ class CanvasLiveSceneRenderer(private val screenConfiguration: LiveScreenConfigu
 private fun LiveSceneModel.spokenSummary(): String =
     "Scene relative to phones, not aligned to north: ${phones.size} ${if (phones.size == 1) "phone" else "phones"}, ${positions.size} located, ${directions.size} directions"
 
+/** A sound's name on its pill, whose corner is at [topLeft]. */
+private class PillLabel(val layout: TextLayoutResult, val topLeft: Offset, val alpha: Float)
+
 /** One frame's drawing, in back-to-front order. */
 private class ScenePainter(
     private val drawScope: DrawScope,
@@ -123,10 +129,10 @@ private class ScenePainter(
         drawArray()
         scene.heardNearby.sortedByDescending { it.ageRank }.forEach { drawHeardNearby(it) }
         scene.directions.sortedByDescending { it.ageRank }.forEach { drawDirection(it) }
-        scene.directions.filter { it.label != null }.forEach { drawDirectionLabel(it) }
-        scene.positions.sortedByDescending { it.ageRank }.forEach { drawPosition(it) }
-        drawPhones()
+        scene.positions.sortedByDescending { it.ageRank }.forEach { drawPositionUncertainty(it) }
+        drawPhoneDots()
         drawScaleBar()
+        drawLabelsAndBirds()
     }
 
     private fun offset(point: LiveScenePoint): Offset = projection.toCanvas(point).let { Offset(it.xPx, it.yPx) }
@@ -204,65 +210,81 @@ private class ScenePainter(
     }
 
     /** The same label beside every ray of the shape, so a mirrored pair never implies a side. */
-    private fun DrawScope.drawDirectionLabel(direction: LiveSceneDirection) {
-        val label = direction.label ?: return
-        val alpha = emphasisAlpha(direction.soundKey, direction.ageRank).coerceAtLeast(NOT_HIGHLIGHTED_ALPHA)
+    private fun DrawScope.directionLabels(direction: LiveSceneDirection): List<PillLabel> {
+        val label = direction.label ?: return emptyList()
         val layout = textMeasurer.measure(label, soundLabelStyle)
         val radiusM = scene.viewHalfExtentMeters * SOUND_LABEL_RADIUS_FRACTION
         val gap = SOUND_LABEL_GAP.toPx()
-        direction.rayAnglesRad.forEach { angle ->
+        val pill = pillSize(layout)
+        val margin = LABEL_EDGE_MARGIN.toPx()
+        return direction.rayAnglesRad.map { angle ->
             val anchor = offset(LiveScenePoint(direction.apex.xM + radiusM * cos(angle), direction.apex.yM + radiusM * sin(angle)))
-            val left = if (anchor.x >= center.x) anchor.x + gap else anchor.x - gap - layout.size.width
-            val top = if (anchor.y <= center.y) anchor.y - layout.size.height - gap else anchor.y + gap
-            drawLabelPill(layout.size.width.toFloat(), layout.size.height.toFloat(), Offset(left, top), alpha) { topLeft -> drawText(layout, topLeft = topLeft, alpha = alpha) }
+            val left = if (anchor.x >= center.x) anchor.x + gap else anchor.x - gap - pill.width
+            val top = if (anchor.y <= center.y) anchor.y - pill.height - gap else anchor.y + gap
+            PillLabel(
+                layout,
+                Offset(left.coerceIn(margin, (size.width - margin - pill.width).coerceAtLeast(margin)), top.coerceIn(margin, (size.height - margin - pill.height).coerceAtLeast(margin))),
+                emphasisAlpha(direction.soundKey, direction.ageRank).coerceAtLeast(NOT_HIGHLIGHTED_ALPHA),
+            )
         }
     }
 
-    private fun DrawScope.drawPosition(located: LiveScenePosition) {
+    private fun DrawScope.drawPositionUncertainty(located: LiveScenePosition) {
         val alpha = emphasisAlpha(located.soundKey, located.ageRank)
-        val center = offset(located.position)
         val radiusPx = projection.metersToPixels(located.relativeHorizontalSigmaMeters)
-        drawCircle(colors.secondary.copy(alpha = UNCERTAINTY_FILL_ALPHA * alpha), radiusPx, center)
-        drawCircle(colors.secondary.copy(alpha = alpha), radiusPx, center, style = Stroke(UNCERTAINTY_STROKE.toPx() * strokeFactor(located.soundKey)))
-        drawCircle(colors.secondary.copy(alpha = alpha), POSITION_DOT_RADIUS.toPx() * strokeFactor(located.soundKey), center)
-        val layout = textMeasurer.measure(located.label, positionLabelStyle)
-        val topLeft = Offset(center.x - layout.size.width / 2f, center.y + POSITION_DOT_RADIUS.toPx() + SOUND_LABEL_GAP.toPx())
-        drawLabelPill(layout.size.width.toFloat(), layout.size.height.toFloat(), topLeft, alpha) { placed -> drawText(layout, topLeft = placed, alpha = alpha) }
+        drawCircle(colors.secondary.copy(alpha = UNCERTAINTY_FILL_ALPHA * alpha), radiusPx, offset(located.position))
+        drawCircle(colors.secondary.copy(alpha = alpha), radiusPx, offset(located.position), style = Stroke(UNCERTAINTY_STROKE.toPx() * strokeFactor(located.soundKey)))
     }
 
-    /** Backing pill (readable over wedges), clamped inside the canvas; [drawContent] gets the clamped text origin. */
-    private fun DrawScope.drawLabelPill(widthPx: Float, heightPx: Float, desiredTopLeft: Offset, alpha: Float, drawContent: DrawScope.(Offset) -> Unit) {
-        val pad = LABEL_PILL_PADDING.toPx()
-        val margin = LABEL_EDGE_MARGIN.toPx() + pad
-        val topLeft = Offset(
-            desiredTopLeft.x.coerceIn(margin, (size.width - margin - widthPx).coerceAtLeast(margin)),
-            desiredTopLeft.y.coerceIn(margin, (size.height - margin - heightPx).coerceAtLeast(margin)),
-        )
-        drawRoundRect(
-            colors.surface.copy(alpha = LABEL_PILL_ALPHA * alpha),
-            topLeft = Offset(topLeft.x - pad, topLeft.y - pad),
-            size = Size(widthPx + 2 * pad, heightPx + 2 * pad),
-            cornerRadius = CornerRadius(LABEL_PILL_CORNER.toPx()),
-        )
-        drawContent(topLeft)
+    private fun DrawScope.drawPhoneDots() = scene.phones.forEach { phone ->
+        val center = offset(phone.position)
+        val radius = (if (phone.isSelf) SELF_PHONE_DOT_RADIUS else PHONE_DOT_RADIUS).toPx()
+        drawCircle(colors.surface, radius + PHONE_DOT_RING.toPx(), center)
+        drawCircle(if (phone.isSelf) colors.primary else colors.onSurfaceVariant, radius, center)
     }
 
-    private fun DrawScope.drawPhones() {
-        scene.phones.forEach { phone ->
-            val center = offset(phone.position)
-            val radius = (if (phone.isSelf) SELF_PHONE_DOT_RADIUS else PHONE_DOT_RADIUS).toPx()
-            drawCircle(colors.surface, radius + PHONE_DOT_RING.toPx(), center)
-            drawCircle(if (phone.isSelf) colors.primary else colors.onSurfaceVariant, radius, center)
-        }
-        val layouts = scene.phones.map { textMeasurer.measure(it.displayName, phoneLabelStyle) }
-        val placements = placeLiveSceneLabels(
-            scene.phones.zip(layouts) { phone, layout ->
-                val anchor = offset(phone.position)
-                LiveLabelRequest(anchor.x, anchor.y, layout.size.width.toFloat(), layout.size.height.toFloat())
-            },
+    /** Phone names, then directions' names, then the birds with theirs on top of everything. */
+    private fun DrawScope.drawLabelsAndBirds() {
+        val directionLabels = scene.directions.flatMap { directionLabels(it) }
+        // The most recently heard bird chooses its place first and is drawn last.
+        val birds = scene.positions.sortedBy { it.ageRank }
+        val birdLayouts = birds.map { textMeasurer.measure(it.label, positionLabelStyle) }
+        val phoneLayouts = scene.phones.map { textMeasurer.measure(it.displayName, phoneLabelStyle) }
+        val labels = placeBirdAndPhoneLabels(
+            birds.zip(birdLayouts) { bird, layout -> labelRequest(bird.position, pillSize(layout)) },
+            scene.phones.zip(phoneLayouts) { phone, layout -> labelRequest(phone.position, Size(layout.size.width.toFloat(), layout.size.height.toFloat())) },
+            directionLabels.map { label -> pillSize(label.layout).let { PixelRect(label.topLeft.x, label.topLeft.y, label.topLeft.x + it.width, label.topLeft.y + it.height) } },
             LiveLabelPlacementBounds(size.width, size.height, LABEL_DOT_CLEARANCE.toPx(), LABEL_EDGE_MARGIN.toPx()),
         )
-        layouts.zip(placements).forEach { (layout, topLeft) -> drawText(layout, topLeft = Offset(topLeft.xPx, topLeft.yPx)) }
+        phoneLayouts.zip(labels.phones).forEach { (layout, topLeft) -> drawText(layout, topLeft = Offset(topLeft.xPx, topLeft.yPx)) }
+        directionLabels.forEach { drawPill(it) }
+        birds.indices.reversed().forEach { index ->
+            val alpha = emphasisAlpha(birds[index].soundKey, birds[index].ageRank)
+            val label = PillLabel(birdLayouts[index], labels.birds[index].let { Offset(it.xPx, it.yPx) }, alpha)
+            val dot = offset(birds[index].position)
+            drawLeader(dot, label)
+            drawCircle(colors.secondary.copy(alpha = alpha), POSITION_DOT_RADIUS.toPx() * strokeFactor(birds[index].soundKey), dot)
+            drawPill(label)
+        }
+    }
+
+    private fun labelRequest(point: LiveScenePoint, size: Size) = offset(point).let { LiveLabelRequest(it.x, it.y, size.width, size.height) }
+
+    private fun DrawScope.pillSize(layout: TextLayoutResult) = Size(layout.size.width + 2 * LABEL_PILL_PADDING.toPx(), layout.size.height + 2 * LABEL_PILL_PADDING.toPx())
+
+    /** Ties a name to its dot when crowding pushed it away. */
+    private fun DrawScope.drawLeader(dot: Offset, label: PillLabel) {
+        val pill = pillSize(label.layout)
+        val nearest = Offset(dot.x.coerceIn(label.topLeft.x, label.topLeft.x + pill.width), dot.y.coerceIn(label.topLeft.y, label.topLeft.y + pill.height))
+        if ((nearest - dot).getDistance() <= LABEL_LEADER_FROM.toPx()) return
+        drawLine(colors.secondary.copy(alpha = label.alpha), dot, nearest, LABEL_LEADER_STROKE.toPx())
+    }
+
+    /** A backing pill keeps the text readable over wedges and lines. */
+    private fun DrawScope.drawPill(label: PillLabel) {
+        val pad = LABEL_PILL_PADDING.toPx()
+        drawRoundRect(colors.surface.copy(alpha = LABEL_PILL_ALPHA * label.alpha), label.topLeft, pillSize(label.layout), CornerRadius(LABEL_PILL_CORNER.toPx()))
+        drawText(label.layout, topLeft = label.topLeft + Offset(pad, pad), alpha = label.alpha)
     }
 
     private fun DrawScope.drawScaleBar() {

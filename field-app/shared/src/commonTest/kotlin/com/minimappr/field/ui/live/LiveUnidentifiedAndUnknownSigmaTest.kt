@@ -32,8 +32,8 @@ class LiveUnidentifiedAndUnknownSigmaTest {
 
     @Test
     fun twoUnidentifiedBirdsAreTwoCardsEachHighlightingOnlyItself() {
-        val first = entity(1u, east = null, north = null, label = null, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1, lastHeardSessionNs = 90 * SECOND_NS)
-        val second = entity(2u, east = null, north = null, label = null, bearingFrom = partnerId, azimuthRad = 1.0, bearingSigmaRad = 0.1, lastHeardSessionNs = 95 * SECOND_NS)
+        val first = entity(1u, east = null, north = null, label = null, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1, lastHeardSessionNs = 90 * SECOND_NS, positionCallId = 1u)
+        val second = entity(2u, east = null, north = null, label = null, bearingFrom = partnerId, azimuthRad = 1.0, bearingSigmaRad = 0.1, lastHeardSessionNs = 95 * SECOND_NS, positionCallId = 2u)
         val calls = listOf(
             call(1u, 90 * SECOND_NS, 0.4f, listOf(selfId), label = null, birdEntityIds = listOf(1u)),
             call(2u, 95 * SECOND_NS, 0.5f, listOf(partnerId), label = null, birdEntityIds = listOf(2u)),
@@ -55,7 +55,7 @@ class LiveUnidentifiedAndUnknownSigmaTest {
 
     @Test
     fun aNonFiniteFanSigmaIsUnclearAndUnformatted() {
-        val nanSigma = entity(1u, east = null, north = null, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = Double.NaN, lastHeardSessionNs = 90 * SECOND_NS)
+        val nanSigma = entity(1u, east = null, north = null, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = Double.NaN, lastHeardSessionNs = 90 * SECOND_NS, positionCallId = 1u)
         val p = triangle(listOf(nanSigma), listOf(call(1u, 90 * SECOND_NS, 0.7f, listOf(selfId), birdEntityIds = listOf(1u))))
         val scene = sceneOf(p)
         val fan = scene.directions.single()

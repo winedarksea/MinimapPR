@@ -158,9 +158,34 @@ class LiveScreenUiTest {
     }
 
     @Test
+    fun aBirdHeardAgainIsNotSpokenOrShownWhereItWas() = runSmallPhoneUiTest {
+        showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.placedEarlier))
+        assertEquals("American Robin, 2 s ago, heard near SM-A037F, last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)", spoken(LiveScreenTestTags.HEADLINE))
+        assertEquals("American Robin, 2 s ago, heard near SM-A037F", spoken(robinRow))
+        onNodeWithTag(robinRow).performScrollTo().performClick()
+        assertTrue("heard near SM-A037F · 2 s ago, last placed 1 min ago, about 4.5 m" in spoken(robinRow), spoken(robinRow))
+    }
+
+    @Test
+    fun invitePutsTheCodeOnScreenHoweverLittleRoomThereIs() {
+        for ((fontScale, landscape) in listOf(1f to false, 2f to false, 1f to true, 2f to true)) runSmallPhoneUiTest(fontScale, landscape) {
+            showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.located), LiveScreenUiFixtures.hostingCellular)
+            onNodeWithTag(LiveScreenTestTags.INVITE_TOGGLE).performScrollTo().performClick()
+            waitForIdle()
+            assertWhollyOnScreen(LiveScreenTestTags.INVITE_CODE)
+        }
+        runSmallPhoneUiTest(fontScale = 2f, landscape = true) {
+            showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.located), LiveScreenUiFixtures.hostingWifi)
+            onNodeWithTag(LiveScreenTestTags.INVITE_TOGGLE).performScrollTo().performClick()
+            waitForIdle()
+            assertWhollyOnScreen(LiveScreenTestTags.INVITE_WIFI_TEXT)
+        }
+    }
+
+    @Test
     fun nothingIsCutOffOnASmallPhoneWithLargeText() {
         for (fontScale in listOf(1f, 1.5f)) {
-            for (picture in listOf(LiveScreenUiFixtures.heardOnly, LiveScreenUiFixtures.pairBearing, LiveScreenUiFixtures.located)) runSmallPhoneUiTest(fontScale) {
+            for (picture in listOf(LiveScreenUiFixtures.heardOnly, LiveScreenUiFixtures.pairBearing, LiveScreenUiFixtures.located, LiveScreenUiFixtures.placedEarlier)) runSmallPhoneUiTest(fontScale) {
                 showLive(LiveScreenUiFixtures.session(picture), LiveScreenUiFixtures.hostingCellular)
                 onNodeWithTag(LiveScreenTestTags.STOP).assertIsDisplayed()
                 onNodeWithTag(LiveScreenTestTags.INVITE_TOGGLE).performClick()

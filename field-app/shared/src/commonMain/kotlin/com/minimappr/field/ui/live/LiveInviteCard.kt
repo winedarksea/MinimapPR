@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -13,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -73,31 +76,43 @@ private fun systemUnixMs(): Long = Clock.System.now().toEpochMilliseconds()
 /**
  * Invite card. Wi-Fi: the name others see under Join. Cellular: the code
  * large and monospaced, a live countdown, wrong attempts (warning colour)
- * and "New code" ([onRequestNewCode]).
+ * and "New code" ([onRequestNewCode]). [scrollIntoView]: whoever opened it
+ * must see it, and above all what the other phone needs, in the little room
+ * a sideways phone leaves.
  */
 @Composable
 fun LiveInviteCard(
     state: LiveInviteCardState,
     onRequestNewCode: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollIntoView: Boolean = false,
     countdownRefreshMilliseconds: Long = LiveScreenConfiguration().inviteCountdownRefreshMilliseconds,
     currentTimeUnixMs: () -> Long = ::systemUnixMs,
 ) {
-    FieldCard(modifier = modifier, testTag = LiveScreenTestTags.INVITE_CARD) {
+    val card = remember { BringIntoViewRequester() }
+    val whatTheOtherPhoneNeeds = remember { BringIntoViewRequester() }
+    LaunchedEffect(scrollIntoView) {
+        if (!scrollIntoView) return@LaunchedEffect
+        // The card has no place in the list before its first frame.
+        withFrameNanos { }
+        card.bringIntoView()
+        whatTheOtherPhoneNeeds.bringIntoView()
+    }
+    FieldCard(modifier = modifier.bringIntoViewRequester(card), testTag = LiveScreenTestTags.INVITE_CARD) {
         Text(LiveUserFacingText.INVITE_TITLE, style = MaterialTheme.typography.titleMedium)
         when (state) {
-            is LiveInviteCardState.WifiSession -> WifiSessionBody(state)
-            is LiveInviteCardState.CellularJoinCode -> CellularJoinCodeBody(state, onRequestNewCode, countdownRefreshMilliseconds, currentTimeUnixMs)
+            is LiveInviteCardState.WifiSession -> WifiSessionBody(state, Modifier.bringIntoViewRequester(whatTheOtherPhoneNeeds))
+            is LiveInviteCardState.CellularJoinCode -> CellularJoinCodeBody(state, Modifier.bringIntoViewRequester(whatTheOtherPhoneNeeds), onRequestNewCode, countdownRefreshMilliseconds, currentTimeUnixMs)
         }
     }
 }
 
 @Composable
-private fun WifiSessionBody(state: LiveInviteCardState.WifiSession) {
+private fun WifiSessionBody(state: LiveInviteCardState.WifiSession, sessionNameModifier: Modifier) {
     Text(
         LiveUserFacingText.wifiSessionVisibleUnderJoin(state.advertisedSessionName),
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
+        modifier = sessionNameModifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
     )
     if (state.joinAddresses.isEmpty()) return
     // Small and secondary: most joiners see the session by name; this is the fallback for NSD-blocking networks.
@@ -113,6 +128,7 @@ private fun WifiSessionBody(state: LiveInviteCardState.WifiSession) {
 @Composable
 private fun CellularJoinCodeBody(
     state: LiveInviteCardState.CellularJoinCode,
+    codeModifier: Modifier,
     onRequestNewCode: () -> Unit,
     countdownRefreshMilliseconds: Long,
     currentTimeUnixMs: () -> Long,
@@ -131,7 +147,7 @@ private fun CellularJoinCodeBody(
         style = MaterialTheme.typography.headlineMedium,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_CODE),
+        modifier = codeModifier.testTag(LiveScreenTestTags.INVITE_CODE),
     )
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(

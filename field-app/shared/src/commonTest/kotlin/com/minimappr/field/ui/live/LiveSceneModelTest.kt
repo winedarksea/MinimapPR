@@ -104,7 +104,7 @@ class LiveSceneModelTest {
         assertPoint(LiveScenePoint(0.0, 0.0), scene.phones.single { it.nodeId == selfId }.position)
         assertPoint(LiveScenePoint(2.0, 0.0), scene.phones.single { it.nodeId == partnerId }.position)
         assertPoint(LiveScenePoint(1.0, -1.0), scene.phones.single { it.nodeId == thirdId }.position)
-        val session = FieldSessionStatus(isHost = true, picture = triangle(emptyList()))
+        val session = FieldSessionStatus(transport = FieldLanTransportCounters(connectedPeerCount = 3), isHost = true, picture = triangle(emptyList()))
         assertEquals("3 phones placed — ready to locate sounds.", liveStatusLine(session, scene, solo = false), "the unplaced fourth member does not hold the fix")
         val header = liveHeaderPhones(triangle(emptyList()), scene, solo = false)
         assertEquals(listOf(selfId, partnerId, thirdId, fourthId), header.map { it.nodeId })
@@ -148,12 +148,12 @@ class LiveSceneModelTest {
 
     @Test
     fun speciesCardsSayWhereFromTheBestTheSceneDrew() {
-        val robin = entity(1u, east = 2.2, north = 3.0)
+        val robin = entity(1u, east = 2.2, north = 3.0, positionCallId = 2u)
         val calls = listOf(
-            call(1u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wrenId, bearingCallId = 5u),
+            call(1u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wrenId, bearingCallId = 1u),
             call(2u, 95 * SECOND_NS, 0.82f, listOf(partnerId, thirdId), birdEntityIds = listOf(1u)),
         )
-        val p = triangle(listOf(robin), calls = calls, bearings = listOf(bearing(40 * PI / 180, partnerId, 90 * SECOND_NS, label = wrenId, callId = 5u)))
+        val p = triangle(listOf(robin), calls = calls, bearings = listOf(bearing(40 * PI / 180, partnerId, 90 * SECOND_NS, label = wrenId, callId = 1u)))
         val scene = sceneOf(p, uncertainty = { 1.0 })
         val cards = cardsOf(p, scene)
         assertEquals(listOf("American Robin", "House Wren"), cards.map { it.commonName })

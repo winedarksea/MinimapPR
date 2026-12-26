@@ -3,19 +3,26 @@
 package com.minimappr.field.ui.start
 
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import com.minimappr.field.models.FieldModelCatalog
 import com.minimappr.field.models.FieldModelFileState
 import com.minimappr.field.session.entry.SessionEntryRequest
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.live.assertNothingCutOffAndEveryTargetLargeEnough
+import com.minimappr.field.ui.live.assertWhollyOnScreen
 import com.minimappr.field.ui.live.runSmallPhoneUiTest
 import com.minimappr.field.ui.settings.FakeFieldModelStore
 import com.minimappr.field.ui.start.StartModelFixtures.memberState
@@ -23,6 +30,8 @@ import com.minimappr.field.ui.start.StartModelFixtures.ready
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+private const val ZERO_WIDTH_SPACE = '\u200B'
 
 /** The Start screen as drawn on a small phone. */
 class StartScreenUiTest {
@@ -76,6 +85,32 @@ class StartScreenUiTest {
         setBirdModel(ready)
         waitForIdle()
         onNodeWithTag(StartFlowTestTags.START_SOLO).assertTextContains("Listen for birds")
+    }
+
+    @Test
+    fun aFailedDownloadSaysSoPlainlyAndLeavesListenOnScreen() {
+        for (fontScale in listOf(1f, 1.5f)) runSmallPhoneUiTest(fontScale) {
+            showStart(FieldModelFileState.Failed("connection closed after 1048576 of 80300000 bytes"))
+            onNodeWithTag(StartFlowTestTags.START_BANNER).assert(hasAnyDescendant(hasText("The bird model could not be downloaded.")))
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAIL).assertDoesNotExist()
+            for (tag in listOf(StartFlowTestTags.START_BANNER_ACTION, StartFlowTestTags.START_SOLO)) assertWhollyOnScreen(tag)
+
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAILS_TOGGLE).performClick()
+            waitForIdle()
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAIL).assertTextContains("connection closed after 1048576", substring = true)
+            val layouts = mutableListOf<TextLayoutResult>()
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAIL).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            val text = layout.layoutInput.text.text
+            assertTrue(FieldModelCatalog.birdnet.files.first().fileName in text.replace(ZERO_WIDTH_SPACE.toString(), ""), text)
+            for (line in 0 until layout.lineCount - 1) {
+                val end = layout.getLineEnd(line)
+                assertTrue(text[end].isWhitespace() || text[end - 1].isWhitespace() || text[end - 1] == ZERO_WIDTH_SPACE, "broken inside a word: ${text.substring(0, end).takeLast(20)}|${text.substring(end).take(20)}")
+            }
+            assertNothingCutOffAndEveryTargetLargeEnough()
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAILS_TOGGLE).performClick()
+            onNodeWithTag(StartFlowTestTags.START_BANNER_DETAIL).assertDoesNotExist()
+        }
     }
 
     @Test
