@@ -4,9 +4,6 @@
 //! at all: nothing can be typed or saved then, so a save can never replace notes
 //! that were not loaded yet. All forms of one detection share its draft.
 
-// The packages that follow 0E use the rest of this module; remove when they have.
-#![allow(dead_code)]
-
 use super::ReviewState;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -26,6 +23,8 @@ pub struct SavedReview {
     #[serde(default)]
     pub promote_to_training: bool,
     pub training_example_kind: Option<String>,
+    /// When the review was last saved; `None` when it never was.
+    pub review_updated_ns: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,8 +52,10 @@ impl ReviewDraft {
                 .unwrap_or_else(|| UNKNOWN_LABEL_CATEGORY.to_string()),
             notes: saved.review_notes.clone().unwrap_or_default(),
             training_use: match (saved.promote_to_training, saved.training_example_kind.as_deref()) {
+                // Also without a promotion: a review that is not confirmed keeps the kind as a mark.
+                (_, Some("negative")) => TrainingUse::NegativeExample,
+                (_, Some("positive")) => TrainingUse::PositiveExample,
                 (false, _) => TrainingUse::NotIncluded,
-                (true, Some("negative")) => TrainingUse::NegativeExample,
                 // The server stores a promotion without a kind as positive.
                 (true, _) => TrainingUse::PositiveExample,
             },
@@ -103,10 +104,12 @@ pub struct ReviewDrafts {
 
 impl ReviewDrafts {
     /// A record arrived. A draft with unsaved changes, being saved, or whose save
-    /// failed is kept; an untouched one follows the server.
+    /// failed is kept; an untouched one follows the server. A record read before the
+    /// last save, but arriving after it, is ignored: it would show the old review.
     pub fn load_succeeded(&mut self, detection_id: &str, saved: SavedReview) {
         self.load_errors.remove(detection_id);
         match self.entries.get_mut(detection_id) {
+            Some(entry) if saved.review_updated_ns < entry.saved.review_updated_ns => {}
             Some(entry) => {
                 let follows_server = entry.is_unchanged() && entry.save == SaveProgress::Idle;
                 entry.saved = saved;
@@ -288,6 +291,28 @@ mod tests {
         drafts.save_succeeded("a", saved("American Robin", Some("spaced")));
         assert_eq!(drafts.draft("a").unwrap().notes, "more");
         assert_eq!(drafts.status("a"), ReviewDraftStatus::Dirty);
+    }
+
+    #[test]
+    fn a_record_read_before_the_last_save_does_not_undo_it() {
+        let mut drafts = ReviewDrafts::default();
+        drafts.load_succeeded("a", saved("American Robin", None));
+        drafts.edit("a", |draft| draft.notes = "mine".to_string());
+        drafts.begin_save("a");
+        drafts.save_succeeded(
+            "a",
+            SavedReview { review_updated_ns: Some(5), ..saved("American Robin", Some("mine")) },
+        );
+        drafts.load_succeeded("a", saved("American Robin", None));
+        assert_eq!(drafts.draft("a").unwrap().notes, "mine");
+        assert_eq!(drafts.saved("a").unwrap().review_notes.as_deref(), Some("mine"));
+    }
+
+    #[test]
+    fn a_training_mark_without_a_stored_clip_stays_chosen() {
+        let marked = SavedReview { training_example_kind: Some("negative".to_string()), ..saved("Veery", None) };
+        assert_eq!(ReviewDraft::from_saved(&marked).training_use, TrainingUse::NegativeExample);
+        assert_eq!(ReviewDraft::from_saved(&saved("Veery", None)).training_use, TrainingUse::NotIncluded);
     }
 
     #[test]
