@@ -2,6 +2,7 @@
 
 use crate::map::bindings::pan_to;
 use crate::state::{AppState, CopItemKind, CopSelection, ZoneSpec};
+use crate::ui::cop_sidebar_element_id;
 use leptos::prelude::*;
 
 #[component]
@@ -10,26 +11,28 @@ pub fn ZonesPane() -> impl IntoView {
     let zones = state.zones;
     let occupancy = state.zone_occupancy;
     let selected_cop_item = state.selected_cop_item;
+    // Compared, so that a poll without news keeps the rows, and with them the focus.
+    let zones_with_occupancy = Memo::new(move |_| {
+        occupancy.with(|states| {
+            let is_occupied = |zone: &ZoneSpec| states.iter().any(|state| state.zone_id == zone.id && state.occupied);
+            zones.with(|zones| zones.iter().map(|zone| (zone.clone(), is_occupied(zone))).collect::<Vec<_>>())
+        })
+    });
 
     view! {
         <div class="tab-pane">
             {move || {
-                let zone_list = zones.get();
+                let zone_list = zones_with_occupancy.get();
                 if zone_list.is_empty() {
                     return view! { <div class="empty-state">"No zones configured"</div> }.into_any();
                 }
 
                 view! {
                     <ul class="compact-list">
-                        {zone_list.into_iter().map(|zone| {
+                        {zone_list.into_iter().map(|(zone, occupied)| {
                             let zone_id = zone.id.clone();
                             let click_id = zone_id.clone();
-                            let occupied = occupancy
-                                .get()
-                                .iter()
-                                .find(|state| state.zone_id == zone_id)
-                                .map(|state| state.occupied)
-                                .unwrap_or(false);
+                            let element_id = cop_sidebar_element_id(CopItemKind::Zone, &zone_id);
                             let row_class = move || {
                                 let selected = selected_cop_item.get();
                                 let is_selected = selected
@@ -47,6 +50,7 @@ pub fn ZonesPane() -> impl IntoView {
                                 <li>
                                     <button
                                         type="button"
+                                        id=element_id
                                         class=row_class
                                         on:click=move |_| {
                                             selected_cop_item.set(Some(CopSelection::new(

@@ -15,6 +15,16 @@ fn occupancy_text(status: &SectionStatus, occupancy: Option<&ZoneOccupancyState>
     }
 }
 
+/// "interest_zone" and "interest" both read "Interest zone".
+fn zone_type_text(zone_type: &str) -> String {
+    let words = words_of(zone_type);
+    if zone_type.is_empty() || words.to_lowercase().ends_with("zone") {
+        words
+    } else {
+        format!("{words} zone")
+    }
+}
+
 #[component]
 pub fn SelectedZone(zone: Memo<ZoneSpec>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
@@ -50,9 +60,22 @@ pub fn SelectedZone(zone: Memo<ZoneSpec>) -> impl IntoView {
             <span class=move || if is_occupied() { "tone-badge warn" } else { "tone-badge neutral" }>
                 {move || status.with(|status| occupancy.with(|occupancy| occupancy_text(status, occupancy.as_ref())))}
             </span>
-            <span>{move || format!("{} zone", words_of(&zone.with(|zone| zone.zone_type.clone())))}</span>
+            <span>{move || zone.with(|zone| zone_type_text(&zone.zone_type))}</span>
         </NameAndFacts>
         {move || in_the_zone().map(|text| view! { <p class="selected-item-message">{text}</p> })}
         <TechnicalDetails rows=Signal::derive(technical_rows) />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_names_the_zone_once() {
+        assert_eq!(zone_type_text("interest_zone"), "Interest zone");
+        assert_eq!(zone_type_text("exclusion"), "Exclusion zone");
+        assert_eq!(zone_type_text("zone"), "Zone");
+        assert_eq!(zone_type_text(""), "Not recorded");
     }
 }

@@ -1,6 +1,7 @@
 pub mod context_menu;
 pub mod dock;
 pub mod dock_section;
+mod dock_widths;
 pub mod layout;
 mod map_warning_banner;
 pub mod registry;
@@ -21,8 +22,9 @@ use crate::panels::{
 };
 use crate::state::feed_health::FeedAvailability;
 use crate::state::{AppState, PolledFeed};
-use dock::{dock_width_properties, WorkspaceDock};
+use dock::WorkspaceDock;
 use dock_section::{DockSection, HeadingTone, SectionHeading};
+use dock_widths::DockWidths;
 use layout::{DockSide, WorkspaceLayout};
 use leptos::prelude::*;
 use map_warning_banner::MapWarningBanner;
@@ -58,8 +60,7 @@ pub fn MapWorkspace() -> impl IntoView {
     let rf_open = RwSignal::new(persisted_layout.rf_open);
     let seismic_open = RwSignal::new(persisted_layout.seismic_open);
     let speech_open = RwSignal::new(persisted_layout.speech_open);
-    let left_dock_width_px = RwSignal::new(DockSide::Left.clamp_width(persisted_layout.left_dock_width_px));
-    let right_dock_width_px = RwSignal::new(DockSide::Right.clamp_width(persisted_layout.right_dock_width_px));
+    let dock_widths = DockWidths::new(persisted_layout.left_dock_width_px, persisted_layout.right_dock_width_px);
 
     Effect::new(move |_| {
         WorkspaceLayout {
@@ -71,8 +72,8 @@ pub fn MapWorkspace() -> impl IntoView {
             rf_open: rf_open.get(),
             seismic_open: seismic_open.get(),
             speech_open: speech_open.get(),
-            left_dock_width_px: left_dock_width_px.get(),
-            right_dock_width_px: right_dock_width_px.get(),
+            left_dock_width_px: dock_widths.chosen(DockSide::Left),
+            right_dock_width_px: dock_widths.chosen(DockSide::Right),
         }
         .save();
     });
@@ -112,15 +113,12 @@ pub fn MapWorkspace() -> impl IntoView {
     let speech_line_count = Signal::derive(move || state.modality.speech_lines.with(|lines| lines.len()));
 
     view! {
-        <main
-            class="cop-workspace"
-            style=move || dock_width_properties(left_dock_width_px.get(), right_dock_width_px.get())
-        >
+        <main class="cop-workspace" style=move || dock_widths.style_properties()>
             <div class="cop-workspace-map">
                 <MapPanel />
             </div>
 
-            <WorkspaceDock side=DockSide::Left width_px=left_dock_width_px>
+            <WorkspaceDock side=DockSide::Left widths=dock_widths>
                 <div class="workspace-dock-sections">
                     <DockSection
                         title=DrawerId::Nodes.title()
@@ -143,19 +141,19 @@ pub fn MapWorkspace() -> impl IntoView {
                 <HeardNearbyTray />
             </div>
 
-            <WorkspaceDock side=DockSide::Right width_px=right_dock_width_px>
+            <WorkspaceDock side=DockSide::Right widths=dock_widths>
+                // Above the scrolling sections: no selection or scrolling takes the open alerts away.
+                <DockSection
+                    title=DrawerId::Alerts.title()
+                    icon="notification_important"
+                    feed=PolledFeed::Alerts
+                    open=alerts_open
+                    item_count=alert_count
+                    heading=alert_heading
+                >
+                    <AlertsPane active_filter=alert_filter />
+                </DockSection>
                 <div class="workspace-dock-sections">
-                    // First, so that an open alert shows without scrolling.
-                    <DockSection
-                        title=DrawerId::Alerts.title()
-                        icon="notification_important"
-                        feed=PolledFeed::Alerts
-                        open=alerts_open
-                        item_count=alert_count
-                        heading=alert_heading
-                    >
-                        <AlertsPane active_filter=alert_filter />
-                    </DockSection>
                     <DockSection
                         title=DrawerId::Tracks.title()
                         icon="near_me"

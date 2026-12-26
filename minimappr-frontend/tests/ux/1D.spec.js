@@ -314,3 +314,119 @@ test("a list that shifts under a resting pointer highlights no other row", async
   await page.waitForTimeout(1000);
   expect(await map.featureIds("cop-highlight")).toEqual(["call-0"]);
 });
+
+const NARROWEST_CENTER_PX = 280;
+for (const width of [1181, 1024, 900]) {
+  test(`docks chosen at their widest leave the center its room in a ${width} px window`, async ({ page, open }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await open("/cop");
+    for (const side of ["left", "right"]) {
+      await separator(page, side).focus();
+      await page.keyboard.press("End");
+      await expect(separator(page, side)).toHaveAttribute("aria-valuenow", "520");
+    }
+    const boxOf = (selector) => page.locator(selector).boundingBox();
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => (await boxOf(".workspace-center")).width).toBeGreaterThanOrEqual(NARROWEST_CENTER_PX);
+    const ribbon = await boxOf(".workspace-status-ribbon");
+    for (const side of ["left", "right"]) {
+      const dock = await boxOf(`.workspace-dock-${side}`);
+      expect(overlaps(ribbon, dock)).toBe(false);
+      await expect(separator(page, side)).toHaveAttribute("aria-valuenow", String(Math.round(dock.width)));
+    }
+    // Still the reader's choice, also when they press on against the limit.
+    await separator(page, "left").focus();
+    await page.keyboard.press("ArrowRight");
+    const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), LAYOUT_KEY);
+    expect([saved.left_dock_width_px, saved.right_dock_width_px]).toEqual([520, 520]);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    for (const side of ["left", "right"]) await expect(separator(page, side)).toHaveAttribute("aria-valuenow", "520");
+  });
+}
+
+test("a zone's type names the zone once", async ({ page, open }) => {
+  await open("/cop");
+  await headingButton(page, "Zones").click();
+  await section(page, "Zones").getByRole("button", { name: "Pond" }).click();
+  await expect(selectedItem(page).locator(".selected-item-facts")).toContainText("Interest zone");
+  await expect(selectedItem(page)).not.toContainText("zone zone");
+});
+
+const closeSelected = (page) => selectedItem(page).getByTitle("Close inspector").click();
+
+test("closing a zone, a node or a bird gives the focus back to where it was chosen", async ({ page, open, api }) => {
+  await open("/cop");
+  await headingButton(page, "Zones").click();
+  const zone = section(page, "Zones").getByRole("button", { name: "Pond" });
+  const node = section(page, "Nodes").getByRole("button", { name: "ridge", exact: true });
+  const bird = page.locator(".heard-nearby-row").first();
+  for (const control of [zone, node, bird]) {
+    await control.click();
+    await closeSelected(page);
+    await expect(selectedItem(page)).toHaveCount(0);
+    await expect(control).toBeFocused();
+  }
+  await zone.focus();
+  await twoMorePolls(api, "GET /api/v1/zones");
+  await expect(zone).toBeFocused();
+});
+
+test("closing gives the focus to the list's heading when the row does not show", async ({ page, open }) => {
+  await open("/cop");
+  await headingButton(page, "Zones").click();
+  await section(page, "Zones").getByRole("button", { name: "Pond" }).click();
+  await headingButton(page, "Zones").click();
+  await closeSelected(page);
+  await expect(headingButton(page, "Zones")).toBeFocused();
+});
+
+test("closing a bird chosen on the map gives the focus back to its label", async ({ page, open, scene }) => {
+  Object.assign(scene.entities.entities[0], {
+    state: "pinpointed", position_geo: { lat: 40.0002, lon: -88.0, alt_m: 0 }, horizontal_uncertainty_m: 0.3,
+  });
+  await open("/cop");
+  const label = page.locator(".map-bird-label").first();
+  await label.focus();
+  await page.keyboard.press("Enter");
+  await expect(selectedItem(page)).toContainText("± 0.3 m");
+  await closeSelected(page);
+  await expect(label).toBeFocused();
+});
+
+test("a long unbroken rule name does not make the alerts scroll sideways", async ({ page, open, scene }) => {
+  scene.alerts.find((alert) => alert.id === "alert-open").rule_id = "owl_near_the_creek_".repeat(12);
+  await open("/cop");
+  await expect(row(page, "alert", "alert-open")).toBeVisible();
+  const body = section(page, "Alerts").locator(".workspace-drawer-body");
+  expect(await body.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  expect(await row(page, "alert", "alert-open").evaluate((card) => card.scrollWidth - card.clientWidth)).toBe(0);
+});
+
+/** Nothing else lies over the middle of the element. */
+const isUncovered = (locator) =>
+  locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return element.contains(top) || Boolean(top?.contains(element));
+  });
+
+for (const viewport of [{ width: 960, height: 540 }, { width: 720, height: 450 }]) {
+  test(`at ${viewport.width} × ${viewport.height} a selected call leaves the open alerts' count and its actions in view`, async ({ page, open }) => {
+    await page.setViewportSize(viewport);
+    await open("/cop");
+    for (const id of ["call-0", "call-3"]) {
+      await select(page, "detection", id);
+      const item = selectedItem(page);
+      await expect(item.getByRole("button", { name: "Analyze" })).toBeVisible();
+      await page.waitForTimeout(300);
+      for (const part of [
+        headingButton(page, "Alerts"), item.locator(".selected-item-name"),
+        item.getByRole("button", { name: "Analyze" }), row(page, "detection", id).locator("summary").first(),
+      ]) expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
+      for (const part of [".workspace-drawer-title", ".workspace-drawer-badge"]) {
+        expect(await isUncovered(headingButton(page, "Alerts").locator(part)), `${id}: ${part}`).toBe(true);
+      }
+      await expect(headingButton(page, "Alerts")).toContainText("3 open");
+    }
+  });
+}

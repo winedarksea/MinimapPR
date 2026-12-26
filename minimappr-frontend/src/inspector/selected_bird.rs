@@ -6,6 +6,7 @@ use crate::event_text::{
     age_text, bearing_text, located_coordinates_text, location_evidence_text, percent_text, UNKNOWN_DISTANCE_TEXT,
 };
 use crate::inspector::linked_call::LinkedCallActions;
+use crate::inspector::uncertainty_text::distance_text;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::{BirdEntity, LocationEvidence};
 use leptos::prelude::*;
@@ -21,7 +22,7 @@ fn bird_location_text(bird: &BirdEntity) -> String {
                 return POSITION_NOT_RECORDED_TEXT.to_string();
             };
             match bird.horizontal_uncertainty_m {
-                Some(uncertainty_m) => format!("{coordinates} (± {uncertainty_m:.0} m)"),
+                Some(uncertainty_m) => format!("{coordinates} (± {})", distance_text(uncertainty_m)),
                 None => format!("{coordinates} (uncertainty not recorded)"),
             }
         }
@@ -102,6 +103,10 @@ mod tests {
         assert_eq!(bird_location_text(&located), "40.00000, -88.00000 (uncertainty not recorded)");
         located.horizontal_uncertainty_m = Some(7.6);
         assert_eq!(bird_location_text(&located), "40.00000, -88.00000 (± 8 m)");
+        located.horizontal_uncertainty_m = Some(0.3);
+        assert_eq!(bird_location_text(&located), "40.00000, -88.00000 (± 0.3 m)");
+        located.horizontal_uncertainty_m = Some(0.02);
+        assert_eq!(bird_location_text(&located), "40.00000, -88.00000 (± < 0.1 m)");
         assert_eq!(bird_location_text(&robin("direction_known")), "090° ± 10° from creek · Distance unknown");
         assert_eq!(bird_location_text(&robin("heard_nearby")), "Heard by creek; place unknown");
         assert_eq!(bird_location_text(&robin("a_new_state")), "Location not recorded");
