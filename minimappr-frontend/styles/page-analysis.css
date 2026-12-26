@@ -59,6 +59,7 @@
 .daily-error { color: var(--mmp-sys-color-danger); font-size: var(--md-sys-typescale-label-medium-size); }
 
 .daily-card {
+  --daily-label-column: 270px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -86,7 +87,6 @@
   align-items: end;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   padding-bottom: 2px;
-  padding-left: 120px; /* reserve the label-column gutter so bars align w/ matrix cells */
 }
 .hist-cell {
   display: flex;
@@ -102,16 +102,27 @@
 }
 
 .daily-hour-axis {
-  padding: 4px 0 6px 120px;
+  padding: 4px 0 6px;
+}
+.daily-axis {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
   font-family: var(--md-sys-typescale-mono);
   font-variant-numeric: tabular-nums;
   font-size: 10px;
-  color: var(--md-sys-color-on-surface-variant);
-  position: sticky;
-  top: 64px;
-  background: var(--md-sys-color-surface-container-low);
-  z-index: 1;
+}
+.daily-date {
+  padding-left: 4px;
+  border-left: 1px solid var(--md-sys-color-outline);
+  white-space: nowrap;
+}
+.hour-tick.new-day,
+.daily-cell.new-day {
+  border-left: 2px solid var(--md-sys-color-outline);
 }
 .hour-tick { text-align: center; }
 
@@ -127,14 +138,15 @@
   gap: 6px;
   padding: 2px 8px 2px 2px;
   font-size: var(--md-sys-typescale-label-medium-size);
-  white-space: nowrap;
-  overflow: hidden;
 }
+/* A name too long for the column goes on below, never behind an ellipsis. */
 .daily-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--md-sys-color-on-surface);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
+.daily-label-map,
 .daily-label-total {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-small-size);
@@ -148,11 +160,10 @@
   background: color-mix(in srgb,
     var(--md-sys-color-primary) calc(var(--cell-alpha) * 100%),
     var(--md-sys-color-surface-container-lowest));
-  color: var(--md-sys-color-on-primary-container);
   font-family: var(--md-sys-typescale-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
-  cursor: pointer;
+  font-size: 11px;
+  text-decoration: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -160,9 +171,7 @@
   transition: box-shadow 0.1s ease, transform 0.05s ease;
 }
 .daily-cell.zero {
-  cursor: default;
   background: transparent;
-  color: transparent;
 }
 .daily-cell:not(.zero):hover {
   box-shadow: 0 0 0 2px var(--md-sys-color-primary);
@@ -180,7 +189,29 @@
 /* ═══ Labels table / detail view ══════════════════════════════ */
 .labels-view { display: flex; flex-direction: column; gap: var(--mmp-density-gap-md); min-height: 0; }
 .labels-table tr td .btn-sm { text-decoration: none; }
-.labels-table .tqi-bar { display: block; max-width: 140px; }
+.labels-table .label-count { text-align: right; }
+.labels-table .label-links { white-space: nowrap; }
+.label-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.label-share-track {
+  flex: none;
+  width: 100px;
+}
+.label-share-track .tqi-bar { display: block; }
+.label-detail-overview {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  padding: 12px;
+}
+.call-row-note {
+  margin-left: 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
 
 .btn-sm.active {
   background: var(--md-sys-color-primary);
@@ -291,7 +322,12 @@
   font-size: var(--md-sys-typescale-label-medium-size);
 }
 
+.classifier-filter-error {
+  color: var(--mmp-sys-color-danger);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
 .count-basis-note,
+.daily-filter-summary,
 .analysis-count-summary {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-medium-size);
