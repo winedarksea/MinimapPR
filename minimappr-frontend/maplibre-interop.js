@@ -308,7 +308,6 @@
     _resizeObserver = new ResizeObserver(function () {
       if (!_map) return;
       _map.resize();
-      if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
     });
     _resizeObserver.observe(container);
   }
@@ -484,6 +483,7 @@
     _map.on("style.load", showZoneDraftOnMap);
     installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", openMapPointMenu);
+    _map.on("resize", aimAgainAtPanGoal);
     showMapPointPicking();
     observeMapContainer(container);
   }
@@ -996,6 +996,11 @@
     map.panTo([lon, lat], { duration: 500 });
     _panGoal = { lat, lon };
     map.once("moveend", function () { _panGoal = null; });
+  }
+
+  // On the map's own event: MapLibre also resizes by itself, before our observer does.
+  function aimAgainAtPanGoal() {
+    if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
   }
 
   function flyTo(lat, lon, zoom) {
