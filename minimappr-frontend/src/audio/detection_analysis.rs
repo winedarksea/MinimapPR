@@ -11,6 +11,7 @@ pub mod review_form;
 mod review_request;
 mod review_save;
 mod review_state_badge;
+mod review_status_text;
 mod waveform_player;
 
 use crate::audio::detection_actions::{
@@ -18,10 +19,10 @@ use crate::audio::detection_actions::{
 };
 use crate::state::AppState;
 use clip_load::{ClipAvailability, ClipLoad};
-use detection_record::load_detection_record_on_mount;
+use detection_record::{load_detection_record_on_mount, DetectionRecordLoad};
 use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
-use review_form::DetectionReviewForm;
+use review_form::{DetectionReviewForm, ReviewRecordLoad};
 pub use review_save::ReviewSaveOutcome;
 use waveform_player::{AudioAnalysisHeader, ClipPanel};
 
@@ -51,6 +52,14 @@ pub fn DetectionAudioAnalysisView(
     let request_reload = Callback::new(move |()| reload_request.update(|count| *count = count.wrapping_add(1)));
     let record_load =
         load_detection_record_on_mount(load_detection_metadata.then(|| detection_id.clone()), drafts, reload_request);
+
+    let review_record_load = Memo::new(move |_| {
+        record_load.with(|load| match load {
+            DetectionRecordLoad::Loaded(_) => ReviewRecordLoad::Loaded,
+            DetectionRecordLoad::Failed { reason } => ReviewRecordLoad::Failed { reason: reason.clone() },
+            DetectionRecordLoad::Loading | DetectionRecordLoad::NotApplicable => ReviewRecordLoad::Loading,
+        })
+    });
 
     // The clip is asked for only when the record says there is one.
     let clip_availability = Memo::new(move |_| record_load.with(ClipAvailability::of));
@@ -84,6 +93,7 @@ pub fn DetectionAudioAnalysisView(
                     <DetectionReviewForm
                         detection_id=detection_id.clone()
                         element_id_prefix=instance_prefix
+                        record_load=review_record_load
                         on_reload_requested=request_reload
                         on_outcome=on_review_outcome
                     />

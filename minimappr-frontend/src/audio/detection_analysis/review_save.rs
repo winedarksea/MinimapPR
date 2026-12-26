@@ -14,7 +14,7 @@ pub enum ReviewSaveOutcome {
     Failed { detection_id: String, reason: String },
 }
 
-/// Does nothing while the detection is not loaded, its load failed or a save is running.
+/// Does nothing while the detection is not loaded or a save is running.
 /// The outcome reaches the store even when the form is gone by then.
 pub(super) fn save_review(
     drafts: RwSignal<ReviewDrafts>,
@@ -24,8 +24,7 @@ pub(super) fn save_review(
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) {
     let draft_to_send = drafts.try_update(|drafts| {
-        let is_sendable = drafts.load_error(&detection_id).is_none()
-            && drafts.draft(&detection_id).is_some_and(|draft| decision.is_possible_for(draft));
+        let is_sendable = drafts.draft(&detection_id).is_some_and(|draft| decision.is_possible_for(draft));
         is_sendable.then(|| drafts.begin_save(&detection_id)).flatten()
     });
     let Some(draft) = draft_to_send.flatten() else {
