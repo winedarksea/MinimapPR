@@ -78,6 +78,9 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - "Uncertain" means classifier probability plus how unlikely the species is at that place. Loudness, level or SNR alone never makes a call uncertain.
 - The old debug app on the Pixel was replaced; its data is not restored.
 - Relay tokens may be readable in `wrangler tail` for now.
+- Safari/WebKit is not tested, by choice. Firefox is used: run the UX specs in it in wave 4. It delays no fix or promotion unless it shows a real fault.
+- The smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) and its tests belong to a separate task; not touched here.
+- `main` stays unpushed for now.
 
 **Release notes**
 
@@ -87,7 +90,7 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - Analysis totals rise: counts now include calls below `detection_min_confidence`.
 - Fusion Workers is limited to 1-64.
 
-**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower. The server has no location-unlikeliness marking; only the Field app has.
+**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower (now a separate task). The server has no location-unlikeliness marking; only the Field app has.
 
 **Choices in the approved plan. A checker must not report these as faults.**
 
@@ -105,7 +108,7 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - Sensor-activity heatmap. Resizable label column. "3 new" in Field. A guaranteed five-minute Field history (the session picture keeps 50 calls).
 
 **Not covered anywhere:** outdoor readability, real multi-phone sessions, the lock screen on other phones, iOS, the mini250 server,
-WebKit (its system libraries are missing here), a real camera. A browser joining a phone by code only checks that the phone counts a peer;
+Safari/WebKit (by the user's choice), a real camera. A browser joining a phone by code only checks that the phone counts a peer;
 they use different relay lanes and exchange no calls. 360 × 740 dp is simulated.
 
 ## Files with several owners
