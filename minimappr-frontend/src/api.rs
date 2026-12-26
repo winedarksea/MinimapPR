@@ -23,7 +23,7 @@ pub use ptz::{
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node,
 };
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
-pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel};
+pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
 
 use crate::state::{NodeStatus, ZoneSpec};

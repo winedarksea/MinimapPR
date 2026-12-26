@@ -1,8 +1,14 @@
 //! The minimum candidate score of a rule: how sure BirdNET is that a coyote label is one.
 
 use crate::api::RuleModel;
+use crate::components::draft::NumberDraft;
+use crate::components::number_field::NumberField;
+use crate::components::number_rules::NumberRules;
 use leptos::prelude::*;
 
+pub const CANDIDATE_SCORE_LABEL: &str = "Minimum coyote score";
+/// Blank: the rule has no minimum.
+pub const CANDIDATE_SCORE_RULES: NumberRules = NumberRules::optional().between(0.0, 1.0);
 const CANDIDATE_SCORE_NOTE: &str =
     "0 to 1. Coyote calls that have a score are judged by it instead of by minimum confidence.";
 
@@ -26,42 +32,15 @@ pub fn names_coyotes(rule: &RuleModel) -> bool {
         .any(|label| label.trim().eq_ignore_ascii_case("coyote"))
 }
 
-/// Empty means no minimum.
-fn parse_score(text: &str) -> Option<f64> {
-    text.trim().parse::<f64>().ok()
-}
-
 #[component]
-pub fn MinCandidateScoreField(rules: RwSignal<Vec<RuleModel>>, index: usize) -> impl IntoView {
-    let applies =
-        Memo::new(move |_| rules.with(|items| items.get(index).is_some_and(names_coyotes)));
+pub fn MinCandidateScoreField(rule: RwSignal<RuleModel>, score: NumberDraft) -> impl IntoView {
+    let applies = Memo::new(move |_| rule.with(names_coyotes));
     view! {
         <Show when=move || applies.get()>
-        <label>"Minimum coyote score"
-            <input
-                type="number"
-                min="0"
-                max="1"
-                step="0.01"
-                class="settings-field-input"
-                prop:value=move || rules.with(|items| {
-                    items
-                        .get(index)
-                        .and_then(|rule| rule.when.min_candidate_score)
-                        .map(|value| value.to_string())
-                        .unwrap_or_default()
-                })
-                on:input=move |event| {
-                    let score = parse_score(&event_target_value(&event));
-                    rules.update(|items| {
-                        if let Some(rule) = items.get_mut(index) {
-                            rule.when.min_candidate_score = score;
-                        }
-                    });
-                }
-            />
-            <small class="muted">{CANDIDATE_SCORE_NOTE}</small>
-        </label>
+            <label>{CANDIDATE_SCORE_LABEL}
+                <NumberField draft=score class="settings-field-input" placeholder="no minimum" />
+                <small class="muted">{CANDIDATE_SCORE_NOTE}</small>
+            </label>
         </Show>
     }
 }
@@ -97,10 +76,11 @@ mod tests {
             rule.when.min_candidate_score = score;
             assert_eq!(candidate_score_error(&rule).is_none(), accepted);
         }
-        assert_eq!(parse_score(" "), None);
+        assert_eq!(CANDIDATE_SCORE_RULES.parse(" "), Ok(None));
         assert!(!names_coyotes(&rule));
         rule.when.labels = vec!["fox".to_string(), " Coyote".to_string()];
         assert!(names_coyotes(&rule));
-        assert_eq!(parse_score("0.25"), Some(0.25));
+        assert_eq!(CANDIDATE_SCORE_RULES.parse("0.25"), Ok(Some(0.25)));
+        assert!(CANDIDATE_SCORE_RULES.parse("abc").is_err());
     }
 }

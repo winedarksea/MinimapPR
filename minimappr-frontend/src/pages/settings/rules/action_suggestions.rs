@@ -1,6 +1,6 @@
 //! Known action types and destinations, offered while typing, and what a camera action needs.
 
-use crate::api::{RuleAction, RuleModel};
+use crate::api::RuleAction;
 use leptos::prelude::*;
 
 pub const ACTION_TYPE_LIST_ID: &str = "rule-action-types";
@@ -35,21 +35,8 @@ pub fn RuleActionSuggestions() -> impl IntoView {
 }
 
 #[component]
-pub fn CameraActionHint(
-    rules: RwSignal<Vec<RuleModel>>,
-    index: usize,
-    action_index: usize,
-) -> impl IntoView {
-    move || {
-        rules
-            .with(|items| {
-                items
-                    .get(index)
-                    .and_then(|rule| rule.actions.get(action_index))
-                    .and_then(camera_action_hint)
-            })
-            .map(|hint| view! { <p class="muted">{hint}</p> })
-    }
+pub fn CameraActionHint(action: RwSignal<RuleAction>) -> impl IntoView {
+    move || action.with(camera_action_hint).map(|hint| view! { <p class="muted">{hint}</p> })
 }
 
 fn camera_action_hint(action: &RuleAction) -> Option<&'static str> {
