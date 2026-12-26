@@ -11,24 +11,13 @@ const labelField = (root) => root.getByLabel("Label", { exact: true });
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const reviewForms = (page) => page.locator(".detection-review-card");
 
-// In-app, from an address one level deep: deeper ones lack the player's scripts until 1B (R2).
-async function openRobinCalls(page, open) {
-  await open("/analysis");
-  await page.getByRole("link", { name: "Labels" }).click();
-  await page.getByRole("row").filter({ hasText: "American Robin" }).getByRole("link", { name: /Detail/ }).click();
+async function openRobinCalls(open) {
+  await open("/analysis/labels/American%20Robin");
 }
 
-/** The page of call-0 by an in-app link, for the same reason, and with nothing loaded before. */
-async function openCallPage(page, open) {
-  await open("/analysis");
-  await expect(page.getByRole("link", { name: "Labels" })).toBeVisible();
-  await page.evaluate(() => {
-    const link = Object.assign(document.createElement("a"), { href: "/audio/d/call-0" });
-    document.body.append(link);
-    link.click();
-    link.remove();
-  });
-  await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
+/** The page of call-0 from a pasted link, with nothing loaded before. */
+async function openCallPage(open) {
+  await open("/audio/d/call-0");
 }
 
 /** `position` 0 is call-0, 1 is call-1; both are robins. */
@@ -54,7 +43,7 @@ async function tabTo(page, target) {
 }
 
 test("a correction begun in the drawer is finished on the page and sent once", async ({ page, open, api }) => {
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   const drawer = await analyze(page);
   await expect(labelField(drawer)).toHaveValue("American Robin");
   await labelField(drawer).fill("Song Sparrow");
@@ -80,7 +69,7 @@ test("a correction begun in the drawer is finished on the page and sent once", a
 });
 
 test("the same with the keyboard only", async ({ page, open, api }) => {
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   await page.getByRole("button", { name: "Analyze" }).first().focus();
   await page.keyboard.press("Enter");
   const drawer = drawerOf(page);
@@ -109,7 +98,7 @@ test("the same with the keyboard only", async ({ page, open, api }) => {
 });
 
 test("browser Back also leaves one form", async ({ page, open }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await expect(labelField(page)).toHaveValue("American Robin");
   await page.getByRole("link", { name: "Analysis" }).first().click();
   await page.getByRole("link", { name: "Labels" }).click();
@@ -123,7 +112,7 @@ test("browser Back also leaves one form", async ({ page, open }) => {
 });
 
 test("a DOM value changed without an input event is not sent", async ({ page, open, api }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await labelField(page).fill("Song Sparrow");
   await labelField(page).evaluate((input) => { input.value = "Planted"; });
   await page.getByLabel("Notes").evaluate((input) => { input.value = "planted"; });
@@ -135,7 +124,7 @@ test("a DOM value changed without an input event is not sent", async ({ page, op
 test("nothing can be sent before the detection has loaded", async ({ page, open, api, scene }) => {
   Object.assign(scene.detections[0], { review_state: "confirmed", review_label: "Veery", review_notes: "saved earlier" });
   api.override(DETAIL, () => ({ status: 200, json: scene.detections[0], delayMs: SLOW_ANSWER_MS }));
-  await openCallPage(page, open);
+  await openCallPage(open);
   for (const name of ["Confirm", "Correct", "Reject", "Save unconfirmed"]) {
     await expect(button(page, name)).toBeDisabled();
     await button(page, name).click({ force: true });
@@ -151,7 +140,7 @@ test("nothing can be sent before the detection has loaded", async ({ page, open,
 });
 
 test("closing the drawer while it loads leaves the page working", async ({ page, open, api, scene }) => {
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   const undo = api.override(DETAIL, () => ({ status: 200, json: scene.detections[0], delayMs: 700 }));
   await button(await analyze(page), "Close").click();
   await page.waitForTimeout(1200); // The late answer finds no form.
@@ -161,7 +150,7 @@ test("closing the drawer while it loads leaves the page working", async ({ page,
 
 test("a failed load says so, sends nothing and can be repeated", async ({ page, open, api }) => {
   const undo = api.override(DETAIL, { status: 500, json: { detail: "database is locked" } });
-  await openCallPage(page, open);
+  await openCallPage(open);
   await expect(reviewForms(page).getByRole("alert")).toContainText("could not be loaded");
   await expect(reviewForms(page).getByRole("alert")).toContainText("500");
   for (const name of ["Confirm", "Correct", "Reject"]) await expect(button(page, name)).toBeDisabled();
@@ -173,7 +162,7 @@ test("a failed load says so, sends nothing and can be repeated", async ({ page, 
 });
 
 test("a failed save keeps draft and focus, and the second try sends the same", async ({ page, open, api }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await labelField(page).fill("Song Sparrow");
   await page.getByLabel("Category").fill("sparrow");
   await page.getByLabel("Notes").fill("irregular chirr");
@@ -204,7 +193,7 @@ test("reopening shows the server's answer", async ({ page, open, api, scene }) =
     scene.detections.concat(call).filter((item) => item.id === "call-0").forEach((item) => Object.assign(item, stored));
     return { status: 200, json: call };
   });
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   let drawer = await analyze(page);
   await labelField(drawer).fill("Song Sparrow");
   await drawer.getByLabel("Notes").fill("  trimmed ");
@@ -217,7 +206,7 @@ test("reopening shows the server's answer", async ({ page, open, api, scene }) =
 });
 
 test("an answer to an older load does not undo a save", async ({ page, open, api, scene }) => {
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   const drawer = await analyze(page);
   await labelField(drawer).fill("Song Sparrow");
   const before = structuredClone(scene.detections.find((call) => call.id === "call-0"));
@@ -231,7 +220,7 @@ test("an answer to an older load does not undo a save", async ({ page, open, api
 });
 
 test("two detections keep their own drafts and save to their own ids", async ({ page, open, api }) => {
-  await openRobinCalls(page, open);
+  await openRobinCalls(open);
   let drawer = await analyze(page, 0);
   await labelField(drawer).fill("Song Sparrow");
   await button(drawer, "Close").click();
@@ -252,7 +241,7 @@ test("two detections keep their own drafts and save to their own ids", async ({ 
 });
 
 test("Reject with a negative example says what is stored and sends it", async ({ page, open, api }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await page.getByLabel("Training dataset").selectOption("negative");
   await expect(reviewForms(page)).toContainText("Only Confirm copies this clip into the training dataset");
   await button(page, "Reject").click();
@@ -266,7 +255,7 @@ test("Reject with a negative example says what is stored and sends it", async ({
 });
 
 test("after Reject the typed label is still what Confirm sends", async ({ page, open, api }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await labelField(page).fill("Song Sparrow");
   await button(page, "Reject").click();
   await expect(reviewForms(page)).toContainText("Stored: rejected");
@@ -277,7 +266,7 @@ test("after Reject the typed label is still what Confirm sends", async ({ page, 
 });
 
 test("Correct asks for a label first, and an empty label cannot be confirmed", async ({ page, open, api }) => {
-  await openCallPage(page, open);
+  await openCallPage(open);
   await expect(labelField(page)).toHaveValue("American Robin");
   await button(page, "Correct").click();
   await expect(labelField(page)).toBeFocused();
@@ -293,7 +282,7 @@ test("Correct asks for a label first, and an empty label cannot be confirmed", a
 
 test("the known label is shown however late the labels arrive", async ({ page, open, api, scene }) => {
   api.override(LABELS, () => ({ status: 200, json: scene.known_labels, delayMs: 800 }));
-  await openCallPage(page, open);
+  await openCallPage(open);
   await expect(labelField(page)).toHaveValue("American Robin");
   await expect(page.getByLabel("Known label")).toHaveValue("American Robin");
   await page.getByLabel("Known label").selectOption("Blue Jay");
@@ -302,7 +291,7 @@ test("the known label is shown however late the labels arrive", async ({ page, o
 
 test("a failed list of known labels is said, and typing still works", async ({ page, open, api }) => {
   const undo = api.override(LABELS, { status: 500, json: { detail: "broken" } });
-  await openCallPage(page, open);
+  await openCallPage(open);
   await expect(reviewForms(page)).toContainText("Known labels could not be loaded");
   await labelField(page).fill("Veery");
   await expect(button(page, "Confirm")).toBeEnabled();

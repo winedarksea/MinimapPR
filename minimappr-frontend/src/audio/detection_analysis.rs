@@ -2,6 +2,8 @@
 //! (`pages::audio`), the drawer (`audio::drawer`) and transcript analysis.
 //! It owns the signals of one shown detection and wires the parts together.
 
+mod classifier_scores;
+mod clip_load;
 mod detection_record;
 mod label_suggestions;
 mod metadata_panel;
@@ -15,14 +17,13 @@ use crate::audio::detection_actions::{
     audio_analysis_href, detection_audio_download_url, detection_audio_url,
 };
 use crate::state::AppState;
-use detection_record::{load_detection_record_on_mount, Detection, DetectionLoadSignals};
+use clip_load::{ClipAvailability, ClipLoad};
+use detection_record::load_detection_record_on_mount;
 use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
 use review_form::DetectionReviewForm;
 pub use review_save::ReviewSaveOutcome;
-use waveform_player::{
-    render_waveform_and_spectrogram_once_metadata_loaded, AudioAnalysisHeader, AudioCanvasPanel,
-};
+use waveform_player::{AudioAnalysisHeader, ClipPanel};
 
 #[component]
 pub fn DetectionAudioAnalysisView(
@@ -37,82 +38,56 @@ pub fn DetectionAudioAnalysisView(
     /// Told when a review made here was saved or failed to save.
     #[prop(optional)] on_review_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) -> impl IntoView {
-    let detection: RwSignal<Option<Detection>> = RwSignal::new(None);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-    let info: RwSignal<Option<String>> = RwSignal::new(None);
-    let metadata_loaded: RwSignal<bool> = RwSignal::new(false);
-
-    // Monotonically-increasing generation counter used as a stale-render guard.
-    // Incremented at the start of each async cycle.  Async tasks capture the
-    // generation value at launch and discard their results if a newer cycle has
-    // started by the time they resume.  This prevents a delayed response from a
-    // superseded detection (or a reused canvas ID from a previous drawer
-    // instance) from overwriting the current view.
-    let render_gen: RwSignal<u32> = RwSignal::new(0);
-
     let waveform_id = format!("{instance_prefix}-waveform");
     let spectrogram_id = format!("{instance_prefix}-spectrogram");
     let player_id = format!("{instance_prefix}-player");
     let audio_url = audio_url_override.unwrap_or_else(|| detection_audio_url(&detection_id));
     let download_url =
         download_url_override.unwrap_or_else(|| detection_audio_download_url(&detection_id));
+    let expand_href = show_expand_link.then(|| audio_analysis_href(&detection_id));
+
     let drafts = use_context::<AppState>().expect("AppState").review_drafts;
     let reload_request: RwSignal<u32> = RwSignal::new(0);
     let request_reload = Callback::new(move |()| reload_request.update(|count| *count = count.wrapping_add(1)));
-    let is_playing: RwSignal<bool> = RwSignal::new(false);
-    let expand_href = audio_analysis_href(&detection_id);
+    let record_load =
+        load_detection_record_on_mount(load_detection_metadata.then(|| detection_id.clone()), drafts, reload_request);
 
-    load_detection_record_on_mount(
-        load_detection_metadata.then(|| detection_id.clone()),
-        drafts,
-        reload_request,
-        render_gen,
-        DetectionLoadSignals { detection, metadata_loaded, error, info },
-    );
-    render_waveform_and_spectrogram_once_metadata_loaded(
-        waveform_id.clone(),
-        spectrogram_id.clone(),
-        audio_url.clone(),
-        render_gen,
-        metadata_loaded,
-        info,
-        error,
-    );
+    // The clip is asked for only when the record says there is one.
+    let clip_availability = Memo::new(move |_| record_load.with(ClipAvailability::of));
+    let clip_load = RwSignal::new(ClipLoad::Loading);
+    let is_playing: RwSignal<bool> = RwSignal::new(false);
 
     view! {
         <div class=container_class>
             <div class="audio-layout">
                 <AudioAnalysisHeader
-                    analysis_title=analysis_title.clone()
+                    analysis_title=analysis_title
                     analysis_id=detection_id.clone()
-                    info=info
-                    error=error
+                    clip_availability=clip_availability
+                    clip_load=clip_load
                     is_playing=is_playing
                     player_id=player_id.clone()
                     download_url=download_url
                     expand_href=expand_href
-                    show_expand_link=show_expand_link
                 />
-                <AudioCanvasPanel
+                <ClipPanel
+                    clip_availability=clip_availability
+                    clip_load=clip_load
                     waveform_id=waveform_id
                     spectrogram_id=spectrogram_id
                     player_id=player_id
                     audio_url=audio_url
                     is_playing=is_playing
                 />
-                {if load_detection_metadata {
-                    view! {
-                        <DetectionMetaPanel detection_id=detection_id.clone() detection=detection />
-                        <DetectionReviewForm
-                            detection_id=detection_id.clone()
-                            element_id_prefix=instance_prefix
-                            on_reload_requested=request_reload
-                            on_outcome=on_review_outcome
-                        />
-                    }.into_any()
-                } else {
-                    ().into_any()
-                }}
+                {load_detection_metadata.then(|| view! {
+                    <DetectionMetaPanel detection_id=detection_id.clone() record_load=record_load />
+                    <DetectionReviewForm
+                        detection_id=detection_id.clone()
+                        element_id_prefix=instance_prefix
+                        on_reload_requested=request_reload
+                        on_outcome=on_review_outcome
+                    />
+                })}
             </div>
         </div>
     }

@@ -1,72 +1,79 @@
 //! Audio part of the analysis view: title bar with transport, waveform and
 //! spectrogram canvases, and the native player.
 
-use crate::audio::bindings as aud;
+use super::clip_load::{load_and_draw_clip, ClipAvailability, ClipLoad};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 use wasm_bindgen::JsCast;
 
-/// Header bar: detection title, info/error spans, play/pause, download, expand.
+/// Header bar: title and expand link, with play/pause and download while there is a clip.
 #[component]
 pub(super) fn AudioAnalysisHeader(
     analysis_title: String,
     analysis_id: String,
-    info: RwSignal<Option<String>>,
-    error: RwSignal<Option<String>>,
+    clip_availability: Memo<ClipAvailability>,
+    clip_load: RwSignal<ClipLoad>,
     is_playing: RwSignal<bool>,
     player_id: String,
     download_url: String,
-    expand_href: String,
-    show_expand_link: bool,
+    /// `None`: this is already the full page, or there is none.
+    expand_href: Option<String>,
 ) -> impl IntoView {
-    let player_id_play = player_id.clone();
+    let file_name = format!("{analysis_id}.wav");
+    let transport = move || {
+        (clip_availability.get() == ClipAvailability::Saved).then(|| {
+            let player_id = player_id.clone();
+            view! {
+                <button
+                    class="play-btn"
+                    title="Play / Pause audio"
+                    disabled=move || matches!(clip_load.get(), ClipLoad::Failed { .. })
+                    on:click=move |_| toggle_player(&player_id)
+                >
+                    {move || if is_playing.get() { "⏸" } else { "▶" }}
+                </button>
+                <a class="btn-sm" href=download_url.clone() download=file_name.clone()>
+                    "Download WAV"
+                </a>
+            }
+        })
+    };
     view! {
         <div class="audio-header">
-            <h2 style="margin:0">{analysis_title} " " <code>{analysis_id.clone()}</code></h2>
-            <span class="muted">{move || info.get().unwrap_or_default()}</span>
-            <span class="daily-error">{move || error.get().unwrap_or_default()}</span>
-            <button
-                class="play-btn"
-                title="Play / Pause audio"
-                on:click=move |_| {
-                    if let Some(el) = web_sys::window()
-                        .and_then(|w| w.document())
-                        .and_then(|d| d.get_element_by_id(&player_id_play))
-                    {
-                        if let Ok(audio) = el.dyn_into::<web_sys::HtmlAudioElement>() {
-                            if audio.paused() {
-                                let _ = audio.play();
-                                is_playing.set(true);
-                            } else {
-                                audio.pause().unwrap_or(());
-                                is_playing.set(false);
-                            }
-                        }
-                    }
-                }
-            >
-                {move || if is_playing.get() { "⏸" } else { "▶" }}
-            </button>
-            <a class="btn-sm" href=download_url download=format!("{}.wav", analysis_id)>
-                "Download WAV"
-            </a>
-            {if show_expand_link {
-                view! {
-                    <A href=expand_href>
-                        <span class="btn-sm">"Expand"</span>
-                    </A>
-                }.into_any()
-            } else {
-                ().into_any()
-            }}
+            <h2 style="margin:0">{analysis_title} " " <code>{analysis_id}</code></h2>
+            {transport}
+            {expand_href.map(|href| view! {
+                <A href=href>
+                    <span class="btn-sm">"Expand"</span>
+                </A>
+            })}
         </div>
     }
 }
 
-/// Canvas area: waveform, spectrogram, and the native audio player element.
+/// The player's own events set the play state, so a refused start never shows as playing.
+fn toggle_player(player_id: &str) {
+    let player = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id(player_id))
+        .and_then(|element| element.dyn_into::<web_sys::HtmlAudioElement>().ok());
+    let Some(player) = player else { return };
+    if !player.paused() {
+        let _ = player.pause();
+    } else if let Ok(started) = player.play() {
+        spawn_local(async move {
+            // The player reports a failure by its `error` event; unread, it is an uncaught error.
+            let _ = wasm_bindgen_futures::JsFuture::from(started).await;
+        });
+    }
+}
+
+/// The clip, or why there is none to show.
 #[component]
-pub(super) fn AudioCanvasPanel(
+pub(super) fn ClipPanel(
+    clip_availability: Memo<ClipAvailability>,
+    clip_load: RwSignal<ClipLoad>,
     waveform_id: String,
     spectrogram_id: String,
     player_id: String,
@@ -74,85 +81,93 @@ pub(super) fn AudioCanvasPanel(
     is_playing: RwSignal<bool>,
 ) -> impl IntoView {
     view! {
-        <div class="audio-canvases">
-            <div class="audio-canvas-row">
-                <label class="muted">"Waveform"</label>
-                <canvas id=waveform_id></canvas>
-            </div>
-            <div class="audio-canvas-row">
-                <label class="muted">"Spectrogram"</label>
-                <canvas id=spectrogram_id></canvas>
-            </div>
-            <audio
-                id=player_id
-                controls=true
-                src=audio_url
-                style="width:100%;margin-top:8px"
-                on:ended=move |_| is_playing.set(false)
-                on:pause=move |_| is_playing.set(false)
-                on:play=move |_| is_playing.set(true)
-            />
-        </div>
+        <section class="audio-canvases" aria-label="Clip">
+            {move || match clip_availability.get() {
+                ClipAvailability::WaitingForRecord => view! { <p class="muted">"Loading clip…"</p> }.into_any(),
+                ClipAvailability::RecordNotLoaded => view! {
+                    <p class="muted">"The clip is not shown because the detection could not be loaded."</p>
+                }.into_any(),
+                ClipAvailability::NoClip => view! { <p class="muted">"No clip available"</p> }.into_any(),
+                ClipAvailability::Saved => view! {
+                    <SavedClip
+                        clip_load=clip_load
+                        waveform_id=waveform_id.clone()
+                        spectrogram_id=spectrogram_id.clone()
+                        player_id=player_id.clone()
+                        audio_url=audio_url.clone()
+                        is_playing=is_playing
+                    />
+                }.into_any(),
+            }}
+        </section>
     }
 }
 
-/// Render waveform and spectrogram from a single decode pass once metadata
-/// is loaded.  The JS-side renderWaveformAndSpectrogram also stamps a URL
-/// token on each canvas element before the async fetch, providing an
-/// additional layer of stale detection at the DOM level.
-pub(super) fn render_waveform_and_spectrogram_once_metadata_loaded(
+#[component]
+fn SavedClip(
+    clip_load: RwSignal<ClipLoad>,
     waveform_id: String,
     spectrogram_id: String,
+    player_id: String,
     audio_url: String,
-    render_gen: RwSignal<u32>,
-    metadata_loaded: RwSignal<bool>,
-    info: RwSignal<Option<String>>,
-    error: RwSignal<Option<String>>,
-) {
-    Effect::new(move |_| {
-        if !metadata_loaded.get() {
-            return;
+    is_playing: RwSignal<bool>,
+) -> impl IntoView {
+    let player = NodeRef::<leptos::html::Audio>::new();
+    let attempt = RwSignal::new(0_u32);
+    let retry = move |_| {
+        if let Some(player) = player.get_untracked() {
+            player.load();
         }
-        let gen = render_gen.get_untracked();
-        let waveform_id = waveform_id.clone();
-        let spectrogram_id = spectrogram_id.clone();
-        let audio_url = audio_url.clone();
+        attempt.update(|attempt| *attempt = attempt.wrapping_add(1));
+    };
+
+    let (drawn_waveform_id, drawn_spectrogram_id) = (waveform_id.clone(), spectrogram_id.clone());
+    let clip_url = audio_url.clone();
+    // An effect runs once the canvases are in the page.
+    Effect::new(move |_| {
+        let this_attempt = attempt.get();
+        clip_load.set(ClipLoad::Loading);
+        let (waveform_id, spectrogram_id) = (drawn_waveform_id.clone(), drawn_spectrogram_id.clone());
+        let clip_url = clip_url.clone();
         spawn_local(async move {
-            match aud::render_waveform_and_spectrogram(
-                &waveform_id,
-                &spectrogram_id,
-                &audio_url,
-                512,
-            )
-            .await
-            {
-                Ok(v) => {
-                    // Discard if a newer render cycle has taken over or the view is gone.
-                    if render_gen.try_get_untracked() != Some(gen) {
-                        return;
-                    }
-                    let dur = js_sys::Reflect::get(
-                        &v,
-                        &wasm_bindgen::JsValue::from_str("duration_s"),
-                    )
-                    .ok()
-                    .and_then(|x| x.as_f64());
-                    let sr = js_sys::Reflect::get(
-                        &v,
-                        &wasm_bindgen::JsValue::from_str("sample_rate"),
-                    )
-                    .ok()
-                    .and_then(|x| x.as_f64());
-                    if let (Some(dur), Some(sr)) = (dur, sr) {
-                        info.set(Some(format!("{dur:.2}s · {} Hz", sr as u32)));
-                    }
-                }
-                Err(e) => {
-                    if render_gen.try_get_untracked() == Some(gen) {
-                        error.set(Some(format!("render: {e:?}")));
-                    }
-                }
+            let outcome = load_and_draw_clip(&waveform_id, &spectrogram_id, &clip_url).await;
+            // Not when a newer attempt took over, or (`None`) the view was closed meanwhile.
+            if attempt.try_get_untracked() == Some(this_attempt) {
+                clip_load.set(outcome);
             }
         });
     });
+
+    view! {
+        {move || match clip_load.get() {
+            ClipLoad::Loading => view! { <span class="muted">"Loading clip…"</span> }.into_any(),
+            ClipLoad::Drawn { summary } => view! { <span class="muted">{summary}</span> }.into_any(),
+            ClipLoad::Failed { reason } => view! {
+                <div class="daily-error" role="alert">
+                    {format!("The clip could not be loaded: {reason}.")}
+                    " "
+                    <button type="button" class="btn-sm" on:click=retry>"Try again"</button>
+                </div>
+            }.into_any(),
+        }}
+        <div class="audio-canvas-row">
+            <label class="muted">"Waveform"</label>
+            <canvas id=waveform_id></canvas>
+        </div>
+        <div class="audio-canvas-row">
+            <label class="muted">"Spectrogram"</label>
+            <canvas id=spectrogram_id></canvas>
+        </div>
+        <audio
+            id=player_id
+            node_ref=player
+            controls=true
+            src=audio_url
+            style="width:100%;margin-top:8px"
+            on:ended=move |_| is_playing.set(false)
+            on:pause=move |_| is_playing.set(false)
+            on:error=move |_| is_playing.set(false)
+            on:playing=move |_| is_playing.set(true)
+        />
+    }
 }
