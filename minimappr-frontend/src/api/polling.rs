@@ -136,7 +136,8 @@ async fn load_config_once(state: &AppState) {
     }
 }
 
-async fn refresh_zones(state: &AppState) {
+/// Also called after a zone was saved or deleted here.
+pub async fn refresh_zones(state: &AppState) {
     refresh_feed(state, PolledFeed::Zones, "/api/v1/zones", read_records, |zones| state.zones.set(zones)).await;
 }
 
