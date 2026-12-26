@@ -20,6 +20,7 @@ pub(super) fn save_review(
     drafts: RwSignal<ReviewDrafts>,
     detection_id: String,
     decision: ReviewDecision,
+    was_just_saved: RwSignal<bool>,
     on_outcome: Option<Callback<ReviewSaveOutcome>>,
 ) {
     let draft_to_send = drafts.try_update(|drafts| {
@@ -30,6 +31,7 @@ pub(super) fn save_review(
     let Some(draft) = draft_to_send.flatten() else {
         return;
     };
+    was_just_saved.set(false);
     let body = review_request_body(decision, &draft);
     spawn_local(async move {
         let answer = crate::api::patch_detection_review(&detection_id, body)
@@ -38,6 +40,8 @@ pub(super) fn save_review(
         let outcome = match answer {
             Ok(saved) => {
                 drafts.update(|drafts| record_saved_review(drafts, &detection_id, decision, saved));
+                // The form may be gone.
+                was_just_saved.try_set(true);
                 ReviewSaveOutcome::Saved { detection_id, decision }
             }
             Err(reason) => {

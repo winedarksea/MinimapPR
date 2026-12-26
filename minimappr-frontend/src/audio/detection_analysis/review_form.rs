@@ -54,7 +54,9 @@ pub fn DetectionReviewForm(
     let shown_training_use =
         move || draft.with(|draft| draft.as_ref().map(|draft| draft.training_use).unwrap_or_default());
 
+    let was_just_saved = RwSignal::new(false);
     let edit = move |change: &dyn Fn(&mut ReviewDraft)| {
+        was_just_saved.set(false);
         drafts.update(|drafts| {
             id.with_value(|id| drafts.edit(id, change));
         });
@@ -69,7 +71,9 @@ pub fn DetectionReviewForm(
             }
         });
     };
-    let submit = move |decision: ReviewDecision| save_review(drafts, id.get_value(), decision, on_outcome);
+    let submit = move |decision: ReviewDecision| {
+        save_review(drafts, id.get_value(), decision, was_just_saved, on_outcome);
+    };
     // A correction needs another label than the model's; without one, ask for it.
     let correct = move || {
         let is_model_label = saved.with_untracked(|saved| {
@@ -261,6 +265,7 @@ pub fn DetectionReviewForm(
                 </button>
             </div>
             <div role="status" class="detection-review-explanation">
+                {move || was_just_saved.get().then_some("Review saved. ")}
                 {move || saved.with(|saved| saved.as_ref().map(stored_review_text))}
                 " "
                 {move || match status.get() {
