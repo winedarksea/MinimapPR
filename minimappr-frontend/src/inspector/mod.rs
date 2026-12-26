@@ -20,6 +20,7 @@ use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
 use crate::workspace::registry::DrawerId;
 use leptos::prelude::*;
+use leptos::task::{spawn_local, tick};
 use selected_alert::SelectedAlert;
 use selected_bird::SelectedBird;
 use selected_call::SelectedCall;
@@ -87,8 +88,11 @@ fn return_focus_from(selection: &CopSelection) {
 }
 
 /// The section takes room from the lists, which can push the chosen row out of view.
+/// Done as soon as the section is in the page, not in the next frame: on a slow screen
+/// the list may have been scrolled elsewhere by then, and would jump back.
 fn keep_selected_row_in_view(selection: CopSelection) {
-    request_animation_frame(move || {
+    spawn_local(async move {
+        tick().await;
         if let Some(control) = row_control(&selection) {
             let nearest = web_sys::ScrollIntoViewOptions::new();
             nearest.set_block(web_sys::ScrollLogicalPosition::Nearest);

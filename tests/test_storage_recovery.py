@@ -189,6 +189,7 @@ async def test_initialize_retries_after_configure_lock(
     monkeypatch.setattr(storage, "_initialize_schema_and_migrations", _initialize_schema_stub)
     monkeypatch.setattr(storage, "_recover_stale_sqlite_state", _recover_stub)
     monkeypatch.setattr(storage, "_ensure_incremental_auto_vacuum", _ensure_av_stub)
+    monkeypatch.setattr(storage._analytics_reads, "open", _ensure_av_stub)  # There is no database file.
 
     await storage.initialize()
 
@@ -228,6 +229,7 @@ async def test_initialize_retries_schema_after_disk_io_error(
     monkeypatch.setattr(storage, "_initialize_schema_and_migrations", _initialize_schema_stub)
     monkeypatch.setattr(storage, "_recover_stale_sqlite_state", _recover_stub)
     monkeypatch.setattr(storage, "_ensure_incremental_auto_vacuum", _ensure_av_stub)
+    monkeypatch.setattr(storage._analytics_reads, "open", _ensure_av_stub)  # There is no database file.
 
     await storage.initialize()
 

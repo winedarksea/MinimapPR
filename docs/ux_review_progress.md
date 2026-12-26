@@ -403,7 +403,13 @@ Answer: `{label, basis, classifier, tz, start_ns, end_ns, total, detections, nex
 in none of them; show the newest page's `total`, which also follows calls deleted or merged meanwhile. A `window` is counted back from
 each request, so a list opened later than its count can differ by the calls of that time.
 
-- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way.
+A call whose time changes while the list is read is listed once, where it was first sent. A cursor is good for the next 50,000 stored or
+moved calls (`detection_list_changes`); after that the answer is 400 and the list has to be begun again.
+
+Analytics queries run on a read-only connection of their own (`Storage._require_analytics_read_db`), so they never delay the ingest. They
+see everything committed. Use it for any new query that can read many calls, and read each statement to its end (`fetchall`).
+
+- 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it that connection.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.
 - Daily: `total` and `bucket_totals` cover all `label_count` labels, `labels` the `max_labels` most heard.
 

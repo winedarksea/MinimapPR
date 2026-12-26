@@ -1,6 +1,6 @@
 """Totals, time histograms and recent detections of one label.
 
-Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_db`` and
+Mixed into :class:`minimappr.storage.db.Storage` (uses ``_require_analytics_read_db`` and
 ``_row_to_detection``).
 """
 
@@ -21,7 +21,7 @@ class LabelDetailQueriesMixin:
         recent_limit: int = 50,
     ) -> dict:
         """Totals, recent rows, and hour, weekday (0 = Sunday) and month histograms on the zone's clock."""
-        db = self._require_db()
+        db = self._require_analytics_read_db()
         where, parameters = detection_filter.where()
 
         # SQLite knows no time zones, so each stretch of constant UTC offset is
