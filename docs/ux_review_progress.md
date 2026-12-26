@@ -279,6 +279,12 @@ Owns: `src/inspector/`, `src/workspace/dock.rs`, `src/workspace/registry.rs`, `s
 ### 1E · Birds and raw calls on the map (M2)
 
 Owns: `src/layers/{detections,tracks,bird_entities,omni,uncertainty}.rs`, `src/panels/heard_nearby_tray.rs`, new `src/inspector/selected_bird.rs`, bird layers in `maplibre-interop.js`.
+**What it provides** (`src/`): `layers/birds_on_map.rs` (which birds are drawn, and which calls and tracks they stand in for),
+`components/location_cue.rs` (`<LocationCue evidence>`, always beside `location_evidence_text`), `inspector/linked_call.rs` (the call of a bird
+by id), `inspector/selected_bird.rs`. Map: calls, birds and uncertainty areas are sources of the base style, `detections` (located, clustered),
+`detection-directions` (wedges), `bird-entity-areas`, `bird-entity-points`, `cop-uncertainty`; layers added later go below them.
+Bird labels are buttons (`.map-bird-label[data-entity-id]`). `styleTakesChanges(map)` replaces `isStyleLoaded()` in the interop.
+
 Checked: detections are suppressed by lowercase species name; `layers/tracks.rs` hides every entity-bound track even when the bird is heard-only or its layer is off.
 
 1. Robin `call-0` localized at Creek plus a heard-only robin entity at Orchard linked to another detection: the map keeps `call-0, call-2, call-3`. (M2)

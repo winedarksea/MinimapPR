@@ -1,43 +1,23 @@
-use crate::map::bindings::{
-    clear_detection_layer, remove_bearing_wedge, set_bearing_wedge, set_detection_layer_data,
-};
-use crate::state::{AppState, Detection, GeoPoint};
+//! Raw calls on the map: a ring where a call was located, a wedge where only its
+//! direction is known. A call that was only heard has no place; the list has it.
+
+use crate::layers::bird_entities::bearing_fan_ring;
+use crate::layers::birds_on_map::{birds_on_map, own_location_evidence, BirdsOnMap};
+use crate::map::bindings::{json_value_to_js, set_detection_layer_data};
+use crate::state::{AppState, Detection, GeoPoint, LocationEvidence, NodeStatus, Track};
 use leptos::prelude::*;
-use std::collections::HashSet;
+use serde_json::{json, Value};
 
 const DEFAULT_BEARING_HALF_ANGLE_DEG: f64 = 15.0;
-const DEFAULT_BEARING_RANGE_M: f64 = 500.0;
-const MAX_BEARING_RANGE_M: f64 = 10_000.0;
-const EARTH_RADIUS_M: f64 = 6_371_000.0;
+/// Length of a wedge whose distance is unknown; `cop_highlight` marks the same one.
+pub const UNKNOWN_DISTANCE_WEDGE_LENGTH_M: f64 = 500.0;
 
-fn bearing_degrees_between_points(
-    source_lat: f64,
-    source_lon: f64,
-    target_lat: f64,
-    target_lon: f64,
-) -> f64 {
-    let source_lat_rad = source_lat.to_radians();
-    let target_lat_rad = target_lat.to_radians();
-    let delta_lon_rad = (target_lon - source_lon).to_radians();
-    let y = delta_lon_rad.sin() * target_lat_rad.cos();
-    let x = source_lat_rad.cos() * target_lat_rad.sin()
-        - source_lat_rad.sin() * target_lat_rad.cos() * delta_lon_rad.cos();
+fn bearing_degrees_between_points(source: &GeoPoint, target: &GeoPoint) -> f64 {
+    let (source_lat, target_lat) = (source.lat.to_radians(), target.lat.to_radians());
+    let delta_lon = (target.lon - source.lon).to_radians();
+    let y = delta_lon.sin() * target_lat.cos();
+    let x = source_lat.cos() * target_lat.sin() - source_lat.sin() * target_lat.cos() * delta_lon.cos();
     y.atan2(x).to_degrees().rem_euclid(360.0)
-}
-
-fn distance_m_between_points(
-    source_lat: f64,
-    source_lon: f64,
-    target_lat: f64,
-    target_lon: f64,
-) -> f64 {
-    let delta_lat = (target_lat - source_lat).to_radians();
-    let delta_lon = (target_lon - source_lon).to_radians();
-    let source_lat = source_lat.to_radians();
-    let target_lat = target_lat.to_radians();
-    let a = (delta_lat / 2.0).sin().powi(2)
-        + source_lat.cos() * target_lat.cos() * (delta_lon / 2.0).sin().powi(2);
-    2.0 * EARTH_RADIUS_M * a.sqrt().atan2((1.0 - a).sqrt())
 }
 
 /// Half angle for a detection without a stored solve bearing (Python-ingest
@@ -53,212 +33,199 @@ fn legacy_bearing_half_angle_degrees(detection: &Detection) -> f64 {
         .clamp(5.0, 45.0)
 }
 
-struct BearingWedge {
-    source_lat: f64,
-    source_lon: f64,
+#[derive(Debug, PartialEq)]
+struct DirectionWedge {
+    origin: GeoPoint,
     bearing_deg: f64,
     half_angle_deg: f64,
-    range_m: f64,
+    measured_range_m: Option<f64>,
 }
 
-fn wedge_range_m(source_lat: f64, source_lon: f64, target: &GeoPoint) -> f64 {
-    distance_m_between_points(source_lat, source_lon, target.lat, target.lon)
-        .clamp(DEFAULT_BEARING_RANGE_M, MAX_BEARING_RANGE_M)
-}
-
-/// The stored solve bearing (origin = contributing-sensor centroid, width from
-/// the covariance), else the reporting node toward the projected point.
-fn bearing_wedge(
-    detection: &Detection,
-    position_geo: &GeoPoint,
-    node_positions: &[(String, f64, f64)],
-) -> Option<BearingWedge> {
-    if let Some(bearing) = &detection.solve_bearing {
-        if let Some(origin) = &bearing.origin_geo {
-            return Some(BearingWedge {
-                source_lat: origin.lat,
-                source_lon: origin.lon,
-                bearing_deg: bearing.bearing_deg,
-                half_angle_deg: bearing.half_width_deg,
-                range_m: bearing
-                    .range_max_m
-                    .filter(|range_m| bearing.range_observable && *range_m > 0.0)
-                    .unwrap_or_else(|| wedge_range_m(origin.lat, origin.lon, position_geo)),
-            });
-        }
+/// The stored solve bearing (origin = contributing-sensor centroid, width from the
+/// covariance), else from the reporting node toward the placeholder position. That
+/// position gives the angle only; its distance is an assumption.
+fn direction_wedge(call: &Detection, nodes: &[NodeStatus]) -> Option<DirectionWedge> {
+    let stored = call
+        .solve_bearing
+        .as_ref()
+        .and_then(|bearing| Some((bearing, bearing.origin_geo.clone()?)));
+    if let Some((bearing, origin)) = stored {
+        return Some(DirectionWedge {
+            origin,
+            bearing_deg: bearing.bearing_deg,
+            half_angle_deg: bearing.half_width_deg,
+            measured_range_m: bearing.range_max_m.filter(|range_m| bearing.range_observable && *range_m > 0.0),
+        });
     }
-    let node_id = detection.node_id.as_ref()?;
-    let (_, source_lat, source_lon) = node_positions
-        .iter()
-        .find(|(candidate, _, _)| candidate == node_id)?;
-    Some(BearingWedge {
-        source_lat: *source_lat,
-        source_lon: *source_lon,
-        bearing_deg: bearing_degrees_between_points(
-            *source_lat,
-            *source_lon,
-            position_geo.lat,
-            position_geo.lon,
-        ),
-        half_angle_deg: legacy_bearing_half_angle_degrees(detection),
-        range_m: wedge_range_m(*source_lat, *source_lon, position_geo),
+    if call.position_is_carried_over_from_track {
+        return None;
+    }
+    let node_id = call.node_id.as_deref()?;
+    let origin = nodes.iter().find(|node| node.node_id == node_id)?.position_geo.clone()?;
+    Some(DirectionWedge {
+        bearing_deg: bearing_degrees_between_points(&origin, call.position_geo.as_ref()?),
+        half_angle_deg: legacy_bearing_half_angle_degrees(call),
+        measured_range_m: None,
+        origin,
     })
 }
 
+fn call_feature(call: &Detection, nodes: &[NodeStatus]) -> Option<Value> {
+    let evidence = own_location_evidence(call);
+    let (geometry, distance_unknown) = match evidence {
+        LocationEvidence::Located => {
+            let geo = call.position_geo.as_ref()?;
+            (json!({ "type": "Point", "coordinates": [geo.lon, geo.lat] }), false)
+        }
+        LocationEvidence::DirectionOnly => {
+            let wedge = direction_wedge(call, nodes)?;
+            let length_m = wedge.measured_range_m.or(Some(UNKNOWN_DISTANCE_WEDGE_LENGTH_M));
+            let (origin, half_angle_deg) = (&wedge.origin, wedge.half_angle_deg);
+            let ring = bearing_fan_ring(origin.lat, origin.lon, wedge.bearing_deg, half_angle_deg, None, length_m);
+            (json!({ "type": "Polygon", "coordinates": [ring] }), wedge.measured_range_m.is_none())
+        }
+        LocationEvidence::HeardOnly | LocationEvidence::Unknown => return None,
+    };
+    Some(json!({
+        "type": "Feature",
+        "properties": { "id": call.event_id, "label": call.label, "distance_unknown": distance_unknown },
+        "geometry": geometry,
+    }))
+}
+
+/// A track stands for its calls while the track layer can show it. A track that left
+/// the feed takes its calls along: they are its past, not things that are there now.
+fn track_stands_in_for_call(call: &Detection, tracks_are_shown: bool, tracks: &[Track]) -> bool {
+    let Some(track_id) = call.track_id.as_deref().filter(|_| tracks_are_shown) else {
+        return false;
+    };
+    tracks
+        .iter()
+        .find(|track| track.track_id == track_id)
+        .is_none_or(|track| track.position_geo.is_some())
+}
+
+fn calls_to_draw(
+    calls: impl IntoIterator<Item = Detection>,
+    birds: &BirdsOnMap,
+    tracks_are_shown: bool,
+    tracks: &[Track],
+    nodes: &[NodeStatus],
+) -> Vec<Value> {
+    calls
+        .into_iter()
+        .filter(|call| !birds.stand_in_for_call(call) && !track_stands_in_for_call(call, tracks_are_shown, tracks))
+        .filter_map(|call| call_feature(&call, nodes))
+        .collect()
+}
+
 pub fn mount(state: &AppState) {
-    let detections = state.detections;
-    let nodes = state.nodes;
-    let map_layers = state.map_layers;
-    let theme = state.theme;
-    let bird_entities = state.bird_entities;
-    let bird_entities_enabled = state.bird_entities_enabled;
-
-    Effect::new(move |previous_bearing_wedge_ids: Option<HashSet<String>>| {
-        let _ = theme.get();
-        let visible = map_layers.get().detections;
-        // Entity mode: a species the entity layer already draws is not drawn
-        // again as a raw detection (one bird, one thing on screen).
-        let entity_species: std::collections::HashSet<String> = if bird_entities_enabled.get() {
-            bird_entities.with(|entities| {
-                entities.iter().map(|e| e.species_top_label.to_lowercase()).collect()
-            })
+    let (detections, nodes, tracks, map_layers) = (state.detections, state.nodes, state.tracks, state.map_layers);
+    let birds = birds_on_map(state);
+    // A memo, so that a poll without news does not redraw the layer.
+    let collection = Memo::new(move |_| {
+        let (calls_are_shown, tracks_are_shown) = map_layers.with(|layers| (layers.detections, layers.tracks));
+        let features = if calls_are_shown {
+            birds.with(|birds| tracks.with(|tracks| nodes.with(|nodes| {
+                calls_to_draw(detections.get(), birds, tracks_are_shown, tracks, nodes)
+            })))
         } else {
-            std::collections::HashSet::new()
+            vec![]
         };
-        detections.with(|ds| {
-            let mut current_bearing_wedge_ids = HashSet::new();
-            let mut features = Vec::new();
-
-            let node_positions = nodes.with(|ns| {
-                ns.iter()
-                    .filter_map(|node| {
-                        node.position_geo
-                            .as_ref()
-                            .map(|geo| (node.node_id.clone(), geo.lat, geo.lon))
-                    })
-                    .collect::<Vec<_>>()
-            });
-            if visible {
-                for d in ds {
-                    let drawn_as_entity = d
-                        .label
-                        .as_deref()
-                        .is_some_and(|label| entity_species.contains(&label.to_lowercase()));
-                    if d.track_id.is_some() || d.spatial_display_mode() == "node_only" || drawn_as_entity {
-                        continue;
-                    }
-                    if let Some(geo) = &d.position_geo {
-                        let base_label = d.label.as_deref().unwrap_or("detection");
-                        let display_mode = d.spatial_display_mode();
-                        let mut source_lat = 0.0;
-                        let mut source_lon = 0.0;
-                        let mut has_source = false;
-                        if display_mode == "bearing_only" {
-                            if let Some(wedge) = bearing_wedge(d, geo, &node_positions) {
-                                (source_lat, source_lon, has_source) =
-                                    (wedge.source_lat, wedge.source_lon, true);
-                                set_bearing_wedge(
-                                    &d.event_id,
-                                    wedge.source_lat,
-                                    wedge.source_lon,
-                                    wedge.bearing_deg,
-                                    wedge.half_angle_deg,
-                                    wedge.range_m,
-                                );
-                                current_bearing_wedge_ids.insert(d.event_id.clone());
-                            }
-                        }
-                        features.push(serde_json::json!({
-                            "type": "Feature",
-                            "properties": {
-                                "id": &d.event_id,
-                                "label": base_label,
-                                "confidence": d.confidence.or(d.label_confidence).unwrap_or(0.5),
-                                "received_ns": d.report_time_ns.unwrap_or(i64::MIN),
-                                "display_mode": display_mode,
-                                "reporting_modality": d.reporting_modality.as_deref(),
-                                "node_id": d.node_id.as_deref(),
-                                "has_source": has_source,
-                                "source_lat": source_lat,
-                                "source_lon": source_lon,
-                            },
-                            "geometry": {
-                                "type": "Point",
-                                "coordinates": [geo.lon, geo.lat],
-                            },
-                        }));
-                    }
-                }
-            }
-
-            if !visible || features.is_empty() {
-                clear_detection_layer();
-            } else {
-                let collection = serde_json::json!({
-                    "type": "FeatureCollection",
-                    "features": features,
-                });
-                set_detection_layer_data(&crate::map::bindings::json_value_to_js(&collection));
-            }
-
-            if let Some(ref previous) = previous_bearing_wedge_ids {
-                for id in previous.difference(&current_bearing_wedge_ids) {
-                    remove_bearing_wedge(id);
-                }
-            }
-
-            current_bearing_wedge_ids
-        })
+        json!({ "type": "FeatureCollection", "features": features })
     });
+    Effect::new(move |_| collection.with(|collection| set_detection_layer_data(&json_value_to_js(collection))));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::LocationEvidence;
 
-    fn detection(feature_summary: serde_json::Value) -> Detection {
-        serde_json::from_value(serde_json::json!({
-            "id": "det-1",
-            "source_node_id": "tetra-d",
-            "reporting_modality": "localized",
-            "spatial_display_mode": "bearing_only",
-            "position_geo": {"lat": 37.001, "lon": -122.0, "alt_m": 10.0},
-            "feature_summary": feature_summary,
-        }))
-        .expect("detection")
+    fn nodes() -> Vec<NodeStatus> {
+        serde_json::from_str(include_str!("../../tests/ux/fixtures/nodes.json")).unwrap()
+    }
+
+    fn scene_calls() -> Vec<Detection> {
+        serde_json::from_str(include_str!("../../tests/ux/fixtures/detections.json")).unwrap()
+    }
+
+    fn call(id: &str) -> Detection {
+        scene_calls().into_iter().find(|call| call.event_id == id).unwrap()
+    }
+
+    fn drawn_ids(calls: Vec<Detection>, tracks_are_shown: bool, tracks: &[Track]) -> Vec<String> {
+        calls_to_draw(calls, &BirdsOnMap::default(), tracks_are_shown, tracks, &nodes())
+            .iter()
+            .map(|feature| feature["properties"]["id"].as_str().unwrap().to_string())
+            .collect()
     }
 
     #[test]
-    fn stored_solve_bearing_sets_the_wedge_origin_direction_and_width() {
-        let d = detection(serde_json::json!({
-            "localization_solve_bearing": {
-                "origin_node_id": "tetra-d",
-                "origin_position_m": [1.0, 2.0, 3.0],
-                "origin_geo": {"lat": 37.0, "lon": -122.0001, "alt_m": 3.0},
-                "bearing_deg": 56.5,
-                "half_width_deg": 6.8,
-                "elevation_deg": 20.0,
-                "range_min_m": null,
-                "range_max_m": null,
-                "range_projection_mode": "range_boundary",
-                "range_observable": false
-            }
-        }));
-        let node_positions = vec![("tetra-d".to_string(), 36.9, -121.9)];
-        let wedge = bearing_wedge(&d, d.position_geo.as_ref().unwrap(), &node_positions).unwrap();
-        assert_eq!((wedge.source_lat, wedge.source_lon), (37.0, -122.0001));
-        assert_eq!(wedge.bearing_deg, 56.5);
-        assert_eq!(wedge.half_angle_deg, 6.8);
-        assert_eq!(wedge.range_m, DEFAULT_BEARING_RANGE_M);
+    fn only_a_located_call_is_a_point() {
+        assert_eq!(drawn_ids(scene_calls(), true, &[]), ["call-0", "call-2", "call-3"]);
+        assert_eq!(call_feature(&call("call-0"), &nodes()).unwrap()["geometry"]["type"], "Point");
+        let jay = call_feature(&call("call-3"), &nodes()).unwrap();
+        assert_eq!(jay["geometry"]["type"], "Polygon");
+        assert_eq!(jay["properties"]["distance_unknown"], true);
+    }
+
+    #[test]
+    fn an_assumed_distance_is_a_wedge_even_when_displayed_as_localized() {
+        let mut projected = call("call-0");
+        projected.localization_range_projection_mode = Some("range_bearing_projected".into());
+        projected.solve_bearing = None;
+        assert_eq!(projected.location_evidence(), LocationEvidence::DirectionOnly);
+        assert_eq!(call_feature(&projected, &nodes()).unwrap()["geometry"]["type"], "Polygon");
+        projected.node_id = None;
+        assert_eq!(call_feature(&projected, &nodes()), None);
+    }
+
+    #[test]
+    fn a_call_placed_at_its_tracks_position_is_not_a_located_call() {
+        let mut carried_over = call("call-0");
+        carried_over.position_is_carried_over_from_track = true;
+        carried_over.solve_bearing = None;
+        assert_eq!(call_feature(&carried_over, &nodes()), None);
+        carried_over.solve_bearing = call("call-3").solve_bearing;
+        assert_eq!(call_feature(&carried_over, &nodes()).unwrap()["geometry"]["type"], "Polygon");
+    }
+
+    #[test]
+    fn a_stored_bearing_sets_the_origin_direction_and_width() {
+        let jay = call("call-3");
+        let bearing = jay.solve_bearing.clone().unwrap();
+        let wedge = direction_wedge(&jay, &nodes()).unwrap();
+        assert_eq!(Some(wedge.origin), bearing.origin_geo);
+        assert_eq!((wedge.bearing_deg, wedge.half_angle_deg), (bearing.bearing_deg, bearing.half_width_deg));
+        assert_eq!(wedge.measured_range_m, None);
     }
 
     #[test]
     fn without_a_stored_bearing_the_wedge_starts_at_the_reporting_node() {
-        let d = detection(serde_json::json!({"localization_range_observability": 0.0}));
-        let node_positions = vec![("tetra-d".to_string(), 37.0, -122.0)];
-        let wedge = bearing_wedge(&d, d.position_geo.as_ref().unwrap(), &node_positions).unwrap();
-        assert_eq!((wedge.source_lat, wedge.source_lon), (37.0, -122.0));
+        let mut jay = call("call-3");
+        jay.solve_bearing = None;
+        jay.localization_range_observability = Some(0.0);
+        let node_id = jay.node_id.clone().unwrap();
+        let node_geo = nodes().into_iter().find(|node| node.node_id == node_id).unwrap().position_geo.unwrap();
+        jay.position_geo = Some(GeoPoint { lat: node_geo.lat + 0.001, ..node_geo.clone() });
+        let wedge = direction_wedge(&jay, &nodes()).unwrap();
+        assert_eq!(wedge.origin, node_geo);
         assert!(wedge.bearing_deg.abs() < 1e-6);
         assert_eq!(wedge.half_angle_deg, 30.0);
+    }
+
+    #[test]
+    fn a_call_is_left_to_its_track_only_while_the_track_can_be_drawn() {
+        let mut tracked = call("call-0");
+        tracked.track_id = Some("t".into());
+        let track = |geo: Value| -> Vec<Track> {
+            vec![serde_json::from_value(json!({ "id": "t", "position_geo": geo })).unwrap()]
+        };
+        let placed = track(json!({ "lat": 40.0, "lon": -88.0, "alt_m": null }));
+        assert!(drawn_ids(vec![tracked.clone()], true, &placed).is_empty());
+        assert_eq!(drawn_ids(vec![tracked.clone()], false, &placed), ["call-0"]);
+        assert_eq!(drawn_ids(vec![tracked.clone()], true, &track(Value::Null)), ["call-0"]);
+        assert!(drawn_ids(vec![tracked], true, &[]).is_empty());
     }
 }

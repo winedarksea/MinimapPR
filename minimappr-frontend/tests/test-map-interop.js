@@ -46,23 +46,6 @@ test("invalid covariance is ignored", () => {
   );
 });
 
-test("bearing wedge starts at origin and points east for 90 degrees", () => {
-  const coordinates = globalThis.mapInterop._test.bearingWedgeCoordinates(
-    44.987,
-    -93.258,
-    90,
-    10,
-    1000,
-  );
-  assert.ok(Array.isArray(coordinates));
-  assert.ok(coordinates.length > 8);
-  assert.equal(coordinates[0][0], -93.258);
-  assert.equal(coordinates[0][1], 44.987);
-  assert.deepEqual(coordinates[0], coordinates[coordinates.length - 1]);
-  const farthestLon = Math.max(...coordinates.map((point) => point[0]));
-  assert.ok(farthestLon > -93.258);
-});
-
 test("css color fallback is returned without a DOM", () => {
   const color = globalThis.mapInterop._test.readCssColor("--missing", "#abc123");
   assert.equal(color, "#abc123");
@@ -175,12 +158,13 @@ function stubMap() {
   const layers = {};
   return {
     styleLoaded: false,
-    isStyleLoaded() { return this.styleLoaded; },
+    // As on a live map: some source is always loading its data.
+    isStyleLoaded() { return false; },
     getSource(id) { return sources[id]; },
     addSource(id, spec) {
       sources[id] = { data: spec.data, setData(data) { this.data = data; } };
     },
-    getLayer(id) { return layers[id]; },
+    getLayer(id) { return id === "osm" ? this.styleLoaded : layers[id]; },
     addLayer(spec) { layers[spec.id] = spec; },
     removeLayer(id) { delete layers[id]; },
     removeSource(id) { delete sources[id]; },
@@ -228,6 +212,46 @@ test("the highlight reaches the map while other sources are loading", () => {
   assert.equal(moved.length, 2);
   interop.setCopHighlight(JSON.stringify({ type: "FeatureCollection", features: [] }));
   assert.deepEqual(map.getSource("cop-highlight").data.features, []);
+  interop._test.useMapForTest(null);
+});
+
+test("calls and birds reach their sources while other data is loading", () => {
+  const interop = globalThis.mapInterop;
+  const map = stubMap();
+  interop._test.useMapForTest(map);
+  const point = (id) => ({ type: "Feature", properties: { id }, geometry: { type: "Point", coordinates: [0, 0] } });
+  const wedge = {
+    type: "Feature", properties: { id: "call-3", distance_unknown: true },
+    geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 2], [2, 1], [0, 0]]] },
+  };
+  const collection = (...features) => JSON.stringify({ type: "FeatureCollection", features });
+  interop.setDetectionLayerData(collection(point("call-0"), wedge)); // no map style yet: kept
+  ["detections", "detection-directions", "bird-entity-areas", "bird-entity-points", "cop-uncertainty"].forEach((id) =>
+    map.addSource(id, { data: null }));
+  map.styleLoaded = true;
+  interop._test.showCallsAndBirds();
+  const idsIn = (id) => map.getSource(id).data.features.map((feature) => feature.properties.id);
+  assert.deepEqual(idsIn("detections"), ["call-0"]);
+  // An unknown distance leaves the far side of the wedge open.
+  assert.deepEqual(map.getSource("detection-directions").data.features[1].geometry.coordinates, [[1, 2], [0, 0], [2, 1]]);
+  interop.setBirdEntities(JSON.stringify({ areas: [], points: [point("bird-1")], labels: [] }));
+  assert.deepEqual(idsIn("bird-entity-points"), ["bird-1"]);
+  interop.setDetectionLayerData(collection());
+  assert.deepEqual(idsIn("detections"), []);
+  assert.deepEqual(idsIn("detection-directions"), []);
+  interop._test.useMapForTest(null);
+});
+
+test("a layer can be removed while other data is loading", () => {
+  const interop = globalThis.mapInterop;
+  const map = stubMap();
+  map.styleLoaded = true;
+  interop._test.useMapForTest(map);
+  interop.ensureLayer("acoustic-map", JSON.stringify({ type: "geojson", layer: { type: "circle", paint: {} } }));
+  assert.ok(map.getLayer("acoustic-map"));
+  interop.removeLayer("acoustic-map");
+  assert.equal(map.getLayer("acoustic-map"), undefined);
+  assert.equal(map.getSource("acoustic-map"), undefined);
   interop._test.useMapForTest(null);
 });
 

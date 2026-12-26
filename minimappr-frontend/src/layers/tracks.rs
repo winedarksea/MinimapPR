@@ -1,3 +1,4 @@
+use crate::layers::birds_on_map::birds_on_map;
 use crate::map::bindings::{remove_track, set_track_marker, set_track_velocity_vector};
 use crate::state::AppState;
 use leptos::prelude::*;
@@ -20,19 +21,17 @@ pub fn mount(state: &AppState) {
     let tracks = state.tracks;
     let map_layers = state.map_layers;
     let theme = state.theme;
-    let bird_entities = state.bird_entities;
+    let birds = birds_on_map(state);
 
     Effect::new(move |prev_ids: Option<HashSet<String>>| {
         let _ = theme.get();
         let visible = map_layers.get().tracks;
-        // One bird, one thing on screen: a track bound to a bird entity is drawn
-        // by the entity layer instead.
-        let entity_track_ids: HashSet<String> = bird_entities
-            .with(|entities| entities.iter().filter_map(|e| e.track_id.clone()).collect());
-        tracks.with(|ts| {
+        birds.with(|birds| tracks.with(|ts| {
             let current_ids: HashSet<String> = if visible {
                 ts.iter()
-                    .filter(|t| !entity_track_ids.contains(&t.track_id))
+                    // Without a position there is no marker to keep.
+                    .filter(|t| t.position_geo.is_some())
+                    .filter(|t| !birds.stand_in_for_track(&t.track_id, t.location_evidence()))
                     .map(|t| t.track_id.clone())
                     .collect()
             } else {
@@ -87,6 +86,6 @@ pub fn mount(state: &AppState) {
             }
 
             current_ids
-        })
+        }))
     });
 }

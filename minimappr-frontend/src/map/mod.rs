@@ -1,4 +1,5 @@
 pub mod bindings;
+mod location_legend;
 
 use crate::layers::{all_layer_defs, LayerDef};
 use crate::state::MapLayerVisibility;
@@ -215,26 +216,7 @@ pub fn MapPanel() -> impl IntoView {
                                     "Dropped"
                                 </span>
                             </div>
-                            // Events
-                            <div class="legend-group">
-                                <div class="legend-group-label">"Events"</div>
-                                <span class="legend-item">
-                                    <span class="legend-shape-detection"></span>
-                                    "Localized detection"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-bearing-detection"></span>
-                                    "Bearing / weak range"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-bearing-wedge"></span>
-                                    "Bearing uncertainty fan"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-omni-halo"></span>
-                                    "Node omni activity"
-                                </span>
-                            </div>
+                            <location_legend::LocationLegend />
                         </div>
                     </section>
                     })}

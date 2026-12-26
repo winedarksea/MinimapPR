@@ -1,6 +1,8 @@
-use crate::event_text::location_evidence_text;
+mod linked_call;
+mod selected_bird;
+
 use crate::state::{
-    Alert, AppState, BirdEntity, CopRecord, CopSelection, Detection, NodeStatus, SelectedCopItem, Track, ZoneSpec,
+    Alert, AppState, CopRecord, CopSelection, Detection, NodeStatus, SelectedCopItem, Track, ZoneSpec,
 };
 use crate::ui::short_id;
 use crate::workspace::layout::clamp_dock_width;
@@ -93,7 +95,7 @@ fn render_selection_body(state: &AppState, item: SelectedCopItem) -> AnyView {
         CopRecord::Alert(alert) => render_alert(alert),
         CopRecord::Node(node) => render_node(node),
         CopRecord::Zone(zone) => render_zone(zone, &state.zone_occupancy.get()),
-        CopRecord::Bird(bird) => render_bird(bird),
+        CopRecord::Bird(bird) => view! { <selected_bird::SelectedBird bird /> }.into_any(),
     });
     view! { {no_longer_updating} {record} }.into_any()
 }
@@ -115,17 +117,6 @@ fn render_alert(alert: Alert) -> AnyView {
             <Kv label="Destination" value=alert.destination.unwrap_or_else(|| "-".to_string()) />
             <Kv label="Message" value=alert.message.unwrap_or_else(|| "-".to_string()) />
             <Kv label="Payload" value=payload />
-        </div>
-    }
-    .into_any()
-}
-
-/// Nothing selects a bird yet; 1E replaces this with its own section.
-fn render_bird(bird: BirdEntity) -> AnyView {
-    view! {
-        <div class="entity-inspector-body">
-            <Kv label="Label" value=bird.species_top_label.clone() />
-            <Kv label="Location" value=location_evidence_text(bird.location_evidence()).to_string() />
         </div>
     }
     .into_any()

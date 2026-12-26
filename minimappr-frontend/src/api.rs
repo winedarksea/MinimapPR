@@ -5,6 +5,7 @@ mod camera_calibration;
 mod detection_review;
 mod hass;
 mod http_failure;
+mod linked_call;
 mod overlays;
 mod polling;
 mod ptz;
@@ -18,6 +19,7 @@ pub use camera_calibration::{
 pub use detection_review::patch_detection_review;
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
+pub use linked_call::{get_linked_call, LinkedCallAnswer};
 pub use overlays::{
     delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
 };
