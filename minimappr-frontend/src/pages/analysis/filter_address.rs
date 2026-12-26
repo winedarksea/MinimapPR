@@ -1,6 +1,7 @@
 //! The filters of the Analysis pages live in the address and nowhere else, so
 //! a request, the text beside its answer and every link agree.
 
+use crate::address_bar::is_in_the_address_bar;
 use crate::analysis_filters::{unreadable_address_parts, AnalysisFilterValues, RollingWindow};
 use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::count_basis::basis_name;
@@ -152,18 +153,10 @@ fn write_time_zone_into_address(path: Memo<String>, raw_query: Memo<String>, nav
         if unreadable_address_parts(&query).iter().any(|part| part.starts_with(TIME_ZONE_ASSIGNMENT)) {
             return;
         }
-        // The router shows a followed link's page before it puts its address in the bar. Until
-        // then the bar holds the page the link is on, and replacing that would lose it.
         let replace = is_in_the_address_bar(&path, &query);
         let query = query_with_time_zone(&query, &browser_time_zone());
         navigate(&format!("{path}?{query}"), NavigateOptions { replace, scroll: false, ..Default::default() });
     });
-}
-
-fn is_in_the_address_bar(path: &str, raw_query: &str) -> bool {
-    let bar = window().location();
-    bar.pathname().is_ok_and(|shown| shown == path)
-        && bar.search().is_ok_and(|shown| shown.trim_start_matches('?') == raw_query.trim_start_matches('?'))
 }
 
 /// The period and basis stay unwritten: each page has its own default, the same everywhere.

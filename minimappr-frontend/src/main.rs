@@ -2,6 +2,7 @@
 // most COP modules are unreferenced there; that is expected, not dead code.
 #![cfg_attr(feature = "field-pwa", allow(dead_code, unused_imports))]
 
+mod address_bar;
 mod analysis_filters;
 mod api;
 mod audio;
@@ -28,8 +29,9 @@ mod url_encoding;
 mod workspace;
 mod ws;
 
+use address_bar::RedirectOutOfHistory;
 use leptos::prelude::*;
-use leptos_router::components::{ParentRoute, Redirect, Route, Router, Routes};
+use leptos_router::components::{ParentRoute, Route, Router, Routes};
 use leptos_router::path;
 use state::AppState;
 
@@ -62,7 +64,7 @@ fn App() -> impl IntoView {
                 <shell::StatusStrip />
                 <Routes fallback=NotFound>
                     // Root → /cop
-                    <Route path=path!("") view=|| view! { <Redirect path="/cop" /> } />
+                    <Route path=path!("") view=|| view! { <RedirectOutOfHistory path="/cop" /> } />
 
                     <Route path=path!("/cop") view=pages::cop::CopPage />
                     <Route path=path!("/review") view=pages::review::ReviewPage />
@@ -77,7 +79,7 @@ fn App() -> impl IntoView {
                     </ParentRoute>
 
                     <ParentRoute path=path!("/audio") view=pages::audio::AudioLayout>
-                        <Route path=path!("")            view=|| view! { <Redirect path="/audio/record" /> } />
+                        <Route path=path!("")            view=|| view! { <RedirectOutOfHistory path="/audio/record" /> } />
                         <Route path=path!("record")      view=pages::audio::recording::RecordingPage />
                         <Route path=path!("analysis")    view=pages::audio::AudioAnalysisPage />
                         <Route path=path!("d/:id")       view=pages::audio::AudioAnalysisPage />
