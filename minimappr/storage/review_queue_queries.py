@@ -64,7 +64,7 @@ class ReviewQueueQueriesMixin:
     ) -> ReviewQueuePage:
         where, parameters = scope.where()
         # The exact total reads every recent call.
-        async with self._analytics_snapshot(reads_many_calls=True) as db:
+        async with self._analytics_snapshot_for_period(scope.start_ns, scope.end_ns) as db:
             page = await read_detection_page(
                 db,
                 where=where,
@@ -72,6 +72,7 @@ class ReviewQueueQueriesMixin:
                 period_ns=(scope.start_ns, scope.end_ns),
                 limit=limit,
                 cursor=cursor,
+                most_calls_named=self._limits.calls_named_in_a_page_cursor,
             )
             alert_linked_ids = await _alert_linked_ids(db, [row["id"] for row in page.rows])
         calls = [_call(row, is_alert_linked=row["id"] in alert_linked_ids) for row in page.rows]
