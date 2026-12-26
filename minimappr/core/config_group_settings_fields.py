@@ -271,6 +271,9 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "effector_manual_hold_seconds",
         "effector_aim_max_target_age_seconds",
         "effector_aim_bearing_only_max_node_distance_m",
+        "effector_follow_reaim_interval_seconds",
+        "effector_follow_time_limit_seconds",
+        "effector_follow_minimum_turn_degrees",
     ),
     "system": (
         "log_level",

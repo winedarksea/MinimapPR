@@ -122,10 +122,8 @@ class AlertActionStoreMixin:
         rows = await self.fetch_between_batches("SELECT * FROM tracks WHERE id = ?", (track_id,))
         return self._row_to_track(rows[0]) if rows else None
 
-    async def newest_localized_detection_of_track(self, track_id: str) -> DetectionEvent | None:
+    async def newest_detection_of_track(self, track_id: str) -> DetectionEvent | None:
         rows = await self.fetch_between_batches(
-            "SELECT * FROM detections WHERE track_id = ? AND reporting_modality = 'localized' "
-            "ORDER BY timestamp_ns DESC LIMIT 1",
-            (track_id,),
+            "SELECT * FROM detections WHERE track_id = ? ORDER BY timestamp_ns DESC LIMIT 1", (track_id,)
         )
         return self._row_to_detection(rows[0]) if rows else None

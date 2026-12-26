@@ -35,6 +35,7 @@ ROUTINE_SKIP_REASONS = frozenset(
         SUPERSEDED_REASON,
         SHUT_DOWN_REASON,
         "held_by_manual",
+        "held_by_follow",
         "held_by_calibration",
         "stopped",
         "placed_at_node",

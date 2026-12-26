@@ -377,7 +377,9 @@
   min-width: 44px;
   min-height: 36px;
 }
-.ptz-stop-button {
+/* Red under the pointer too, where .btn-sm would turn blue. */
+.ptz-stop-button,
+.ptz-stop-button:hover {
   grid-area: stop;
   background: var(--md-sys-color-error);
   border-color: var(--md-sys-color-error);

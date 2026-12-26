@@ -1,19 +1,22 @@
 //! What people started on alerts from this page. Kept for the whole page and not in the
 //! card: a card is rebuilt when its list changes, and a camera may still be turning then.
 
-use super::action_text::{offer_name, CAMERA_DESTINATION};
-use crate::api::{get_alert_actions, patch_alert_status, run_alert_action, stop_ptz_node};
+use super::action_text::{
+    answer_text, offer_name, record_action_words, record_target_name, OutcomeTone, CAMERA_DESTINATION,
+};
+use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
 use crate::api::{ActionAnswer, ActionOffer, AlertActions, RequestProblem};
+use crate::camera_movements::{use_camera_movements, CameraMovement, CameraMovements, MovementPhase};
 use crate::state::{Alert, AppState};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::HashMap;
 
-/// A Stop can reach the server before the action it is meant for, so it is repeated until that one ends.
-const STOP_REPEAT_MS: u32 = 1_000;
-/// When Stop goes, the list moves up under the pointer. A press meant for Stop must not start an action.
+/// When a request ends, the list moves under the pointer. A late press must not start an action.
 const SETTLING_MS: u32 = 1_500;
+/// While a camera moves that this page did not ask for, nothing else tells when it ends.
+const MOVED_ELSEWHERE_CHECK_MS: u32 = 3_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusChange {
@@ -48,17 +51,11 @@ impl StatusChange {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct RequestedAction {
     number: u32,
+    action: String,
     pub name: String,
     pub requested_ms: f64,
     pub is_camera: bool,
-    /// The camera that Stop is for.
-    pub stoppable: Option<StoppableCamera>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct StoppableCamera {
-    pub id: String,
-    pub name: String,
+    pub camera_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,8 +69,10 @@ pub(super) struct AlertWork {
     pub running: Option<RequestedAction>,
     /// For a moment after a request ended nothing can be started.
     pub is_settling: bool,
-    pub outcome: Option<(RequestedAction, ActionAnswer)>,
-    pub stop_problem: Option<String>,
+    /// The last one, after all earlier ones of which nobody knows how they went.
+    pub outcomes: Vec<(RequestedAction, ActionAnswer)>,
+    /// Shown in the camera strip, and asked about until they end.
+    moved_elsewhere: Vec<CameraMovement>,
     pub is_status_change_pending: bool,
     pub status_change_problem: Option<String>,
 }
@@ -82,11 +81,20 @@ pub(super) struct AlertWork {
 pub struct AlertWorkBoard {
     by_alert_id: RwSignal<HashMap<String, AlertWork>>,
     request_count: StoredValue<u32>,
+    cameras: CameraMovements,
 }
 
-/// Call once in the app; views get it with `use_alert_work`.
+fn is_unknown(request: &RequestedAction, answer: &ActionAnswer) -> bool {
+    answer_text(answer, request.is_camera).tone == OutcomeTone::Unknown
+}
+
+/// Call once in the app, after `provide_camera_movements`; views get it with `use_alert_work`.
 pub fn provide_alert_work() {
-    provide_context(AlertWorkBoard { by_alert_id: RwSignal::new(HashMap::new()), request_count: StoredValue::new(0) });
+    provide_context(AlertWorkBoard {
+        by_alert_id: RwSignal::new(HashMap::new()),
+        request_count: StoredValue::new(0),
+        cameras: use_camera_movements(),
+    });
 }
 
 pub fn use_alert_work() -> AlertWorkBoard {
@@ -131,65 +139,142 @@ impl AlertWorkBoard {
 
     /// A list that is already shown stays until the answer is there.
     pub(super) fn load(self, alert_id: &str) {
+        self.change(alert_id, |work| work.load_problem = None);
+        self.load_quietly(alert_id);
+    }
+
+    fn load_quietly(self, alert_id: &str) {
         let load_number = self.change(alert_id, |work| {
             work.is_loading = true;
-            work.load_problem = None;
             work.load_number = work.load_number.wrapping_add(1);
             work.load_number
         });
         let alert_id = alert_id.to_string();
         spawn_local(async move {
             let answer = get_alert_actions(&alert_id).await;
-            self.change(&alert_id, |work| {
-                if work.load_number != load_number {
-                    return;
-                }
+            let is_newest = self.change(&alert_id, |work| work.load_number == load_number);
+            if !is_newest {
+                return;
+            }
+            self.follow_cameras_moved_elsewhere(&alert_id, answer.as_ref().ok());
+            let is_watched = self.change(&alert_id, |work| {
                 work.is_loading = false;
                 match answer {
-                    Ok(actions) => work.offered = Some(actions),
+                    Ok(actions) => {
+                        work.offered = Some(actions);
+                        work.load_problem = None;
+                    }
                     Err(problem) => work.load_problem = Some(problem),
                 }
+                !work.moved_elsewhere.is_empty()
             });
+            if !is_watched {
+                return;
+            }
+            TimeoutFuture::new(MOVED_ELSEWHERE_CHECK_MS).await;
+            if self.change(&alert_id, |work| work.load_number == load_number) {
+                self.load_quietly(&alert_id);
+            }
         });
     }
 
-    /// Sends one request. Nothing happens while another one for this alert runs or has just ended.
+    /// Shows the camera movements that another page asked for, or this one before it was
+    /// reloaded, and ends those that the history has as finished. `actions`: none when the
+    /// history could not be loaded.
+    fn follow_cameras_moved_elsewhere(self, alert_id: &str, actions: Option<&AlertActions>) {
+        let known = self.change(alert_id, |work| std::mem::take(&mut work.moved_elsewhere));
+        let Some(actions) = actions else {
+            let still_shown = known
+                .into_iter()
+                // One that a confirmed Stop ended is not asked for any more.
+                .filter(|movement| self.cameras.is_shown(&movement.key))
+                .map(|movement| CameraMovement { phase: MovementPhase::Unknown, ..movement })
+                .inspect(|movement| self.cameras.show(movement.clone()))
+                .collect();
+            self.change(alert_id, |work| work.moved_elsewhere = still_shown);
+            return;
+        };
+        // The request of this page is on the board already, and its row has no other mark.
+        let own_request = self.change(alert_id, |work| {
+            work.running.as_ref().map(|request| (request.action.clone(), request.camera_id.clone()))
+        });
+        let running: Vec<CameraMovement> = actions
+            .history
+            .iter()
+            .filter(|record| record.running && record.destination == CAMERA_DESTINATION)
+            .filter(|record| Some((record.action.clone(), record.target_id.clone())) != own_request)
+            .filter_map(|record| {
+                Some(CameraMovement {
+                    key: format!("row-{}", record.id),
+                    camera_id: record.target_id.clone()?,
+                    camera_name: record_target_name(record, &actions.actions)?,
+                    text: record_action_words(record),
+                    phase: MovementPhase::Running,
+                })
+            })
+            .collect();
+        for ended in known.iter().filter(|movement| !running.iter().any(|other| other.key == movement.key)) {
+            self.cameras.end(&ended.key);
+        }
+        for movement in &running {
+            self.cameras.show(movement.clone());
+        }
+        self.change(alert_id, |work| work.moved_elsewhere = running);
+    }
+
+    /// Sends one request. Nothing happens while another one for this alert runs or has just
+    /// ended, or while the camera is being stopped.
     pub(super) fn run(self, alert_id: &str, offer: &ActionOffer) {
         let is_camera = offer.destination == CAMERA_DESTINATION;
-        let target_name = offer.target_name.clone().or_else(|| offer.target_id.clone());
-        let stoppable = offer
-            .target_id
-            .clone()
-            .zip(target_name)
-            .filter(|_| is_camera)
-            .map(|(id, name)| StoppableCamera { id, name });
+        let camera_id = offer.target_id.clone().filter(|_| is_camera);
+        if camera_id.as_ref().is_some_and(|camera_id| self.cameras.is_stopping_untracked(camera_id)) {
+            return;
+        }
         self.request_count.update_value(|count| *count = count.wrapping_add(1));
         let request = RequestedAction {
             number: self.request_count.get_value(),
+            action: offer.action.clone(),
             name: offer_name(offer),
             requested_ms: js_sys::Date::now(),
             is_camera,
-            stoppable,
+            camera_id,
         };
         let has_started = self.change(alert_id, |work| {
             if work.running.is_some() || work.is_settling || !offer.available {
                 return false;
             }
             work.running = Some(request.clone());
-            work.outcome = None;
-            work.stop_problem = None;
+            // One without a known end may still be going on.
+            work.outcomes.retain(|(request, answer)| is_unknown(request, answer));
             true
         });
         if !has_started {
             return;
         }
+        let movement = request.camera_id.clone().map(|camera_id| CameraMovement {
+            key: format!("request-{}", request.number),
+            camera_name: offer.target_name.clone().unwrap_or_else(|| camera_id.clone()),
+            camera_id,
+            text: offer.label.clone(),
+            phase: MovementPhase::Running,
+        });
+        if let Some(movement) = &movement {
+            self.cameras.show(movement.clone());
+        }
         let (alert_id, action, target_id) = (alert_id.to_string(), offer.action.clone(), offer.target_id.clone());
         spawn_local(async move {
             let answer = run_alert_action(&alert_id, &action, target_id.as_deref()).await;
+            if let Some(movement) = movement {
+                if is_unknown(&request, &answer) {
+                    self.cameras.show(CameraMovement { phase: MovementPhase::Unknown, ..movement });
+                } else {
+                    self.cameras.end(&movement.key);
+                }
+            }
             let is_menu_open = self.change(&alert_id, |work| {
                 work.running = None;
                 work.is_settling = true;
-                work.outcome = Some((request, answer));
+                work.outcomes.push((request, answer));
                 work.is_menu_open
             });
             if is_menu_open {
@@ -197,34 +282,6 @@ impl AlertWorkBoard {
             }
             TimeoutFuture::new(SETTLING_MS).await;
             self.change(&alert_id, |work| work.is_settling = false);
-        });
-    }
-
-    /// Stops the camera now, and again until the running request of this page has ended.
-    pub(super) fn stop_camera(self, alert_id: &str, camera_id: &str) {
-        let running_number = move |alert_id: &str| {
-            self.by_alert_id.with_untracked(|works| {
-                works.get(alert_id).and_then(|work| work.running.as_ref()).map(|request| request.number)
-            })
-        };
-        let (alert_id, camera_id) = (alert_id.to_string(), camera_id.to_string());
-        let stopped_request = running_number(&alert_id);
-        spawn_local(async move {
-            loop {
-                let problem = stop_ptz_node(&camera_id, None).await.err();
-                self.change(&alert_id, |work| {
-                    work.stop_problem = problem.map(|reason| format!("Stop failed: {reason}"));
-                });
-                if stopped_request.is_none() {
-                    // It was asked for elsewhere; only the server knows how it went on.
-                    self.load(&alert_id);
-                    return;
-                }
-                TimeoutFuture::new(STOP_REPEAT_MS).await;
-                if running_number(&alert_id) != stopped_request {
-                    return;
-                }
-            }
         });
     }
 

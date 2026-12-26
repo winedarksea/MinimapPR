@@ -37,6 +37,7 @@ from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.like_pattern import json_string_member_like_patterns
 from minimappr.storage.retention_batching import SQLITE_ANALYSIS_ROW_LIMIT
 from minimappr.storage.retention_cleanup_store import RetentionCleanupStoreMixin
+from minimappr.storage.review_queue_queries import ReviewQueueQueriesMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.storage_limits import StorageLimits
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
@@ -107,6 +108,7 @@ class Storage(
     LabelDetailQueriesMixin,
     AnalyticsDetectionListQueriesMixin,
     HeatmapQueriesMixin,
+    ReviewQueueQueriesMixin,
 ):
     def __init__(self, db_path: Path, *, limits: StorageLimits = StorageLimits()) -> None:
         self.db_path = db_path

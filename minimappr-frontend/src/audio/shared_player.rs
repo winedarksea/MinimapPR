@@ -106,7 +106,12 @@ impl SharedPlayer {
     fn explain_error(self) {
         let Some(url) = self.clip.with_untracked(|clip| clip.as_ref().map(|clip| clip.url.clone())) else { return };
         let turn = self.turn.get_value();
-        spawn_local(async move { self.fail(turn, find_clip_failure(&url).await) });
+        spawn_local(async move {
+            let failure = find_clip_failure(&url).await.unwrap_or_else(|| ClipFailure::LoadFailed {
+                reason: "it arrived, but the browser could not play it".to_string(),
+            });
+            self.fail(turn, failure);
+        });
     }
 
     /// At the end, or when another element or the keyboard's media key paused it.

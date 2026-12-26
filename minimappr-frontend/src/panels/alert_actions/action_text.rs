@@ -34,15 +34,18 @@ fn name_with_target(action: &str, target: Option<&str>) -> String {
     }
 }
 
-/// A row of the history does not have the label of its time, which depends on where the camera pointed.
-pub fn record_name(record: &ActionRecord, offers: &[ActionOffer]) -> String {
-    let action = match record.action.as_str() {
+pub fn record_action_words(record: &ActionRecord) -> String {
+    match record.action.as_str() {
         "point_camera" => "Point camera".to_string(),
         PHOTO_ACTION => "Point camera and save photo".to_string(),
         "send_to_home_assistant" => "Send to Home Assistant".to_string(),
         other => other.replace('_', " "),
-    };
-    name_with_target(&action, record_target_name(record, offers).as_deref())
+    }
+}
+
+/// A row of the history does not have the label of its time, which depends on where the camera pointed.
+pub fn record_name(record: &ActionRecord, offers: &[ActionOffer]) -> String {
+    name_with_target(&record_action_words(record), record_target_name(record, offers).as_deref())
 }
 
 pub fn record_target_name(record: &ActionRecord, offers: &[ActionOffer]) -> Option<String> {
