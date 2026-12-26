@@ -20,7 +20,6 @@ pub fn encode_uri_component_pure(value: &str) -> String {
 
 /// Decode one query value; `+` is a space, as browsers write it in forms.
 /// `None` for a broken escape or bytes that are not UTF-8.
-#[allow(dead_code)] // Used by `analysis_filters`, which 1G is the first to use.
 pub fn decode_query_component(value: &str) -> Option<String> {
     let mut decoded = Vec::with_capacity(value.len());
     let mut bytes = value.bytes();

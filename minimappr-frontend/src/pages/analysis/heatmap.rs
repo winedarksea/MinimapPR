@@ -1,5 +1,6 @@
 use crate::map::bindings as lfi;
-use crate::pages::analysis::AnalysisFilters;
+use crate::analysis_filters::RollingWindow;
+use crate::pages::analysis::filter_address::{AnalysisFilters, AnalysisPage, WindowButton};
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -22,12 +23,9 @@ struct HeatmapResponse {
 
 #[component]
 pub fn GeoHeatmapView() -> impl IntoView {
-    let window = RwSignal::new("1h".to_string());
     let error: RwSignal<Option<String>> = RwSignal::new(None);
     let count = RwSignal::new(0usize);
-    let classifier = use_context::<AnalysisFilters>()
-        .expect("AnalysisFilters context provided by AnalysisLayout")
-        .classifier;
+    let filters = use_context::<AnalysisFilters>().expect("AnalysisFilters context provided by AnalysisLayout");
 
     // Init the MapLibre map then invalidate size so flex layout dimensions settle.
     Effect::new(move |init_done: Option<bool>| {
@@ -43,7 +41,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
     });
 
     let reload = {
-        move |w: String, cls: Option<String>| {
+        move |w: &'static str, cls: Option<String>| {
             error.set(None);
             let mut url = format!("/api/v1/analytics/heatmap?window={w}&bin=0.0001&max_bins=5000");
             if let Some(c) = cls {
@@ -86,9 +84,9 @@ pub fn GeoHeatmapView() -> impl IntoView {
     };
 
     Effect::new(move |_| {
-        let w = window.get();
-        let cls = classifier.get();
-        reload(w, cls);
+        if filters.is_open(AnalysisPage::Heatmap) {
+            reload(filters.rolling_window().as_parameter(), filters.classifier.get());
+        }
     });
 
     // Clean up heatmap when view unmounts to avoid leftover layers on COP map.
@@ -99,11 +97,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
     view! {
         <div class="heatmap-view">
             <div class="daily-toolbar">
-                <WindowButton window=window label="1h" />
-                <WindowButton window=window label="24h" />
-                <WindowButton window=window label="7d" />
-                <WindowButton window=window label="30d" />
-                <WindowButton window=window label="365d" />
+                {RollingWindow::ALL.map(|window| view! { <WindowButton filters window /> }).collect_view()}
                 <span class="daily-window-label">
                     {move || format!("{} bins", count.get())}
                 </span>
@@ -124,17 +118,5 @@ pub fn GeoHeatmapView() -> impl IntoView {
                 }}
             </div>
         </div>
-    }
-}
-
-#[component]
-fn WindowButton(window: RwSignal<String>, label: &'static str) -> impl IntoView {
-    let is_active = move || window.get() == label;
-    view! {
-        <button
-            class="btn-sm"
-            class:active=is_active
-            on:click=move |_| window.set(label.to_string())
-        >{label}</button>
     }
 }

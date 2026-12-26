@@ -1,19 +1,24 @@
-use crate::browser_time_zone::browser_time_zone;
-use crate::pages::analysis::AnalysisFilters;
-use gloo_net::http::Request;
+use crate::analysis_filters::{AnalysisPeriod, CalendarDay, RollingWindow};
+use crate::pages::analysis::answer::{load_analysis_answer, AnalysisAnswer};
+use crate::pages::analysis::filter_address::{shared_request_parameters, AnalysisFilters, AnalysisPage};
+use crate::pages::analysis::hour_headings::{date_and_minute, hour_headings, HourHeading};
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use serde::Deserialize;
+
+const NARROWEST_HOUR_COLUMN: &str = "28px";
+/// Room for "−05:00" under a repeated hour.
+const NARROWEST_HOUR_COLUMN_WITH_OFFSET: &str = "40px";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct DailyResponse {
     mode: String,
     tz: String,
-    hours: usize,
-    #[serde(default)]
+    /// The current date in `tz`.
+    today: String,
     start: String,
-    #[serde(default)]
     end: String,
+    /// Local start of every bucket with its offset; as many as each row of
+    /// `counts`: 23 to 25 for a calendar day.
     bucket_starts: Vec<String>,
     labels: Vec<String>,
     counts: Vec<Vec<u32>>,
@@ -21,80 +26,75 @@ struct DailyResponse {
     bucket_totals: Vec<u32>,
 }
 
-/// Rolling-24h detection matrix. X = 24 hour buckets ending at the current hour,
-/// Y = detection labels. Rendered as a CSS Grid for accessibility + trivial layout.
+impl DailyResponse {
+    fn period_text(&self) -> String {
+        if self.mode == "calendar" {
+            let day = self.start.get(..10).unwrap_or(&self.start);
+            format!("{day} · time zone {}", self.tz)
+        } else {
+            let (start, end) = (date_and_minute(&self.start), date_and_minute(&self.end));
+            format!("Last {} hours, {start} to {end} · time zone {}", self.bucket_starts.len(), self.tz)
+        }
+    }
+}
+
+/// Detections per label and hour: the 24 hours up to now, or one local day
+/// (`day=` in the address). A CSS grid for accessibility and simple layout.
 #[component]
 pub fn DailyDetectionsView() -> impl IntoView {
-    // Offset in days from "now rolling 24h" — 0 = today rolling, 1 = yesterday's 24h, etc.
-    let day_offset = RwSignal::new(0i64);
-    let data: RwSignal<Option<DailyResponse>> = RwSignal::new(None);
-    let loading = RwSignal::new(false);
-    let error: RwSignal<Option<String>> = RwSignal::new(None);
-    let classifier = use_context::<AnalysisFilters>()
-        .expect("AnalysisFilters context provided by AnalysisLayout")
-        .classifier;
+    let filters = use_context::<AnalysisFilters>().expect("AnalysisFilters context provided by AnalysisLayout");
+    let request_address = Memo::new(move |_| {
+        filters.is_open(AnalysisPage::Daily).then(|| {
+            let values = filters.values();
+            let period = match values.period {
+                AnalysisPeriod::Rolling(_) => "hours=24".to_string(),
+                AnalysisPeriod::Day(day) => format!("date={}", day.as_iso()),
+            };
+            format!("/api/v1/analytics/daily?{period}{}", shared_request_parameters(&values))
+        })
+    });
+    let answer = load_analysis_answer::<DailyResponse>(request_address);
 
-    // Use browser's detected tz (falls back to UTC if Intl is unavailable).
-    let tz = browser_time_zone();
-
-    let fetch_data = {
-        let tz = tz.clone();
-        move |offset: i64, cls: Option<String>| {
-            loading.set(true);
-            error.set(None);
-            let end_iso = iso_hour_offset(-offset * 24);
-            let mut url = format!(
-                "/api/v1/analytics/daily?end={}&hours=24&tz={}",
-                js_sys::encode_uri_component(&end_iso),
-                js_sys::encode_uri_component(&tz),
-            );
-            if let Some(c) = cls {
-                url.push_str(&format!("&classifier={}", js_sys::encode_uri_component(&c)));
-            }
-            spawn_local(async move {
-                match Request::get(&url).send().await {
-                    Ok(resp) if resp.ok() => match resp.json::<DailyResponse>().await {
-                        Ok(d) => {
-                            data.set(Some(d));
-                            error.set(None);
-                        }
-                        Err(e) => error.set(Some(format!("parse: {e}"))),
-                    },
-                    Ok(resp) => error.set(Some(format!("HTTP {}", resp.status()))),
-                    Err(e) => error.set(Some(e.to_string())),
-                }
-                loading.set(false);
-            });
-        }
-    };
-
-    // Initial fetch + refetch when offset or classifier filter changes.
+    // The server's, because the zone need not be the browser's. Kept while the next answer loads.
+    let today = RwSignal::new(None::<CalendarDay>);
     Effect::new(move |_| {
-        let offset = day_offset.get();
-        let cls = classifier.get();
-        fetch_data(offset, cls);
+        if let AnalysisAnswer::Loaded(daily) = answer.get() {
+            today.set(CalendarDay::from_iso(&daily.today));
+        }
     });
 
-    let on_prev = move |_| day_offset.update(|v| *v += 1);
-    let on_today = move |_| day_offset.set(0);
-    let on_next = move |_| {
-        day_offset.update(|v| {
-            if *v > 0 {
-                *v -= 1
-            }
-        })
+    let chosen_day = move || match filters.values().period {
+        AnalysisPeriod::Day(day) => Some(day),
+        AnalysisPeriod::Rolling(_) => None,
+    };
+    let previous_day = move || chosen_day().or(today.get()).and_then(CalendarDay::previous);
+    let show = move |period| filters.change(|values| values.period = period);
+    let show_now = move || show(AnalysisPeriod::Rolling(RollingWindow::OneDay));
+    let on_previous = move |_| {
+        if let Some(day) = previous_day() {
+            show(AnalysisPeriod::Day(day));
+        }
+    };
+    let on_next = move |_| match chosen_day().and_then(CalendarDay::next) {
+        Some(day) if today.get().is_none_or(|today| day < today) => show(AnalysisPeriod::Day(day)),
+        _ => show_now(),
     };
 
     view! {
         <div class="daily-view">
             <div class="daily-toolbar">
-                <button class="btn-sm" on:click=on_prev title="Shift window back 24h">
+                <button
+                    class="btn-sm"
+                    on:click=on_previous
+                    disabled=move || previous_day().is_none()
+                    title="Show the calendar day before"
+                >
                     "◀ Prev day"
                 </button>
                 <button
                     class="btn-sm"
-                    on:click=on_today
-                    disabled=move || day_offset.get() == 0
+                    on:click=move |_| show_now()
+                    disabled=move || chosen_day().is_none()
                     title="Rolling 24 hours ending now"
                 >
                     "Today (rolling 24h)"
@@ -102,39 +102,44 @@ pub fn DailyDetectionsView() -> impl IntoView {
                 <button
                     class="btn-sm"
                     on:click=on_next
-                    disabled=move || day_offset.get() == 0
-                    title="Shift window forward 24h"
+                    disabled=move || chosen_day().is_none()
+                    title="Show the calendar day after"
                 >
                     "Next day ▶"
                 </button>
                 <span class="daily-window-label">
-                    {move || match data.get() {
-                        Some(d) => format!("{} · tz {}", d.start, d.tz),
-                        None    => "—".into(),
+                    {move || match answer.get() {
+                        AnalysisAnswer::Loaded(daily) => daily.period_text(),
+                        AnalysisAnswer::Loading | AnalysisAnswer::Failed(_) => "—".into(),
                     }}
                 </span>
-                <span class="daily-loading" class:visible=move || loading.get()>"loading…"</span>
-                <span class="daily-error">{move || error.get().unwrap_or_default()}</span>
+                <span
+                    class="daily-loading"
+                    class:visible=move || answer.with(|answer| *answer == AnalysisAnswer::Loading)
+                >"loading…"</span>
+                <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
             </div>
 
-            {move || {
-                let Some(d) = data.get() else {
-                    return view! { <div class="empty-state">"No data yet"</div> }.into_any();
-                };
-                if d.labels.is_empty() {
-                    return view! {
-                        <div class="empty-state">"No detections in this 24h window"</div>
-                    }.into_any();
+            {move || match answer.get() {
+                AnalysisAnswer::Loading => view! { <div class="empty-state">"Loading…"</div> }.into_any(),
+                AnalysisAnswer::Failed(_) => ().into_any(),
+                AnalysisAnswer::Loaded(daily) if daily.labels.is_empty() => {
+                    view! { <div class="empty-state">"No detections in this period"</div> }.into_any()
                 }
-                view! { <DailyMatrix data=d /> }.into_any()
+                AnalysisAnswer::Loaded(daily) => view! { <DailyMatrix data=daily /> }.into_any(),
             }}
         </div>
     }
 }
 
+/// Date, hour and offset, for the texts that have room for them.
+fn hour_name(headings: &[HourHeading], index: usize) -> String {
+    headings.get(index).map(|heading| heading.full.clone()).unwrap_or_default()
+}
+
 #[component]
 fn DailyMatrix(data: DailyResponse) -> impl IntoView {
-    let num_buckets = data.hours;
+    let headings = hour_headings(&data.bucket_starts);
     let max_bucket_total = data.bucket_totals.iter().copied().max().unwrap_or(1).max(1);
     let max_cell = data
         .counts
@@ -144,13 +149,12 @@ fn DailyMatrix(data: DailyResponse) -> impl IntoView {
         .max()
         .unwrap_or(1)
         .max(1);
-    let hour_labels: Vec<String> = data
-        .bucket_starts
-        .iter()
-        .map(|iso| extract_hour_label(iso))
-        .collect();
-
-    let grid_cols = format!("repeat({}, minmax(28px, 1fr))", num_buckets);
+    let narrowest_column = if headings.iter().any(|heading| heading.offset.is_some()) {
+        NARROWEST_HOUR_COLUMN_WITH_OFFSET
+    } else {
+        NARROWEST_HOUR_COLUMN
+    };
+    let grid_cols = format!("repeat({}, minmax({narrowest_column}, 1fr))", headings.len());
     let counts = data.counts.clone();
     let labels = data.labels.clone();
     let label_totals = data.label_totals.clone();
@@ -165,7 +169,7 @@ fn DailyMatrix(data: DailyResponse) -> impl IntoView {
                         let t = *total;
                         let frac = (t as f64) / (max_bucket_total as f64);
                         let h = (frac * 56.0).max(if t > 0 { 2.0 } else { 0.0 });
-                        let title = format!("{}: {} detections", hour_labels[i], t);
+                        let title = format!("{}: {} detections", hour_name(&headings, i), t);
                         view! {
                             <div class="hist-cell" title=title>
                                 <div class="hist-bar" style:height=format!("{:.0}px", h)></div>
@@ -176,8 +180,11 @@ fn DailyMatrix(data: DailyResponse) -> impl IntoView {
 
                 // Hour axis row.
                 <div class="daily-grid-row daily-hour-axis" style:grid-template-columns=grid_cols.clone()>
-                    {hour_labels.iter().map(|h| view! {
-                        <span class="hour-tick">{h.clone()}</span>
+                    {headings.iter().map(|heading| view! {
+                        <span class="hour-tick" title=heading.full.clone()>
+                            {heading.clock.clone()}
+                            {heading.offset.clone().map(|offset| view! { <span class="hour-offset">{offset}</span> })}
+                        </span>
                     }).collect_view()}
                 </div>
 
@@ -197,7 +204,7 @@ fn DailyMatrix(data: DailyResponse) -> impl IntoView {
                                 let c = *count;
                                 let intensity = if max_cell > 0 { (c as f64 / max_cell as f64).clamp(0.0, 1.0) } else { 0.0 };
                                 let alpha = if c == 0 { 0.0 } else { (0.18 + intensity * 0.82).min(1.0) };
-                                let hour = hour_labels.get(col).cloned().unwrap_or_default();
+                                let hour = hour_name(&headings, col);
                                 let lbl = label.clone();
                                 let aria = format!("label {lbl} hour {hour} count {c}");
                                 let title = format!("{lbl} · {hour} · {c}");
@@ -219,21 +226,4 @@ fn DailyMatrix(data: DailyResponse) -> impl IntoView {
             </div>
         </div>
     }
-}
-
-/// Hour label from ISO timestamp like "2026-04-18T09:00:00+00:00" → "09".
-fn extract_hour_label(iso: &str) -> String {
-    iso.split('T')
-        .nth(1)
-        .and_then(|t| t.get(..2))
-        .unwrap_or("--")
-        .to_string()
-}
-
-/// Return ISO-8601 UTC timestamp of "now + offset_hours", e.g. "2026-04-18T12:34:56Z".
-fn iso_hour_offset(offset_hours: i64) -> String {
-    let now_ms = js_sys::Date::now();
-    let ms = now_ms + (offset_hours as f64) * 3_600_000.0;
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    d.to_iso_string().as_string().unwrap_or_default()
 }
