@@ -130,6 +130,12 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 - With too few or bunched tags the fit takes the mount as level and says so
   (`level_mount_reason`). Above 3 degrees average error it saves nothing and names the
   worst tag (`measurements_disagree:<tag>`).
+- **Measured on the RLC-823S1 (2026-12-25, tags 1.1 to 2.7 m away, tape and compass fit).**
+  - Tags left out of the fit: 2.2 and 2.6 degrees off (tag 0, with the other three all more than
+    30 degrees to one side) and 1.8 and 1.9 (tag 1). This includes the tape error, about 1 degree
+    per 2.5 cm at 1.4 m. The two directions of approach differed by less than 0.5 degrees.
+  - Tags used in the fit: 0.4 to 0.8 degrees off.
+  - True north is known to about 3 degrees only, because it came from a compass.
 - **The motor count can shift by itself.** On the RLC-823S1 it once did so by about 480 counts
   (108 degrees), probably during a turn some hours after a power cut. It could not be
   reproduced; over 15 further turns the count matched the picture within about a degree.
