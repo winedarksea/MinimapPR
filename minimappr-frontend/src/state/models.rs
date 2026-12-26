@@ -191,6 +191,19 @@ pub struct PtzStatusData {
     pub last_seen_ns: Option<i64>,
     pub active_track_id: Option<String>,
     pub failure_reason: Option<String>,
+    pub follow: Option<PtzFollowData>,
+}
+
+/// The track that a camera follows, or followed last.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
+pub struct PtzFollowData {
+    pub active: bool,
+    pub label: Option<String>,
+    /// It ends then at the latest.
+    pub until_ns: Option<i64>,
+    pub ended_ns: Option<i64>,
+    pub ended_reason: Option<String>,
+    pub ended_reason_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

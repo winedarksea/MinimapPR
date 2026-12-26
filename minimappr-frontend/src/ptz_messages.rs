@@ -49,6 +49,7 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "camera_shut_down" => "The camera was removed or the server stopped.",
         "missing_node_id" => "The rule does not name a camera.",
         "unknown_action_type" => "The rule has an action type cameras do not know.",
+        "held_by_follow" => "The camera is following a track for someone, so it was left alone.",
         "held_by_calibration" => "Calibration is using the camera.",
         "manual_control_unsupported" => "This camera has no manual controls here.",
         "stop_unsupported" => "This camera cannot be stopped from here.",

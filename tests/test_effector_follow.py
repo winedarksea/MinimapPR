@@ -341,7 +341,8 @@ def test_an_update_that_does_not_say_how_it_was_measured_is_not_aimed_at(server:
         put_track(server, 60.0, range_mode=None)
         time.sleep(0.1)
     assert len(camera.starts) == already
-    assert_ended(server, camera, "track_lost")
+    assert "distance is not measured" in newest_row(server)["reason"], "the track itself is not lost"
+    assert_ended(server, camera, "track_not_measured")
 
 
 def test_another_track_of_the_same_species_does_not_take_over(server: TestClient, camera) -> None:

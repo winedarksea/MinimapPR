@@ -356,6 +356,7 @@
 .effector-live-view-img.is-front { visibility: visible; }
 .effector-live-view-frame.is-clickable { cursor: crosshair; }
 .ptz-angle-readout { font-variant-numeric: tabular-nums; }
+.ptz-follow-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .ptz-controls {
   display: flex;
   flex-wrap: wrap;

@@ -32,6 +32,6 @@ FOLLOW_ENDINGS_IN_WORDS = {
     TRACK_LOST: "The track was lost: nothing was heard from it recently.",
     TRACK_HEARD_ONLY: "The track is still heard, but not located any more.",
     TRACK_DIRECTION_ONLY: "Only the direction of the track is known, not its place.",
-    TRACK_NOT_MEASURED: "Nothing says that the distance of the track was measured.",
+    TRACK_NOT_MEASURED: "The track is still heard, but its distance is not measured now, so its place is not known.",
     NO_TRACK: "This alert has no track to follow.",
 }
