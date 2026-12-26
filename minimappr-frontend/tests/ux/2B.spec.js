@@ -269,12 +269,17 @@ test("the share is that of all calls", async ({ page, open, scene }) => {
 });
 
 for (const [start, rowSelector] of [["daily", ".daily-matrix-row"], ["labels", "tbody tr"]]) {
-  test(`from ${start}, a name opens its history and a second link its heatmap, with the filters`, async ({ page, open, api }) => {
+  test(`from ${start}, a name opens its history and a second link its heatmap, with the filters`, async ({ page, open, api, scene }) => {
     await open(`/analysis/${start}?window=7d&classifier=birdnet&basis=model&tz=America%2FChicago`);
-    const kept = { window: "7d", classifier: "birdnet", basis: "model", tz: "America/Chicago" };
+    // Daily shows its own hours, whatever period the other pages have.
+    const daily = scene.analytics_daily;
+    const isDaily = start === "daily";
+    const period = isDaily ? { window: null, start: daily.start, end: daily.end } : { window: "7d", start: null, end: null };
+    const periodText = isDaily ? "2026-06-09 11:00 −05:00 to 2026-06-10 11:00 −05:00" : "Last 7 days";
+    const kept = { ...period, classifier: "birdnet", basis: "model", tz: "America/Chicago" };
     const row = page.locator(rowSelector).filter({ hasText: "American Robin" });
     await row.getByRole("link", { name: "Heatmap of American Robin" }).click();
-    await expect(page.locator(".analysis-filter-summary")).toContainText("American Robin · Last 7 days · classifier birdnet");
+    await expect(page.locator(".analysis-filter-summary")).toContainText(`American Robin · ${periodText} · classifier birdnet`);
     await expect.poll(() => api.requestsTo(HEATMAP).length).toBe(1);
     expect(asked(last(api.requestsTo(HEATMAP)), "label", ...Object.keys(kept))).toEqual({ label: "American Robin", ...kept });
     await page.goBack();

@@ -1,9 +1,10 @@
 //! The filters of the Analysis pages live in the address and nowhere else, so
 //! a request, the text beside its answer and every link agree.
 
-use crate::analysis_filters::{AnalysisFilterValues, RollingWindow};
+use crate::analysis_filters::{unreadable_address_parts, AnalysisFilterValues, RollingWindow};
 use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::count_basis::basis_name;
+use crate::pages::analysis::keyboard_place::FollowedLinks;
 use crate::url_encoding::{decode_path_part, encode_uri_component_pure};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_location, use_navigate};
@@ -14,6 +15,7 @@ pub const LABEL_HISTORY_PATH: &str = "/analysis/labels/";
 pub const HEATMAP_PATH: &str = "/analysis/heatmap";
 pub const CALLS_PATH: &str = "/analysis/calls";
 const TIME_ZONE_PARAMETER: &str = "tz";
+const TIME_ZONE_ASSIGNMENT: &str = "tz=";
 /// They belong to the count that was opened, not to the next page.
 const TIME_SPAN_PARAMETERS: [&str; 2] = ["start", "end"];
 
@@ -57,6 +59,7 @@ pub struct AnalysisFilters {
     path: Memo<String>,
     raw_query: Memo<String>,
     navigate: StoredValue<Navigate, LocalStorage>,
+    followed_links: FollowedLinks,
 }
 
 impl AnalysisFilters {
@@ -78,6 +81,7 @@ impl AnalysisFilters {
             path,
             raw_query,
             navigate: StoredValue::new_local(navigate),
+            followed_links: FollowedLinks::new(),
         }
     }
 
@@ -98,9 +102,27 @@ impl AnalysisFilters {
         self.open(&format!("{}?{}", self.path.get_untracked(), values.to_query_string()), false);
     }
 
+    /// The parts of the address the pages had to leave out, as they are written there.
+    pub fn unreadable_parts(self) -> Vec<String> {
+        self.raw_query.with(|query| unreadable_address_parts(query))
+    }
+
+    pub fn follow_link(self, address: &str) {
+        self.followed_links.remember(self.path.get_untracked(), address.to_string());
+        self.open(address, true);
+    }
+
+    pub fn focus_heading_when_shown(self, heading: NodeRef<leptos::html::H2>) {
+        self.followed_links.focus_heading_when_shown(heading);
+    }
+
+    pub fn focus_followed_link_when_shown(self, links: NodeRef<leptos::html::Div>) {
+        self.followed_links.focus_followed_link_when_shown(self.path.get_untracked(), links);
+    }
+
     /// Go to an address of this app as it is written. A click on a plain link
     /// decodes the path on its way to the address bar, which breaks `%`.
-    pub fn open(self, address: &str, scroll: bool) {
+    fn open(self, address: &str, scroll: bool) {
         self.navigate.with_value(|navigate| navigate(address, NavigateOptions { scroll, ..Default::default() }));
     }
 
@@ -126,9 +148,22 @@ fn write_time_zone_into_address(path: Memo<String>, raw_query: Memo<String>, nav
         if AnalysisFilterValues::from_query_string(&query, page.default_window()).time_zone.is_some() {
             return;
         }
+        // An unreadable zone stays: the notice about it reads the address.
+        if unreadable_address_parts(&query).iter().any(|part| part.starts_with(TIME_ZONE_ASSIGNMENT)) {
+            return;
+        }
+        // The router shows a followed link's page before it puts its address in the bar. Until
+        // then the bar holds the page the link is on, and replacing that would lose it.
+        let replace = is_in_the_address_bar(&path, &query);
         let query = query_with_time_zone(&query, &browser_time_zone());
-        navigate(&format!("{path}?{query}"), NavigateOptions { replace: true, scroll: false, ..Default::default() });
+        navigate(&format!("{path}?{query}"), NavigateOptions { replace, scroll: false, ..Default::default() });
     });
+}
+
+fn is_in_the_address_bar(path: &str, raw_query: &str) -> bool {
+    let bar = window().location();
+    bar.pathname().is_ok_and(|shown| shown == path)
+        && bar.search().is_ok_and(|shown| shown.trim_start_matches('?') == raw_query.trim_start_matches('?'))
 }
 
 /// The period and basis stay unwritten: each page has its own default, the same everywhere.

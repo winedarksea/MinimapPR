@@ -323,7 +323,14 @@
   font-size: var(--md-sys-typescale-label-medium-size);
 }
 
-.classifier-filter-error {
+/* Headings that look like the toolbar's other text */
+.call-list-name,
+.label-detail-name {
+  margin-block: 0;
+  font-weight: inherit;
+}
+.classifier-filter-error,
+.unreadable-address-notice {
   color: var(--mmp-sys-color-danger);
   font-size: var(--md-sys-typescale-label-medium-size);
 }
@@ -333,7 +340,8 @@
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-medium-size);
 }
-.analysis-count-summary {
+.analysis-count-summary,
+.unreadable-address-notice {
   margin: 0;
 }
 .heatmap-map-wrap {

@@ -171,13 +171,15 @@ pub fn CallListView() -> impl IntoView {
     let next_page = Memo::new(move |_| {
         listed.with(|listed| listed.as_ref().map_or(NextPage::NotAsked, |listed| listed.next_page.clone()))
     });
+    let heading = NodeRef::<leptos::html::H2>::new();
+    filters.focus_heading_when_shown(heading);
 
     view! {
         <div class="labels-view">
             <div class="daily-toolbar">
-                <span class="daily-window-label call-list-name">
+                <h2 class="daily-window-label call-list-name" tabindex="-1" node_ref=heading>
                     {move || label.get().unwrap_or_else(|| "All labels".into())}
-                </span>
+                </h2>
                 {move || label.get().map(|label| {
                     let history_address = {
                         let label = label.clone();

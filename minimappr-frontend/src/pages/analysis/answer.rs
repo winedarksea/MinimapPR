@@ -1,6 +1,7 @@
 //! Loads the answer to the filters now in the address.
 
-use gloo_net::http::{Request, Response};
+use crate::api::{send_within, Answer, FEED_REQUEST_TIMEOUT_MS};
+use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
@@ -60,23 +61,20 @@ where
 }
 
 pub async fn fetch_analysis_answer<T: DeserializeOwned>(address: &str) -> Result<T, LoadFailure> {
-    let response = Request::get(address)
-        .send()
+    let answer = send_within(FEED_REQUEST_TIMEOUT_MS, Request::get(address), None)
         .await
-        .map_err(|error| LoadFailure { status: None, reason: format!("Could not load: {error}") })?;
-    let status = Some(response.status());
-    if !response.ok() {
-        return Err(LoadFailure { status, reason: refusal_text(&response).await });
+        .map_err(|reason| LoadFailure { status: None, reason: format!("Could not load: {reason}") })?;
+    let status = Some(answer.status);
+    if !answer.is_ok() {
+        return Err(LoadFailure { status, reason: refusal_text(&answer) });
     }
-    response
-        .json::<T>()
-        .await
+    serde_json::from_str(&answer.body)
         .map_err(|error| LoadFailure { status, reason: format!("Unreadable answer: {error}") })
 }
 
-async fn refusal_text(response: &Response) -> String {
-    let status = response.status();
-    match response.json::<Refusal>().await {
+fn refusal_text(answer: &Answer) -> String {
+    let status = answer.status;
+    match serde_json::from_str::<Refusal>(&answer.body) {
         Ok(refusal) => format!("{} (HTTP {status})", refusal.detail),
         Err(_) => format!("Could not load (HTTP {status})"),
     }

@@ -49,6 +49,8 @@ pub fn LabelDetailView() -> impl IntoView {
     let heatmap_address = Signal::derive(move || {
         label.get().map(|label| label_heatmap_address(&filters.values(), &label)).unwrap_or_default()
     });
+    let heading = NodeRef::<leptos::html::H2>::new();
+    filters.focus_heading_when_shown(heading);
 
     view! {
         <div class="labels-view">
@@ -56,9 +58,9 @@ pub fn LabelDetailView() -> impl IntoView {
                 <A href=move || filters.address_with_filters("/analysis/labels")>
                     <span class="btn-sm">"← All labels"</span>
                 </A>
-                <span class="daily-window-label label-detail-name">
+                <h2 class="daily-window-label label-detail-name" tabindex="-1" node_ref=heading>
                     {move || label.get().unwrap_or_else(|| "The address names no label".into())}
-                </span>
+                </h2>
                 <Show when=move || label.with(Option::is_some)>
                     <AddressLink
                         filters

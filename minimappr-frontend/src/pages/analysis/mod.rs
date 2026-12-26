@@ -8,6 +8,7 @@ mod filter_address;
 mod filter_controls;
 pub mod heatmap;
 mod hour_headings;
+mod keyboard_place;
 mod label_history;
 pub mod labels;
 mod links;
@@ -72,11 +73,27 @@ pub fn AnalysisLayout() -> impl IntoView {
                     }}
                 </span>
             </div>
+            <UnreadableAddressNotice filters />
             <count_basis::CountBasisChoice filters />
             <div class="page-content">
                 <Outlet />
             </div>
         </div>
+    }
+}
+
+/// Without it, a page would show other calls than its address asks for and not say so.
+#[component]
+fn UnreadableAddressNotice(filters: AnalysisFilters) -> impl IntoView {
+    let parts = Memo::new(move |_| filters.unreadable_parts());
+    move || {
+        let parts = parts.get();
+        let what = if parts.len() == 1 { "This part" } else { "These parts" };
+        (!parts.is_empty()).then(|| view! {
+            <p class="unreadable-address-notice" role="alert">
+                {format!("{what} of the address could not be read, and the page does without: {}", parts.join(", "))}
+            </p>
+        })
     }
 }
 
