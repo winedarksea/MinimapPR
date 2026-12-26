@@ -6,6 +6,7 @@ mod hass;
 mod overlays;
 mod polling;
 mod ptz;
+mod refusal_text;
 mod rules;
 mod transcript_feed;
 
@@ -21,6 +22,7 @@ pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node,
 };
+pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel};
 pub(crate) use transcript_feed::upsert_transcript_line;
 
