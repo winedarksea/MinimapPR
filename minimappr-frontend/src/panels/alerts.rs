@@ -2,6 +2,7 @@ use crate::event_text::{age_class, age_text};
 use crate::panels::alert_audio::AlertAudio;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
+use crate::panels::row_focus::keep_focus_while_rows_move;
 use crate::ptz_messages::describe_camera_alert;
 use crate::state::{Alert, AppState, CopItemKind};
 use crate::ui::{
@@ -168,7 +169,10 @@ pub fn AlertsPane() -> impl IntoView {
                 >
                     <div class="alert-stack">
                         <For
-                            each=move || rows.get()
+                            each=move || {
+                                keep_focus_while_rows_move();
+                                rows.get()
+                            }
                             key=|(row_key, _)| row_key.clone()
                             children=move |(row_key, alert)| view! { <AlertCard row_key alert rows now_ms /> }
                         />
@@ -242,7 +246,18 @@ fn AlertCard(
         let (state, alert_id) = (state.clone(), alert_id.clone());
         move || state.end_cop_hover(CopItemKind::Alert, alert_id.clone())
     };
-    let (begin_focus, end_focus) = (begin_hover.clone(), end_hover.clone());
+    let begin_focus = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || {
+            if has_row_id {
+                state.begin_cop_focus(CopItemKind::Alert, alert_id.clone());
+            }
+        }
+    };
+    let end_focus = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || state.end_cop_focus(CopItemKind::Alert, alert_id.clone())
+    };
     let select = {
         let (state, alert_id) = (state.clone(), alert_id.clone());
         move |_| {

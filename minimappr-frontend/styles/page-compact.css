@@ -189,3 +189,14 @@
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-small-size);
 }
+/* The open row: one line of actions, the details are in the selected item. */
+.live-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mmp-density-gap-xs);
+  /* No indent and narrower buttons, or the last one wraps in the 380px dock. */
+  padding-left: var(--mmp-density-pad-panel);
+}
+.live-row-actions .btn-sm { padding-inline: 8px; }
+.live-row-actions .similar-detections { margin-top: 0; }

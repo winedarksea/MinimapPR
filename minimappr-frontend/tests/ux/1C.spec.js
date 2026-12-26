@@ -114,8 +114,8 @@ test("a row tells the sound's age, a late report, and which score is which", asy
   await expect(summaryOf(robin)).toContainText("ID score 95%");
   await expect(robin).not.toContainText("12%");
   await summaryOf(robin).click();
-  await expect(robin).toContainText("Location confidence 12%");
-  await expect(robin).toContainText("40.00016, -87.99972");
+  await expect(inspectorOf(page)).toContainText("Location confidence 12%");
+  await expect(inspectorOf(page)).toContainText("40.00016, -87.99972");
   await clock.advance(60_000);
   await expect(summaryOf(robin)).toContainText("1 min ago");
 });
@@ -131,12 +131,12 @@ test("a bearing shows no coordinates and nothing shows a hemisphere letter", asy
   await openWithAllLists(page, open);
   const jay = call(page, "call-3");
   await summaryOf(jay).click();
-  await expect(jay).toContainText("060° ± 12° from orchard · Distance unknown");
+  await expect(jay).toContainText("Direction only");
   await expect(jay).not.toContainText(/\d\.\d{3}/);
   expect(await jay.evaluate((element) => element.outerHTML)).not.toMatch(/87\.99/);
   const goose = row(page, "track", "track-goose");
   await summaryOf(goose).click();
-  await expect(goose).toContainText("40.00085, -87.99906");
+  await expect(inspectorOf(page)).toContainText("40.00085, -87.99906");
   expect(await page.evaluate(() => document.body.outerHTML)).not.toMatch(/\d°\s*[NE]\b/);
 });
 
@@ -192,6 +192,8 @@ test("the list says which calls it leaves out", async ({ page, open, scene }) =>
   const scope = page.getByRole("note", { name: "What this list shows" });
   await expect(scope).toContainText("ID score below 55%");
   await expect(scope).toContainText("reviewed or not");
+  // The server's own limit, as it sends it (600 s in the scene).
+  await expect(scope).toContainText("none older than 10 min");
 });
 
 test("a failed acknowledgement stays readable on its card through polls", async ({ page, open, api, scene }) => {
@@ -204,4 +206,81 @@ test("a failed acknowledgement stays readable on its card through polls", async 
   await expect(row(page, "alert", "alert-new")).toBeVisible();
   await nextPoll(page, api, "GET /api/v1/alerts");
   await expect(card.locator(".alert-card-error")).toBeVisible();
+});
+
+/** Marks the focused element, so that a rebuilt copy does not pass for it. */
+const markFocused = (page) => page.evaluate(() => { document.activeElement.dataset.mark = "had focus"; });
+const focusedMark = (page) => page.evaluate(() => document.activeElement.dataset.mark ?? document.activeElement.tagName);
+const rowOrder = (page, kind) =>
+  page.locator(`[id^="cop-${kind}-"]`).evaluateAll((rows, prefix) => rows.map((row) => row.id.slice(prefix)), `cop-${kind}-`.length);
+
+test("focus stays when the focused row moves, and nothing scrolls", async ({ page, open, scene }) => {
+  const [goose] = scene.tracks;
+  const tracks = Object.fromEntries(["t1", "t2", "t3"].map((id) => [id, { ...structuredClone(goose), id, label: `Goose ${id}` }]));
+  scene.tracks = [tracks.t1, tracks.t2, tracks.t3];
+  await open("/cop");
+
+  await summaryOf(row(page, "track", "t2")).click();
+  await row(page, "track", "t2").getByRole("button", { name: "Analyze" }).focus();
+  await markFocused(page);
+  const scrolls = () => page.evaluate(() => [scrollY, ...[...document.querySelectorAll(".workspace-dock-right, .workspace-dock-right *")].map((element) => element.scrollTop)].filter(Boolean));
+  const before = await scrolls();
+  for (const order of [["t3", "t1", "t2"], ["t2", "t3", "t1"], ["t1", "t2", "t3"]]) {
+    scene.tracks = order.map((id) => tracks[id]);
+    await expect.poll(() => rowOrder(page, "track")).toEqual(order);
+    expect(await focusedMark(page)).toBe("had focus");
+  }
+  expect(await scrolls()).toEqual(before);
+
+  await summaryOf(call(page, "call-2")).focus();
+  await markFocused(page);
+  const calls = scene.detections;
+  scene.detections = [...calls.filter(({ id }) => id !== "call-2"), calls.find(({ id }) => id === "call-2")];
+  await expect.poll(async () => (await rowOrder(page, "detection")).at(-1)).toBe("call-2");
+  expect(await focusedMark(page)).toBe("had focus");
+  scene.detections = [scene.detections.at(-1), ...scene.detections.slice(0, -1)];
+  await expect.poll(async () => (await rowOrder(page, "detection"))[0]).toBe("call-2");
+  expect(await focusedMark(page)).toBe("had focus");
+
+  await row(page, "alert", "alert-open").getByRole("button", { name: "Dismiss" }).focus();
+  await markFocused(page);
+  for (const [id, priority] of [["alert-transcript", "critical"], ["alert-open", "critical"], ["alert-transcript", "normal"]]) {
+    scene.alerts.find((alert) => alert.id === id).priority = priority;
+    const other = id === "alert-open" ? "alert-transcript" : "alert-open";
+    const first = priority === "critical" ? id : other;
+    await expect.poll(async () => (await rowOrder(page, "alert"))[0]).toBe(first);
+    expect(await focusedMark(page)).toBe("had focus");
+  }
+});
+
+test("a click beside the lists still takes the focus away", async ({ page, open, api }) => {
+  await open("/cop");
+  await summaryOf(call(page, "call-2")).focus();
+  await page.evaluate(() => document.activeElement.blur());
+  await nextPoll(page, api, "GET /api/v1/detections");
+  expect(await focusedMark(page)).toBe("BODY");
+});
+
+test("a focused row is highlighted again after the mouse passed over another", async ({ page, open, map }) => {
+  await open("/cop");
+  await summaryOf(call(page, "call-2")).focus();
+  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-2"]);
+  await summaryOf(call(page, "call-0")).hover();
+  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-0"]);
+  await leaveAllRows(page);
+  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual(["call-2"]);
+  await page.evaluate(() => document.activeElement.blur());
+  await expect.poll(() => map.featureIds(HIGHLIGHT_SOURCE)).toEqual([]);
+});
+
+test("the open row leaves the details to the selected item, and room for other rows", async ({ page, open }) => {
+  await open("/cop");
+  const robin = call(page, "call-0");
+  const closedHeight = (await robin.boundingBox()).height;
+  await summaryOf(robin).click();
+  await expect(inspectorOf(page)).toContainText("40.00016, -87.99972");
+  await expect(robin.getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(robin.getByRole("button", { name: "Find similar" })).toBeVisible();
+  for (const repeated of ["40.00016", "Location confidence", "Heard by"]) await expect(robin).not.toContainText(repeated);
+  expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);
 });
