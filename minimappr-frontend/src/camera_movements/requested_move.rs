@@ -1,6 +1,6 @@
 //! One request that sends a camera somewhere, from the press to its answer.
 
-use super::board::{CameraMovement, MovementPhase};
+use super::board::{CameraMovement, MovementPhase, Refusal};
 use super::stopping::CameraMovements;
 use crate::api::MoveFailure;
 use gloo_timers::future::TimeoutFuture;
@@ -41,10 +41,11 @@ impl CameraMovements {
                 self.end(&movement.key);
                 true
             }
-            Err(MoveFailure::NotDone(reason)) => {
+            Err(MoveFailure::NotDone { reason, is_moved_by_another }) => {
                 self.end(&movement.key);
                 if !tell_where_asked(reason.clone()) {
-                    self.show_refusal(camera_id, format!("Not done: {text}. {reason}"));
+                    let text = format!("Not done: {text}. {reason}");
+                    self.show_refusal(camera_id, Refusal { text, is_moved_by_another });
                 }
                 false
             }
@@ -57,9 +58,9 @@ impl CameraMovements {
         }
     }
 
-    fn show_refusal(self, camera_id: &str, text: String) {
+    fn show_refusal(self, camera_id: &str, refusal: Refusal) {
         let number = self.next_press_number();
-        self.change(|board| board.show_refusal(number, camera_id, text));
+        self.change(|board| board.show_refusal(number, camera_id, refusal));
         let camera_id = camera_id.to_string();
         spawn_local(async move {
             TimeoutFuture::new(REFUSAL_SHOWN_MS).await;

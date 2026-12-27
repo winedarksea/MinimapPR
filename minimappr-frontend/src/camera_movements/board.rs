@@ -41,6 +41,7 @@ pub enum StopState {
     Sending,
     Confirmed,
     Superseded,
+    Gone,
     NotConfirmed { reason: String, is_repeating: bool },
 }
 
@@ -50,6 +51,7 @@ impl StopState {
             Self::Sending => "Stopping…",
             Self::Confirmed => "Stopped",
             Self::Superseded => "Moves again",
+            Self::Gone => "Removed",
             Self::NotConfirmed { is_repeating: true, .. } => "Not confirmed yet",
             Self::NotConfirmed { is_repeating: false, .. } => "Press again",
         }
@@ -60,6 +62,7 @@ impl StopState {
             Self::Sending => "Stopping…".to_string(),
             Self::Confirmed => "Stop confirmed.".to_string(),
             Self::Superseded => "A newer request moves the camera now. Press Stop to end that too.".to_string(),
+            Self::Gone => "The camera is no longer there.".to_string(),
             Self::NotConfirmed { reason, is_repeating } => {
                 let next = if *is_repeating { "Sending it again." } else { "Press Stop again." };
                 format!("Stop not confirmed: {}. {next}", reason.trim_end_matches('.'))
@@ -68,21 +71,30 @@ impl StopState {
     }
 }
 
+/// Why a requested move was not made, when the place where it was asked for is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub text: String,
+    /// Then the camera may well move, and has to be stopped with the others.
+    pub is_moved_by_another: bool,
+}
+
 /// One line of the strip.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CameraLine {
     pub camera_id: String,
     pub camera_name: String,
     pub movement_texts: Vec<String>,
-    /// Why a requested move was not made, when the place where it was asked for is gone.
-    pub refusal: Option<String>,
+    pub refusal: Option<Refusal>,
     pub stop: Option<StopState>,
 }
 
 impl CameraLine {
-    /// Such a camera does not move, so "Stop all" is not for it.
+    /// Nothing says that this camera moves, so "Stop all" is not for it.
     pub fn has_only_a_refusal(&self) -> bool {
-        self.refusal.is_some() && self.movement_texts.is_empty() && self.stop.is_none()
+        self.refusal.as_ref().is_some_and(|refusal| !refusal.is_moved_by_another)
+            && self.movement_texts.is_empty()
+            && self.stop.is_none()
     }
 
     /// For the narrow buttons of a phone.
@@ -98,7 +110,7 @@ pub struct MovementBoard {
     /// Presses that were confirmed a moment ago, for a line that has nothing else to show it.
     confirmed_presses: BTreeMap<String, u32>,
     /// The last one of each camera, with its number.
-    refusals: BTreeMap<String, (u32, String)>,
+    refusals: BTreeMap<String, (u32, Refusal)>,
 }
 
 impl MovementBoard {
@@ -133,8 +145,8 @@ impl MovementBoard {
         self.movements.retain(|shown| shown.key != key || shown.phase != MovementPhase::Ended);
     }
 
-    pub fn show_refusal(&mut self, number: u32, camera_id: &str, text: String) {
-        self.refusals.insert(camera_id.to_string(), (number, text));
+    pub fn show_refusal(&mut self, number: u32, camera_id: &str, refusal: Refusal) {
+        self.refusals.insert(camera_id.to_string(), (number, refusal));
     }
 
     /// With a number only that one, not a newer one.
@@ -206,7 +218,7 @@ impl MovementBoard {
                 && match press.outcome {
                     None => true,
                     Some(StopOutcome::Confirmed) => press.movement_keys.iter().any(|key| self.is_open(key)),
-                    Some(StopOutcome::Superseded) => false,
+                    Some(StopOutcome::Superseded | StopOutcome::Gone) => false,
                 }
         })
     }
@@ -223,7 +235,7 @@ impl MovementBoard {
 
     /// Once a person could read it.
     pub fn forget_outcome(&mut self, camera_id: &str, number: u32) {
-        if self.press(camera_id, number).is_some_and(|press| press.outcome == Some(StopOutcome::Superseded)) {
+        if self.press(camera_id, number).is_some_and(|press| matches!(press.outcome, Some(StopOutcome::Superseded | StopOutcome::Gone))) {
             self.stops.remove(camera_id);
         }
         if self.confirmed_presses.get(camera_id) == Some(&number) {
@@ -255,6 +267,7 @@ impl MovementBoard {
             match (press.outcome, press.problem.clone()) {
                 (Some(StopOutcome::Confirmed), _) => StopState::Confirmed,
                 (Some(StopOutcome::Superseded), _) => StopState::Superseded,
+                (Some(StopOutcome::Gone), _) => StopState::Gone,
                 (None, Some(reason)) => StopState::NotConfirmed { reason, is_repeating: press.is_repeating },
                 (None, None) => StopState::Sending,
             }
@@ -280,20 +293,20 @@ impl MovementBoard {
                 line.movement_texts.push(text);
             }
         }
-        for (camera_id, (_, text)) in &self.refusals {
+        for (camera_id, (_, refusal)) in &self.refusals {
             let line = lines.entry(camera_id).or_insert_with(|| CameraLine {
                 camera_id: camera_id.clone(),
                 camera_name: camera_id.clone(),
                 ..Default::default()
             });
-            line.refusal = Some(text.clone());
+            line.refusal = Some(refusal.clone());
         }
         for (camera_id, press) in &self.stops {
             let stop = self.stop_state(camera_id);
             match lines.get_mut(camera_id.as_str()) {
                 Some(line) => line.stop = stop,
                 // Pressed in the camera panel: a Stop that works needs no strip.
-                None if matches!(stop, Some(StopState::NotConfirmed { .. } | StopState::Superseded)) => {
+                None if matches!(stop, Some(StopState::NotConfirmed { .. } | StopState::Superseded | StopState::Gone)) => {
                     let line = CameraLine {
                         camera_id: camera_id.clone(),
                         camera_name: press.camera_name.clone(),
@@ -380,6 +393,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_for_a_camera_that_is_gone_ends_everything_at_once() {
+        let mut board = board(&[("lost", "cam", MovementPhase::Unknown)]);
+        board.press_stop(1, "cam", "Barn");
+        assert_eq!(board.stop_answered("cam", 1, Ok(StopOutcome::Gone)), ["lost"]);
+        assert!(!board.needs_another_stop("cam", 1));
+        board.end_stop("cam", 1);
+        board.end("lost");
+        board.drop_ended("lost");
+        assert_eq!(board.lines()[0].stop, Some(StopState::Gone));
+        board.forget_outcome("cam", 1);
+        assert!(board.lines().is_empty());
+    }
+
+    #[test]
     fn a_confirmed_press_can_be_shown_for_a_moment_and_a_newer_one_replaces_it() {
         let mut board = board(&[]);
         let press = |board: &mut MovementBoard, number| {
@@ -403,19 +430,22 @@ mod tests {
 
     #[test]
     fn a_refusal_has_a_line_until_its_time_is_over_or_a_newer_one_comes() {
+        let refusal = |text: &str| Refusal { text: text.into(), is_moved_by_another: false };
         let mut board = board(&[("a", "cam", MovementPhase::Ended)]);
-        board.show_refusal(1, "cam", "Not done: x.".into());
+        board.show_refusal(1, "cam", refusal("Not done: x."));
         assert_eq!(board.lines().len(), 1);
         assert_eq!(board.lines()[0].short_text(), Some("Not done"));
         assert!(!board.lines()[0].has_only_a_refusal(), "its movement still lingers");
-        board.show_refusal(2, "cam", "Not done: y.".into());
+        board.show_refusal(2, "cam", refusal("Not done: y."));
         board.forget_refusal("cam", Some(1));
         board.drop_ended("a");
-        assert_eq!(board.lines()[0].refusal.as_deref(), Some("Not done: y."));
+        assert_eq!(board.lines()[0].refusal, Some(refusal("Not done: y.")));
         assert!(board.lines()[0].has_only_a_refusal());
+        board.show_refusal(2, "cam", Refusal { is_moved_by_another: true, ..refusal("Held.") });
+        assert!(!board.lines()[0].has_only_a_refusal(), "somebody else moves it");
         board.forget_refusal("cam", Some(2));
         assert!(board.lines().is_empty());
-        board.show_refusal(3, "cam", "Not done: z.".into());
+        board.show_refusal(3, "cam", refusal("Not done: z."));
         board.forget_refusal("cam", None);
         assert!(board.lines().is_empty(), "a new request replaces it");
     }
