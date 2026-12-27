@@ -208,18 +208,23 @@ test.describe("a low window with a mouse", () => {
   });
 });
 
-test("the text of a camera's buttons stays inside them on a phone", async ({ page, open, scene }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  Object.assign(scene.nodes[0], { capabilities: ["ptz_camera"], node_type: "point" });
-  await open("/settings/nodes/creek");
-  await expect(page.getByRole("button", { name: "Save height" })).toBeVisible();
-  expect(await page.locator(".page-content button:visible").evaluateAll((buttons) => buttons.filter((button) => {
-    const text = document.createRange();
-    text.selectNodeContents(button);
-    const [inner, outer] = [text.getBoundingClientRect(), button.getBoundingClientRect()];
-    return inner.left < outer.left - 1 || inner.right > outer.right + 1 || outer.right > innerWidth;
-  }).map((button) => button.textContent))).toEqual([]);
-});
+for (const width of [320, 390]) {
+  test(`the text of a camera's buttons stays inside them at ${width} px`, async ({ page, open, api, scene }) => {
+    for (const path of ["effector/calibration", "effector/status", "effector/snapshot.jpg", "safety"]) {
+      api.override(`GET /api/v1/nodes/:id/${path}`, { status: 503, json: { detail: "Camera off" } });
+    }
+    await page.setViewportSize({ width, height: 844 });
+    Object.assign(scene.nodes[0], { capabilities: ["ptz_camera"], node_type: "point" });
+    await open("/settings/nodes/creek");
+    await expect(page.getByRole("button", { name: "Save height" })).toBeVisible();
+    expect(await page.locator(".page-content button:visible").evaluateAll((buttons) => buttons.filter((button) => {
+      const text = document.createRange();
+      text.selectNodeContents(button);
+      const [inner, outer] = [text.getBoundingClientRect(), button.getBoundingClientRect()];
+      return inner.left < outer.left - 1 || inner.right > outer.right + 1 || outer.right > innerWidth;
+    }).map((button) => button.textContent))).toEqual([]);
+  });
+}
 
 const DIAGNOSTICS = "GET /api/v1/system/diagnostics";
 const step = (changes = {}) => ({ is_failing: false, last_error: null, last_error_ns: null, last_success_ns: 1, ...changes });
