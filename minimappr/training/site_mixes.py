@@ -52,11 +52,15 @@ def _draw_signal(paths: Sequence[Path], read: ReadAudio, length: int, generator:
         if recording_rms < _MIN_SOURCE_RMS:
             continue
         if samples.size >= length:
-            for _ in range(_MAX_CUT_DRAWS):
-                cut = _cut(samples, length, generator)
-                if _rms(cut) >= _MIN_CUT_TO_RECORDING_RMS * recording_rms:
-                    break
-            return cut
+            loudest = _cut(samples, length, generator)
+            for _ in range(_MAX_CUT_DRAWS - 1):
+                if _rms(loudest) >= _MIN_CUT_TO_RECORDING_RMS * recording_rms:
+                    return loudest
+                loudest = max(loudest, _cut(samples, length, generator), key=_rms)
+            if _rms(loudest) >= _MIN_CUT_TO_RECORDING_RMS * recording_rms:
+                return loudest
+            # Almost all pause: another recording is better than silence labelled as a call.
+            continue
         pieces.append(samples)
         collected += samples.size
         if collected >= length:
