@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
 import pytest
 
-from minimappr.cleanup_policy import CleanupPolicy
-from minimappr.cleanup_service import CleanupService
+from minimappr.cleanup_policy import CleanupPolicy, CleanupPolicyError
+from minimappr.cleanup_service import CleanupService, load_cleanup_policy
 from minimappr.config import Settings
+from minimappr.core.fusion_node import _build_snippet_max_age_resolver
 from minimappr.core.retention_limits import LONGEST_RETENTION_SECONDS
 from minimappr.models import DetectionEvent, NodeSpec, NodeType
 from minimappr.storage.db import Storage
@@ -27,13 +29,18 @@ BROKEN_POLICIES = {
     "rules without a value": '{"rules": null}',
     "endless nesting": '{"rules":' + "[" * 100_000 + "]" * 100_000 + "}",
 }
-UNUSABLE_KEYS = {
-    "'rule'": {"rule": []},
-    "'keep_snippet'": {"rules": [{"id": "k", "match": {"label": "coyote"}, "actions": {"keep_snippet": True}}]},
-    "'labels'": {"rules": [{"id": "k", "match": {"labels": "coyote"}, "actions": KEEP}]},
-    "'action'": {"rules": [{"id": "k", "match": {"label": "coyote"}, "action": KEEP}]},
-    "'label' in a rule's match has no value": {"rules": [{"id": "k", "match": {"label": None}, "actions": KEEP}]},
-    "'snippets_max_age_seconds'": {"defaults": {"snippets_max_age_seconds": 5}},
+UNKNOWN_KEYS = {
+    "'rule' in the file": {"rule": []},
+    "'keep_snippet' in the actions of rule 'k'": {
+        "rules": [{"id": "k", "match": {"label": "coyote"}, "actions": {"keep_snippet": True}}]
+    },
+    "'labels' in the match of rule 'k'": {"rules": [{"id": "k", "match": {"labels": "coyote"}, "actions": KEEP}]},
+    "'action' in rule 'k'": {"rules": [{"id": "k", "match": {"label": "coyote"}, "action": KEEP}]},
+    "'snippets_max_age_seconds' in defaults": {"defaults": {"snippets_max_age_seconds": 5}},
+    "'keep' in the keep_labels entry 'coyote'": {"keep_labels": {"coyote": {"keep": None}}},
+}
+UNUSABLE_STATEMENTS = {
+    "'label' in the match of rule 'k' has no value": {"rules": [{"id": "k", "match": {"label": None}, "actions": KEEP}]},
     "the actions of rule 'k' say nothing": {"rules": [{"id": "k", "match": {"label": "coyote"}}]},
     "the keep_labels entry 'coyote' say nothing": {"keep_labels": {"coyote": {}}},
     "must be a number of seconds": {"rules": [{"id": "k", "actions": {"snippet_max_age_seconds": True}}]},
@@ -91,7 +98,11 @@ async def old_alert(storage: Storage, detection_id: str) -> str:
     )
 
 
-@pytest.mark.parametrize("broken", BROKEN_POLICIES.values(), ids=BROKEN_POLICIES.keys())
+@pytest.mark.parametrize(
+    "broken",
+    [*BROKEN_POLICIES.values(), *map(json.dumps, UNKNOWN_KEYS.values())],
+    ids=[*BROKEN_POLICIES, *UNKNOWN_KEYS],
+)
 async def test_a_protected_detection_survives_a_broken_policy_and_its_repair(storage, settings, broken: str) -> None:
     coyote_audio = await heard(storage, settings, "coyote-1", "coyote")
     robin_audio = await heard(storage, settings, "robin-1", "robin")
@@ -189,10 +200,43 @@ def load_policy(tmp_path: Path, text: str) -> CleanupPolicy:
     return CleanupPolicy.from_file(path, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1)
 
 
-@pytest.mark.parametrize("problem", UNUSABLE_KEYS)
-def test_a_misspelled_or_empty_statement_is_named(tmp_path: Path, problem: str) -> None:
+@pytest.mark.parametrize("problem", UNUSABLE_STATEMENTS)
+def test_a_statement_without_a_value_is_named(tmp_path: Path, problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
-        load_policy(tmp_path, json.dumps(UNUSABLE_KEYS[problem]))
+        load_policy(tmp_path, json.dumps(UNUSABLE_STATEMENTS[problem]))
+
+
+@pytest.mark.parametrize("named", UNKNOWN_KEYS)
+async def test_an_unknown_key_is_ignored_and_named(settings, caplog, named: str) -> None:
+    settings.retention_policy_path.write_text(json.dumps(UNKNOWN_KEYS[named]), encoding="utf-8")
+    assert load_cleanup_policy(settings).ignored_keys == (named,)
+    assert _build_snippet_max_age_resolver(settings) is not None and named in caplog.text
+    with pytest.raises(CleanupPolicyError, match=re.escape(named)):
+        CleanupService(settings=settings).load_policy()
+
+
+def test_the_rest_of_a_file_with_an_unknown_key_counts(settings) -> None:
+    def snippet_age(policy: dict, label: str = "coyote") -> int | None:
+        settings.retention_policy_path.write_text(json.dumps(policy), encoding="utf-8")
+        return load_cleanup_policy(settings).snippet_max_age_seconds_for_label(label)
+
+    speech_goes = {"id": "s", "match": {"label": "speech"}, "actions": {"snippet_max_age_seconds": 0}}
+    all_go = {"id": "all", "priority": 9, "actions": {"snippet_max_age_seconds": 0}}
+    owls_stay_a_week = {"id": "o", "match": {"label": "owl"}, "actions": {"snippet_max_age_seconds": 7 * SECONDS_PER_DAY}}
+    rest = {"owner": "me", "rules": [speech_goes, owls_stay_a_week]}
+    assert snippet_age(rest, "owl") == 7 * SECONDS_PER_DAY
+    assert snippet_age(rest, "speech") == snippet_age({"rules": [{**speech_goes, "why": "private"}]}, "speech") == 0
+    # What was meant to be kept is unknown, so "keep nothing" does not count for it.
+    for misread in (
+        {"id": "k", "match": {"label": "coyote"}, "actions": {"keep_snippet": True}},
+        {"id": "k", "match": {"label": "coyote"}, "action": KEEP},
+        {"id": "k", "match": {"label": "coyote"}, "actions": KEEP, "priorty": 10},
+        {"id": "k", "match": {"lable": "coyote"}, "actions": KEEP},
+    ):
+        assert snippet_age({"rules": [misread, all_go]}) is None, misread
+    assert snippet_age({"rules": [{**speech_goes, "match": {"lable": "speech"}}]}) is None
+    assert snippet_age({"rules": [{**speech_goes, "match": {"label": "speech", "from": "x"}}]}) != 0
+    assert snippet_age({"defaults": {"snippet_max_age_seconds": 0}, "keep_lables": {"coyote": KEEP}}) is None
 
 
 def test_a_statement_made_twice_is_named(tmp_path: Path) -> None:

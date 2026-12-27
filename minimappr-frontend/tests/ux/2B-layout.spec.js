@@ -243,16 +243,20 @@ test("a failing cleanup step is said beside the retention times", async ({ page,
   await expect(cleanup(page)).not.toContainText("transcript");
 });
 
-test("a broken retention policy says what is kept back", async ({ page, open, api }) => {
+for (const [name, problem] of [
+  ["a broken retention policy", "data/retention_policy.json is not a valid retention policy: line 1"],
+  ["an unknown key in the retention policy", "data/retention_policy.json has unknown keys, which are ignored: 'lable' in the match of rule 'k'"],
+]) test(`${name} says what is kept back`, async ({ page, open, api }) => {
   api.override(DIAGNOSTICS, { json: { housekeeping: { steps: {
-    "retention policy file": step({ is_failing: true, last_error: "CleanupPolicyError: data/retention_policy.json is not valid" }),
+    "retention policy file": step({ is_failing: true, last_error: `CleanupPolicyError: ${problem}` }),
   } } } });
   await open("/settings/config");
-  await expect(cleanup(page)).toContainText("retention policy file cannot be used");
-  await expect(cleanup(page)).toContainText("data/retention_policy.json is not valid");
+  await expect(cleanup(page)).toContainText("retention policy file needs a repair");
+  await expect(cleanup(page)).toContainText(problem);
   await expect(cleanup(page)).toContainText("detections with their audio and files, ended tracks, alerts and alert recordings are not deleted");
   await expect(cleanup(page)).toContainText("Your recordings, transcripts with their audio, and camera pictures are still deleted");
-  await expect(cleanup(page)).toContainText("no new alert recordings are saved");
+  await expect(cleanup(page)).toContainText("New ones are still saved");
+  await expect(cleanup(page)).not.toContainText("no new");
 });
 
 test("a cleanup that cannot be checked does not look like a healthy one", async ({ page, open, api }) => {

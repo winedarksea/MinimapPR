@@ -33,10 +33,19 @@ class EvidenceRetentionPolicy:
 
     @classmethod
     def load(cls, settings: Any) -> "EvidenceRetentionPolicy":
-        """Blocking. Reads the file each time, so an edit counts at once; raises when it is malformed."""
+        """Blocking. Reads the file each time, so an edit counts at once; raises when it is malformed.
+
+        For saving: unknown keys are ignored."""
         from minimappr.cleanup_service import load_cleanup_policy  # it imports the evidence housekeeping
 
         return cls(load_cleanup_policy(settings), settings.evidence_clip_config())
+
+    @classmethod
+    def load_for_deletion(cls, settings: Any) -> "EvidenceRetentionPolicy":
+        """As ``load``, but raises for unknown keys too: they may protect a clip."""
+        loaded = cls.load(settings)
+        loaded._policy.require_no_ignored_keys(settings.retention_policy_path)
+        return loaded
 
     def lifetime_seconds(self, category: str, context: dict[str, Any]) -> float | None:
         """0 = keep nothing; None = nothing shorter than the category's own limit."""

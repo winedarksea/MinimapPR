@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from minimappr.cleanup_policy_keys import CleanupPolicyError, ignored_policy_keys, object_without_repeated_keys
 from minimappr.core.retention_limits import LONGEST_RETENTION_SECONDS
 
 
@@ -25,10 +26,6 @@ def _normalize_text(value: str | None) -> str:
     return (value or "").strip().lower()
 
 
-class CleanupPolicyError(ValueError):
-    """The policy file exists but cannot be read or is invalid, so what it protects is unknown."""
-
-
 def _optional_max_age_seconds(value: object, *, field_name: str) -> int | None:
     if value is None:
         return None
@@ -40,30 +37,6 @@ def _optional_max_age_seconds(value: object, *, field_name: str) -> int | None:
     if parsed < 0:
         raise ValueError(f"{field_name} must be >= 0 when provided")
     return parsed
-
-
-# For remarks, as JSON has no comments of its own.
-_REMARK_KEYS = frozenset({"comment", "description", "note"})
-
-
-def _refuse_unusable_keys(payload: dict[str, Any], *, known_keys: frozenset[str], where: str) -> None:
-    """A misspelled or empty rule would silently keep nothing."""
-    for key, value in payload.items():
-        if key in _REMARK_KEYS or key.startswith("_"):
-            continue
-        if key not in known_keys:
-            raise ValueError(f"unknown key {key!r} in {where}")
-        if value is None:
-            raise ValueError(f"{key!r} in {where} has no value")
-
-
-def _object_without_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    decoded: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in decoded:
-            raise ValueError(f"key {key!r} is there twice")
-        decoded[key] = value
-    return decoded
 
 
 def _optional_confidence(value: object, *, field_name: str) -> float | None:
@@ -155,7 +128,6 @@ class RetentionMatchCriteria:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "RetentionMatchCriteria":
-        _refuse_unusable_keys(payload, known_keys=frozenset(cls.__dataclass_fields__), where="a rule's match")
         return cls(
             label=payload.get("label"),
             classifier=payload.get("classifier"),
@@ -213,10 +185,7 @@ class RetentionActions:
             raise ValueError("artifact_max_age_seconds must be >= 0 when provided")
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any], *, where: str) -> "RetentionActions":
-        _refuse_unusable_keys(payload, known_keys=frozenset(cls.__dataclass_fields__), where=where)
-        if not any(key in payload for key in cls.__dataclass_fields__):
-            raise ValueError(f"{where} say nothing")
+    def from_dict(cls, payload: dict[str, Any]) -> "RetentionActions":
         return cls(
             snippet_max_age_seconds=_optional_max_age_seconds(payload.get("snippet_max_age_seconds"), field_name="snippet_max_age_seconds"),
             artifact_max_age_seconds=_optional_max_age_seconds(payload.get("artifact_max_age_seconds"), field_name="artifact_max_age_seconds"),
@@ -241,6 +210,10 @@ class RetentionRule:
     actions: RetentionActions = field(default_factory=RetentionActions)
     # From the policy file, not one of the server's own defaults.
     is_set_by_operator: bool = False
+    # As ``ignored_policy_keys`` names them.
+    ignored_keys: tuple[str, ...] = ()
+    # An ignored key may be the one that keeps the audio, or that limits "keep nothing" to other calls.
+    may_be_meant_to_keep_snippets: bool = False
 
     def __post_init__(self) -> None:
         self.rule_id = self.rule_id.strip()
@@ -250,7 +223,7 @@ class RetentionRule:
     @classmethod
     def from_dict(cls, payload: dict[str, Any], *, fallback_rule_id: str) -> "RetentionRule":
         rule_id = str(payload.get("id", payload.get("rule_id", fallback_rule_id)))
-        _refuse_unusable_keys(
+        ignored_in_rule = ignored_policy_keys(
             payload, known_keys=frozenset({"id", "rule_id", "priority", "match", "actions"}), where=f"rule {rule_id!r}"
         )
         match_payload = payload.get("match", {})
@@ -259,11 +232,56 @@ class RetentionRule:
             raise ValueError("Retention rule match must be an object")
         if not isinstance(actions_payload, dict):
             raise ValueError("Retention rule actions must be an object")
-        return cls(
+        ignored_in_match = ignored_policy_keys(
+            match_payload,
+            known_keys=frozenset(RetentionMatchCriteria.__dataclass_fields__),
+            where=f"the match of rule {rule_id!r}",
+        )
+        extent_is_unknown = bool(ignored_in_match or (ignored_in_rule and "match" not in payload))
+        return cls._with_actions(
+            actions_payload,
+            where=f"the actions of rule {rule_id!r}",
+            ignored_elsewhere=ignored_in_rule + ignored_in_match,
+            extent_is_unknown=extent_is_unknown,
             rule_id=rule_id,
             priority=int(payload.get("priority", 0)),
             match=RetentionMatchCriteria.from_dict(match_payload),
-            actions=RetentionActions.from_dict(actions_payload, where=f"the actions of rule {rule_id!r}"),
+        )
+
+    @classmethod
+    def for_label(cls, raw_label: str, actions_payload: dict[str, Any]) -> "RetentionRule":
+        """An entry of the earlier ``keep_labels`` schema."""
+        label = _normalize_text(raw_label)
+        return cls._with_actions(
+            actions_payload,
+            where=f"the keep_labels entry {raw_label!r}",
+            rule_id=f"legacy-label-{label}",
+            match=RetentionMatchCriteria(label=label),
+        )
+
+    @classmethod
+    def _with_actions(
+        cls,
+        payload: dict[str, Any],
+        *,
+        where: str,
+        ignored_elsewhere: tuple[str, ...] = (),
+        extent_is_unknown: bool = False,
+        **rule_fields: Any,
+    ) -> "RetentionRule":
+        known_keys = frozenset(RetentionActions.__dataclass_fields__)
+        ignored_keys = ignored_elsewhere + ignored_policy_keys(payload, known_keys=known_keys, where=where)
+        if not ignored_keys and not known_keys & payload.keys():
+            raise ValueError(f"{where} say nothing")
+        actions = RetentionActions.from_dict(payload)
+        surely_keeps_nothing = (
+            actions.snippet_max_age_seconds == 0 and not actions.keep_snippets and not extent_is_unknown
+        )
+        return cls(
+            actions=actions,
+            ignored_keys=ignored_keys,
+            may_be_meant_to_keep_snippets=bool(ignored_keys) and not surely_keeps_nothing,
+            **rule_fields,
         )
 
 
@@ -290,6 +308,8 @@ class CleanupPolicy:
     version: int
     defaults: CleanupDefaults
     rules: list[RetentionRule] = field(default_factory=list)
+    # Ignored outside the rules: whole rules may be among them.
+    ignored_file_keys: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.version < 1:
@@ -307,14 +327,14 @@ class CleanupPolicy:
         ages = frozenset(CleanupDefaults.__dataclass_fields__)
         ages |= {f"default_{name}" for name in ages}
         statements = ages | {"defaults", "rules", "keep_labels"}
-        _refuse_unusable_keys(payload, known_keys=statements | {"version"}, where="the file")
-        if not statements & payload.keys():
+        ignored_file_keys = ignored_policy_keys(payload, known_keys=statements | {"version"}, where="the file")
+        if not ignored_file_keys and not statements & payload.keys():
             raise ValueError("it says nothing; for no rules, write {\"rules\": []} or remove the file")
         version = int(payload.get("version", 1))
         defaults_payload = payload.get("defaults")
         if defaults_payload is not None and not isinstance(defaults_payload, dict):
             raise ValueError("defaults must be an object when provided")
-        _refuse_unusable_keys(defaults_payload or {}, known_keys=ages, where="defaults")
+        ignored_file_keys += ignored_policy_keys(defaults_payload or {}, known_keys=ages, where="defaults")
         defaults = CleanupDefaults.from_dict(
             defaults_payload or payload,
             default_snippet_max_age_seconds=default_snippet_max_age_seconds,
@@ -337,21 +357,13 @@ class CleanupPolicy:
             if not isinstance(keep_labels_raw, dict):
                 raise ValueError("keep_labels must be an object when provided")
             for raw_label, override_payload in keep_labels_raw.items():
-                label = _normalize_text(raw_label)
-                if not label:
+                if not _normalize_text(raw_label):
                     continue
                 if not isinstance(override_payload, dict):
                     raise ValueError(f"keep_labels entry for {raw_label!r} must be an object")
-                rules.append(
-                    RetentionRule(
-                        rule_id=f"legacy-label-{label}",
-                        priority=0,
-                        match=RetentionMatchCriteria(label=label),
-                        actions=RetentionActions.from_dict(override_payload, where=f"the keep_labels entry {raw_label!r}"),
-                    )
-                )
+                rules.append(RetentionRule.for_label(raw_label, override_payload))
 
-        return cls(version=version, defaults=defaults, rules=rules)
+        return cls(version=version, defaults=defaults, rules=rules, ignored_file_keys=ignored_file_keys)
 
     @classmethod
     def from_file(
@@ -374,7 +386,7 @@ class CleanupPolicy:
         except (OSError, UnicodeDecodeError) as error:
             raise CleanupPolicyError(f"{path} cannot be read: {error}") from error
         try:
-            payload = json.loads(text, object_pairs_hook=_object_without_repeated_keys)
+            payload = json.loads(text, object_pairs_hook=object_without_repeated_keys)
             if not isinstance(payload, dict):
                 raise ValueError("it must be a JSON object")
             return cls.from_dict(
@@ -385,6 +397,17 @@ class CleanupPolicy:
         # A list or text where a number belongs, or lists within lists without end.
         except (ValueError, TypeError, OverflowError, AttributeError, RecursionError) as error:
             raise CleanupPolicyError(f"{path} is not a valid retention policy: {error}") from error
+
+    @property
+    def ignored_keys(self) -> tuple[str, ...]:
+        # A rule and its copies for another model (``migrate_retention_rules_for_birdnet_v3``) share theirs.
+        in_rules = (key for rule in self.rules for key in rule.ignored_keys)
+        return tuple(dict.fromkeys((*self.ignored_file_keys, *in_rules)))
+
+    def require_no_ignored_keys(self, path: Path) -> None:
+        """For whoever deletes: an ignored key may be the one that protects something."""
+        if self.ignored_keys:
+            raise CleanupPolicyError(f"{path} has unknown keys, which are ignored: {', '.join(self.ignored_keys)}")
 
     def matching_rules(self, context: dict[str, Any]) -> list[RetentionRule]:
         return [rule for rule in self.rules if rule.match.matches(context)]
@@ -409,7 +432,8 @@ class CleanupPolicy:
         keep_snippets = False
         keep_artifacts = False
 
-        for rule in self.matching_rules(context):
+        rules = self.matching_rules(context)
+        for rule in rules:
             if rule.actions.snippet_max_age_seconds is not None:
                 snippet_max_age_seconds = rule.actions.snippet_max_age_seconds
             if rule.actions.artifact_max_age_seconds is not None:
@@ -419,9 +443,20 @@ class CleanupPolicy:
             if rule.actions.keep_artifacts is not None:
                 keep_artifacts = rule.actions.keep_artifacts
 
+        if snippet_max_age_seconds == 0 and self._may_be_meant_to_keep_snippets(rules):
+            keep_snippets = True
         return CleanupDecision(
             snippet_max_age_seconds=None if keep_snippets else snippet_max_age_seconds,
             artifact_max_age_seconds=None if keep_artifacts else artifact_max_age_seconds,
+        )
+
+    def _may_be_meant_to_keep_snippets(self, matching_rules: list[RetentionRule]) -> bool:
+        """Whether "keep nothing" may be wrong because of an ignored key. A lost recording cannot be
+        brought back; one saved in doubt goes at the first cleanup after the file is repaired."""
+        if any(rule.may_be_meant_to_keep_snippets for rule in matching_rules):
+            return True
+        return bool(self.ignored_file_keys) and not any(
+            rule.is_set_by_operator and rule.actions.snippet_max_age_seconds == 0 for rule in matching_rules
         )
 
     @property
