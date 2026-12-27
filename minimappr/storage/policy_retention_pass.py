@@ -60,22 +60,25 @@ class _ManagedFileTable:
         marks = ",".join("?" * row_count)
         return f"SELECT {columns} FROM {self.source_table} {self.joins} WHERE {id_column or self.source_id} IN ({marks})"
 
-    def release_sql(self, row_count: int) -> str:
+    def unchanged_ids_sql(self, row_count: int) -> str:
+        """Ids of the decided rows whose inputs are still the ones they were judged by."""
         names = list(self.decision_inputs)
         values = ", ".join([f"({', '.join('?' * len(names))})"] * row_count)
         # IS, not =: a NULL input that is still NULL is unchanged.
         unchanged = " AND ".join(f"{sql} IS decided.{name}" for name, sql in self.decision_inputs.items())
         # CROSS JOIN keeps SQLite looking rows up from the few decided ones.
         return f"""
-            {self.release_statement}
-            WHERE id IN (
-                WITH decided({', '.join(names)}) AS (VALUES {values})
-                SELECT {self.source_id}
-                FROM decided CROSS JOIN {self.source_table} ON {self.source_id} = decided.id {self.joins}
-                WHERE {unchanged}
-            )
-            RETURNING id
+            WITH decided({', '.join(names)}) AS (VALUES {values})
+            SELECT {self.source_id}
+            FROM decided CROSS JOIN {self.source_table} ON {self.source_id} = decided.id {self.joins}
+            WHERE {unchanged}
         """
+
+    def decided_parameters(self, rows: list[Any]) -> list[Any]:
+        return [row[name] for row in rows for name in self.decision_inputs]
+
+    def release_sql(self, row_count: int) -> str:
+        return f"{self.release_statement} WHERE id IN ({self.unchanged_ids_sql(row_count)}) RETURNING id"
 
 
 _HAS_ALERT_SQL = "EXISTS(SELECT 1 FROM alerts a WHERE a.detection_id = d.id)"
@@ -89,6 +92,7 @@ _SNIPPETS = _ManagedFileTable(
         "label_confidence": "d.label_confidence",
         "retention_tier": "d.retention_tier",
         "review_state": "d.review_state",
+        "review_label": "d.review_label",
         "feature_summary_json": "d.feature_summary_json",
         "has_alert": _HAS_ALERT_SQL,
     },
@@ -111,6 +115,7 @@ _ARTIFACTS = _ManagedFileTable(
         "label_confidence": "d.label_confidence",
         "retention_tier": "la.retention_tier",
         "review_state": "d.review_state",
+        "review_label": "d.review_label",
         "feature_summary_json": "d.feature_summary_json",
         "has_alert": _HAS_ALERT_SQL,
     },
@@ -155,6 +160,7 @@ def _policy_match_context(row: Any) -> dict[str, Any]:
         "confidence": row["label_confidence"],
         "label_source": features.get("label_source"),
         "review_state": row["review_state"],
+        "review_label": row["review_label"],
         # W3-birdnet-cutover: judge BirdNET confidence on the scale of the model
         # that scored this row.
         "birdnet_model_version": birdnet_model_version_for_classification_features(features),
@@ -298,7 +304,7 @@ class PolicyRetentionPassMixin(RetentionWriteBatchMixin):
         if not expired:
             return []
         db = self._require_db()
-        parameters = [row[name] for row in expired for name in table.decision_inputs]
+        parameters = table.decided_parameters(expired)
         async with self.retention_write_batch():
             released = await db.execute_fetchall(table.release_sql(len(expired)), parameters)
             released_ids = {str(row["id"]) for row in released}

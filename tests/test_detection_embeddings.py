@@ -194,7 +194,7 @@ async def test_embedding_expires_with_snippet_and_cascades_with_detection(tmp_pa
         assert await storage.get_detection_embedding("det-expiring") is None
 
         policy = CleanupPolicy.from_dict(
-            {"version": 1}, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1
+            {"rules": []}, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1
         )
         await storage.cleanup_policy_managed_files(now_ns=2 * 1_000_000_000, policy=policy)
         assert await storage.get_detection_embedding("det-policy") is None

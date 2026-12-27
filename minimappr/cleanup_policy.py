@@ -8,12 +8,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from minimappr.core.retention_limits import LONGEST_RETENTION_SECONDS, too_long_retention_message
+from minimappr.core.retention_limits import LONGEST_RETENTION_SECONDS
 
 
 # A cleanup context without BirdNET provenance (rows written before the V3
 # cutover, label-only lookups) was scored by v2.4, the only model before V3.
 RETENTION_CONTEXT_DEFAULT_BIRDNET_MODEL_VERSION = "2.4"
+
+
+# Set for a label that a person confirmed: it is certain, on no classifier's scale.
+_LABEL_IS_CONFIRMED_KEY = "label_is_confirmed"
+_CERTAIN = 1.0
 
 
 def _normalize_text(value: str | None) -> str:
@@ -27,12 +32,38 @@ class CleanupPolicyError(ValueError):
 def _optional_max_age_seconds(value: object, *, field_name: str) -> int | None:
     if value is None:
         return None
-    parsed = int(value)
+    # ``true`` would be one second, which deletes what somebody meant to keep.
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a number of seconds")
+    # A number that large means "for ever"; a longer time cannot be stored.
+    parsed = LONGEST_RETENTION_SECONDS if value == math.inf else min(int(value), LONGEST_RETENTION_SECONDS)
     if parsed < 0:
         raise ValueError(f"{field_name} must be >= 0 when provided")
-    if parsed > LONGEST_RETENTION_SECONDS:
-        raise ValueError(too_long_retention_message(field_name, LONGEST_RETENTION_SECONDS))
     return parsed
+
+
+# For remarks, as JSON has no comments of its own.
+_REMARK_KEYS = frozenset({"comment", "description", "note"})
+
+
+def _refuse_unusable_keys(payload: dict[str, Any], *, known_keys: frozenset[str], where: str) -> None:
+    """A misspelled or empty rule would silently keep nothing."""
+    for key, value in payload.items():
+        if key in _REMARK_KEYS or key.startswith("_"):
+            continue
+        if key not in known_keys:
+            raise ValueError(f"unknown key {key!r} in {where}")
+        if value is None:
+            raise ValueError(f"{key!r} in {where} has no value")
+
+
+def _object_without_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    decoded: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in decoded:
+            raise ValueError(f"key {key!r} is there twice")
+        decoded[key] = value
+    return decoded
 
 
 def _optional_confidence(value: object, *, field_name: str) -> float | None:
@@ -124,6 +155,7 @@ class RetentionMatchCriteria:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "RetentionMatchCriteria":
+        _refuse_unusable_keys(payload, known_keys=frozenset(cls.__dataclass_fields__), where="a rule's match")
         return cls(
             label=payload.get("label"),
             classifier=payload.get("classifier"),
@@ -151,7 +183,7 @@ class RetentionMatchCriteria:
             return False
         if self.review_state is not None and _normalize_text(str(context.get("review_state"))) != self.review_state:
             return False
-        if self.birdnet_model_version is not None:
+        if self.birdnet_model_version is not None and not context.get(_LABEL_IS_CONFIRMED_KEY):
             context_model_version = _normalize_text(
                 str(context.get("birdnet_model_version") or RETENTION_CONTEXT_DEFAULT_BIRDNET_MODEL_VERSION)
             )
@@ -181,7 +213,10 @@ class RetentionActions:
             raise ValueError("artifact_max_age_seconds must be >= 0 when provided")
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> "RetentionActions":
+    def from_dict(cls, payload: dict[str, Any], *, where: str) -> "RetentionActions":
+        _refuse_unusable_keys(payload, known_keys=frozenset(cls.__dataclass_fields__), where=where)
+        if not any(key in payload for key in cls.__dataclass_fields__):
+            raise ValueError(f"{where} say nothing")
         return cls(
             snippet_max_age_seconds=_optional_max_age_seconds(payload.get("snippet_max_age_seconds"), field_name="snippet_max_age_seconds"),
             artifact_max_age_seconds=_optional_max_age_seconds(payload.get("artifact_max_age_seconds"), field_name="artifact_max_age_seconds"),
@@ -214,6 +249,10 @@ class RetentionRule:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any], *, fallback_rule_id: str) -> "RetentionRule":
+        rule_id = str(payload.get("id", payload.get("rule_id", fallback_rule_id)))
+        _refuse_unusable_keys(
+            payload, known_keys=frozenset({"id", "rule_id", "priority", "match", "actions"}), where=f"rule {rule_id!r}"
+        )
         match_payload = payload.get("match", {})
         actions_payload = payload.get("actions", {})
         if not isinstance(match_payload, dict):
@@ -221,10 +260,10 @@ class RetentionRule:
         if not isinstance(actions_payload, dict):
             raise ValueError("Retention rule actions must be an object")
         return cls(
-            rule_id=str(payload.get("id", fallback_rule_id)),
+            rule_id=rule_id,
             priority=int(payload.get("priority", 0)),
             match=RetentionMatchCriteria.from_dict(match_payload),
-            actions=RetentionActions.from_dict(actions_payload),
+            actions=RetentionActions.from_dict(actions_payload, where=f"the actions of rule {rule_id!r}"),
         )
 
 
@@ -232,6 +271,18 @@ class RetentionRule:
 class CleanupDecision:
     snippet_max_age_seconds: int | None
     artifact_max_age_seconds: int | None
+
+
+def _confirmed_label_context(context: dict[str, Any]) -> dict[str, Any] | None:
+    """The call as the person who confirmed it named it; a proposal in any other state counts for nothing."""
+    if _normalize_text(context.get("review_state")) != "confirmed":
+        return None
+    return {
+        **context,
+        "label": context.get("review_label") or context.get("label"),
+        "confidence": _CERTAIN,
+        _LABEL_IS_CONFIRMED_KEY: True,
+    }
 
 
 @dataclass(slots=True)
@@ -253,10 +304,17 @@ class CleanupPolicy:
         default_snippet_max_age_seconds: int,
         default_artifact_max_age_seconds: int,
     ) -> "CleanupPolicy":
+        ages = frozenset(CleanupDefaults.__dataclass_fields__)
+        ages |= {f"default_{name}" for name in ages}
+        statements = ages | {"defaults", "rules", "keep_labels"}
+        _refuse_unusable_keys(payload, known_keys=statements | {"version"}, where="the file")
+        if not statements & payload.keys():
+            raise ValueError("it says nothing; for no rules, write {\"rules\": []} or remove the file")
         version = int(payload.get("version", 1))
         defaults_payload = payload.get("defaults")
         if defaults_payload is not None and not isinstance(defaults_payload, dict):
             raise ValueError("defaults must be an object when provided")
+        _refuse_unusable_keys(defaults_payload or {}, known_keys=ages, where="defaults")
         defaults = CleanupDefaults.from_dict(
             defaults_payload or payload,
             default_snippet_max_age_seconds=default_snippet_max_age_seconds,
@@ -289,7 +347,7 @@ class CleanupPolicy:
                         rule_id=f"legacy-label-{label}",
                         priority=0,
                         match=RetentionMatchCriteria(label=label),
-                        actions=RetentionActions.from_dict(override_payload),
+                        actions=RetentionActions.from_dict(override_payload, where=f"the keep_labels entry {raw_label!r}"),
                     )
                 )
 
@@ -316,7 +374,7 @@ class CleanupPolicy:
         except (OSError, UnicodeDecodeError) as error:
             raise CleanupPolicyError(f"{path} cannot be read: {error}") from error
         try:
-            payload = json.loads(text)
+            payload = json.loads(text, object_pairs_hook=_object_without_repeated_keys)
             if not isinstance(payload, dict):
                 raise ValueError("it must be a JSON object")
             return cls.from_dict(
@@ -324,14 +382,28 @@ class CleanupPolicy:
                 default_snippet_max_age_seconds=default_snippet_max_age_seconds,
                 default_artifact_max_age_seconds=default_artifact_max_age_seconds,
             )
-        # A list or text where a number belongs, or an endless number.
-        except (ValueError, TypeError, OverflowError, AttributeError) as error:
+        # A list or text where a number belongs, or lists within lists without end.
+        except (ValueError, TypeError, OverflowError, AttributeError, RecursionError) as error:
             raise CleanupPolicyError(f"{path} is not a valid retention policy: {error}") from error
 
     def matching_rules(self, context: dict[str, Any]) -> list[RetentionRule]:
         return [rule for rule in self.rules if rule.match.matches(context)]
 
     def resolve_for_context(self, context: dict[str, Any]) -> CleanupDecision:
+        """The model's label decides. Rules for the label a person confirmed can only lengthen that."""
+        decision = self._resolve_for_label(context)
+        confirmed_context = _confirmed_label_context(context)
+        if confirmed_context is None:
+            return decision
+        label_rules = [rule for rule in self.matching_rules(confirmed_context) if rule.match.label is not None]
+        confirmed_decision = self._resolve_for_label(confirmed_context) if label_rules else decision
+        for max_age_field in CleanupDecision.__dataclass_fields__:
+            if any(rule.actions.limits_file(max_age_field) for rule in label_rules):
+                ages = getattr(decision, max_age_field), getattr(confirmed_decision, max_age_field)
+                setattr(decision, max_age_field, None if None in ages else max(ages))
+        return decision
+
+    def _resolve_for_label(self, context: dict[str, Any]) -> CleanupDecision:
         snippet_max_age_seconds = self.defaults.snippet_max_age_seconds
         artifact_max_age_seconds = self.defaults.artifact_max_age_seconds
         keep_snippets = False
@@ -358,12 +430,16 @@ class CleanupPolicy:
 
     def operator_keeps_file(self, context: dict[str, Any], *, max_age_field: str, age_seconds: float) -> bool:
         """Whether a rule of the policy file still keeps a file whose row has reached its own age limit."""
-        if not any(
-            rule.is_set_by_operator and rule.actions.limits_file(max_age_field) for rule in self.matching_rules(context)
-        ):
-            return False
-        max_age_seconds = getattr(self.resolve_for_context(context), max_age_field)
-        return max_age_seconds is None or age_seconds < max_age_seconds
+        for label_context in (context, _confirmed_label_context(context)):
+            if label_context is None or not any(
+                rule.is_set_by_operator and rule.actions.limits_file(max_age_field)
+                for rule in self.matching_rules(label_context)
+            ):
+                continue
+            max_age_seconds = getattr(self._resolve_for_label(label_context), max_age_field)
+            if max_age_seconds is None or age_seconds < max_age_seconds:
+                return True
+        return False
 
     def snippet_max_age_seconds_for_label(self, label: str | None) -> int | None:
         return self.resolve_for_context({"label": label}).snippet_max_age_seconds
