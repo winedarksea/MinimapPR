@@ -131,7 +131,7 @@
  "dormant_ttl_seconds": 1800.0,
  "drone_head_ambient_margin": 0.0,
  "drone_head_enabled": true,
- "drone_head_min_confidence": 0.5,
+ "drone_head_min_confidence": 0.7,
  "drone_head_min_frame_fraction": 0.2,
  "drone_head_min_mean_confidence": 0.0,
  "drone_head_min_winning_frame_count": 2,
