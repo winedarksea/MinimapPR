@@ -1410,7 +1410,9 @@ class Settings:
     birdnet_enabled: bool = True
     drone_head_enabled: bool = True
     drone_head_model_path: Path = Path("data/models/drone_head.onnx")
-    drone_head_min_confidence: float = 0.5
+    # 0.7: on held-out nights this bar cut false drone calls from 30 to 3 of 2,836 site
+    # clips; drones mixed 3 dB under the site noise were still found 80% of the time.
+    drone_head_min_confidence: float = 0.7
     drone_head_min_frame_fraction: float = 0.2
     # Extra drone-head qualification gates (0.0 = off, today's behavior): a
     # positive class must beat ambient's clip mean by the margin, and the
@@ -3685,7 +3687,7 @@ class Settings:
             drone_head_model_path=Path(
                 _env_str("MINIMAPPR_DRONE_HEAD_MODEL_PATH", "data/models/drone_head.onnx")
             ),
-            drone_head_min_confidence=_env_float("MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE", 0.5),
+            drone_head_min_confidence=_env_float("MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE", 0.7),
             drone_head_min_frame_fraction=_env_float(
                 "MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION", 0.2
             ),

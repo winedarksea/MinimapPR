@@ -14,7 +14,7 @@
     },
     "drone_head": {
       "backend": "drone_head",
-      "min_confidence": 0.5,
+      "min_confidence": 0.7,
       "keep_embeddings": false,
       "min_frame_fraction": 0.2,
       "min_winning_frame_count": 2

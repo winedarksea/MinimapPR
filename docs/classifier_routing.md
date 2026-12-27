@@ -55,7 +55,7 @@ The `drone_head` classifier entry additionally accepts `min_frame_fraction`
 fraction of embedding frames scores over `min_confidence`, and the reported
 confidence is the clip-mean probability rather than the single-frame max. This
 stops one noisy frame in a long render window from relabeling the whole clip.
-Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
+The shipped `min_confidence` is `0.7`. Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
 `MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION` (the Settings values always win over
 the JSON).
 

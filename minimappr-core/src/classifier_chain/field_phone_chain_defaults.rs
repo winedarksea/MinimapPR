@@ -43,7 +43,7 @@ impl Default for FieldPhoneChainDefaults {
             birdnet_member_min_confidence: 0.40,
             field_phone_birdnet_min_confidence: 0.25,
             yamnet_min_confidence: 0.25,
-            drone_head_min_confidence: 0.50,
+            drone_head_min_confidence: 0.70,
             drone_head_min_frame_fraction: 0.2,
             drone_head_min_winning_frame_count: 2,
         }
