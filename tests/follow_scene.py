@@ -6,6 +6,7 @@ import functools
 import math
 import time
 import uuid
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,7 +33,8 @@ def quick_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "FOLLOW_REAIM_INTERVAL_SECONDS": 0.1,
         "FOLLOW_TIME_LIMIT_SECONDS": 60.0,
         "SLEW_DWELL_SECONDS": 0.1,
-        "AIM_MAX_TARGET_AGE_SECONDS": 3.0,
+        # No track expires because the computer is slow; see `expire_tracks_after`.
+        "AIM_MAX_TARGET_AGE_SECONDS": 60.0,
     }.items():
         monkeypatch.setenv(f"MINIMAPPR_EFFECTOR_{name}", str(value))
 
@@ -69,6 +71,12 @@ def put_track(server: TestClient, bearing_deg: float, *, detection: dict | None 
         detection={"id": f"det-{uuid.uuid4().hex}", **(detection or {})},
         **{"first_seen_ns": 1, "position_m": tuple(place_at(bearing_deg)), "label": "coyote", **track},
     )
+
+
+def expire_tracks_after(seconds: float) -> None:
+    """From now on. A Follow that already runs keeps its limit for updates without a measured distance."""
+    config = app.state.effector_manager._config
+    config.automatic_aim = replace(config.automatic_aim, max_target_age_seconds=seconds)
 
 
 def movement_state():
