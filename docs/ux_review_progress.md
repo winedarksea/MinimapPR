@@ -771,9 +771,9 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 17. A warning that is not on the screen has a mark on the panel switcher, with a text for screen readers; nothing moves when it comes. A tap on the shown panel brings the warning into view.
 18. In a low window with a mouse (844 × 390) "Stop all" is in view from two moving cameras on. A finger can scroll the Stop buttons at their right edge without stopping a camera.
 19. A panel is found where it was left also after a visit to another page.
-20. On a phone the item selected before is one line on Alerts and Nodes. A tap on it opens the details, the arrow closes them again; an item chosen there shows its details at once.
-21. A finger that starts within 38 px of the window's edge scrolls the Stop buttons and stops nothing, whatever its size (Chromium gives a button touches that miss it by up to 16 px).
-22. The live map centres itself only on the first visit. After Review and the heatmap page it has the place and zoom it was left with.
+20. On a phone the item selected before is one line on Alerts and Nodes. A tap on it opens the details, the arrow closes them again; an item chosen there shows its details at once. The line names every kind of item (call, track, bird, alert, node, camera, zone, one that is not in the lists) and has a mark when it is not updating.
+21. A finger that starts within 38 px of the window's edge scrolls the Stop buttons and stops nothing, whatever its size (Chromium gives a button touches that miss it by up to 16 px). The same distance is kept beside "Stop all".
+22. The live map centres itself only on the first visit. After Review and the heatmap page it has the place and zoom it was left with. A map that somebody has moved never centres itself, also when the first record comes later.
 23. A panel is found where it was left after the phone was turned and back, from either position.
 24. Closing the audio drawer (Escape, Close, browser Back) returns the focus to the button that opened it, or to the row of the call when that button is gone. A panel chosen over the open drawer keeps the focus.
 
