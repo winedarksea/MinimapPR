@@ -17,7 +17,7 @@ class _SlowCameraManager:
         self.begun = threading.Event()
         self.stopped_node_ids: list[str] = []
 
-    async def stop_movement(self, node_id: str, *, hold_id: str | None = None) -> ExecutionResult:
+    async def stop_movement(self, node_id: str, *, hold_id: str | None = None, press_id: str | None = None) -> ExecutionResult:
         self.begun.set()
         await asyncio.sleep(0.5)  # The camera takes its time to answer.
         self.stopped_node_ids.append(node_id)

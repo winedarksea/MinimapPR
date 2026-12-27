@@ -84,6 +84,10 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 - **Stop answers** `COMPLETED` when the camera confirmed it, otherwise `timeout` after about 7.5 s. While an older
   start may still land, two equal position readings must show too that the camera rests; the watch goes on after that.
   It answers `superseded` when a newer move began before the camera confirmed the Stop.
+- **A page repeats its Stop** until it is answered. All copies of one press have the same `press_id`, and each page
+  names itself in the header `X-Minimappr-Page`. If another page or program moves the camera since the first copy
+  arrived, a repeat answers `superseded` and the camera gets nothing. The first copy always stops, and so does a Stop
+  without a `press_id`. A press is remembered until 60 s after its last copy (256 at most).
 - **At shutdown**, on a reconnect and when a camera is removed, everything that ends a camera's use has 8 s in total:
   its movement, Follow, the last Stops (6.5 s) and the logout. All cameras are closed at the same time. A camera known to
   rest is let go at once. One that cannot be reached all that time may go on turning; the next connection stops it.

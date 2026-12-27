@@ -5,6 +5,7 @@
 //! the server has accepted the move.
 
 use super::stopping::{monotonic_ms, CameraMovements, MAX_STOP_ATTEMPTS};
+use crate::api::StopReason;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use std::future::Future;
@@ -14,7 +15,7 @@ const OPEN_STOP_CHECK_MS: u32 = 20;
 const MAX_WAIT_FOR_STOP_MS: f64 = 2_000.0;
 /// The server ends a held move by itself 0.9 s after the last renewal.
 const MAX_RELEASE_ATTEMPTS: u32 = 5;
-const STOP_WITHOUT_ANSWER: &str = "Not moved: the last Stop has no answer yet. Press and hold again.";
+const STOP_WITHOUT_ANSWER: &str = "Not moved: the camera has not confirmed the last Stop yet. Press and hold again.";
 const STOPPED_MEANWHILE: &str = "The camera was still being stopped. Press and hold again.";
 
 impl CameraMovements {
@@ -68,6 +69,7 @@ impl CameraMovements {
         let number = self.next_press_number();
         let was_stopping = self.change(|board| board.press_release(number, camera_id, camera_id));
         let max_attempts = if was_stopping { MAX_STOP_ATTEMPTS } else { MAX_RELEASE_ATTEMPTS };
-        self.repeat_stop(camera_id, number, Some(hold_id.to_string()), max_attempts);
+        let reason = StopReason { hold_id: Some(hold_id.to_string()), ..Default::default() };
+        self.repeat_stop(camera_id, number, reason, max_attempts);
     }
 }

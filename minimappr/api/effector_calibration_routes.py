@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from minimappr.api.effector_routes import require_ptz_manager, require_ptz_manager_to_move
+from minimappr.api.requesting_page import remember_requesting_page
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.follow_endings import CALIBRATION
 from minimappr.core.effectors.ptz_movement import MovementOwner
@@ -20,7 +21,9 @@ from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.effectors.tag_layout_fit import TagToTagDistance, TapedTag
 from minimappr.models import Vec3
 
-effector_calibration_router = APIRouter(prefix="/api/v1/nodes/{node_id}/effector/calibration")
+effector_calibration_router = APIRouter(
+    prefix="/api/v1/nodes/{node_id}/effector/calibration", dependencies=[Depends(remember_requesting_page)]
+)
 
 # Far more than a room needs. The tape fit takes seconds beyond this.
 _MOST_TAGS = 16
