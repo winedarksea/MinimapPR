@@ -67,6 +67,10 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   killed or the network drops during a move, the camera keeps turning until the server
   reaches it again. Tested on the camera: a restarted server stopped it as soon as it
   connected, and after a power cut the camera stayed still and was reconnected.
+- **A Stop without an answer is sent again**, three times 1.5 s and then with each status read, until the camera
+  accepts a move that was ordered after it. That Stop then answers `superseded`. A Stop ordered after the
+  move, letting go, and the end of a hold without repeats never give way; a move that the camera refuses
+  leaves the older Stop running.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
 

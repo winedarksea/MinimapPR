@@ -12,6 +12,7 @@ import contextlib
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -334,8 +335,11 @@ class ReolinkHttpClient:
             "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}
         )
 
-    async def stop(self) -> None:
+    async def stop(self, *, before_repeat: Callable[[], Awaitable[None]] | None = None) -> None:
+        """``before_repeat`` may raise to end the attempts."""
         for attempt in range(1, self._config.stop_attempts + 1):
+            if attempt > 1 and before_repeat is not None:
+                await before_repeat()
             try:
                 await self.command(
                     "PtzCtrl",

@@ -255,16 +255,19 @@ class PtzMovementControl:
             state.ended_hold_ids.append(ended)
         state.hold_id = None
         self._extend_manual_hold(state)
-        if state.task is not None:
-            state.task.cancel()
+        stopped_task = state.task
+        if stopped_task is not None:
+            stopped_task.cancel()
         if stop_motor is None:
             return _rejected("stop_unsupported")
         try:
             await stop_motor()
-            if state.is_moving:
-                # A start request already on its way can land after the first Stop.
-                await asyncio.wait({state.task})
-                await stop_motor()
+            if stopped_task is not None and not stopped_task.done():
+                await asyncio.wait({stopped_task})
+                # A start request already on its way can land after the first Stop. A newer
+                # movement waited for the same end and must not be halted by this.
+                if state.task is stopped_task:
+                    await stop_motor()
         except Exception as exc:
             logger.error("camera did not accept Stop: %s", short_failure_reason(exc))
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
