@@ -247,14 +247,17 @@ def test_total_covariance_with_both_terms_is_positive_semidefinite(layout_name: 
     assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues
 
 
-def test_only_the_widening_across_the_bearing_is_kept() -> None:
+def test_only_the_widening_across_the_bearing_is_kept_and_capped() -> None:
     bearing_axis = np.array([0.6, 0.0, 0.8])
     across, vertical_plane = np.array([0.0, 1.0, 0.0]), np.array([-0.8, 0.0, 0.6])
     term_m2 = (
         9.0 * np.outer(across, across) - 4.0 * np.outer(vertical_plane, vertical_plane) - 1.0e12 * np.outer(bearing_axis, bearing_axis)
         + 50.0 * (np.outer(across, bearing_axis) + np.outer(bearing_axis, across))
     )
-    np.testing.assert_allclose(widening_across_bearing_m2(term_m2, bearing_axis), 9.0 * np.outer(across, across), atol=1.0e-2)
+    for largest_std_m, expected_variance_m2 in ((100.0, 9.0), (2.0, 4.0)):
+        np.testing.assert_allclose(
+            widening_across_bearing_m2(term_m2, bearing_axis, largest_std_m), expected_variance_m2 * np.outer(across, across), atol=1.0e-2
+        )
 
 
 # Of the first three, two end as a cone and the last as a bearing with a capped axis.

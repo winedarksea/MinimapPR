@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 use nalgebra::{Matrix3, Vector3};
 
 use super::cartesian_solve_quality::CartesianFinalizationInputs;
+use super::robust_linear_algebra::ascending_symmetric_eigen;
+use super::TdoaSolverError;
 use crate::tdoa_clock_correlation_covariance::{clock_correlation_covariance_m2, SensorClockOffsetStd};
 use crate::tdoa_node_position_covariance::WeightedTdoaRow;
 use crate::tdoa_plane_mirror_covariance::{common_arrival_offsets, plane_mirror_covariance_m2};
@@ -133,32 +135,60 @@ fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matr
 /// What an indefinite term adds across the line of sight, without what it takes away.
 /// A bearing's cone already caps the range, and does not hold the pair variances the clock
 /// term subtracts: the whole term gave it negative variances. Without any of it, regions
-/// held the true direction too seldom.
-fn widening_across_bearing_m2(term_m2: &Matrix3<f64>, bearing_axis: &Vector3<f64>) -> Matrix3<f64> {
+/// held the true direction too seldom. The largest standard deviation caps each axis: where
+/// the pairs measure no bearing across it, the term is huge and says no more than that.
+fn widening_across_bearing_m2(term_m2: &Matrix3<f64>, bearing: &BearingAcrossWhichToWiden) -> Result<Matrix3<f64>, TdoaSolverError> {
+    let bearing_axis = &bearing.axis;
     let across = Matrix3::identity() - bearing_axis * bearing_axis.transpose();
-    let decomposition = (across * term_m2 * across).symmetric_eigen();
-    let widening = Matrix3::from_diagonal(&decomposition.eigenvalues.map(|variance_m2| variance_m2.max(0.0)));
-    decomposition.eigenvectors * widening * decomposition.eigenvectors.transpose()
+    let (variances_m2, axes) = ascending_symmetric_eigen(&(across * term_m2 * across))?;
+    let widening = Matrix3::from_diagonal(&variances_m2.map(|variance_m2| variance_m2.clamp(0.0, bearing.largest_std_m.powi(2))));
+    Ok(axes * widening * axes.transpose())
+}
+
+/// For a base covariance that is not the pairs' own: its unit axis from the centroid.
+pub struct BearingAcrossWhichToWiden {
+    pub axis: Vector3<f64>,
+    pub largest_std_m: f64,
 }
 
 /// Sum of the enabled terms (m^2), or `None` when none applies. The clock term subtracts
 /// the pair clock variance the base covariance holds. Where the base is not the pairs' own
-/// covariance, state the unit `bearing_axis` from the centroid: only
-/// `widening_across_bearing_m2` is added then.
+/// covariance, state its `bearing`: only `widening_across_bearing_m2` is added then.
 pub fn cartesian_supplementary_covariance_m2(
     inputs: &CartesianFinalizationInputs<'_>,
-    bearing_axis: Option<Vector3<f64>>,
-) -> Option<Matrix3<f64>> {
+    clock_correlation_enabled: bool,
+    bearing: Option<BearingAcrossWhichToWiden>,
+) -> Result<Option<Matrix3<f64>>, TdoaSolverError> {
     if inputs.informative_request.measurements.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let clock_term = clock_correlation_term_m2(inputs).map(|term_m2| match &bearing_axis {
-        None => term_m2,
-        Some(axis) => widening_across_bearing_m2(&term_m2, axis),
-    });
+    let clock_term_m2 = if clock_correlation_enabled { clock_correlation_term_m2(inputs) } else { None };
+    let clock_term = match (clock_term_m2, &bearing) {
+        (Some(term_m2), Some(bearing)) => Some(widening_across_bearing_m2(&term_m2, bearing)?),
+        (term_m2, _) => term_m2,
+    };
     let mirror_term = if inputs.informative_request.plane_mirror_covariance_enabled { plane_mirror_term_m2(inputs) } else { None };
-    match (clock_term, mirror_term) {
+    Ok(match (clock_term, mirror_term) {
         (None, None) => None,
         (clock, mirror) => Some(clock.unwrap_or_else(Matrix3::zeros) + mirror.unwrap_or_else(Matrix3::zeros)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Same numbers as Python `test_only_the_widening_across_the_bearing_is_kept`.
+    #[test]
+    fn only_the_widening_across_the_bearing_is_kept_and_capped() {
+        let axis = Vector3::new(0.6, 0.0, 0.8);
+        let (across, vertical_plane) = (Vector3::new(0.0, 1.0, 0.0), Vector3::new(-0.8, 0.0, 0.6));
+        let outer = |vector: Vector3<f64>| vector * vector.transpose();
+        let term_m2 = outer(across) * 9.0 - outer(vertical_plane) * 4.0 - outer(axis) * 1.0e12
+            + (across * axis.transpose() + axis * across.transpose()) * 50.0;
+        for (largest_std_m, expected_variance_m2) in [(100.0, 9.0), (2.0, 4.0)] {
+            let widening = widening_across_bearing_m2(&term_m2, &BearingAcrossWhichToWiden { axis, largest_std_m }).unwrap();
+            assert!((widening - outer(across) * expected_variance_m2).abs().max() < 1.0e-2, "{widening}");
+        }
     }
 }
