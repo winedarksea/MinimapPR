@@ -21,10 +21,10 @@ pub(crate) struct BrowserPeers {
 }
 
 impl BrowserPeers {
-    pub fn on_connected(&mut self, connected_peer_ids: &[u32]) {
-        self.connected_peer_ids = connected_peer_ids.iter().copied().collect();
-        // An older relay leaves the list out, which reads as an empty one.
-        self.others_may_be_connected = self.was_connected_before && connected_peer_ids.is_empty();
+    /// `None`: an older relay that does not say who is connected.
+    pub fn on_connected(&mut self, connected_peer_ids: Option<&[u32]>) {
+        self.others_may_be_connected = self.was_connected_before && connected_peer_ids.is_none();
+        self.connected_peer_ids = connected_peer_ids.unwrap_or_default().iter().copied().collect();
         self.was_connected_before = true;
     }
 
@@ -72,18 +72,29 @@ mod tests {
     #[test]
     fn after_a_reconnect_without_a_peer_list_nothing_is_withheld() {
         let mut peers = BrowserPeers::default();
-        peers.on_connected(&[]);
+        peers.on_connected(None);
         peers.on_peer_joined(PAGE);
         peers.on_page_message(PAGE);
         peers.on_broadcast_queued(true);
         assert!(!peers.broadcast_is_useful(true), "everyone who joined was announced");
-        peers.on_connected(&[]);
+        peers.on_connected(None);
         peers.on_peer_joined(PAGE);
         peers.on_page_message(PAGE);
         peers.on_broadcast_queued(true);
         assert!(peers.broadcast_is_useful(true) && peers.broadcast_is_useful(false));
-        peers.on_connected(&[PAGE]);
+        peers.on_connected(Some(&[PAGE]));
         assert!(!peers.broadcast_is_useful(true), "this relay lists them");
+    }
+
+    #[test]
+    fn a_host_that_reconnects_while_alone_still_withholds_from_a_page_that_joins_later() {
+        let mut peers = BrowserPeers::default();
+        peers.on_connected(Some(&[]));
+        peers.on_connected(Some(&[]));
+        peers.on_peer_joined(PAGE);
+        peers.on_page_message(PAGE);
+        peers.on_broadcast_queued(true);
+        assert!(!peers.broadcast_is_useful(true) && !peers.broadcast_is_useful(false));
     }
 
     const PAGE: u32 = 0x8000_0001;
@@ -93,7 +104,7 @@ mod tests {
     fn a_page_gets_one_envelope_per_message_and_a_phone_gets_all() {
         let mut peers = BrowserPeers::default();
         assert!(peers.broadcast_is_useful(true), "nobody connected yet");
-        peers.on_connected(&[PAGE]);
+        peers.on_connected(Some(&[PAGE]));
         assert!(peers.broadcast_is_useful(true), "not known to be a page yet");
         assert!(peers.on_page_message(PAGE));
         assert!(!peers.broadcast_is_useful(false) && peers.broadcast_is_useful(true));
@@ -106,7 +117,7 @@ mod tests {
         assert!(peers.broadcast_is_useful(true) && peers.broadcast_is_useful(false));
         peers.on_peer_left(PHONE);
         assert!(!peers.broadcast_is_useful(true));
-        peers.on_connected(&[PAGE]);
+        peers.on_connected(Some(&[PAGE]));
         assert!(!peers.broadcast_is_useful(true), "still a page after a reconnect");
     }
 }
