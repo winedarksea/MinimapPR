@@ -1077,11 +1077,6 @@
     if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
   }
 
-  function flyTo(lat, lon, zoom) {
-    const map = ensureMap();
-    if (map) map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 700 });
-  }
-
   function highlightCopItem(kind, id) {
     _highlightedCopItem = { kind, id };
     refreshMarkerStacking();
@@ -1625,7 +1620,7 @@
   }
 
   globalThis.mapInterop = {
-    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, flyTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,

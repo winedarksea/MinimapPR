@@ -1,4 +1,5 @@
 use crate::api::{center_ptz_node, ptz_has_manual_controls, snapshot_ptz_node};
+use crate::camera_movements::use_camera_movements;
 use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzFollowState, PtzMoveControls};
 use gloo_timers::callback::{Interval, Timeout};
 use leptos::prelude::*;
@@ -9,6 +10,8 @@ use wasm_bindgen::JsCast;
 const NEXT_FRAME_DELAY_MS: u32 = 100;
 /// A picture that does not come must not keep its connection. The server's own limit is shorter.
 const FRAME_TIMEOUT_MS: u32 = 20_000;
+/// In the strip of moving cameras.
+const CENTERING_TEXT: &str = "Center a point of the picture";
 /// Slower while the camera is not answering.
 const RETRY_AFTER_ERROR_DELAY_MS: u32 = 3_000;
 
@@ -138,6 +141,8 @@ pub fn PtzLiveView(
             });
         });
     }
+    let cameras = use_camera_movements();
+    let click_count = StoredValue::new(0_u32);
     let center_on_click = {
         let node_id = node_id.clone();
         move |ev: leptos::ev::MouseEvent| {
@@ -149,8 +154,22 @@ pub fn PtzLiveView(
             };
             let node_id = node_id.clone();
             move_message.set(Some("Centering…".to_string()));
+            click_count.update_value(|count| *count = count.wrapping_add(1));
+            let click = click_count.get_value();
+            // A click replaces the one before it, whose answer must not speak for the newer one.
+            // None: this view is gone.
+            let is_last_click = move || click_count.try_get_value().map(|count| count == click);
             spawn_local(async move {
-                move_message.try_set(center_ptz_node(&node_id, x, y).await.err());
+                let tell = move |reason| match is_last_click() {
+                    Some(true) => move_message.try_set(Some(reason)).is_none(),
+                    Some(false) => true,
+                    None => false,
+                };
+                let request = center_ptz_node(&node_id, x, y);
+                let has_arrived = cameras.request_move(&node_id, CENTERING_TEXT, request, tell).await;
+                if has_arrived && is_last_click() == Some(true) {
+                    move_message.try_set(None);
+                }
             });
         }
     };

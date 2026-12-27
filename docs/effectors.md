@@ -412,6 +412,14 @@ A handler answers when the action is over, or gives an `OngoingAction`: its row 
 `running` true until its `ending` returns. At shutdown the cameras are let go first, then these rows are
 completed.
 
+An aim at a map point or a track, and a click into the picture that centers a point, are in the strip by the
+same rules: from the request to its answer, and as "Outcome unknown" when no answer came. A refusal is shown
+where it was asked for; when that menu, row or page is gone, the strip says "Not done" and why for 10 s.
+
+A `REJECTED` answer ends the line. A `FAILED` one keeps it as "Outcome unknown", also for an alert's action,
+unless its `failure_class` shows that the camera rests (`FAILURES_WITH_CAMERA_AT_REST` in
+`minimappr-frontend/src/api/ptz.rs`): a fault such as `timeout` can come from the final Stop itself.
+
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is
 refused with `bridge_in_other_process`.

@@ -45,7 +45,6 @@ pub enum StopState {
 }
 
 impl StopState {
-    /// For the narrow buttons of a phone.
     pub fn short_text(&self) -> &'static str {
         match self {
             Self::Sending => "Stopping…",
@@ -70,12 +69,26 @@ impl StopState {
 }
 
 /// One line of the strip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CameraLine {
     pub camera_id: String,
     pub camera_name: String,
     pub movement_texts: Vec<String>,
+    /// Why a requested move was not made, when the place where it was asked for is gone.
+    pub refusal: Option<String>,
     pub stop: Option<StopState>,
+}
+
+impl CameraLine {
+    /// Such a camera does not move, so "Stop all" is not for it.
+    pub fn has_only_a_refusal(&self) -> bool {
+        self.refusal.is_some() && self.movement_texts.is_empty() && self.stop.is_none()
+    }
+
+    /// For the narrow buttons of a phone.
+    pub fn short_text(&self) -> Option<&'static str> {
+        self.stop.as_ref().map(StopState::short_text).or(self.refusal.as_ref().map(|_| "Not done"))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,6 +97,8 @@ pub struct MovementBoard {
     stops: BTreeMap<String, StopPress>,
     /// Presses that were confirmed a moment ago, for a line that has nothing else to show it.
     confirmed_presses: BTreeMap<String, u32>,
+    /// The last one of each camera, with its number.
+    refusals: BTreeMap<String, (u32, String)>,
 }
 
 impl MovementBoard {
@@ -116,6 +131,17 @@ impl MovementBoard {
 
     pub fn drop_ended(&mut self, key: &str) {
         self.movements.retain(|shown| shown.key != key || shown.phase != MovementPhase::Ended);
+    }
+
+    pub fn show_refusal(&mut self, number: u32, camera_id: &str, text: String) {
+        self.refusals.insert(camera_id.to_string(), (number, text));
+    }
+
+    /// With a number only that one, not a newer one.
+    pub fn forget_refusal(&mut self, camera_id: &str, number: Option<u32>) {
+        if number.is_none() || self.refusals.get(camera_id).map(|(shown, _)| *shown) == number {
+            self.refusals.remove(camera_id);
+        }
     }
 
     pub fn is_open(&self, key: &str) -> bool {
@@ -242,8 +268,7 @@ impl MovementBoard {
             let line = lines.entry(&movement.camera_id).or_insert_with(|| CameraLine {
                 camera_id: movement.camera_id.clone(),
                 camera_name: movement.camera_name.clone(),
-                movement_texts: Vec::new(),
-                stop: None,
+                ..Default::default()
             });
             let text = match movement.phase {
                 MovementPhase::Running => format!("Running: {}", movement.text),
@@ -255,6 +280,14 @@ impl MovementBoard {
                 line.movement_texts.push(text);
             }
         }
+        for (camera_id, (_, text)) in &self.refusals {
+            let line = lines.entry(camera_id).or_insert_with(|| CameraLine {
+                camera_id: camera_id.clone(),
+                camera_name: camera_id.clone(),
+                ..Default::default()
+            });
+            line.refusal = Some(text.clone());
+        }
         for (camera_id, press) in &self.stops {
             let stop = self.stop_state(camera_id);
             match lines.get_mut(camera_id.as_str()) {
@@ -264,8 +297,8 @@ impl MovementBoard {
                     let line = CameraLine {
                         camera_id: camera_id.clone(),
                         camera_name: press.camera_name.clone(),
-                        movement_texts: Vec::new(),
                         stop,
+                        ..Default::default()
                     };
                     lines.insert(camera_id, line);
                 }
@@ -366,6 +399,25 @@ mod tests {
         board.stop_answered("cam", 3, Err("x".into()));
         board.end_stop("cam", 3);
         assert!(matches!(board.stop_state_or_last_confirmed("cam"), Some(StopState::NotConfirmed { .. })));
+    }
+
+    #[test]
+    fn a_refusal_has_a_line_until_its_time_is_over_or_a_newer_one_comes() {
+        let mut board = board(&[("a", "cam", MovementPhase::Ended)]);
+        board.show_refusal(1, "cam", "Not done: x.".into());
+        assert_eq!(board.lines().len(), 1);
+        assert_eq!(board.lines()[0].short_text(), Some("Not done"));
+        assert!(!board.lines()[0].has_only_a_refusal(), "its movement still lingers");
+        board.show_refusal(2, "cam", "Not done: y.".into());
+        board.forget_refusal("cam", Some(1));
+        board.drop_ended("a");
+        assert_eq!(board.lines()[0].refusal.as_deref(), Some("Not done: y."));
+        assert!(board.lines()[0].has_only_a_refusal());
+        board.forget_refusal("cam", Some(2));
+        assert!(board.lines().is_empty());
+        board.show_refusal(3, "cam", "Not done: z.".into());
+        board.forget_refusal("cam", None);
+        assert!(board.lines().is_empty(), "a new request replaces it");
     }
 
     #[test]

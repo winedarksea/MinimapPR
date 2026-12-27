@@ -3,6 +3,7 @@ use super::zones::row::begin_zone_draft_on_map;
 use super::zones::starter_square::DEFAULT_HALF_WIDTH_M;
 use super::zones_pane::next_zone_id;
 use crate::api::aim_ptz_node_at_ground;
+use crate::camera_movements::use_camera_movements;
 use crate::map::bindings::pan_to;
 use crate::state::{AppState, NodeStatus, SiteOriginSnapshot};
 use leptos::prelude::*;
@@ -10,13 +11,29 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 
 const EARTH_RADIUS_M: f64 = 6_371_000.0;
 
+/// Latitude and longitude.
+type MapPoint = (f64, f64);
+
+fn point_text((lat, lon): MapPoint) -> String {
+    format!("{lat:.6}, {lon:.6}")
+}
+
 #[component]
 pub fn MapContextMenu() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let menu = state.map_context_menu;
     let ptz_nodes = state.ptz_nodes;
     let config = state.config;
-    let action_status = RwSignal::new(None::<String>);
+    let cameras = use_camera_movements();
+    // Of the point it was asked for: an answer takes seconds, and the menu may be open elsewhere by then.
+    let action_status = RwSignal::new(None::<(MapPoint, String)>);
+    let is_open_at = move |point: MapPoint| {
+        menu.with_untracked(|open| open.as_ref().is_some_and(|open| (open.lat, open.lon) == point))
+    };
+    // False: nobody sees it, because the menu, or the whole page, is not there any more.
+    let say_at = move |point: MapPoint, text: String| {
+        is_open_at(point) && action_status.try_set(Some((point, text))).is_none()
+    };
 
     let close_menu = move |_| {
         action_status.set(None);
@@ -28,6 +45,7 @@ pub fn MapContextMenu() -> impl IntoView {
             let Some(menu_state) = menu.get() else {
                 return ().into_any();
             };
+            let point = (menu_state.lat, menu_state.lon);
             let target_m = config
                 .get()
                 .and_then(|snapshot| snapshot.site_origin)
@@ -47,18 +65,18 @@ pub fn MapContextMenu() -> impl IntoView {
                             <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
                         </button>
                     </div>
-                    <code>{format!("{:.6}, {:.6}", menu_state.lat, menu_state.lon)}</code>
+                    <code>{point_text(point)}</code>
                     <div class="map-context-actions">
                         <button
                             type="button"
                             on:click=move |_| {
-                                let text = format!("{:.6}, {:.6}", menu_state.lat, menu_state.lon);
-                                action_status.set(Some("Copying coordinates...".to_string()));
+                                let text = point_text(point);
+                                say_at(point, "Copying coordinates...".to_string());
                                 spawn_local(async move {
                                     match copy_text_to_clipboard(text).await {
-                                        Ok(()) => action_status.set(Some("Coordinates copied".to_string())),
-                                        Err(reason) => action_status.set(Some(reason)),
-                                    }
+                                        Ok(()) => say_at(point, "Coordinates copied".to_string()),
+                                        Err(reason) => say_at(point, reason),
+                                    };
                                 });
                             }
                         >
@@ -114,27 +132,19 @@ pub fn MapContextMenu() -> impl IntoView {
                                                 title=disabled_reason.unwrap_or("Slew this camera to the map point")
                                                 on:click=move |_| {
                                                     let Some(target_m) = target_m else {
-                                                        action_status.set(Some("Site origin required for lat/lon targeting".to_string()));
+                                                        say_at(point, "Site origin required for lat/lon targeting".to_string());
                                                         return;
                                                     };
                                                     let node_id = node_id.clone();
-                                                    action_status.set(Some(format!("Aiming {node_id}...")));
+                                                    let text = format!("Aim at map point {}", point_text(point));
+                                                    say_at(point, format!("Aiming {node_id}..."));
                                                     spawn_local(async move {
-                                                        let result = aim_ptz_node_at_ground(&node_id, target_m).await;
-                                                        // An aim takes seconds; the menu may be open elsewhere by now.
-                                                        let still_this_point = menu.with_untracked(|open| {
-                                                            open.as_ref().is_some_and(|open| {
-                                                                (open.lat, open.lon) == (menu_state.lat, menu_state.lon)
-                                                            })
-                                                        });
-                                                        if !still_this_point {
-                                                            return;
-                                                        }
-                                                        match result {
-                                                            Ok(()) => {
-                                                                menu.set(None);
-                                                            }
-                                                            Err(reason) => action_status.set(Some(reason)),
+                                                        let request = aim_ptz_node_at_ground(&node_id, target_m);
+                                                        let tell = move |reason| say_at(point, reason);
+                                                        let has_arrived =
+                                                            cameras.request_move(&node_id, &text, request, tell).await;
+                                                        if has_arrived && is_open_at(point) {
+                                                            menu.set(None);
                                                         }
                                                     });
                                                 }
@@ -148,7 +158,7 @@ pub fn MapContextMenu() -> impl IntoView {
                             }.into_any()
                         }}
                     </div>
-                    {move || action_status.get().map(|status| view! {
+                    {move || action_status.get().filter(|(said_at, _)| *said_at == point).map(|(_, status)| view! {
                         <span class="map-context-status">{status}</span>
                     })}
                 </div>
