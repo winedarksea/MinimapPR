@@ -15,12 +15,14 @@
 //! logged; it converts only on a phone in that island whose own clock model
 //! still has that epoch (an epoch bump is a re-reference or domain reset).
 
+use std::time::Duration;
+
 use minimappr_core::mesh::config::DEVICE_SAMPLE_RATE_HZ;
 use minimappr_core::mesh::couple_bearing::{couple_frame_hyperbola_point, CoupleBearingConfig};
 use minimappr_core::protocol::detection_messages::CoupleBearingRecord;
 use minimappr_core::protocol::wire_codes::BirdEntityState;
 
-use crate::mesh_device::DeviceState;
+use crate::mesh_device::{DeviceState, FieldMeshDevice};
 use crate::mesh_device_classification::FieldSpeciesScore;
 use crate::session_label_names::FieldSessionLabelName;
 
@@ -58,6 +60,9 @@ pub struct SessionPictureLimits {
     /// limits of their own, so many of them push no other out.
     pub recent_uncertain_detection_capacity: usize,
     pub recent_uncertain_call_capacity: usize,
+    /// Log entries decoded in one hold of the device lock: about 1 ms on a
+    /// Pixel 7a, well inside one 20 ms capture block.
+    pub entries_read_per_slice: usize,
 }
 
 impl Default for SessionPictureLimits {
@@ -68,6 +73,7 @@ impl Default for SessionPictureLimits {
             recent_call_capacity: 50,
             recent_uncertain_detection_capacity: 10,
             recent_uncertain_call_capacity: 10,
+            entries_read_per_slice: 256,
         }
     }
 }
@@ -217,13 +223,30 @@ fn hyperbola_points(record: &CoupleBearingRecord, sound_speed_mps: f64, config: 
         .collect()
 }
 
-impl DeviceState {
-    pub(crate) fn session_picture(&mut self, local_now_ns: i64) -> FieldSessionPicture {
-        let mut builder = std::mem::take(&mut self.picture);
-        if let Some(node) = self.node.as_ref() {
-            builder.absorb(node.mirror.entries());
+/// Long enough for a thread waiting for the device to get it: the lock is
+/// not fair, and a thread that takes it again at once can keep others out.
+const PAUSE_BETWEEN_FOLDED_SLICES: Duration = Duration::from_millis(1);
+
+impl FieldMeshDevice {
+    /// Folding a long log again takes more than capture's buffer holds, so
+    /// the device is free for others after every slice.
+    pub(crate) fn session_picture_in_slices(&self, local_now_ns: i64) -> FieldSessionPicture {
+        loop {
+            let picture = self.lock().session_picture_once_folded(local_now_ns);
+            if let Some(picture) = picture {
+                return picture;
+            }
+            std::thread::sleep(PAUSE_BETWEEN_FOLDED_SLICES);
         }
-        let picture = self.picture_from(&builder, local_now_ns);
+    }
+}
+
+impl DeviceState {
+    /// None while more of the log is to be folded.
+    fn session_picture_once_folded(&mut self, local_now_ns: i64) -> Option<FieldSessionPicture> {
+        let mut builder = std::mem::take(&mut self.picture);
+        let is_folded = self.node.as_ref().is_none_or(|node| builder.absorb_slice(node.mirror.entries()));
+        let picture = is_folded.then(|| self.picture_from(&builder, local_now_ns));
         self.picture = builder;
         picture
     }
@@ -383,3 +406,7 @@ mod tests;
 #[cfg(test)]
 #[path = "session_picture_uncertain_call_tests.rs"]
 mod uncertain_call_tests;
+
+#[cfg(test)]
+#[path = "session_picture_long_log_tests.rs"]
+mod long_log_tests;
