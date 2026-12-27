@@ -12,7 +12,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import Enum, IntEnum
 from typing import Any, Awaitable, Callable, Protocol
 
 from minimappr.core.effectors.base import ExecutionResult
@@ -45,6 +45,25 @@ class Follower(Protocol):
     def end(self, reason: str) -> None: ...
 
 
+class NewerMove(Enum):
+    """What a newer request makes of a repeated Stop."""
+
+    NONE = "none"
+    # Accepted by the server, not yet by the camera: it may still be refused or fail.
+    WAITS = "waits"
+    HOLDS_CAMERA = "holds_camera"
+
+
+@dataclass(slots=True)
+class AcceptedRequest:
+    """By a person, and allowed to move the camera."""
+
+    arrival: int = 0
+    # As in ``requesting_page``.
+    page: str | None = None
+    has_moved_camera: bool = False
+
+
 HELD_BY_FOLLOW_REASON = "held_by_follow"
 
 
@@ -64,6 +83,9 @@ class MovementState:
     taken_for: str = MANUAL_MOVE
     # The held button that took it. Its repeats can overtake each other before it starts.
     taken_by_hold_id: str | None = None
+    taken_by_page: str | None = None
+    # The newest of these requests that was allowed to move the camera.
+    accepted: AcceptedRequest = field(default_factory=AcceptedRequest)
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hold_id: str | None = None
     starting_hold_id: str | None = None
@@ -78,7 +100,9 @@ class MovementState:
         if follow is not None:
             follow.end(reason)
 
-    def take(self, arrival: int, owner: MovementOwner, reason: str, *, hold_id: str | None = None) -> None:
+    def take(
+        self, arrival: int, owner: MovementOwner, reason: str, *, hold_id: str | None = None, page: str | None = None
+    ) -> None:
         """A person wants the camera now: what was asked for earlier may not move it any more."""
         if arrival <= self.taken_by_arrival:
             return
@@ -87,6 +111,7 @@ class MovementState:
             return
         self.end_waiting_hold()
         self.taken_by_arrival, self.taken_for, self.taken_by_hold_id = arrival, reason, hold_id
+        self.taken_by_page = page
         self.end_follow(reason)
         if self.is_moving and self.owner <= owner:
             self.task.cancel()
@@ -96,6 +121,23 @@ class MovementState:
         hold_id, self.taken_by_hold_id = self.taken_by_hold_id, None
         if hold_id is not None:
             self.ended_hold_ids.append(hold_id)
+
+    def accept_newest_request(self) -> None:
+        self.accepted = AcceptedRequest(self.taken_by_arrival, self.taken_by_page)
+
+    def motor_was_started(self) -> None:
+        """For the driver, when the camera has accepted an order. A replaced movement gives none any more."""
+        self.accepted.has_moved_camera = True
+
+    def newer_move_of_another_page(self, *, since_arrival: int, page: str | None) -> NewerMove:
+        """Not for a request of the same page: its Stop can overtake the movement that it is meant for."""
+        accepted = self.accepted
+        if accepted.arrival <= since_arrival or accepted.page in (None, page):
+            return NewerMove.NONE
+        is_in_use = self.is_moving or self.follow is not None
+        if accepted.has_moved_camera:
+            return NewerMove.HOLDS_CAMERA if is_in_use else NewerMove.NONE
+        return NewerMove.WAITS if is_in_use or self.start_lock.locked() else NewerMove.NONE
 
     def is_new_hold(self, hold_id: str) -> bool:
         return hold_id != self.hold_id and hold_id not in self.ended_hold_ids
@@ -150,12 +192,16 @@ class PtzMovementControl:
         if error is not None:
             logger.warning("camera movement failed: %s", short_failure_reason(error))
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(error))
+        if follow is not None and state.follow is follow and task.result().status == "COMPLETED":
+            # It may have found the camera aimed already. From now on this Follow holds it.
+            state.motor_was_started()
         return task.result()
 
     async def _start(
         self, state, owner, move, on_started, refusal, follow=None
     ) -> asyncio.Task[ExecutionResult] | ExecutionResult:
         stop_count = state.stop_count
+        accepted_before = state.accepted
 
         def _refusal() -> str | None:
             if state.stop_count != stop_count:
@@ -164,9 +210,23 @@ class PtzMovementControl:
                 return STOPPED
             return refusal() if refusal is not None else None
 
+        is_new_request_of_person = follow is None and owner >= MovementOwner.MANUAL
+        is_held_by_higher = state.is_moving and state.owner > owner
+        if is_new_request_of_person and not is_held_by_higher and _refusal() is None:
+            # Already now: the movement before it can need seconds to end.
+            state.accept_newest_request()
+        accepted = state.accepted
+        outcome = await self._start_in_turn(state, owner, move, on_started, _refusal, follow)
+        if isinstance(outcome, ExecutionResult) and state.accepted is accepted:
+            state.accepted = accepted_before
+        return outcome
+
+    async def _start_in_turn(
+        self, state, owner, move, on_started, refusal, follow
+    ) -> asyncio.Task[ExecutionResult] | ExecutionResult:
         async with state.start_lock:
             # Before anything is taken from a movement that may be newer than this request.
-            if (reason := _refusal()) is not None:
+            if (reason := refusal()) is not None:
                 return _rejected(reason)
             if follow is None and owner >= MovementOwner.MANUAL:
                 state.end_follow(CALIBRATION if owner == MovementOwner.CALIBRATION else MANUAL_MOVE)
@@ -178,12 +238,14 @@ class PtzMovementControl:
                 if state.owner > owner:
                     return _rejected("held_by_" + state.owner.name.lower())
                 await self._cancel_current(state)
-                if (reason := _refusal()) is not None:
+                if (reason := refusal()) is not None:
                     return _rejected(reason)
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
+            if follow is None and owner < MovementOwner.MANUAL:
+                state.accepted = AcceptedRequest()
             state.owner = owner
-            state.task = asyncio.create_task(_move_unless_refused(move, _refusal), name="ptz-movement")
+            state.task = asyncio.create_task(_move_unless_refused(move, refusal), name="ptz-movement")
             if on_started is not None:
                 on_started()
             return state.task

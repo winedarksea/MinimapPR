@@ -14,27 +14,28 @@ use std::rc::Rc;
 
 use gloo_timers::callback::Interval;
 use gloo_timers::future::TimeoutFuture;
-use leptos::prelude::{GetUntracked, Set, Update};
+use leptos::prelude::{GetUntracked, Set, Update, WithUntracked};
 use minimappr_core::protocol::{FieldMessage, NodeId, SessionId};
 use minimappr_core::session_crypto::SessionKey;
 use minimappr_relay_wire::relay_http_api::{decode_hex, encode_hex, CreateRelaySessionRequest};
 use minimappr_relay_wire::{RelayRole, BROADCAST_PEER_ID};
-use minimappr_transport::join_code_exchange_over_relay::{
-    random_provisional_joiner_peer_id, JoinerExchangeStep, JoinerRelayKeyExchange, RelayJoinExchangeError,
-};
+use minimappr_transport::join_code_exchange_over_relay::{random_provisional_joiner_peer_id, RelayJoinExchangeError};
 use minimappr_transport::web_websocket::{
     BrowserCryptoRandomSource, RelayFetchClient, WebRelayDriver, WebRelayDriverOptions, WebRelayError,
 };
 use minimappr_transport::{FieldJoinCode, RelayClientEvent, RelayClientSession, RelayTransportConfig};
 use wasm_bindgen_futures::spawn_local;
 
+use super::capture_controller::device_sample_index_now;
 use super::field_configuration::{
     HOST_RELAY_PEER_ID, RELAY_HTTP_BASE_URL, RELAY_TICK_INTERVAL_MILLISECONDS, SESSION_ENTRY_TIMEOUT_MILLISECONDS,
 };
+use super::field_message_builders::build_heartbeat;
 use super::field_signals::FieldSignals;
-use super::group_coverage::GroupMembers;
+use super::group_coverage::{GroupMembers, PeerProgram};
 use super::host_join_code::HostJoinCode;
 use super::join_code_state::JoinCodeState;
+use super::joiner_key_exchange::{JoinerAction, JoinerKeyExchange};
 use super::relay_message_receiver::{receive_peer_message, UnreadableMessageLog};
 use super::session_phase::{SessionEntryFailure, SessionEntryStep, SessionPhase, SessionRole};
 use crate::mock::field_shim;
@@ -201,14 +202,39 @@ fn handle_common_event(event: &RelayClientEvent, attempt: &SessionAttempt) {
             signals.group_members.update(|members| members.on_peer_left(*peer_id));
             signals.log_relay(format!("peer {peer_id} left"));
         }
-        RelayClientEvent::MessageReceived { sender, message } => receive_peer_message(sender.0, message, signals, &attempt.app_state),
+        RelayClientEvent::MessageReceived { sender, message } => {
+            let is_new = note_peer_program(sender.0, PeerProgram::ThisPage, signals);
+            if is_new && attempt.role == SessionRole::Host {
+                announce_this_page(sender.0, signals);
+            }
+            receive_peer_message(sender.0, message, signals, &attempt.app_state);
+        }
         RelayClientEvent::UnknownMessageKindReceived { sender, message_kind_id } => {
             signals.log_relay(format!("sealed from {}: unknown kind {message_kind_id}", sender.0));
         }
         RelayClientEvent::FrameRejectedByRelay { reason, .. } => signals.log_relay(format!("relay rejected a frame: {reason:?}")),
         RelayClientEvent::KeyExchangeFlightReceived { .. } => {}
-        // Phone-app tunnel lane only; the PWA uses the field-message lane.
-        RelayClientEvent::TunnelledEnvelopeReceived { .. } => {}
+        // Its content is for other phone apps; that it came says who sent it.
+        RelayClientEvent::TunnelledEnvelopeReceived { sender, .. } => {
+            if note_peer_program(sender.0, PeerProgram::PhoneApp, signals) {
+                signals.log_relay(format!("peer {} uses the phone app: its messages are not read here", sender.0));
+            }
+        }
+    }
+}
+
+/// True when it was not known before.
+fn note_peer_program(peer_id: u32, program: PeerProgram, signals: FieldSignals) -> bool {
+    signals.group_members.try_update(|members| members.on_peer_program_known(peer_id, program)).unwrap_or(false)
+}
+
+/// Tells a peer that this is the page, not the phone app: whoever can read
+/// this can also read the calls. A joiner says it first, the host answers.
+fn announce_this_page(peer_id: u32, signals: FieldSignals) {
+    let Some(local_peer_id) = local_peer_id() else { return };
+    let announcement = build_heartbeat(local_peer_id, 0, device_sample_index_now(), signals.capture_gap_count.get_untracked());
+    if let Err(error) = send_sealed_message_to(NodeId(peer_id), &announcement) {
+        signals.log_relay(format!("announcement to {peer_id} not sent: {error}"));
     }
 }
 
@@ -341,7 +367,7 @@ async fn open_joined_session(typed_code: &str, attempt: &SessionAttempt) -> Resu
     .map_err(|error| entry_failure(SessionRole::Joiner, error))?;
     let sink_driver = driver.clone();
     let sink_attempt = attempt.clone();
-    let mut exchange: Option<JoinerRelayKeyExchange> = None;
+    let mut exchange = JoinerKeyExchange::new(join_code, session_id);
     driver.set_event_sink(move |event| {
         if !sink_attempt.is_current() {
             return;
@@ -351,39 +377,29 @@ async fn open_joined_session(typed_code: &str, attempt: &SessionAttempt) -> Resu
         if signals.session_phase.get_untracked().session_key_installed() {
             return;
         }
-        match &event {
-            RelayClientEvent::Connected { host_peer_id: Some(host), .. }
-            | RelayClientEvent::PeerJoined { peer_id: host, role: RelayRole::Host } => {
-                let (started, first_flight) = JoinerRelayKeyExchange::start(join_code.secret_password_bytes(), session_id, &mut rng);
-                exchange = Some(started);
+        match exchange.on_relay_event(&event, &mut rng) {
+            JoinerAction::Nothing => {}
+            JoinerAction::WaitForHost => sink_attempt.set_step(SessionEntryStep::WaitingForHost),
+            JoinerAction::StartWithHost { host_peer_id, flight } => {
                 sink_attempt.set_step(SessionEntryStep::CheckingCode);
-                send_key_exchange_flight(&sink_driver, *host, first_flight, signals);
+                sink_driver.with_session(|session, _now| session.discard_queued_key_exchange_flights());
+                send_key_exchange_flight(&sink_driver, host_peer_id, flight, signals);
                 signals.log_relay("sent SPAKE2 flight 1 to host".to_string());
             }
-            RelayClientEvent::Connected { host_peer_id: None, .. } | RelayClientEvent::PeerLeft { peer_id: HOST_RELAY_PEER_ID } => {
-                exchange = None;
-                sink_attempt.set_step(SessionEntryStep::WaitingForHost);
-            }
-            RelayClientEvent::Disconnected { .. } => exchange = None,
-            // Only the host's: another peer's flight must not end this attempt.
-            RelayClientEvent::KeyExchangeFlightReceived { sender_peer_id: HOST_RELAY_PEER_ID, exchange: flight } => {
-                let Some(in_progress) = exchange.as_mut() else { return };
-                match in_progress.on_host_flight(flight) {
-                    Ok(JoinerExchangeStep::SendToHost(next)) => send_key_exchange_flight(&sink_driver, HOST_RELAY_PEER_ID, next, signals),
-                    Ok(JoinerExchangeStep::SessionKeyObtained(key)) => {
-                        exchange = None;
-                        sink_driver.with_session(|session, _now| session.install_session_key(&key, &session_id));
-                        sink_attempt.set_in_session(provisional_peer_id, true);
-                        signals.log_relay("join code accepted; session key installed".to_string());
-                    }
-                    Err(RelayJoinExchangeError::RejectedByHost) => sink_attempt.fail(SessionEntryFailure::CodeRefusedByHost),
-                    Err(error) => {
-                        signals.log_relay(format!("key exchange error: {error:?}"));
-                        sink_attempt.fail(SessionEntryFailure::CodeCheckFailed);
-                    }
+            JoinerAction::SendToHost { host_peer_id, flight } => send_key_exchange_flight(&sink_driver, host_peer_id, flight, signals),
+            JoinerAction::InstallSessionKey(key) => {
+                sink_driver.with_session(|session, _now| session.install_session_key(&key, &session_id));
+                sink_attempt.set_in_session(provisional_peer_id, true);
+                signals.log_relay("join code accepted; session key installed".to_string());
+                if let Some(host_peer_id) = signals.group_members.with_untracked(GroupMembers::host_peer_id) {
+                    announce_this_page(host_peer_id, signals);
                 }
             }
-            _ => {}
+            JoinerAction::Fail(RelayJoinExchangeError::RejectedByHost) => sink_attempt.fail(SessionEntryFailure::CodeRefusedByHost),
+            JoinerAction::Fail(error) => {
+                signals.log_relay(format!("key exchange error: {error:?}"));
+                sink_attempt.fail(SessionEntryFailure::CodeCheckFailed);
+            }
         }
     });
     open_relay(driver, attempt, None)
@@ -410,7 +426,16 @@ fn active_driver() -> Option<(WebRelayDriver, bool)> {
 /// Sends a sealed message: joiners to the host, the host to everyone.
 pub fn send_sealed_message(message: &FieldMessage) -> Result<(), String> {
     let (driver, is_host) = active_driver().ok_or("no relay session")?;
-    let recipient = if is_host { NodeId(BROADCAST_PEER_ID) } else { NodeId(HOST_RELAY_PEER_ID) };
+    let recipient = if is_host {
+        BROADCAST_PEER_ID
+    } else {
+        driver.with_session(|session, _now| session.host_peer_id()).ok_or("the host is not known")?
+    };
+    send_sealed_message_to(NodeId(recipient), message)
+}
+
+fn send_sealed_message_to(recipient: NodeId, message: &FieldMessage) -> Result<(), String> {
+    let (driver, _is_host) = active_driver().ok_or("no relay session")?;
     driver
         .with_session(|session, _now| session.send_message(recipient, message))
         .map_err(|error| error.to_string())

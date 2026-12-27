@@ -181,25 +181,18 @@
 }
 .rec-format-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 
-/* Start / Stop button */
+/* Start / Stop: of the button family (`buttons.css`), but large. */
 .recording-btn-row { display: flex; align-items: center; gap: 12px; }
 .btn-record {
   min-width: 190px;
   padding: 10px 24px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: none;
+  border-color: transparent;
   font-size: var(--md-sys-typescale-label-large-size);
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 8px;
   transition: background 0.14s ease, box-shadow 0.14s ease, transform 0.06s ease;
 }
 .btn-record:active { transform: scale(0.97); }
-.btn-record:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn-record:disabled { transform: none; }
 .btn-record .material-symbols-rounded {
   font-size: 18px;
   font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
@@ -209,7 +202,7 @@
   color: var(--mmp-sys-color-on-ok-container);
 }
 .btn-record--start:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--mmp-sys-color-ok) 25%, var(--mmp-sys-color-ok-container));
+  background: color-mix(in srgb, var(--mmp-sys-color-ok) 12%, var(--mmp-sys-color-ok-container));
   box-shadow: 0 2px 10px color-mix(in srgb, var(--mmp-sys-color-ok) 28%, transparent);
 }
 .btn-record--stop {
@@ -343,14 +336,6 @@
   background: color-mix(in srgb, var(--md-sys-color-tertiary) 18%, transparent);
   color: var(--md-sys-color-tertiary);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 40%, transparent);
-}
-.btn-sm--active {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
-  color: var(--md-sys-color-primary);
-}
-.btn-sm--primary {
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
 }
 .ground-truth-row.hidden { display: none; }
 .ground-truth-row > td {

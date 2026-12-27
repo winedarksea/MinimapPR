@@ -1,13 +1,26 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f1418" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f9ff" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1319" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="MMP Field" />
   <title>MinimapPR Field</title>
+  <!-- The phone's light or dark setting, before the first paint and when it
+       changes: a dark page is hard to read in the sun. -->
+  <script>
+    (function () {
+      var lightSetting = window.matchMedia("(prefers-color-scheme: light)");
+      function followPhone() {
+        document.documentElement.setAttribute("data-theme", lightSetting.matches ? "light" : "dark");
+      }
+      followPhone();
+      lightSetting.addEventListener("change", followPhone);
+    })();
+  </script>
   <!-- Field Mode PWA target (W4-pwa): trunk build --config Trunk.field.toml -->
   <link rel="manifest" href="/field.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

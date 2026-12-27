@@ -218,14 +218,14 @@
   }
   .map-warnings {
     position: static;
-    display: flex;
     max-height: none;
-    overflow: auto hidden;
-    scrollbar-width: none;
+    overflow: visible;
   }
   /* One line each, swiped like the status above it. */
   .map-warning {
-    flex: 1 0 auto;
+    min-width: 0;
+    overflow: auto hidden;
+    scrollbar-width: none;
     align-items: center;
     padding-block: 3px;
     white-space: nowrap;

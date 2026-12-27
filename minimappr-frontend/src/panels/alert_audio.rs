@@ -1,6 +1,6 @@
 //! What an alert offers to play: the sound of the call that raised it, or why there is none.
 
-use crate::audio::clip_name::local_time_text;
+use crate::shown_time::local_clock_text;
 use crate::audio::detection_actions::{open_audio_download, DetectionAudioActions};
 use crate::audio::shared_player::PlayClipButton;
 use crate::state::Alert;
@@ -65,7 +65,7 @@ fn call_summary(alert: &Alert) -> Option<String> {
         .get("event_time_ns")
         .and_then(|value| value.as_i64())
     {
-        parts.push(format!("call at {}", local_time_text(event_time_ns)));
+        parts.push(format!("call at {}", local_clock_text(event_time_ns)));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }

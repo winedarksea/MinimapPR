@@ -70,13 +70,6 @@
 }
 
 .node-del-confirm { display: inline-flex; gap: 4px; }
-.btn-danger,
-.btn-sm.btn-danger {
-  background: var(--md-sys-color-error, #b3261e);
-  color: #fff;
-  border-color: transparent;
-}
-
 /* ── Capability chips ────────────────────────────────────── */
 .node-cap-chips {
   display: flex;
@@ -398,8 +391,8 @@
 }
 /* Large buttons on phones have a least width of their own, so they would shrink below their text. */
 .node-inline-field button { flex: none; }
-.node-inline-field input {
-  width: 110px;
+.node-inline-field input { width: 110px; }
+.node-inline-field :is(input, select) {
   padding: 4px 6px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-xs);

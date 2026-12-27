@@ -25,18 +25,18 @@ class NotificationAgeTextTest {
 
     @Test
     fun summaryTextGainsTheAgeOrSaysTheTimeIsUnknown() {
-        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
-        assertEquals("40° toward SM-A037F (±3°) · just now", summary.withAgeText(130 * secondNs).text)
-        assertEquals("40° toward SM-A037F (±3°) · 1\u00A0min ago", summary.withAgeText(175 * secondNs).text)
+        val summary = NotificationSpeciesSummary("American Robin 0.82", "nearer SM-A037F than this one, either side of the line", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
+        assertEquals("nearer SM-A037F than this one, either side of the line · just now", summary.withAgeText(130 * secondNs).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · 1\u00A0min ago", summary.withAgeText(175 * secondNs).text)
         assertEquals(summary.title, summary.withAgeText(175 * secondNs).title)
-        assertEquals("40° toward SM-A037F (±3°) · received, time unknown", summary.withAgeText(null).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · received, time unknown", summary.withAgeText(null).text)
         val untimed = summary.copy(newestCallSessionTimeNs = null)
-        assertEquals("40° toward SM-A037F (±3°) · received, time unknown", untimed.withAgeText(175 * secondNs).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · received, time unknown", untimed.withAgeText(175 * secondNs).text)
     }
 
     @Test
     fun theWordingChangesOnlyAtBucketEdgesSoTheTickerRepostsRarely() {
-        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", callId = 1u, newestCallSessionTimeNs = 0L)
+        val summary = NotificationSpeciesSummary("Robin", "heard by SM-A037F", callId = 1u, newestCallSessionTimeNs = 0L)
         val wordings = (0L..600L step 30L).map { seconds -> summary.withAgeText(seconds * secondNs).text }.distinct()
         assertEquals(11, wordings.size, "just now + 1..10 min over ten minutes of 30 s ticks: $wordings")
     }
@@ -44,7 +44,7 @@ class NotificationAgeTextTest {
     /** A clock refit moves the call time a little; the posted text must not re-post. */
     @Test
     fun aClockRefitThatKeepsTheWordingRendersTheSame() {
-        val beforeRefit = NotificationSpeciesSummary("Robin 0.82", "broadside (±18°)", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
+        val beforeRefit = NotificationSpeciesSummary("Robin 0.82", "heard by SM-A037F", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
         val afterRefit = beforeRefit.copy(newestCallSessionTimeNs = 100 * secondNs + 200_000_000L)
         val wordedBefore = beforeRefit.withAgeText(130 * secondNs)
         val wordedAfter = afterRefit.withAgeText(130 * secondNs)

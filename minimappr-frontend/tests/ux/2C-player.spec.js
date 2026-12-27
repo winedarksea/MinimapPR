@@ -55,7 +55,7 @@ test("the review view and the shared player never sound together", async ({ page
   const call = await openRow(page, "detection", "call-2");
   await play(call).click();
   await expect.poll(() => sounding(page)).toEqual([clipOf("call-2")]);
-  await row(page, "alert", "alert-open").getByRole("button", { name: "Analyze" }).click();
+  await row(page, "alert", "alert-open").getByRole("button", { name: "Open clip" }).click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await drawer.getByRole("button", { name: "Play this clip" }).click();
   await expect.poll(() => sounding(page)).toEqual([clipOf("call-0")]);
@@ -115,6 +115,6 @@ test("alerts say why their clip is unavailable; every sound control has a name",
   await expect(player(page)).toContainText("Playing: coyote");
   await expect.poll(() => sounding(page)).toEqual(["/api/v1/alerts/alert-kept/audio"]);
   const call = await openRow(page, "detection", "call-2");
-  await expect(call.getByRole("link", { name: "Open the analysis page" })).toBeVisible();
+  await expect(call.getByRole("link", { name: "Full page" })).toBeVisible();
   await expect(call.getByRole("button", { name: /^Play Song Sparrow/ })).toBeVisible();
 });

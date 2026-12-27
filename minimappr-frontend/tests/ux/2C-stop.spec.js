@@ -24,7 +24,7 @@ async function openCamera({ page, open, api, scene }, { stop = COMPLETED, move =
   camera.capabilities = [...camera.capabilities, "ptz_camera"];
   const server = { stop, move, requests: [] };
   const answer = (kind) => async ({ body }) => {
-    server.requests.push({ kind, holdId: body.hold_id, atMs: Date.now() });
+    server.requests.push({ kind, holdId: body.hold_id, pressId: body.press_id, atMs: Date.now() });
     return server[kind];
   };
   api.override("GET /api/v1/nodes/:id/effector/status", { json: { capabilities: { extra: { manual_controls: true } }, status: { state: "idle" } } });
@@ -114,7 +114,7 @@ test("a move that has waited 2 s for a Stop without an answer is refused, not st
   await expect.poll(() => server.count("stop"), { timeout: 15_000 }).toBe(3);
   await lookUp(page).hover();
   await page.mouse.down();
-  await expect(page.getByText("Not moved: the last Stop has no answer yet. Press and hold again.")).toBeVisible({ timeout: 3_500 });
+  await expect(page.getByText("Not moved: the camera has not confirmed the last Stop yet. Press and hold again.")).toBeVisible({ timeout: 3_500 });
   await page.waitForTimeout(4_000);
   expect(server.count("move")).toBe(0);
   await page.mouse.up();
@@ -298,4 +298,54 @@ test("with a server that does not answer, each Stop leaves the browser at once",
     await page.close();
     await server.close();
   }
+});
+
+test("a repeat says which press it belongs to, and the server can end the repeats for a newer move", async ({ page, open, api, scene }) => {
+  const server = await openCamera({ page, open, api, scene }, { stop: UNANSWERED });
+  const sent = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !/\/effector\/(stop|move)$/.test(request.url())) return;
+    sent.push({ kind: request.url().split("/").at(-1), page: request.headers()["x-minimappr-page"], ...request.postDataJSON() });
+  });
+  await panelStop(page).click();
+  await expect.poll(() => server.count("stop")).toBe(1);
+  // What the server says to a repeat when somebody else moves the camera since the press.
+  server.stop = { status: 409, json: { status: "REJECTED", failure_class: "superseded" } };
+  await expect(strip(page)).toContainText("A newer request moves the camera now. Press Stop to end that too.", { timeout: 4_000 });
+  await page.waitForTimeout(5_000);
+  expect(sent).toHaveLength(2);
+  expect(sent[0].press_id).toBeTruthy();
+  expect(sent[1].press_id).toBe(sent[0].press_id);
+
+  server.stop = COMPLETED;
+  await panelStop(page).click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].press_id).not.toBe(sent[0].press_id);
+
+  await page.waitForTimeout(500);
+  await lookUp(page).hover();
+  await page.mouse.down();
+  await expect.poll(() => sent.some((request) => request.kind === "move")).toBe(true);
+  await page.mouse.up();
+  await expect.poll(() => sent.at(-1).kind).toBe("stop");
+  // The end of a held move is known by its own id.
+  expect(sent.at(-1).hold_id).toBeTruthy();
+  expect(sent.at(-1).press_id ?? null).toBeNull();
+  // So that the server can tell this page's own movements from those of other people.
+  expect(new Set(sent.map((request) => request.page)).size).toBe(1);
+  expect(sent[0].page).toBeTruthy();
+});
+
+test("letting go goes on with the press on Stop that was still unconfirmed", async ({ page, open, api, scene }) => {
+  const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: UNANSWERED });
+  await panelStop(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Stop not confirmed" })).toBeVisible();
+  await lookUp(page).hover();
+  await page.mouse.down();
+  await expect.poll(() => server.count("move")).toBe(1);
+  await page.mouse.up();
+  await expect.poll(() => server.requests.filter((request) => request.holdId && request.kind === "stop").length).toBeGreaterThan(1);
+  const stops = server.requests.filter((request) => request.kind === "stop");
+  expect(stops[0].pressId).toBeTruthy();
+  expect(new Set(stops.map((request) => request.pressId)).size).toBe(1);
 });

@@ -70,7 +70,7 @@ test("the waveform is drawn after a pasted link, a reload and an in-app visit", 
   await open("/cop");
   const row = page.locator('details[id$="call-0"]');
   await row.locator("summary").click();
-  await row.getByRole("button", { name: "Analyze" }).click();
+  await row.getByRole("button", { name: "Open clip" }).click();
   await expectDrawnClip(page);
 });
 
@@ -179,7 +179,7 @@ test("a call without audio opens, can be reviewed and asks for no clip", async (
   await open("/cop");
   const row = page.locator('details[id$="call-4"]');
   await row.locator("summary").click();
-  await row.getByRole("button", { name: "Analyze" }).click();
+  await row.getByRole("button", { name: "Open call" }).click();
   await expect(clip(page)).toContainText("No clip available");
   await page.goto("/audio/d/call-4");
   await expect(clip(page)).toContainText("No clip available");
@@ -243,7 +243,7 @@ test("an id with reserved characters reaches the server whole", async ({ page, o
   await open("/cop");
   const row = page.locator("details", { has: page.locator("summary", { hasText: /American Robin.*ID score 95%/s }) });
   await row.locator("summary").click();
-  await row.getByRole("button", { name: "Analyze" }).click();
+  await row.getByRole("button", { name: "Open clip" }).click();
   await expect(fact(page, "Node")).toHaveText("creek");
   expect(api.requestsTo(DETAIL).map((request) => request.params.id)).toEqual([id]);
 });

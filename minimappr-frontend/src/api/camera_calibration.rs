@@ -1,5 +1,6 @@
 //! Calibration steps of PTZ camera nodes.
 
+use super::page_id::{page_id, PAGE_HEADER};
 use super::ptz::effector_url;
 use crate::pages::settings::nodes::camera_calibration::CalibrationState;
 use crate::ptz_messages::describe_ptz_failure;
@@ -40,6 +41,7 @@ pub async fn camera_calibration_action(
     };
     let answer = async {
         request
+            .header(PAGE_HEADER, &page_id())
             .json(body)
             .map_err(|e| e.to_string())?
             .send()

@@ -1,5 +1,7 @@
+use crate::browser_time_zone::browser_time_zone;
 use crate::live_status::connection::connection_explanation;
 use crate::prefs;
+use crate::shown_time::{local_clock_text, nanoseconds_of, utc_clock_text};
 use crate::state::{AppState, WsStatus};
 use leptos::prelude::*;
 use leptos_router::components::A;
@@ -24,7 +26,7 @@ pub fn TopBar() -> impl IntoView {
         WsStatus::Reconnecting | WsStatus::Disconnected => "No live events",
     };
 
-    // Periodic clock tick — MD3 top bar shows UTC + local, tabular-nums mono.
+    // Periodic clock tick — MD3 top bar shows local time, then UTC, tabular-nums mono.
     let now_ms = RwSignal::new(js_sys::Date::now());
     leptos::task::spawn_local(async move {
         let mut stream = gloo_timers::future::IntervalStream::new(1_000);
@@ -34,8 +36,8 @@ pub fn TopBar() -> impl IntoView {
         }
     });
 
-    let clock_utc = move || format_hms_utc(now_ms.get());
-    let clock_local = move || format_hms_local(now_ms.get());
+    let clock_utc = move || utc_clock_text(nanoseconds_of(now_ms.get()));
+    let clock_local = move || local_clock_text(nanoseconds_of(now_ms.get()));
 
     let on_theme_click = move |_| {
         let next = prefs::toggle_theme();
@@ -80,9 +82,9 @@ pub fn TopBar() -> impl IntoView {
                         <span>{session.status.label()}</span>
                     </A>
                 })}
-                <div class="topbar-clock" aria-label="Clock">
-                    <div class="utc">{clock_utc}" UTC"</div>
-                    <div class="local">{clock_local}" local"</div>
+                <div class="topbar-clock" role="group" aria-label="Clock" title=format!("Local time ({}), and UTC below", browser_time_zone())>
+                    <div class="local">{clock_local}</div>
+                    <div class="utc">{clock_utc}</div>
                 </div>
                 <button
                     class="topbar-iconbtn"
@@ -119,24 +121,4 @@ fn NavLink(href: &'static str, label: &'static str, icon: &'static str) -> impl 
             {label}
         </A>
     }
-}
-
-fn format_hms_utc(ms: f64) -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    format!(
-        "{:02}:{:02}:{:02}",
-        d.get_utc_hours(),
-        d.get_utc_minutes(),
-        d.get_utc_seconds()
-    )
-}
-
-fn format_hms_local(ms: f64) -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    format!(
-        "{:02}:{:02}:{:02}",
-        d.get_hours(),
-        d.get_minutes(),
-        d.get_seconds()
-    )
 }

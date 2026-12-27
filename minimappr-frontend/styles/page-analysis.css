@@ -23,7 +23,6 @@
 }
 .classifier-chip.active::before {
   content: "✓";
-  margin-right: 4px;
   font-weight: 700;
 }
 

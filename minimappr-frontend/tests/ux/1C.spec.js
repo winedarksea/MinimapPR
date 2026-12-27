@@ -117,7 +117,7 @@ test("an open row stays the same row when calls arrive above it or leave", async
   await openWithAllLists(page, open);
   await summaryOf(call(page, "call-2")).click();
   await call(page, "call-2").evaluate((element) => { element.dataset.mark = "same element"; });
-  const analyze = call(page, "call-2").getByRole("button", { name: "Analyze" });
+  const analyze = call(page, "call-2").getByRole("button", { name: "Open clip" });
   await analyze.focus();
   scene.detections.unshift(detectionLike(scene, "call-0", { id: "call-9", label: "Veery" }));
   await expect(call(page, "call-9")).toBeVisible();
@@ -173,11 +173,11 @@ test("a call without audio can be reviewed but not played", async ({ page, open 
   await openWithAllLists(page, open);
   const cardinal = call(page, "call-4");
   await summaryOf(cardinal).click();
-  await expect(cardinal.getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(cardinal.getByRole("button", { name: "Open call" })).toBeVisible();
   await expect(cardinal.getByTitle("Play detection audio")).toHaveCount(0);
   await expect(cardinal.getByRole("button", { name: "Download" })).toHaveCount(0);
   await expect(cardinal).toContainText("Clip unavailable");
-  await cardinal.getByRole("button", { name: "Analyze" }).click();
+  await cardinal.getByRole("button", { name: "Open call" }).click();
   await expect(page.getByRole("dialog", { name: "Audio analysis drawer" })).toBeVisible();
 });
 
@@ -250,7 +250,7 @@ test("focus stays when the focused row moves, and nothing scrolls", async ({ pag
   await open("/cop");
 
   await summaryOf(row(page, "track", "t2")).click();
-  await row(page, "track", "t2").getByRole("button", { name: "Analyze" }).focus();
+  await row(page, "track", "t2").getByRole("button", { name: "Open clip" }).focus();
   await markFocused(page);
   const scrolls = () => page.evaluate(() => [scrollY, ...[...document.querySelectorAll(".workspace-dock-right, .workspace-dock-right *")].map((element) => element.scrollTop)].filter(Boolean));
   const before = await scrolls();
@@ -308,7 +308,7 @@ test("the open row leaves the details to the selected item, and room for other r
   const closedHeight = (await robin.boundingBox()).height;
   await summaryOf(robin).click();
   await expect(inspectorOf(page)).toContainText("40.00016, -87.99972");
-  await expect(robin.getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(robin.getByRole("button", { name: "Open clip" })).toBeVisible();
   await expect(robin.getByRole("button", { name: "Find similar" })).toBeVisible();
   for (const repeated of ["40.00016", "Location confidence", "Heard by"]) await expect(robin).not.toContainText(repeated);
   expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);

@@ -32,12 +32,8 @@ data class LiveHeadlineCall(
     val heardByNodeIds: List<UInt>,
     /** Display names of [heardByNodeIds], same order. */
     val heardBy: List<String>,
-    /** This call's own pair bearing in words; null when it has none, even if an earlier call had one. */
-    val bearingText: String?,
-    /** [bearingText] could be on either side of the two phones' line. */
-    val bearingFitsEitherSide: Boolean,
-    /** The same bearing in a few words, for the notification. */
-    val shortBearingText: String?,
+    /** From this call's own pair bearing; null when it has none, even if an earlier call had one. */
+    val direction: LiveDirectionText?,
     val regionalMark: FieldRegionalMark,
 )
 
@@ -84,9 +80,7 @@ internal fun FieldSessionPicture.namedCall(
         ageSeconds = ageSecondsOf(captureNs),
         heardByNodeIds = heardByNodeIds,
         heardBy = heardByNodeIds.map(::phoneName),
-        bearingText = bearing?.let { coupleBearingText(it, configuration) },
-        bearingFitsEitherSide = bearing?.fitsEitherSideOfTheLine(configuration) == true,
-        shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
+        direction = bearing?.let { coupleDirectionText(it, configuration) },
         regionalMark = regional.markFor(labelId, call.bestScore, call.regionallyUnlikely),
     )
 }

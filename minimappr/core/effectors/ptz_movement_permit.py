@@ -13,6 +13,7 @@ from typing import Callable
 from minimappr.core.effectors.follow_endings import CAMERA_REPLACED
 from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_runtime import PtzRuntime
+from minimappr.core.effectors.requesting_page import requesting_page
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +63,7 @@ class PtzMovementPermitMixin:
         """
         runtime = self._runtimes.get(node_id)
         if runtime is not None and self._permit_refusal(runtime, permit) is None:
-            runtime.movement.take(permit.arrival, owner, reason, hold_id=hold_id)
+            runtime.movement.take(permit.arrival, owner, reason, hold_id=hold_id, page=requesting_page.get())
 
     def meant_camera_id(self, target_id: str | None) -> str | None:
         """Known without a lookup: the named one, or the only one."""

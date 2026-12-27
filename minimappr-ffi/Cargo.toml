@@ -34,3 +34,10 @@ minimappr-relay-wire = { path = "../minimappr-relay-wire" }
 rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# examples/phone_app_stand_in.rs only: the app itself brings its own sockets.
+[dev-dependencies]
+minimappr-transport = { path = "../minimappr-transport", features = ["native-websocket"] }
+tokio = { version = "1", default-features = false, features = ["time", "rt", "macros"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

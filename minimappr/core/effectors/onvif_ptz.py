@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from minimappr.core.effectors.base import (
     EffectorCapabilities,
@@ -180,6 +180,8 @@ class OnvifPtzDriver:
         self._sent_to_deg: tuple[float, float] | None = None
         self._arrival = OnvifArrivalConfig()
         self._lock = asyncio.Lock()
+        # Called when the camera has accepted a move.
+        self.on_motor_started: Callable[[], None] = lambda: None
 
     async def connect(self) -> None:
         if ONVIFCamera is None:
@@ -367,6 +369,7 @@ class OnvifPtzDriver:
                 "Position": {"PanTilt": {"x": pan_deg / 180.0, "y": tilt_deg / 90.0}},
             }
         )
+        self.on_motor_started()
 
     async def _relative_move(self, pan_deg: float, tilt_deg: float) -> None:
         status = await self._ptz_service.GetStatus({"ProfileToken": self._media_profile_token})
@@ -383,6 +386,7 @@ class OnvifPtzDriver:
                 },
             }
         )
+        self.on_motor_started()
 
     async def _continuous_move_timed(self, pan_deg: float, tilt_deg: float) -> None:
         """Approximate an absolute slew via velocity move + computed dwell + Stop.
@@ -413,6 +417,7 @@ class OnvifPtzDriver:
                     "Velocity": {"PanTilt": {"x": pan_velocity, "y": tilt_velocity}},
                 }
             )
+            self.on_motor_started()
             await asyncio.sleep(duration_s)
         finally:
             # A velocity move runs until Stop: a cancelled slew (superseded or shut down) or a

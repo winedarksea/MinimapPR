@@ -13,6 +13,7 @@ mod review_request;
 mod review_save;
 mod review_state_badge;
 mod review_status_text;
+mod show_on_map;
 mod waveform_player;
 
 use crate::audio::detection_actions::{
@@ -26,8 +27,10 @@ use leptos::prelude::*;
 use metadata_panel::DetectionMetaPanel;
 pub use queue_host::{takes_typed_letters, ReviewQueueHost};
 use review_form::{DetectionReviewForm, ReviewRecordLoad};
+use review_request::name_of_reviewed_call;
 pub use review_request::ReviewDecision;
 pub use review_save::ReviewSaveOutcome;
+use show_on_map::ShowOnMapLink;
 use waveform_player::{AudioAnalysisHeader, ClipPanel};
 
 #[component]
@@ -39,7 +42,8 @@ pub fn DetectionAudioAnalysisView(
     #[prop(optional)] audio_url_override: Option<String>,
     #[prop(optional)] download_url_override: Option<String>,
     #[prop(default = true)] load_detection_metadata: bool,
-    #[prop(default = "Detection".to_string())] analysis_title: String,
+    /// What the audio is called; without it, the label of the call.
+    #[prop(optional)] analysis_title: Option<String>,
     /// Told when a review made here was saved or failed to save.
     #[prop(optional)] on_review_outcome: Option<Callback<ReviewSaveOutcome>>,
     /// Set by the page that shows one call after another.
@@ -67,6 +71,21 @@ pub fn DetectionAudioAnalysisView(
         })
     });
 
+    let heard_ns = Memo::new(move |_| record_load.with(DetectionRecordLoad::heard_ns));
+    let title = {
+        let detection_id = detection_id.clone();
+        Memo::new(move |_| {
+            analysis_title.clone().unwrap_or_else(|| {
+                let saved_label = drafts.with(|drafts| drafts.saved(&detection_id).map(name_of_reviewed_call));
+                record_load.with(|load| match load {
+                    DetectionRecordLoad::Loading | DetectionRecordLoad::NotApplicable => "Loading…".to_string(),
+                    DetectionRecordLoad::Failed { .. } => "Call".to_string(),
+                    DetectionRecordLoad::Loaded(_) => saved_label.unwrap_or_else(|| "Call".to_string()),
+                })
+            })
+        })
+    };
+
     // The clip is asked for only when the record says there is one.
     let clip_availability = Memo::new(move |_| record_load.with(ClipAvailability::of));
     let clip_load = RwSignal::new(ClipLoad::Loading);
@@ -81,7 +100,8 @@ pub fn DetectionAudioAnalysisView(
         <div class=container_class>
             <div class="audio-layout">
                 <AudioAnalysisHeader
-                    analysis_title=analysis_title
+                    title=title
+                    heard_ns=heard_ns
                     analysis_id=detection_id.clone()
                     clip_availability=clip_availability
                     clip_load=clip_load
@@ -89,7 +109,10 @@ pub fn DetectionAudioAnalysisView(
                     player_id=player_id.clone()
                     download_url=download_url
                     expand_href=expand_href
-                />
+                >
+                    // The drawer may lie over the live map itself.
+                    {(!show_expand_link).then(|| view! { <ShowOnMapLink record_load=record_load /> })}
+                </AudioAnalysisHeader>
                 <ClipPanel
                     clip_availability=clip_availability
                     clip_load=clip_load

@@ -13,10 +13,10 @@ const ribbonValue = (page, label) =>
 
 test("R1: Confirm sends what the open editor shows", async ({ page, open, api }) => {
   await open("/analysis/labels/American%20Robin");
-  await page.getByRole("button", { name: "Analyze" }).first().click();
+  await page.getByRole("button", { name: "Open clip" }).first().click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer.getByLabel("Label", { exact: true })).toHaveValue("American Robin");
-  await drawer.getByRole("link", { name: "Expand" }).click();
+  await drawer.getByRole("link", { name: "Full page" }).click();
   await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
   await expect(page.locator(".audio-page").getByLabel("Label", { exact: true })).toHaveValue("American Robin");
 

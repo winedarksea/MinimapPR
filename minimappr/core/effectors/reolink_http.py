@@ -117,6 +117,8 @@ class ReolinkHttpClient:
         self._is_closing = False
         self._last_position: ReolinkPosition | None = None
         self._last_position_monotonic = 0.0
+        # Counts starts and confirmed Stops: a position asked for before one may be from before it.
+        self._motor_order_count = 0
 
     # -- session ---------------------------------------------------------
 
@@ -269,6 +271,7 @@ class ReolinkHttpClient:
         return dict((await self.command("GetDevInfo", {})).get("DevInfo") or {})
 
     async def position(self) -> ReolinkPosition:
+        motor_order_count = self._motor_order_count
         value = await self.command("GetPtzCurPos", {"PtzCurPos": {"channel": self._channel}})
         try:
             counts = value["PtzCurPos"]
@@ -279,7 +282,8 @@ class ReolinkHttpClient:
             )
         except (KeyError, TypeError, ValueError):
             raise ReolinkCameraError("bad_response") from None
-        self._last_position, self._last_position_monotonic = position, time.monotonic()
+        if motor_order_count == self._motor_order_count:
+            self._last_position, self._last_position_monotonic = position, time.monotonic()
         return position
 
     def recent_position(self, max_age_seconds: float) -> ReolinkPosition | None:
@@ -359,7 +363,7 @@ class ReolinkHttpClient:
 
     async def start_moving(self, direction: PtzDirection, *, speed: int, send: SendRequest | None = None) -> None:
         """Start a move that runs until ``stop()``; the caller owns that Stop."""
-        self._last_position = None
+        self._forget_position()
         bounded_speed = max(self._config.min_speed, min(self._config.max_speed, int(speed)))
         await self.command(
             "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}, send=send
@@ -379,7 +383,11 @@ class ReolinkHttpClient:
             logger.error("camera did not answer Stop within %.1f s", self._config.stop_answer_limit_seconds)
             raise ReolinkCameraError("timeout") from None
         # Read before the camera came to rest, so status must ask again.
+        self._forget_position()
+
+    def _forget_position(self) -> None:
         self._last_position = None
+        self._motor_order_count += 1
 
     async def _send_stop(self) -> None:
         await self.command(

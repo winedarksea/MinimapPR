@@ -9,6 +9,7 @@ import com.minimappr.field.settings.FieldSettingField
 object FieldSettingsTestTags {
     const val SCREEN = "settings-screen"
     const val BACK = "settings-back"
+    const val NOT_SAVED_ON_LEAVING = "settings-not-saved-on-leaving"
 
     const val SECTION_PHONE = "settings-section-phone"
     const val SECTION_SOUND_CATEGORIES = "settings-section-sound-categories"

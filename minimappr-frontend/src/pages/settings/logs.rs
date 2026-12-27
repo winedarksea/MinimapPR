@@ -1,5 +1,6 @@
 use gloo_net::http::Request;
 use gloo_timers::callback::Interval;
+use crate::shown_time::{local_time_text, utc_time_text};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
@@ -26,7 +27,7 @@ struct LogResponse {
 }
 
 fn fmt_ts(ns: i64) -> String {
-    // ISO-ish local-ish: use JS Date via js-sys for real local time.
+    // Local; the tooltip has the date, the zone and UTC.
     let ms = (ns as f64) / 1e6;
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
     let hh = d.get_hours();
@@ -177,12 +178,13 @@ pub fn ServerLogsView() -> impl IntoView {
                 {move || filtered().into_iter().rev().map(|r| {
                     let cls = level_class(r.level_no);
                     let ts = fmt_ts(r.ts_ns);
+                    let full_time = format!("{} ({})", local_time_text(Some(r.ts_ns)), utc_time_text(Some(r.ts_ns)));
                     let exc_block = r.exc.clone().map(|e| view! {
                         <pre class="log-exc">{e}</pre>
                     });
                     view! {
                         <div class=format!("log-row {cls}")>
-                            <span class="log-ts">{ts}</span>
+                            <span class="log-ts" title=full_time>{ts}</span>
                             <span class="log-level">{r.level.clone()}</span>
                             <span class="log-logger">{r.logger.clone()}</span>
                             <span class="log-msg">{r.message.clone()}</span>
