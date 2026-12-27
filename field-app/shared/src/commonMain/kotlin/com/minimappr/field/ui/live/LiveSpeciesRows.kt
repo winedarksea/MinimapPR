@@ -95,7 +95,7 @@ fun FieldSessionPicture.speciesRows(
                 newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),
-                regionalMark = regional.markFor(labelId, bestScore),
+                regionalMark = regional.markFor(labelId, bestScore, markedUnlikelyByAPhone = callsOfLabel.any { it.call.regionallyUnlikely }),
             )
         }
 }

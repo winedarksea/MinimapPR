@@ -185,7 +185,7 @@ class FieldSessionController(
 
     /** Every phone: the species whose low-score calls are listed and counted apart; ignored once closed. */
     fun applyRegionallyUnlikelySpecies(regional: FieldRegionalPicture) {
-        whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore) }
+        whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore, regional.region) }
     }
 
     /** `block` on the open device, or null once closed (never on a destroyed one). Reentrant. */

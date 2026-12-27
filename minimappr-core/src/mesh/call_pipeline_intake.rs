@@ -72,6 +72,16 @@ fn capture_wait_ms(span: &CallClipSpan, opening_window_end_reference_s: f64) -> 
 }
 
 impl CallPipeline {
+    /// Learns a species' mark before the detection is placed. A report that
+    /// came without it may have opened the call already: that call becomes a
+    /// listed-only one, so the marked report still joins it.
+    pub fn observe_mark(&mut self, detection: &DetectionEvent) {
+        if self.regionally_uncertain_labels.observe_mark(detection) {
+            let labels = &self.regionally_uncertain_labels;
+            self.matcher.list_only_calls_where_every_member(|member| labels.is_uncertain(&member.species_scores));
+        }
+    }
+
     /// A detection the host just logged: which call it joins, and the
     /// readiness queries if that call is now to be localized.
     pub fn on_detection(&mut self, detection: &DetectionEvent, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> DetectionIntake {
@@ -317,6 +327,7 @@ mod tests {
             stage1_active_band: None,
             anchor_onset_device_sample_index: None,
             onset_device_sample_indices: None,
+            regionally_unlikely_in: None,
         };
         let span = CallClipSpan { call_onset_reference_s: None, centre_reference_s: 200.0, half_window_s: 0.8 };
         let messages = pipeline.open_localizable_call(8, 1, 1, span, 0, Vec::new(), &detection, &ctx, RECEIVED_MS);

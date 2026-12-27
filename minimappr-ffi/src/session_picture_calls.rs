@@ -69,6 +69,10 @@ pub struct FieldPictureCall {
     /// Each model family's best label, in order of the family's first report.
     #[uniffi(default = [])]
     pub best_label_per_model_family: Vec<FieldPictureCallModelLabel>,
+    /// Some phone's range model calls the headline label unlikely where the
+    /// session is, whatever the score.
+    #[uniffi(default = false)]
+    pub regionally_unlikely: bool,
 }
 
 /// One detection in `recent_detections`, with the call the host put it in.
@@ -104,8 +108,9 @@ impl PictureCallAggregate {
     }
 
     /// Folds one member's top label into its family's best. A label outside
-    /// every known label space has no family and is not listed.
-    fn fold_member_label(&mut self, label_id: Option<u32>, score: Option<f32>) {
+    /// every known label space has no family and is not listed. An uncertain
+    /// label (`is_uncertain`) never displaces one that is not, whatever its score.
+    fn fold_member_label(&mut self, label_id: Option<u32>, score: Option<f32>, is_uncertain: impl Fn(u32, Option<f32>) -> bool) {
         let Some(label_id) = label_id else { return };
         let Ok(decoded) = decode_session_label_id(label_id) else { return };
         let classifier_model_id = decoded.classifier_model_id;
@@ -113,10 +118,14 @@ impl PictureCallAggregate {
         match self.best_label_per_model_family.iter_mut().find(|family| family.classifier_model_id == classifier_model_id) {
             None => self.best_label_per_model_family.push(member),
             Some(family) => {
-                let improves = match (score, family.best_score) {
-                    (Some(score), Some(best)) => score > best,
-                    (Some(_), None) => true,
-                    (None, _) => false,
+                let improves = match (is_uncertain(label_id, score), is_uncertain(family.label_id, family.best_score)) {
+                    (true, false) => false,
+                    (false, true) => true,
+                    _ => match (score, family.best_score) {
+                        (Some(score), Some(best)) => score > best,
+                        (Some(_), None) => true,
+                        (None, _) => false,
+                    },
                 };
                 if improves {
                     *family = member;
@@ -182,7 +191,8 @@ impl SessionPictureBuilder {
             call.onset_reference_s = Some(anchor_s);
             call.onset_logged_epoch = logged_epoch;
         }
-        call.fold_member_label(membership.top_label_id, member_score);
+        let labels = &self.regionally_uncertain_labels;
+        call.fold_member_label(membership.top_label_id, member_score, |label, score| score.is_some_and(|score| labels.is_uncertain_label(label, score)));
         // After the fold: the call's label and score say which limit it counts against.
         let is_uncertain = |call: &PictureCallAggregate| {
             call.headline_label().is_some_and(|top| top.best_score.is_some_and(|score| self.regionally_uncertain_labels.is_uncertain_label(top.label_id, score)))
@@ -230,6 +240,7 @@ pub(super) fn picture_calls(builder: &SessionPictureBuilder, clocks: &PictureClo
             bird_entity_id: call.sole_bird_entity_id(),
             bird_entity_ids: call.bird_entity_ids(),
             best_label_per_model_family: call.best_label_per_model_family.clone(),
+            regionally_unlikely: call.headline_label().is_some_and(|headline| builder.regionally_uncertain_labels.is_unlikely_label(headline.label_id)),
         })
         .collect()
 }

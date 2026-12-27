@@ -81,6 +81,36 @@ test("the keyboard goes on at the list's heading, and Back at the count", async 
   await expect(page.locator(".daily-label").first()).toBeFocused();
 });
 
+const ROBIN = "label=American%20Robin";
+for (const [from, address, selector] of [
+  ["labels", "/analysis/labels", ".label-count a >> nth=2"],
+  ["call list", `/analysis/calls?${ROBIN}`, ".daily-toolbar a[aria-label^='Heatmap of']"],
+  ["label history", "/analysis/labels/American%20Robin", ".daily-toolbar a[aria-label^='Heatmap of']"],
+  // This one is there only once the history has loaded.
+  ["label history, its total", "/analysis/labels/American%20Robin", ".label-detail-total a"],
+  ["heatmap", `/analysis/heatmap?${ROBIN}`, ".heatmap-view .daily-toolbar a >> nth=1"],
+]) {
+  test(`Back returns the keyboard to the followed link: ${from}`, async ({ page, open }) => {
+    await open(address);
+    await expect(page).toHaveURL(/tz=/);
+    const [link, here] = [page.locator(selector), page.url()];
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await expect(page).not.toHaveURL(here);
+    await expect(link).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(here);
+    await expect(link).toBeFocused();
+  });
+}
+
+test("a page opened anew starts at its heading, not at a link followed there before", async ({ page, open }) => {
+  await open(`/analysis/calls?${ROBIN}`);
+  await page.getByRole("link", { name: "History" }).press("Enter");
+  await page.locator(".label-detail-total a").press("Enter");
+  await expect(page.locator(".call-list-name")).toBeFocused();
+});
+
 test("the focus stays where a person has put it", async ({ page, open }) => {
   await open("/analysis/calls?label=American%20Robin");
   await expect(page.locator(".call-list-total")).toContainText("calls");
@@ -140,25 +170,36 @@ test("a slow answer is explained, and without one the page stops waiting", async
   }
 });
 
+// Held until the test is over: with a fixed delay a busy machine may get the answer before it leaves the page.
+let endHeldAnswers = () => {};
+test.afterEach(() => endHeldAnswers());
+
 test("another choice, or leaving the page, aborts the request that is no longer wanted", async ({ page, open, api, scene }) => {
   const aborted = [];
   page.on("requestfailed", (request) => aborted.push(new URL(request.url())));
   const abortedWindows = (path) => aborted.filter((url) => url.pathname.endsWith(path)).map((url) => url.searchParams.get("window"));
-  const slowFor = (window, json) => ({ query }) => ({ json, delayMs: query.get("window") === window ? 5_000 : 0 });
-  api.override(LABELS, slowFor("365d", scene.analytics_labels));
+  const testIsOver = new Promise((resolve) => { endHeldAnswers = resolve; });
+  const holdFor = (window, json) => async ({ query }) => {
+    if (query.get("window") === window) await testIsOver;
+    return { json };
+  };
+  api.override(LABELS, holdFor("365d", scene.analytics_labels));
   await open("/analysis/labels?window=365d");
   await expect(page.getByText("Loading…")).toBeVisible();
   await page.getByRole("button", { name: "7d", exact: true }).click();
   await expect(page.locator(".label-share-text").first()).toBeVisible();
   await expect.poll(() => abortedWindows("/labels")).toEqual(["365d"]);
   // The page is left while it loads.
-  api.override(HEATMAP, slowFor("1h", scene.analytics_heatmap));
+  api.override(HEATMAP, holdFor("1h", scene.analytics_heatmap));
   await open("/analysis/heatmap?tz=America%2FChicago");
   await expect(page.getByText("Loading…")).toBeVisible();
   await topBarLink(page, "Review").click();
   await expect.poll(() => abortedWindows("/heatmap")).toEqual(["1h"]);
   // The next page of a list.
-  api.override(CALLS, ({ query }) => ({ json: { ...scene.analytics_detections, next_cursor: "1" }, delayMs: query.has("cursor") ? 5_000 : 0 }));
+  api.override(CALLS, async ({ query }) => {
+    if (query.has("cursor")) await testIsOver;
+    return { json: { ...scene.analytics_detections, next_cursor: "1" } };
+  });
   await open("/analysis/calls?label=American%20Robin&window=30d");
   await page.getByRole("button", { name: "Show more calls" }).click();
   await expect.poll(() => api.requestsTo(CALLS).length).toBe(2);
