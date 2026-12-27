@@ -464,3 +464,17 @@ async def test_a_cancelled_move_does_not_leave_the_status_slewing(tmp_path: Path
     driver._ptz_service.Stop.assert_awaited_once()
     assert (await driver.get_status())["state"] == "idle"
     driver._ptz_service.GetStatus.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_refused", [False, True])
+@pytest.mark.parametrize("strategy", ["AbsoluteMove", "RelativeMove", "ContinuousMove"])
+async def test_it_tells_that_the_camera_accepted_a_move(tmp_path: Path, strategy: str, is_refused: bool) -> None:
+    driver = _driver(tmp_path)
+    driver._capabilities = EffectorCapabilities(movement_strategies=[strategy], selected_movement_strategy=strategy)
+    driver._ptz_service = AsyncMock()
+    if is_refused:
+        getattr(driver._ptz_service, strategy).side_effect = RuntimeError("refused")
+    driver.on_motor_started = MagicMock()
+    await driver.execute(EffectorCommand(target_position_m=(10.0, 0.0, 2.0)))
+    assert driver.on_motor_started.call_count == (0 if is_refused else 1)

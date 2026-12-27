@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.follow_endings import MANUAL_MOVE
-from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement import MovementOwner, NewerMove
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime, ptz_spec_from_node_row
 from minimappr.core.effectors.reolink_http import PtzDirection
+from minimappr.core.effectors.requesting_page import requesting_page
 from minimappr.models import Vec3
 
 MANUAL_SPEEDS: dict[str, int] = {"slow": 2, "normal": 10, "fast": 24}
@@ -52,10 +54,14 @@ class PtzManualControlMixin:
             return "camera_height_unknown"
         return (east_m, north_m, runtime.spec.position_m[2] - runtime.spec.height_above_ground_m)
 
-    async def stop_movement(self, node_id: str, *, hold_id: str | None = None) -> ExecutionResult:
+    async def stop_movement(
+        self, node_id: str, *, hold_id: str | None = None, press_id: str | None = None
+    ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        if press_id is not None and await self._is_repeat_after_newer_move(runtime, press_id, hold_id):
+            return _rejected("superseded")
         runtime.cancel_home_return()
         driver = runtime.driver
         result = await self._movements.stop(
@@ -66,6 +72,30 @@ class PtzManualControlMixin:
         )
         self._refresh_status_in_background(runtime)
         return result
+
+    async def _is_repeat_after_newer_move(self, runtime: PtzRuntime, press_id: str, hold_id: str | None) -> bool:
+        """The first copy of a press always stops, also when the ones before it got lost.
+
+        A newer request that has not moved the camera yet may never do so. Until that is known, the
+        repeat waits: stopping would end that request, and the first copy is still being carried out.
+        """
+        presses, started_monotonic = self._stop_presses, time.monotonic()
+        first_arrival = presses.earlier_arrival(
+            (runtime.spec.id, press_id), arrival=self.next_arrival(), now=started_monotonic
+        )
+        if first_arrival is None:
+            return False
+        page, movement = requesting_page.get(), runtime.movement
+        while (newer := movement.newer_move_of_another_page(since_arrival=first_arrival, page=page)) != NewerMove.NONE:
+            if hold_id is not None and movement.is_new_hold(hold_id):
+                # Its start may still arrive, and must not take the camera then.
+                movement.ended_hold_ids.append(hold_id)
+            if newer == NewerMove.HOLDS_CAMERA:
+                return True
+            if time.monotonic() - started_monotonic > presses.config.newer_move_wait_seconds:
+                return False
+            await asyncio.sleep(presses.config.newer_move_check_seconds)
+        return False
 
     async def hold_to_move(
         self, node_id: str, direction: PtzDirection, *, speed: str, hold_id: str, permit: MovementPermit | None = None

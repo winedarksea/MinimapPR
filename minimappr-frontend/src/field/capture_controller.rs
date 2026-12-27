@@ -8,6 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gloo_timers::callback::Interval;
 use leptos::prelude::{GetUntracked, Set, Update};
 use serde::Serialize;
 use wasm_bindgen::closure::Closure;
@@ -16,7 +17,7 @@ use wasm_bindgen_futures::spawn_local;
 use minimappr_core::field_classification::WindowedSincResampler;
 
 use super::browser_bindings::{
-    classify_with_birdnet, load_birdnet, loaded_birdnet_label_count, publish_diagnostic, start_capture, stop_capture,
+    birdnet_model_load_stage, classify_with_birdnet, load_birdnet, loaded_birdnet_label_count, publish_diagnostic, start_capture, stop_capture,
     BirdnetLoadOptions, CaptureStartOptions,
 };
 use super::field_configuration::*;
@@ -25,6 +26,7 @@ use super::field_results::{FieldResult, ResultSource};
 use super::field_signals::{FieldSignals, IdentificationProblem, LatestClassification};
 use super::relay_session_controller::{local_peer_id, send_sealed_message};
 use super::results_feed::list_result;
+use super::slow_model_load::slow_model_load_text;
 use super::stage1_capture_pipeline::{ClassificationWindow, Stage1CapturePipeline};
 use crate::state::AppState;
 
@@ -76,7 +78,13 @@ pub async fn load_classifier(signals: FieldSignals) {
         labels_url: BIRDNET_LABELS_URL.to_string(),
         ort_wasm_base_url: ORT_WASM_BASE_URL.to_string(),
     };
+    let started_at = js_sys::Date::now();
+    let slow_load_check = Interval::new(MODEL_LOAD_CHECK_INTERVAL_MILLISECONDS, move || {
+        signals.slow_model_load.set(slow_model_load_text(js_sys::Date::now() - started_at, birdnet_model_load_stage().as_deref()));
+    });
     let loaded = load_birdnet(&options).await;
+    drop(slow_load_check);
+    signals.slow_model_load.set(None);
     signals.birdnet_label_count.set(loaded_birdnet_label_count());
     signals.model_loading.set(false);
     match loaded {

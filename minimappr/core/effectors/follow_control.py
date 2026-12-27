@@ -80,5 +80,6 @@ class PtzFollowControlMixin:
             on_ended=_ended,
         )
         runtime.movement.follow = runtime.latest_follow = session
+        runtime.movement.accept_newest_request()
         self._refresh_status_in_background(runtime)
         return session

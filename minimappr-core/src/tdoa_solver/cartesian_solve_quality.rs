@@ -3,7 +3,7 @@
 
 use nalgebra::{DMatrix, Matrix3, Vector3};
 
-use super::cartesian_supplementary_covariance::cartesian_supplementary_covariance_m2;
+use super::cartesian_supplementary_covariance::{cartesian_supplementary_covariance_m2, BearingAcrossWhichToWiden};
 use super::cartesian_tdoa_solve::CartesianTdoaSolveRequest;
 use super::measurement_types::normalized_pair_quality;
 use super::robust_linear_algebra::{
@@ -359,11 +359,13 @@ pub fn finalize_cartesian_solution(
     if let Some(node_position_term_m2) = node_position_covariance_m2(inputs) {
         covariance_m2 += node_position_term_m2;
     }
-    // A cone or a capped axis is not the pair covariance the clock term corrects. Plain least
-    // squares has the same flaw; there it is left as it was (Python alike).
+    // A cone or a capped axis is not the pair covariance the clock term corrects. After the outlier
+    // refit it gets no clock term at all (Python alike).
     let base_is_pair_covariance = !bearing_cone_applied && singular_values.iter().all(|value| *value > EPSILON);
     let clock_correlation_enabled = base_is_pair_covariance || request.tdoa_outlier_scale_s <= 0.0;
-    if let Some(supplementary_term_m2) = cartesian_supplementary_covariance_m2(inputs, clock_correlation_enabled) {
+    let bearing = (!base_is_pair_covariance)
+        .then(|| BearingAcrossWhichToWiden { axis: radial_axis, largest_std_m: solved_range_m.max(inputs.aperture_m) });
+    if let Some(supplementary_term_m2) = cartesian_supplementary_covariance_m2(inputs, clock_correlation_enabled, bearing)? {
         covariance_m2 += supplementary_term_m2;
     }
     Ok(CartesianTdoaSolve {

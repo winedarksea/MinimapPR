@@ -12,7 +12,7 @@
  * (sigmoid applied in-graph) and `embeddings` [batch, 1280]. INT8 was
  * rejected there (quantized conv stack broke the scores), hence FP16 pruned.
  *
- * Exposes window.mmpFieldBirdnet = { load, classify, isLoaded, release, labelCount, labelFor }.
+ * Exposes window.mmpFieldBirdnet = { load, classify, isLoaded, release, labelCount, labelFor, loadStage }.
  */
 (function () {
   "use strict";
@@ -28,6 +28,8 @@
 
   let inferenceSession = null;
   let labelTable = [];
+  // "downloading", "preparing" or null: what a slow load is still doing.
+  let loadStage = null;
 
   // Minimal CSV field splitter (quotes + doubled quotes); only the first few
   // columns are kept, the file carries ~40 translated-name columns.
@@ -80,7 +82,9 @@
   }
 
   // Asks the browser not to evict the ~80 MB model under storage pressure
-  // (iOS/Chrome otherwise treat Cache Storage as best-effort).
+  // (iOS/Chrome otherwise treat Cache Storage as best-effort). Firefox asks
+  // the person first and settles only when they answer, which may be never:
+  // the load must not wait for this.
   async function requestPersistentStorage() {
     if (!navigator.storage || !navigator.storage.persist) return false;
     try {
@@ -150,11 +154,26 @@
     const threadCount = chooseIntraOpThreadCount();
     ort.env.wasm.numThreads = threadCount;
     ort.env.wasm.wasmPaths = options.ortWasmBaseUrl;
-    const storagePersisted = await requestPersistentStorage();
+    // null in the report: not answered by the time the model had loaded.
+    let storagePersisted = null;
+    requestPersistentStorage().then((persisted) => {
+      storagePersisted = persisted;
+    });
+    try {
+      loadStage = "downloading";
+      const report = await fetchAndCreateSession(options, threadCount);
+      return { ...report, storagePersisted };
+    } finally {
+      loadStage = null;
+    }
+  }
+
+  async function fetchAndCreateSession(options, threadCount) {
     const fetchStarted = performance.now();
     let fetched = await fetchModelAndLabels(options);
     const fetchMilliseconds = performance.now() - fetchStarted;
     const createStarted = performance.now();
+    loadStage = "preparing";
     try {
       inferenceSession = await createSession(fetched.modelBytes);
     } catch (createError) {
@@ -172,7 +191,6 @@
       modelBytes: modelBytes.byteLength,
       modelFromCache: model.fromCache,
       modelStoredForOffline: model.storedForOffline && labels.storedForOffline,
-      storagePersisted,
       labelCount: labelTable.length,
       fetchMilliseconds,
       sessionCreateMilliseconds,
@@ -234,5 +252,5 @@
     };
   }
 
-  window.mmpFieldBirdnet = { load, classify, isLoaded, release: releaseSession, labelCount, labelFor };
+  window.mmpFieldBirdnet = { load, classify, isLoaded, release: releaseSession, labelCount, labelFor, loadStage: () => loadStage };
 })();

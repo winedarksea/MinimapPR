@@ -96,15 +96,17 @@ BUNDLE_PAYLOAD = b"field fixture payload"
 
 
 def _write_bundle_manifest(path: Path, source_file: Path, sha256: str,
-                           cache_path: str = "nested/tiny.bin", extract: bool = False) -> None:
+                           cache_path: str = "nested/tiny.bin", extract: bool = False,
+                           extra_lines: str = "", source: str | None = None) -> None:
     path.write_text(
         "[[bundle]]\n"
         'name = "tiny"\n'
         f'sha256 = "{sha256}"\n'
         f"size_bytes = {source_file.stat().st_size}\n"
-        f'source = "{source_file.as_uri()}"\n'
+        f'source = "{source or source_file.as_uri()}"\n'
         f'cache_path = "{cache_path}"\n'
         + ("extract = true\n" if extract else "")
+        + extra_lines
         + 'description = "test"\n'
         'licence = "test"\n',
         encoding="utf-8",
@@ -161,8 +163,32 @@ def test_fetch_extracts_archive_and_require_returns_extracted_dir(tmp_path, fetc
     extracted = faf.require_field_bundle("tiny")
     assert extracted == cache / "set"
     assert (extracted / "set" / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
-    # Re-running replaces the extracted copy instead of failing on the existing directory.
+    # Fetching again keeps what a user added. Another archive takes the folder's place, and the old one is kept.
+    (extracted / "my_labels.csv").write_text("a", encoding="utf-8")
     assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert (extracted / "my_labels.csv").exists()
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(payload_file, arcname="set/newer.bin")
+    _write_bundle_manifest(manifest, archive, fetch_script.sha256_of_file(archive), cache_path="set.tar.gz", extract=True)
+    new_archive = cache / "set.tar.gz"
+    new_archive.write_bytes(archive.read_bytes())  # as after an update stopped before unpacking
+    with pytest.raises(pytest.skip.Exception, match="unpacked from this version"):
+        faf.require_field_bundle("tiny")
+    assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert sorted(path.name for path in (faf.require_field_bundle("tiny") / "set").iterdir()) == ["newer.bin"]
+    assert (cache / "set.previous-1" / "my_labels.csv").read_text(encoding="utf-8") == "a"
+
+
+def test_unpacking_and_fetching_never_delete_what_is_in_the_way(fetch_script, dataset_bundle):
+    manifest, cache, root = dataset_bundle
+    folder, archive = root / "dataset" / "noise" / "first", root / "dataset" / "archives" / "set.tar"
+    for path in (folder / "notes.txt", archive):
+        path.parent.mkdir(parents=True)
+        path.write_text("mine", encoding="utf-8")
+    assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert (faf.require_field_bundle("tiny") / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
+    assert (folder.with_name("first.previous-1") / "notes.txt").read_text(encoding="utf-8") == "mine"
+    assert archive.with_name("set.tar.previous-1").read_text(encoding="utf-8") == "mine"
 
 
 def test_fetch_rejects_hash_mismatch(fetch_script, payload_file, bundle_env):
@@ -249,3 +275,67 @@ def test_require_bundle_rejects_corrupted_cache(fetch_script, payload_file, bund
     cached.write_bytes(BUNDLE_PAYLOAD[::-1])  # same size, different content
     with pytest.raises(pytest.skip.Exception, match="sha256"):
         faf.require_field_bundle("tiny")
+
+
+@pytest.fixture()
+def dataset_bundle(tmp_path, monkeypatch, fetch_script, payload_file, bundle_env):
+    """A private archive that belongs to a dataset folder; returns (manifest_path, cache_dir, dataset root)."""
+    manifest, cache = bundle_env
+    archive = tmp_path / "store" / "set.tar"
+    archive.parent.mkdir()
+    with tarfile.open(archive, "w") as tar:
+        tar.add(payload_file, arcname="clip.bin")
+    _write_bundle_manifest(manifest, archive, fetch_script.sha256_of_file(archive), cache_path="archives/set.tar",
+                           extract=True, source="private:set.tar",
+                           extra_lines='dataset_dir = "dataset"\nextract_to = "noise/first"\nprivate = true\n')
+    root = tmp_path / "root"
+    monkeypatch.setenv(fetch_script.DATASET_ROOT_ENV, str(root))
+    monkeypatch.setenv(fetch_script.PRIVATE_STORE_ENV, archive.parent.as_uri())
+    return manifest, cache, root
+
+
+def test_dataset_bundle_unpacks_beside_the_other_dataset_files(fetch_script, dataset_bundle):
+    manifest, cache, root = dataset_bundle
+    neighbour = root / "dataset" / "noise" / "second" / "keep.bin"
+    neighbour.parent.mkdir(parents=True)
+    neighbour.write_bytes(b"keep")
+
+    for _ in range(2):  # the second run changes nothing
+        assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    extracted = faf.require_field_bundle("tiny")
+    assert extracted == root / "dataset" / "noise" / "first"
+    assert (extracted / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
+    assert neighbour.read_bytes() == b"keep"
+    assert not cache.exists()
+
+
+def test_private_bundle_skips_loudly_everywhere(monkeypatch, capsys, fetch_script, dataset_bundle):
+    manifest, cache, _ = dataset_bundle
+    monkeypatch.delenv(fetch_script.PRIVATE_STORE_ENV)
+    bundles = fetch_script.load_bundles(manifest)
+    assert fetch_script.fetch(bundles, cache, None) == 0
+    assert "SKIPPED tiny" in capsys.readouterr().err
+    assert fetch_script.fetch(bundles, cache, ["tiny"]) == 1
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.skip.Exception, match="FIELD FIXTURE MISSING"):
+        faf.require_field_bundle("tiny")
+
+
+@pytest.mark.parametrize("line", ['dataset_dir = "../elsewhere"', 'extract_to = "/abs"', 'dataset_dir = "."'])
+def test_manifest_rejects_dataset_paths_outside_the_dataset(tmp_path, fetch_script, payload_file, line):
+    manifest = tmp_path / "bundles.toml"
+    _write_bundle_manifest(manifest, payload_file, "0" * 64, cache_path="a.tar", extract=True, extra_lines=line + "\n")
+    with pytest.raises(ValueError, match="inside the cache"):
+        fetch_script.load_bundles(manifest)
+
+
+def test_manifest_rejects_unpacking_over_another_bundle(tmp_path, fetch_script, payload_file):
+    manifest = tmp_path / "bundles.toml"
+    tables = []
+    for name, target in (("one", "noise"), ("two", "noise/second")):
+        _write_bundle_manifest(manifest, payload_file, "0" * 64, cache_path=f"archives/{name}.tar", extract=True,
+                               extra_lines=f'dataset_dir = "dataset"\nextract_to = "{target}"\n')
+        tables.append(manifest.read_text(encoding="utf-8").replace('"tiny"', f'"{name}"'))
+    manifest.write_text("\n".join(tables), encoding="utf-8")
+    with pytest.raises(ValueError, match="would replace files of 'two'"):
+        fetch_script.load_bundles(manifest)

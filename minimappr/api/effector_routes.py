@@ -10,10 +10,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from minimappr.api.requesting_page import remember_requesting_page
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.follow_endings import MANUAL_MOVE
@@ -23,7 +24,7 @@ from minimappr.core.effectors.reolink_http import PtzDirection
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.models import NodeCapability, Vec3
 
-effector_router = APIRouter()
+effector_router = APIRouter(dependencies=[Depends(remember_requesting_page)])
 
 _TRACK_LOOKUP_LIMIT = 1000
 
@@ -67,6 +68,8 @@ class _EffectorCenterBody(BaseModel):
 
 class _EffectorStopBody(BaseModel):
     hold_id: str | None = Field(default=None, max_length=64)
+    # One id per press; the page sends it with each repeat of that press.
+    press_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 def _require_storage_state(request: Request):
@@ -141,15 +144,17 @@ async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/aim")
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
+    target_position = payload.target
+    if target_position is None and payload.ground_target is not None:
+        ground = _require_storage_state(request).effector_manager.ground_target(node_id, *payload.ground_target)
+        if isinstance(ground, str):
+            # Known at once, so the camera is not taken from whoever uses it now.
+            await require_ptz_manager(request, node_id)
+            return _execution_response(ExecutionResult(status="REJECTED", failure_class=ground))
+        target_position = ground
     manager, permit = await require_ptz_manager_to_move(
         request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
     )
-    target_position = payload.target
-    if target_position is None and payload.ground_target is not None:
-        ground = manager.ground_target(node_id, *payload.ground_target)
-        if isinstance(ground, str):
-            return _execution_response(ExecutionResult(status="REJECTED", failure_class=ground))
-        target_position = ground
     if target_position is None:
         tracks = await request.app.state.storage.list_tracks(limit=_TRACK_LOOKUP_LIMIT)
         track = next((row for row in tracks if row["id"] == payload.track_id), None)
@@ -167,7 +172,9 @@ async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Re
 async def stop_node_effector(node_id: str, payload: _EffectorStopBody, request: Request) -> JSONResponse:
     # No node lookup first: Stop must not wait on the database.
     manager: EffectorManager = _require_storage_state(request).effector_manager
-    return _execution_response(await manager.stop_movement(node_id, hold_id=payload.hold_id))
+    return _execution_response(
+        await manager.stop_movement(node_id, hold_id=payload.hold_id, press_id=payload.press_id)
+    )
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/move")
