@@ -10,6 +10,7 @@ import asyncio
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any, Callable, Coroutine
 
 from minimappr.core.alert_actions.contract import (
@@ -30,6 +31,11 @@ from minimappr.storage.alert_action_store import UNFINISHED
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _RunningRequest:
+    state_at_arrival: Any
+
+
 class AlertActionService:
     def __init__(
         self,
@@ -42,7 +48,7 @@ class AlertActionService:
         self._handlers = handlers
         self._config = config or AlertActionConfig()
         self._handler_by_action = {action: handler for handler in handlers for action in handler.actions}
-        self._running_requests: set[tuple[str, str, str | None]] = set()
+        self._running_requests: dict[tuple[str, str, str | None], _RunningRequest] = {}
         self._running_action_ids: set[str] = set()
         self._tasks: set[asyncio.Task[dict[str, Any]]] = set()
 
@@ -72,14 +78,22 @@ class AlertActionService:
         For an action that goes on, returns when it has started and records its ending later.
         """
         request = (alert_id, action, target_id)
+        handler = self._handler_by_action[action]
         # Decided on arrival: a second click must not take the camera from the first.
-        is_duplicate = request in self._running_requests
-        self._running_requests.add(request)
+        running = self._running_requests.get(request)
+        is_duplicate = running is not None and handler.still_stands(target_id, running.state_at_arrival)
+        state_at_arrival = None if is_duplicate else handler.state_at_arrival(alert_id, action, target_id)
+        this_request = _RunningRequest(state_at_arrival)
+        if not is_duplicate:
+            self._running_requests[request] = this_request
+
+        def _is_over(_work: Any = None) -> None:
+            # Not for a duplicate, nor once the same request was made again.
+            if self._running_requests.get(request) is this_request:
+                del self._running_requests[request]
+
         is_kept = False
         try:
-            state_at_arrival = (
-                None if is_duplicate else self._handler_by_action[action].state_at_arrival(alert_id, action, target_id)
-            )
             alert = await self._alert(alert_id)
             if alert is None:
                 return None
@@ -90,10 +104,9 @@ class AlertActionService:
             )
             is_kept = True
         finally:
-            if not is_kept and not is_duplicate:
-                self._running_requests.discard(request)
-        if not is_duplicate:
-            work.add_done_callback(lambda _: self._running_requests.discard(request))
+            if not is_kept:
+                _is_over()
+        work.add_done_callback(_is_over)
         return await asyncio.shield(work)
 
     async def finish(self) -> None:
