@@ -44,6 +44,9 @@ function installMapProbe() {
 
 const featureId = (feature) => feature.properties?.id ?? feature.id;
 
+/** Firefox tells of a loaded document before the app has made its map. */
+const waitForMap = (page) => page.waitForFunction(() => globalThis.__uxMaps?.length > 0, null, { timeout: 25_000 });
+
 class MapProbe {
   constructor(page) {
     this.page = page;
@@ -56,10 +59,10 @@ class MapProbe {
   }
 
   /** GeoJSON features of a source ("detections", "bird-entity-points", "heatmap" …); [] when it is not on the map. */
-  sourceFeatures(sourceId) {
+  async sourceFeatures(sourceId) {
+    await waitForMap(this.page);
     return this.page.evaluate(async (id) => {
       const map = globalThis.__uxMaps.at(-1);
-      if (!map) throw new Error("The page has not created a map");
       const source = map.getSource(id);
       if (!source) return [];
       const data = await source.getData();
@@ -74,7 +77,8 @@ class MapProbe {
   }
 
   /** Ids of all sources on the map, to find the name of a layer's source. */
-  sourceIds() {
+  async sourceIds() {
+    await waitForMap(this.page);
     return this.page.evaluate(() => Object.keys(globalThis.__uxMaps.at(-1).getStyle().sources));
   }
 
@@ -99,4 +103,4 @@ class MapProbe {
   }
 }
 
-module.exports = { MapProbe, installMapProbe };
+module.exports = { MapProbe, installMapProbe, waitForMap };

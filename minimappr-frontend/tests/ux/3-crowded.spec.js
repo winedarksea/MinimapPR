@@ -271,13 +271,12 @@ for (const viewport of [WITH_KEYBOARD, PHONE]) {
 
 // Chromium gives a finger's touch to the nearest button up to a finger's radius away.
 for (const [fromTheEdgePx, radiusX] of [[14, 1], [28, 1], [31, 1], [31, 12], [38, 20]]) {
-  test(`a finger of ${radiusX} px radius scrolls the Stop buttons ${fromTheEdgePx} px from the edge without stopping a camera`, async ({ page, open, api, scene, context }) => {
+  test(`a finger of ${radiusX} px radius scrolls the Stop buttons ${fromTheEdgePx} px from the edge without stopping a camera`, async ({ page, open, api, scene, finger }) => {
     serveFollowingCameras(api, scene, 12);
     await open("/cop");
     const lines = page.locator(".camera-strip-lines");
     await expect(lines).toBeVisible();
     const box = await lines.boundingBox();
-    const finger = await context.newCDPSession(page);
     const x = PHONE.width - fromTheEdgePx;
     const touch = (type, y) =>
       finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x, y, radiusX, radiusY: radiusX }] });
@@ -290,11 +289,10 @@ for (const [fromTheEdgePx, radiusX] of [[14, 1], [28, 1], [31, 1], [31, 12], [38
 }
 
 for (const [fromTheEdgePx, radiusX] of [[31, 20], [38, 20]]) {
-  test(`a swipe from just below "Stop all" ${fromTheEdgePx} px from the edge stops no camera`, async ({ page, open, api, scene, context }) => {
+  test(`a swipe from just below "Stop all" ${fromTheEdgePx} px from the edge stops no camera`, async ({ page, open, api, scene, finger }) => {
     serveFollowingCameras(api, scene, 8);
     await open("/cop");
     const box = await page.locator(".camera-strip-lines").boundingBox();
-    const finger = await context.newCDPSession(page);
     const touch = (type, y) => finger.send("Input.dispatchTouchEvent", {
       type, touchPoints: y === undefined ? [] : [{ x: PHONE.width - fromTheEdgePx, y, radiusX, radiusY: radiusX }],
     });

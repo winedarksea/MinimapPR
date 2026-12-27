@@ -192,8 +192,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--mmp-density-gap-xs);
-  /* No indent and narrower buttons, or the last one wraps in the 380px dock. */
+  /* No indent and narrower buttons, or the last one wraps in the 380px dock beside a scrollbar. */
   padding-left: var(--mmp-density-pad-panel);
 }
-.live-row-actions .btn-sm { padding-inline: 8px; }
+.live-row-actions .btn-sm { padding-inline: 5px; }
 .live-row-actions .similar-detections { margin-top: 0; }

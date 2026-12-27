@@ -281,6 +281,14 @@
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--md-sys-color-outline); background-clip: content-box; }
 
+/* Firefox does not know the rules above, and draws the wide scrollbar of the system. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+  }
+}
+
 /* The hour that occurs twice when the clock goes back */
 .hour-offset {
   display: block;

@@ -103,6 +103,7 @@ for (const theme of THEMES) {
       // Colours that fade in would be measured half way.
       await page.addStyleTag({ content: "* { transition: none !important }" });
       const family = page.locator(":is(.btn-sm, .btn-primary, .btn-save, .btn-record):visible:not(:disabled)");
+      await expect(family.first()).toBeVisible();
       const contrasts = await family.evaluateAll(
         (found, source) => {
           const measure = new Function(`return (${source})`)();

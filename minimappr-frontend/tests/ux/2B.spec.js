@@ -199,6 +199,7 @@ test("period, classifier and basis survive the history, an opened call, Back and
 test("an address without a zone gets the browser's, and Back is not caught by it", async ({ page, open, api }) => {
   await open("/analysis/labels");
   await expect(page).toHaveURL(/\?tz=America%2FChicago$/);
+  await expect(page.locator(".label-share-text").first()).toBeVisible();
   expect(api.requestsTo(LABELS)).toHaveLength(1);
   await page.getByRole("link", { name: "Daily", exact: true }).click();
   await expect(page).toHaveURL(/daily\?tz=America%2FChicago$/);
