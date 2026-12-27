@@ -144,6 +144,19 @@ def test_sounds_that_are_rejected_before_the_failing_stage_say_nothing_about_it(
     assert _health(progress, now_s=20_001)["failed_sounds_since_one_got_through"] == 0
 
 
+def test_it_tells_when_a_sound_last_failed() -> None:
+    progress = DetectionProgressTracker(STAGES)
+    assert _health(progress, now_s=0)["seconds_since_last_failed_sound"] is None
+    _work(progress, 10, stage="rules", drop=None)
+    progress.item_started(stage_name="rules", item_id="broken", now_ns=_at(20))
+    progress.note_failure(stage_name="rules", item_id="broken")
+    progress.item_finished(stage_name="rules", item_id="broken", now_ns=_at(20))
+    for hour in range(1, 25):
+        _work(progress, hour * 3600, drop="empty_classification")
+    health = _health(progress, now_s=86_420)
+    assert (health["failed_sounds_since_one_got_through"], health["seconds_since_last_failed_sound"]) == (1, 86_400)
+
+
 def test_a_rejection_after_the_failing_stage_proves_that_it_works_again() -> None:
     progress = DetectionProgressTracker(STAGES)
     _work(progress, 0, stage="localization", drop="no_window")
