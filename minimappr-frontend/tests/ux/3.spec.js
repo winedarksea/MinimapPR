@@ -179,6 +179,8 @@ test("an unsent review draft survives a change of panel", async ({ page, open })
 });
 
 test("the details of an item leave the switcher free, on the map and in a list", async ({ page, open, scene }) => {
+  // Here and below: each step redraws the map, which takes seconds on a loaded machine.
+  test.slow();
   await open("/cop");
   await waitForStillMap(page);
   const nodes = page.locator(".mmpr-map-icon-node");
@@ -211,6 +213,7 @@ for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD, ON_IT
   test(`Stop of the player and of three cameras stays in reach at ${viewport.width} × ${viewport.height}`, async ({
     page, open, api, scene,
   }) => {
+    test.slow();
     await page.setViewportSize(viewport);
     serveFollowingCameras(api, scene, 3);
     holdClips(api);
@@ -317,6 +320,7 @@ for (const viewport of [WITH_KEYBOARD, { width: 640, height: 360 }, { width: 320
   test(`a low window of ${viewport.width} × ${viewport.height} still shows the warnings, the item and the matrix`, async ({
     page, open, api,
   }) => {
+    test.slow();
     api.override("GET /api/v1/cop/status", BUSY);
     await page.setViewportSize(viewport);
     await open("/cop");
@@ -358,6 +362,7 @@ test("the number of open alerts leads to their panel, from the map and from anot
 });
 
 test("crossing the limit keeps the dock widths, the selection and the panel", async ({ page, open }) => {
+  test.slow();
   await page.addInitScript(([key, layout]) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(layout));
   }, [LAYOUT_KEY, { left_dock_width_px: 340, right_dock_width_px: 460 }]);
@@ -382,7 +387,8 @@ test("crossing the limit keeps the dock widths, the selection and the panel", as
     await expect.poll(widths).toEqual([340, 460]);
   }
   await page.reload();
-  await expect.poll(widths).toEqual([340, 460]);
+  // The first picture of a second map took 27 s on a loaded machine.
+  await expect.poll(widths, { timeout: 60_000 }).toEqual([340, 460]);
 });
 
 for (const viewport of [PHONE, WITH_KEYBOARD]) {
