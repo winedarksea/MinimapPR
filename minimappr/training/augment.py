@@ -212,7 +212,36 @@ def augment_waveform(wave: np.ndarray, seed: int) -> np.ndarray:
     return _clip_float32(gained)
 
 
+# Coyote calls and drone harmonics lie here; the wind that sets the level of field recordings is mostly below.
+MIX_SNR_BAND_HZ = (300.0, 6000.0)
+
+
+def mix_into_background(
+    signal: np.ndarray, background: np.ndarray, snr_db: float, sample_rate: int = SAMPLE_RATE
+) -> np.ndarray:
+    """Add ``signal`` to a site recording of the same length, ``snr_db`` apart within ``MIX_SNR_BAND_HZ``.
+
+    Site recordings labelled as negatives otherwise teach the head that the site's wind means
+    "nothing here", and it then misses real calls in that wind. The background keeps its level.
+    """
+    signal = np.asarray(signal, dtype=np.float32)
+    background = np.asarray(background, dtype=np.float32)
+    if signal.shape != background.shape:
+        raise ValueError(f"signal and background differ in shape: {signal.shape} and {background.shape}")
+    signal_rms, background_rms = (
+        float(np.sqrt(np.mean(np.square(fft_bandpass_filter(samples, sample_rate, *MIX_SNR_BAND_HZ)))))
+        for samples in (signal, background)
+    )
+    if signal_rms <= 0.0 or background_rms <= 0.0:
+        raise ValueError("signal and background both need energy in the mixing band")
+    mixed = background + signal * (background_rms / signal_rms) * 10.0 ** (snr_db / 20.0)
+    # One gain for both, so limiting never changes the ratio.
+    return (mixed / max(1.0, float(np.max(np.abs(mixed))))).astype(np.float32)
+
+
 __all__ = [
+    "MIX_SNR_BAND_HZ",
+    "mix_into_background",
     "AMBIENT_NOISE_PROFILE_NAMES",
     "augment_waveform",
     "fft_bandpass_filter",

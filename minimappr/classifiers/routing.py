@@ -151,7 +151,7 @@ def default_routing() -> RoutingConfig:
             "drone_head": ClassifierSpec(
                 member_id="drone_head",
                 backend="drone_head",
-                min_confidence=0.50,
+                min_confidence=0.70,
                 min_frame_fraction=0.2,
                 min_winning_frame_count=DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
                 model_path="data/models/drone_head.onnx",

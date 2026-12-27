@@ -50,7 +50,7 @@ class FieldClassifierChainPlanTest {
         val droneHead = plan.members.last()
         assertEquals(FieldModelMemberIds.YAMNET, droneHead.parentMemberId)
         assertEquals(FieldClassifierModelIds.DRONE_HEAD, droneHead.classifierModelId)
-        assertEquals(0.5, droneHead.embeddingHeadGates.minConfidence, 1e-9)
+        assertEquals(0.7, droneHead.embeddingHeadGates.minConfidence, 1e-9)
         assertEquals(0.2, droneHead.embeddingHeadGates.minFrameFraction!!, 1e-9)
     }
 

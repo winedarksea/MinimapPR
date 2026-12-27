@@ -25,6 +25,7 @@ from minimappr.training.embedding_cache import EmbeddingCache
 from minimappr.training.wav_dataset import (
     discover_wavs,
     group_key_for,
+    WavExample,
     load_promoted,
 )
 
@@ -129,6 +130,31 @@ def test_load_promoted_alias_no_drone(tmp_path):
     _write_promoted(tmp_path, "det4", "no_drone", "positive")
     examples = load_promoted(tmp_path, ["ambient", "drone"])
     assert examples[0].label == "ambient"
+
+
+def test_load_promoted_keeps_one_reviewed_night_in_one_group(tmp_path):
+    for det_id, night in (("a", "2026-12-11"), ("b", "2026-12-11"), ("c", "2026-12-14")):
+        _write_promoted(tmp_path, det_id, "coyote", "negative")
+        manifest_path = tmp_path / f"{det_id}.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["crop"] = {"night": night}
+        manifest_path.write_text(json.dumps(manifest))
+    first, second, other = (example.group for example in load_promoted(tmp_path, ["ambient", "coyote"]))
+    assert first == second != other
+
+
+def test_promoted_clips_get_their_own_aug_copies_floor():
+    examples = [
+        WavExample(Path("site.wav"), "ambient", "promoted-night:x", 0.0, 0.0, "promoted"),
+        WavExample(Path("other.wav"), "ambient", "g", 0.0, 4.0, "wav"),
+    ]
+    from scripts.train_drone_head import build_variant_plan
+
+    plan = build_variant_plan(
+        examples, ["ambient"], aug_copies=1, aug_copies_per_label={}, synth_ambient_count=0,
+        segment_seconds=4.0, seed=1, promoted_aug_copies=5,
+    )
+    assert [sum(p.example is example for p in plan) for example in examples] == [6, 2]
 
 
 def test_load_promoted_ignores_tmp(tmp_path):

@@ -51,6 +51,7 @@ web-sys = { version = "0.3", features = [
     "Element",
     "HtmlElement",
     "HtmlDivElement",
+    "HtmlHeadingElement",
     "CloseEvent",
     "ErrorEvent",
     "Storage",

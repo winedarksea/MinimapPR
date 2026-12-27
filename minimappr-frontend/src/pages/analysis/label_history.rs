@@ -52,10 +52,12 @@ pub fn LabelDetailView() -> impl IntoView {
     });
     let heading = NodeRef::<leptos::html::H2>::new();
     filters.focus_heading_when_shown(heading);
+    let toolbar = NodeRef::<leptos::html::Div>::new();
+    filters.focus_followed_link_when_shown(toolbar);
 
     view! {
         <div class="labels-view">
-            <div class="daily-toolbar">
+            <div class="daily-toolbar" node_ref=toolbar>
                 <A href=move || filters.address_with_filters("/analysis/labels")>
                     <span class="btn-sm">"← All labels"</span>
                 </A>
@@ -102,8 +104,11 @@ fn LabelDetailBody(filters: AnalysisFilters, data: LabelDetailResponse) -> impl 
         })
     };
 
+    let body = NodeRef::<leptos::html::Div>::new();
+    filters.focus_followed_link_when_shown(body);
+
     view! {
-        <div class="label-detail-grid">
+        <div class="label-detail-grid" node_ref=body>
             <div class="card">
                 <div class="panel-header">"Overview"</div>
                 <div class="label-detail-overview">

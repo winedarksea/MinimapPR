@@ -55,7 +55,7 @@ The `drone_head` classifier entry additionally accepts `min_frame_fraction`
 fraction of embedding frames scores over `min_confidence`, and the reported
 confidence is the clip-mean probability rather than the single-frame max. This
 stops one noisy frame in a long render window from relabeling the whole clip.
-Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
+The shipped `min_confidence` is `0.7`. Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
 `MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION` (the Settings values always win over
 the JSON).
 
@@ -314,6 +314,9 @@ training-frame counts). Augmentation, auto-balancing, and synthetic ambient
 windows are the only class-balancing mechanisms; no inverse-frequency loss
 weights are applied. Synthetic ambient intentionally increases ambient's
 training influence to harden the detector against background false positives.
+Reviewed site clips are few next to the downloaded data, so they get extra
+augmented copies (`--promoted-aug-copies`) and serve as backgrounds for mixed
+drone and coyote examples (`--site-mixes`, `minimappr/training/site_mixes.py`).
 Only the int8 artifacts are committed; float32/tflite/eval-report intermediates
 are gitignored.
 

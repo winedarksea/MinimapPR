@@ -1,4 +1,4 @@
-"""Close HTTP connections whose peer has vanished, and count the open ones.
+"""Close HTTP connections whose peer has vanished or stalls a shutdown, and count the open ones.
 
 uvicorn only times a connection out after its first response. A node that opens
 a connection, gives up and loses the reset packet therefore leaves a socket that
@@ -9,6 +9,10 @@ application sends, so this never limits slow clients.
 Probes only run on a quiet connection. If the peer vanishes while response data is
 unacknowledged, the kernel's retransmission limit closes it instead (about 15
 minutes by default on Linux).
+
+At shutdown uvicorn waits for every request, also for one whose client stopped
+sending in the middle of its body. Such a connection is closed after a while; to the
+handler the client has left before its request was complete.
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
+
+from minimappr.core.server_stopping import ServerStopping
 
 if TYPE_CHECKING:
     from uvicorn.server import ServerState
@@ -85,9 +91,21 @@ class KeepaliveConnectionMixin:
 
     server_state: ServerState
 
-    def __init__(self, *args: Any, tcp_keepalive_options: TcpKeepaliveOptions, **kwargs: Any) -> None:
+    app_state: dict[str, Any]
+    transport: asyncio.Transport
+    cycle: Any
+
+    def __init__(
+        self,
+        *args: Any,
+        tcp_keepalive_options: TcpKeepaliveOptions,
+        stalled_upload_wait_seconds: float,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._tcp_keepalive_options = tcp_keepalive_options
+        self._stalled_upload_wait_seconds = stalled_upload_wait_seconds
+        self._server_stopping = ServerStopping.of(self.app_state)
 
     def connection_made(self, transport: asyncio.Transport) -> None:
         super().connection_made(transport)  # type: ignore[misc]
@@ -99,6 +117,21 @@ class KeepaliveConnectionMixin:
         if accepted_socket is not None:
             enable_tcp_keepalive(accepted_socket, self._tcp_keepalive_options)
 
+    def shutdown(self) -> None:
+        """uvicorn calls it on every open connection when the server begins to stop."""
+        super().shutdown()  # type: ignore[misc]
+        self._server_stopping.begin()
+        if self._request_is_incomplete():
+            asyncio.get_running_loop().call_later(self._stalled_upload_wait_seconds, self._give_up_incomplete_request)
+
+    def _request_is_incomplete(self) -> bool:
+        return self.cycle is not None and self.cycle.more_body and not self.cycle.response_complete
+
+    def _give_up_incomplete_request(self) -> None:
+        if self._request_is_incomplete() and not self.transport.is_closing():
+            logger.warning("Closed a connection whose request did not arrive completely before the shutdown")
+            self.transport.close()
+
 
 class KeepaliveHttpProtocol(KeepaliveConnectionMixin, AutoHTTPProtocol):  # type: ignore[misc, valid-type]
     """The HTTP implementation uvicorn's ``http="auto"`` picks, plus keepalive."""
@@ -107,9 +140,15 @@ class KeepaliveHttpProtocol(KeepaliveConnectionMixin, AutoHTTPProtocol):  # type
 def uvicorn_http_protocol(
     options: TcpKeepaliveOptions,
     protocol_class: type[KeepaliveConnectionMixin] = KeepaliveHttpProtocol,
+    *,
+    stalled_upload_wait_seconds: float = 8.0,
 ) -> Callable[..., asyncio.Protocol]:
     """Value for uvicorn's ``http=``. A partial, so uvicorn can pickle it for worker processes."""
-    return functools.partial(protocol_class, tcp_keepalive_options=options)
+    return functools.partial(
+        protocol_class,
+        tcp_keepalive_options=options,
+        stalled_upload_wait_seconds=stalled_upload_wait_seconds,
+    )
 
 
 def open_connection_count() -> int | None:

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
+import aiosqlite
 import pytest
 
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
 from minimappr.storage.analytics_detection_filter import AnalyticsDetectionFilter
 from minimappr.storage.db import Storage
+from minimappr.storage.detection_list_changes import ensure_detection_list_changes
 from minimappr.storage.detection_paging import UnusablePageCursor
 from minimappr.storage.storage_limits import StorageLimits
 from tests.analytics_route_test_helpers import NOW_NS, store_call
@@ -35,6 +38,35 @@ async def _logged(storage: Storage) -> list[tuple]:
         await storage._require_db().execute("SELECT sequence, detection_id, timestamp_ns_before FROM detection_list_changes ORDER BY sequence")
     ).fetchall()
     return [tuple(row) for row in rows]
+
+
+async def _trigger_sql(db) -> dict[str, str]:
+    rows = await db.execute_fetchall("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'detection_list%'")
+    return {row[0]: row[1] for row in rows}
+
+
+async def test_servers_that_start_together_all_get_the_triggers(open_storage) -> None:
+    storage = await open_storage()
+    db = storage._require_db()
+    servers = [await aiosqlite.connect(storage.db_path) for _ in range(8)]
+    try:
+        for server in servers:
+            server.row_factory = aiosqlite.Row
+        for entries_kept in range(10, 30):  # Another number each time, so there is something to do.
+            await asyncio.gather(*(ensure_detection_list_changes(server, entries_kept=entries_kept) for server in servers))
+            triggers = await _trigger_sql(db)
+            assert len(triggers) == 2 and all(f"- {entries_kept};" in sql for sql in triggers.values())
+    finally:
+        for server in servers:
+            await server.close()
+
+
+async def test_a_start_that_finds_the_triggers_as_they_should_be_writes_nothing(open_storage) -> None:
+    storage = await open_storage()
+    async with aiosqlite.connect(storage.db_path) as server:
+        server.row_factory = aiosqlite.Row
+        await server.execute("PRAGMA query_only=ON")
+        await ensure_detection_list_changes(server, entries_kept=StorageLimits().detection_list_changes_kept)
 
 
 async def test_only_new_calls_and_changed_times_are_logged(open_storage) -> None:
