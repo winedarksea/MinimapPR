@@ -199,10 +199,16 @@ data class FieldLiveViewConfiguration(
      */
     val largeBearingSigmaDegrees: Double = 35.0,
     /**
-     * An off-line angle at or below this is worded "along the line" rather
-     * than "3° off the line": at bench σ (≥ 5°) a few degrees is noise.
+     * Worded "straight along the line" only when the off-line angle and its
+     * uncertainty together stay at or below this.
      */
-    val alongTheLineMaximumOffLineDegrees: Int = 10,
+    val alongTheLineMaximumOffLineDegrees: Double = 10.0,
+    /** What a sentence says about a place must hold over this many σ. */
+    val wordingSigmaMultiple: Double = 2.0,
+    /** Closer than this to straight out, two phones are "about as near", however sure the angle. */
+    val asNearMinimumDegreesFromStraightOut: Double = 5.0,
+    /** "About as near" is not said when the uncertainty reaches farther than this from straight out. */
+    val asNearMaximumDegreesFromStraightOut: Double = 20.0,
     /** The newest bearing's species label on the plot is cut to this many characters. */
     val plotNewestBearingLabelMaximumCharacters: Int = 18,
     /** The plot is square but at most this fraction of the window height, so species rows stay above the fold. */

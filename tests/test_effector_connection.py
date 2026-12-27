@@ -214,3 +214,33 @@ async def test_shared_live_frame_coalesces_viewers_and_survives_one_leaving() ->
     assert await shared.get() == b"frame-1"
     await asyncio.sleep(0.06)
     assert await shared.get() == b"frame-2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("older_answer", [{"state": "idle", "pan_deg": 10.0}, TimeoutError("late")])
+async def test_a_late_answer_does_not_replace_a_newer_status(tmp_path: Path, monkeypatch, older_answer) -> None:
+    driver = _Driver()
+    manager = _manager(tmp_path, monkeypatch, [driver], status_timeout_seconds=30.0)
+    await manager.register_node(_NODE)
+    runtime = manager._runtimes["cam-1"]
+    is_asked, may_answer = asyncio.Event(), asyncio.Event()
+
+    async def _older() -> dict:
+        is_asked.set()
+        await may_answer.wait()
+        if isinstance(older_answer, Exception):
+            raise older_answer
+        return older_answer
+
+    async def _newer() -> dict:
+        return {"state": "idle", "pan_deg": 90.0}
+
+    driver.get_status = _older
+    older = asyncio.create_task(manager._connections.refresh_status(runtime))
+    await is_asked.wait()
+    driver.get_status = _newer
+    await manager._connections.refresh_status(runtime)
+    may_answer.set()
+    await older
+    assert (runtime.camera_status.state, runtime.camera_status.pan_deg) == ("idle", 90.0)
+    await manager.stop()

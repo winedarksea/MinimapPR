@@ -31,18 +31,21 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 1H | done | round 6 checked. Limits: a second Ctrl+C during saves does not end the server; a slow download reader holds the shutdown; the call relabelled while being paged, see 1H |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
-| 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
+| 1K | done | cold starts no longer lose audio (dd6cfef30: 0 gaps in 11 starts on the Pixel, 260-300 ms before); condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
 | 1L | done | rechecked |
-| 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
+| 1M | done | join of a phone-hosted session (host id is not 1) checked on the Pixel, 3 of 3. Phone app and page cannot read each other's sounds; the page says so, the phone app does not yet (round w4b). Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
 | 2B | done | round 4 checked. Alt+Left not verified |
 | 2C | done | round 5 checked, ready. Known limits: a Stop cannot leave the browser while 4 pictures, 5 downloads or 6 writes hang; a Stop repeated before `superseded` arrives can end a newer hold (round 8 of 2G) |
 | 2D | done | round 6 checked. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
 | 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
-| 2G | done | round 7 checked: safe to merge together with 2C round 5. Round 8 in work: a repeated Stop must not end a newer hold. Limits (late landings, motor-count shifts) in `docs/effectors.md`. Never tried on the real camera |
-| 3 | done | round 2 checked; the blank map after the heatmap page is fixed after it (f2ac06421). Round 3 in work: marker for a warning off screen, Stops in low mouse windows, scroll place |
-| 4 | done | round 4 checked; round 5 (texts, Field documentation) read by the lead |
+| 2G | done | round 8 checked and merged. Round 9 checked, 10 (order of failed alerts) in work; then `ux/2G-up`: Look up on the real camera (short taps did nothing, slow holds ended early). Limits in `docs/effectors.md` |
+| 3 | done | round 3 checked. Wave 4 round (`ux/3` 30b9b0639: selected item as one line, wider swipe lane, map place kept, drawer focus) in check |
+| 4 | done | rounds 5 and 6 checked: direction words, page in light and dark, Settings keeps typed text |
+
+Wave 4 rounds not merged yet: `ux/1A` (e2cbe848f, look of buttons, times, Show on map), `ux/1D`, `ux/2B` (990cffd1e checked, follow-ups in work),
+`ux/1L` (script entry only for adb, no onnxruntime telemetry), `ux/ort-telemetry` (server). Still to do: Firefox run, code review of the branch, findings table.
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
@@ -603,6 +606,8 @@ Checked: the latest guess is published before the 0.25 report threshold; peers' 
 5. A failed join (bad code, relay down, timeout) shows as failed with Retry and Leave; Retry uses the typed code; Leave returns to solo. No state says "joined" before the session key is installed. (F3)
 6. "Model unavailable" and "Inference failed" stay visible while they block identification, outside Diagnostics. (F3)
 7. Coverage text says what is counted (peers), and does not claim that phones share calls they do not exchange. (F3)
+8. The page follows the phone's light or dark setting, also when it changes; text has a contrast of 4.5:1 in both. The newest call has an age that moves on. (after wave 4)
+9. The capture rate, the peer count and "Test the connection" are in Diagnostics only; the Group card speaks of phones. A microphone that does not start says so below its button. (after wave 4)
 
 ## Wave 2
 
@@ -811,6 +816,7 @@ Owns: `kt/ui/components/FieldButton.kt` and `FieldTopBar.kt`, the texts of the n
 8. Nothing is cut off and no word is broken inside at 360 × 740 dp and font sizes 1.0 to 2.0 (the gallery test checks the words), and every target is at least 48 dp. Stop stays reachable and asks only when hosting others (2F).
 9. A Wi-Fi join that nobody answers fails after 25 s (`lanHostFirstAnswerTimeoutMilliseconds`). Only somebody who typed the address is shown it and told to check it. A link lost later is retried for ever. Try again survives a new activity. The join code is in saved state only as what was typed on Join, as before.
 10. Cancelling a join returns to Join with what was typed. A start that never got as far as Live shows "Heard this session" only if something was heard.
+11. A direction is said with the name of a phone and which way ("toward Sam's phone, left or right of the line"), in the notification too; degrees and their uncertainty are in the details. A failed start that a second try can fix has Try again.
 
 `ScreenGalleryScreenshotTest` draws every screen in both themes and three text sizes to `field-app/shared/build/ui-gallery/`.
 

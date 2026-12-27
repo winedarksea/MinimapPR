@@ -25,6 +25,9 @@ use crate::relay_client_session::{RelayClientSession, SealedPlaintextLane};
 const TAG_WHOLE_ENVELOPE: u8 = 1;
 const TAG_ENVELOPE_CHUNK: u8 = 2;
 const TAG_LENGTH_BYTES: usize = 1;
+/// The phone app's envelopes all start with this (`minimappr_ffi::lan_envelope`
+/// uses this constant).
+pub const PHONE_APP_ENVELOPE_FIRST_BYTE: u8 = 0x80;
 const CHUNK_HEADER_LENGTH_BYTES: usize = TAG_LENGTH_BYTES + 4 + 2 + 2;
 
 /// How one envelope is queued.
@@ -65,6 +68,13 @@ pub fn encode_envelope_chunk_plaintext(chunk: &ClipPayloadChunk) -> Vec<u8> {
     plaintext.extend_from_slice(&chunk.chunk_count.to_le_bytes());
     plaintext.extend_from_slice(&chunk.chunk_bytes);
     plaintext
+}
+
+/// Whether a peer on the field-message lane was sent a phone app envelope.
+/// Unambiguous: read as a `FieldMessage` frame, these two bytes are protocol
+/// 1 with a minor version of 128 or more.
+pub(crate) fn is_whole_phone_app_envelope(plaintext: &[u8]) -> bool {
+    plaintext.starts_with(&[TAG_WHOLE_ENVELOPE, PHONE_APP_ENVELOPE_FIRST_BYTE])
 }
 
 /// `authenticated_sender` becomes the chunk's node id (see module notes).

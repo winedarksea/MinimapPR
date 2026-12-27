@@ -288,6 +288,10 @@ a.btn-sm {
   min-height: 0;
   overflow-y: auto;
 }
+/* Four lines with all they can say fit into half of a higher window. */
+@media (min-height: 700.02px) {
+  .camera-strip:not(.has-many-lines) > .camera-strip-all { display: none; }
+}
 .camera-strip-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .camera-strip-text { display: grid; min-width: 0; overflow-wrap: anywhere; font-size: var(--md-sys-typescale-label-medium-size); }
 .camera-strip-stop-state { color: var(--mmp-sys-color-warn); }

@@ -38,9 +38,18 @@ pub enum StopOutcome {
     Superseded,
 }
 
+/// What the server should know of a Stop besides its camera.
+#[derive(Clone, Default, serde::Serialize)]
+pub struct StopReason {
+    /// The held move that ends.
+    pub hold_id: Option<String>,
+    /// The same for each repeat of one press, so that a repeat does not end somebody's newer move.
+    pub press_id: Option<String>,
+}
+
 /// One request. `camera_movements` repeats it until it is over; use that in views.
-pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>, limit_ms: u32) -> Result<StopOutcome, String> {
-    let body = serde_json::json!({ "hold_id": hold_id });
+pub async fn stop_ptz_node(node_id: &str, reason: &StopReason, limit_ms: u32) -> Result<StopOutcome, String> {
+    let body = serde_json::json!(reason);
     let answer = send_within(limit_ms, Request::post(&effector_url(node_id, "stop")), Some(body.to_string())).await?;
     let is_superseded = serde_json::from_str::<serde_json::Value>(&answer.body)
         .is_ok_and(|result| result.get("failure_class").and_then(|class| class.as_str()) == Some("superseded"));

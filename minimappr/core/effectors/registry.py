@@ -44,6 +44,7 @@ from minimappr.core.effectors.ptz_runtime import (
     build_ptz_driver as _build_driver,
     ptz_spec_from_node_row,
 )
+from minimappr.core.effectors.stop_presses import StopPresses
 from minimappr.interfaces import StorageBackend
 from minimappr.models import NodeCapability, NodeSafetyConfig, PtzStatus, Vec3
 
@@ -106,6 +107,7 @@ class EffectorManager(
         self._runtimes: dict[str, PtzRuntime] = {}
         self._lock = asyncio.Lock()
         self._arrivals = itertools.count(1)
+        self._stop_presses = StopPresses()
         self._poll_task: asyncio.Task[None] | None = None
         self._target_zone_resolver: TargetZoneResolver | None = None
 

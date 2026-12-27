@@ -11,6 +11,7 @@ const { test, expect, webkit } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 const { startLocalFieldStack } = require("./field/local-field-stack.cjs");
+const { sendHeartbeat } = require("./field/field-page-steps.cjs");
 
 const RESULTS_PATH = path.resolve(__dirname, "../test-results/field-pwa-webkit-measurements.json");
 const MODEL_LOAD_TIMEOUT_MILLISECONDS = 180_000;
@@ -86,9 +87,9 @@ test("WebKit: two tabs join one relay session and exchange sealed messages", asy
   await joinerPage.getByTestId("join-code-input").fill(await hostPage.getByTestId("join-code").textContent());
   await joinerPage.getByTestId("join-session").click();
   await expect(joinerPage.getByTestId("session-key-state")).toHaveText("installed", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  await joinerPage.getByTestId("send-heartbeat").click();
+  await sendHeartbeat(joinerPage);
   await expect(hostPage.getByTestId("relay-log")).toContainText(/sealed from \d+: Heartbeat/, { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  await hostPage.getByTestId("send-heartbeat").click();
+  await sendHeartbeat(hostPage);
   await expect(joinerPage.getByTestId("relay-log")).toContainText("sealed from 1: Heartbeat", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
   measurements.relayExchange = "ok";
   await context.close();

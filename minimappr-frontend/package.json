@@ -6,7 +6,7 @@
     "test:ux": "playwright test --config tests/ux/playwright.config.js",
     "test:smoke": "playwright test tests/smoke-cop.spec.js --reporter=line",
     "build:field": "trunk build --release --config Trunk.field.toml",
-    "test:field": "playwright test tests/field-pwa.spec.js tests/field-pwa-recovery.spec.js tests/field-pwa-webkit.spec.js --reporter=line --workers=1"
+    "test:field": "playwright test tests/field-pwa.spec.js tests/field-pwa-recovery.spec.js tests/field-pwa-appearance.spec.js tests/field-pwa-phone-app.spec.js tests/field-pwa-firefox.spec.js tests/field-pwa-webkit.spec.js --reporter=line --workers=1"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

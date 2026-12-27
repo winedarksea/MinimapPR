@@ -8,7 +8,7 @@ use common::*;
 use minimappr_core::protocol::NodeId;
 use minimappr_core::session_crypto::SessionKey;
 use minimappr_relay_wire::{RelayRole, BROADCAST_PEER_ID};
-use minimappr_transport::tunnelled_envelope_lane::TunnelledEnvelopeDelivery;
+use minimappr_transport::tunnelled_envelope_lane::{TunnelledEnvelopeDelivery, PHONE_APP_ENVELOPE_FIRST_BYTE};
 use minimappr_transport::{
     RelayClientError, RelayClientEvent, RelayClientSession, RelayTransportConfig, SealedPlaintextLane,
 };
@@ -104,4 +104,25 @@ fn chunks_resent_after_a_reconnect_deliver_the_envelope_once() {
     relay.connect(NODE_PEER);
     relay.run_until_quiet();
     assert_eq!(received_envelopes(relay.session(HOST_PEER)), vec![(NodeId(NODE_PEER), bulk)]);
+}
+
+/// A browser host and a phone app share relay, code and key, not the lane.
+#[test]
+fn a_field_message_peer_is_told_that_the_phone_app_wrote_to_it() {
+    let key = SessionKey::generate(&mut seeded_random_source(3));
+    let mut relay = LoopbackRelay::new(GENEROUS_LIMITS);
+    relay.attach(
+        RelayRole::Host,
+        RelayClientSession::new(RelayTransportConfig::default(), HOST_PEER, Some((&key, &TEST_SESSION_ID)), 1),
+    );
+    relay.attach(RelayRole::Node, tunnelled_session(NODE_PEER, &key));
+    drain_events(relay.session(HOST_PEER));
+    let envelope = vec![PHONE_APP_ENVELOPE_FIRST_BYTE, 9, 9];
+    relay
+        .session(NODE_PEER)
+        .send_tunnelled_envelope(HOST_PEER, &envelope, TunnelledEnvelopeDelivery::Control, 0)
+        .unwrap();
+    relay.run_until_quiet();
+    let events = drain_events(relay.session(HOST_PEER));
+    assert_eq!(events, vec![RelayClientEvent::TunnelledEnvelopeReceived { sender: NodeId(NODE_PEER), envelope }]);
 }

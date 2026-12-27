@@ -138,8 +138,15 @@ class ScreenGalleryScreenshotTest {
     fun preparingAndFailed() {
         // One long text of each; the other steps and reasons only change the words.
         draw("preparing", SessionEntryState.Preparing(SessionEntryPreparationStep.EXCHANGING_JOIN_CODE_KEYS, SessionTransportKind.CLOUD_RELAY))
-        draw("failed", SessionEntryState.Failed(SessionEntryFailure.NoHostFound, SessionTransportKind.LOCAL_WIFI))
-        draw("failed-address", SessionEntryState.Failed(SessionEntryFailure.NoHostAtAddress("192.168.100.200:47480", addressWasTyped = true), SessionTransportKind.LOCAL_WIFI))
+        // Started by a tap first, as nothing fails without a request, and Try again needs one.
+        fun failedAfterATap(reason: SessionEntryFailure): SkikoComposeUiTest.(Drawn) -> Unit = {
+            tapScrolled(StartFlowTestTags.START_SOLO)
+            it.coordinator.state.value = SessionEntryState.Failed(reason, SessionTransportKind.LOCAL_WIFI)
+        }
+        draw("failed", show = failedAfterATap(SessionEntryFailure.HostUnreachable(null)))
+        draw("failed-found", show = failedAfterATap(SessionEntryFailure.NoHostAtAddress("192.168.100.200:47480", addressWasTyped = false)))
+        draw("failed-address", show = failedAfterATap(SessionEntryFailure.NoHostAtAddress("192.168.100.200:47480", addressWasTyped = true)))
+        draw("failed-code", show = failedAfterATap(SessionEntryFailure.WrongJoinCode(remainingAttempts = 2)))
     }
 
     @Test
@@ -180,6 +187,7 @@ class ScreenGalleryScreenshotTest {
             it.harness.serviceStatus = status
         }
         draw("live", LiveScreenUiFixtures.hostingWifi, show = show(LiveScreenUiFixtures.session(LiveScreenUiFixtures.pairBearing)))
+        draw("live-located", LiveScreenUiFixtures.hostingWifi, show = show(LiveScreenUiFixtures.session(LiveScreenUiFixtures.located, connectedPeerCount = 2)))
         draw("live-solo-nothing-yet", show = show(LiveScreenUiFixtures.solo(LiveScreenUiFixtures.soloPicture.copy(calls = emptyList()))))
     }
 
@@ -187,7 +195,7 @@ class ScreenGalleryScreenshotTest {
     fun heard() {
         val calls = (12 downTo 1).map { index ->
             val mark = if (index == 11) FieldRegionalMark.UNUSUAL else FieldRegionalMark.NONE
-            HeardCall(if (index % 3 == 0) "House Wren" else "American Robin", index * 600_000L, "heard near this phone", mark)
+            HeardCall(if (index % 3 == 0) "House Wren" else "American Robin", index * 600_000L, "heard by this phone", mark)
         }
         draw("heard", heardSession = HeardSession(0, 7_200_000, calls))
         draw("heard-nothing", heardSession = HeardSession(0, 7_200_000, emptyList()))

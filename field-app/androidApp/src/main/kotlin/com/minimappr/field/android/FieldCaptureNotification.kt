@@ -62,6 +62,8 @@ internal object FieldCaptureNotification {
             .setSmallIcon(R.drawable.ic_stat_field_listening)
             .setContentTitle(alert.title)
             .setContentText(alert.text)
+            // Whole when opened: the end of the line says what is not known.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setSilent(!audible)
@@ -97,10 +99,12 @@ internal object FieldCaptureNotification {
             FieldCaptureForegroundService.stopIntent(context),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val text = newestSound?.text ?: context.getString(R.string.field_capture_notification_text)
         return NotificationCompat.Builder(context, CAPTURE_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_field_listening)
             .setContentTitle(newestSound?.title ?: context.getString(R.string.field_capture_notification_title))
-            .setContentText(newestSound?.text ?: context.getString(R.string.field_capture_notification_text))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .addAction(0, context.getString(R.string.field_capture_notification_stop_action), stopCaptureIntent)

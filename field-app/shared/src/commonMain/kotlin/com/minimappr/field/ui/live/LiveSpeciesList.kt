@@ -146,15 +146,16 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClic
     }
 }
 
-private fun LiveSpeciesCard.newestPlaceText(): String {
+internal fun LiveSpeciesCard.newestPlaceText(): String {
     val newest = locations.first().where.text()
     // Where a bird was before it was heard again is not another place it is at; the detail tells it.
-    val others = locations.drop(1).count { !it.isLastPlaced }
+    // Nor is a call that phones heard without telling where from.
+    val others = locations.drop(1).count { !it.isLastPlaced && it.where !is LiveSoundWhere.HeardNearby }
     return if (others == 0) newest else "$newest, ${LiveUserFacingText.morePlaces(others)}"
 }
 
 /** One line per drawn bird or call: two robins are two lines, each with its own time. */
-private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.text() } + callCountText() + LiveUserFacingText.score(confidenceText())
+private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.detailText() } + callCountText() + LiveUserFacingText.score(confidenceText())
 
 private fun LiveSpeciesCard.spokenText(withDetail: Boolean): String =
     spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), regionalMark)
