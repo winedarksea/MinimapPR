@@ -2,6 +2,7 @@
 (function () {
   "use strict";
 
+  const MAP_CONTAINER_ID = "mmp-map";
   let _map = null;
   let _containerId = null;
   let _selectionCallback = null;
@@ -132,7 +133,7 @@
   }
 
   function mapContainer() {
-    return document.getElementById("mmp-map") || document.getElementById("leaflet-map");
+    return document.getElementById(MAP_CONTAINER_ID) || document.getElementById("leaflet-map");
   }
 
   function fallbackTileDataUrl(tileSize) {
@@ -331,6 +332,18 @@
     return lot;
   }
 
+  function parkContainer(container, lot) {
+    _parkedContainerOriginalId = container.id;
+    container.dataset.mmpOriginalMapId = container.id;
+    container.id = container.id + "-parked";
+    container.style.width = "1px";
+    container.style.height = "1px";
+    lot.appendChild(container);
+    _parkedContainer = container;
+    try { _map.resize(); } catch (_) {}
+    watchForMapPlaceholder();
+  }
+
   function parkExistingMap(clearCallbacks) {
     if (_parkedContainer) {
       if (clearCallbacks) {
@@ -345,15 +358,7 @@
     const container = map && typeof map.getContainer === "function" ? map.getContainer() : null;
     const lot = mapParkingLot();
     if (map && container && lot) {
-      _parkedContainerOriginalId = container.id;
-      container.dataset.mmpOriginalMapId = container.id;
-      container.id = container.id + "-parked";
-      container.style.width = "1px";
-      container.style.height = "1px";
-      lot.appendChild(container);
-      _parkedContainer = container;
-      try { map.resize(); } catch (_) {}
-      watchForMapPlaceholder();
+      parkContainer(container, lot);
     } else {
       disposeExistingMap(clearCallbacks);
       return;
@@ -454,7 +459,11 @@
   function init(lat, lon, zoom) {
     installProtocol();
     const container = mapContainer();
-    if (!container || !globalThis.maplibregl) return;
+    if (!globalThis.maplibregl) return;
+    if (!container) {
+      if (!ensureMap()) startMapInParkingLot(lat, lon, zoom);
+      return;
+    }
     if (canReuseExistingMap(_map, container, _containerId)) {
       _map.jumpTo({ center: [lon, lat], zoom });
       refreshAttachedMap(container);
@@ -468,6 +477,24 @@
     }
     disposeExistingMap(false);
     _containerId = container.id;
+    createMap(container, lat, lon, zoom);
+    observeMapContainer(container);
+  }
+
+  // A page opened from another one is built before it is in the document. All that is put on the
+  // map meanwhile needs a map, so it starts in the parking lot and moves to its place from there.
+  function startMapInParkingLot(lat, lon, zoom) {
+    const lot = mapParkingLot();
+    if (!lot) return;
+    disposeExistingMap(false);
+    const container = document.createElement("div");
+    container.id = MAP_CONTAINER_ID;
+    createMap(container, lat, lon, zoom);
+    _containerId = MAP_CONTAINER_ID;
+    parkContainer(container, lot);
+  }
+
+  function createMap(container, lat, lon, zoom) {
     _map = new maplibregl.Map({
       container,
       style: baseStyle(),
@@ -485,7 +512,6 @@
     _map.on("contextmenu", openMapPointMenu);
     _map.on("resize", aimAgainAtPanGoal);
     showMapPointPicking();
-    observeMapContainer(container);
   }
 
   function openMapPointMenu(event) {
