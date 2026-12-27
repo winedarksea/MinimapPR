@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +17,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
@@ -72,7 +74,8 @@ internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarAction
             .testTag(LiveScreenTestTags.STATUS_BAR),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            // Without the Invite row below, Stop would touch the line under the bar.
+            modifier = Modifier.fillMaxWidth().padding(bottom = if (actions.onToggleInvite == null) FieldSpacing.small else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
         ) {
