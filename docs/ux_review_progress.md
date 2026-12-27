@@ -21,7 +21,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
+| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category). Wave 4 (e2cbe848f, checked): one look for buttons, times with offset, Show on map; follow-ups in work |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
 | 1C | done | rechecked in round 3 |
 | 1D | done | rechecked in round 3; `1D.spec.js` at 720×450 adapted to the phone layout by package 3 |
@@ -32,7 +32,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | cold starts no longer lose audio (dd6cfef30: 0 gaps in 11 starts on the Pixel, 260-300 ms before); condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | done | rechecked |
+| 1L | done | rechecked. Wave 4 (eb519d705, checked on the Pixel): only adb can start a run from outside, no onnxruntime telemetry in the app |
 | 1M | done | join of a phone-hosted session (host id is not 1) checked on the Pixel, 3 of 3. Phone app and page cannot read each other's sounds; the page says so, the phone app does not yet (round w4b). Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
 | 2B | done | round 4 checked. Alt+Left not verified |
@@ -40,12 +40,12 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 2D | done | round 6 checked. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
 | 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
-| 2G | done | round 8 checked and merged. Round 9 checked, 10 (order of failed alerts) in work; then `ux/2G-up`: Look up on the real camera (short taps did nothing, slow holds ended early). Limits in `docs/effectors.md` |
-| 3 | done | round 3 checked. Wave 4 round (`ux/3` 30b9b0639: selected item as one line, wider swipe lane, map place kept, drawer focus) in check |
-| 4 | done | rounds 5 and 6 checked: direction words, page in light and dark, Settings keeps typed text |
+| 2G | done | rounds 9 (checked) and 10 (read by the lead) merged. `ux/2G-up`: Look up on the real camera, 53bc231df checked and partly tried on the real one, not merged yet. Open, older fault: click-to-center in the upper part of the picture can flip the camera when tilt is already high (above about 200); fix in work. Limits in `docs/effectors.md` |
+| 3 | done | round 3 checked. Wave 4 round (`ux/3` 1af5507f7: selected item as one line, wider swipe lane, map place kept, drawer focus) in recheck |
+| 4 | done | rounds 5 and 6 and the Settings round (b688cd54a) checked. `ux/4` 0e4ff4579 (a long session log no longer holds up capture) checked, not merged yet |
 
-Wave 4 rounds not merged yet: `ux/1A` (e2cbe848f, look of buttons, times, Show on map), `ux/1D`, `ux/2B` (990cffd1e checked, follow-ups in work),
-`ux/1L` (script entry only for adb, no onnxruntime telemetry), `ux/ort-telemetry` (server). Still to do: Firefox run, code review of the branch, findings table.
+Wave 4 rounds not merged yet: `ux/1A` follow-ups, `ux/1D`, `ux/1M` (w4c), `ux/2B` (853d2bd20), `ux/2C` (Stop for every kind of aim), `ux/2G-up`, `ux/3`, `ux/4`.
+The server's own onnxruntime telemetry is off (`ux/ort-telemetry`, merged). Still to do: Firefox run, findings table.
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
