@@ -23,6 +23,11 @@ const {
 const WRONG_CODES_BEFORE_A_CODE_IS_USED_UP = 5;
 // Above MODEL_LOAD_IS_SLOW_AFTER_MILLISECONDS plus one check of it.
 const SLOW_LOAD_NOTICE_TIMEOUT_MILLISECONDS = 60_000;
+// `minimappr_relay_wire::relay_frame`: version, then kind.
+const RELAY_FRAME_KIND_OFFSET = 1;
+const RELAY_FRAME_KIND_SEALED = 1;
+// Longer than PAGE_ANNOUNCEMENT_INTERVAL_MILLISECONDS.
+const ANNOUNCEMENTS_SETTLE_MILLISECONDS = 7_000;
 const REFUSED_ROLE_TOKEN = "feedfacefeedfacefeedfacefeedface";
 
 test.setTimeout(300_000);
@@ -188,4 +193,35 @@ test("relay tokens stay out of the console and out of the address, also after a 
   await expect.poll(() => consoleLines.join("\n"), { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS }).toContain("WebSocket connection to");
   expect(consoleLines.join("\n")).not.toContain(REFUSED_ROLE_TOKEN);
   await context.close();
+});
+
+// The two pages tell each other what they are, once each: here the host's
+// word is lost, and the joiner must not go on taking it for the phone app.
+test("a joiner learns that its host is this page although the host's first message was lost", async ({ context }) => {
+  const host = await context.newPage();
+  await host.goto(`${stack.pageOrigin}/`);
+  const joiner = await context.newPage();
+  let sealedMessagesLost = 0;
+  let sealedMessagesPassed = 0;
+  await joiner.routeWebSocket(/\/v1\//, (socket) => {
+    const relay = socket.connectToServer();
+    relay.onMessage((message) => {
+      const isSealed = typeof message !== "string" && message[RELAY_FRAME_KIND_OFFSET] === RELAY_FRAME_KIND_SEALED;
+      if (isSealed && sealedMessagesLost === 0) {
+        sealedMessagesLost += 1;
+        return;
+      }
+      if (isSealed) sealedMessagesPassed += 1;
+      socket.send(message);
+    });
+  });
+  await joiner.goto(`${stack.pageOrigin}/`);
+  await typeCodeAndJoin(joiner, await hostSession(host));
+  await expect.poll(() => sealedMessagesLost, { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS }).toBe(1);
+  await expect(joiner.getByTestId("group-coverage")).toContainText("You share identified sounds with the host", {
+    timeout: RELAY_STEP_TIMEOUT_MILLISECONDS,
+  });
+  // They have said it; neither goes on answering the other.
+  await joiner.waitForTimeout(ANNOUNCEMENTS_SETTLE_MILLISECONDS);
+  expect(sealedMessagesPassed).toBe(1);
 });

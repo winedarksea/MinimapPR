@@ -82,6 +82,13 @@ impl GroupMembers {
         self.host_peer_id.is_some_and(|host| self.connected_peer_ids.contains(&host))
     }
 
+    /// A joiner that has not seen yet whether its host is this page or the app.
+    pub fn awaits_what_the_host_runs(&self, phase: SessionPhase) -> bool {
+        matches!(phase, SessionPhase::InSession { role: SessionRole::Joiner, relay_connected: true, .. })
+            && self.host_is_connected()
+            && self.host_program().is_none()
+    }
+
     /// Peers this phone exchanges calls with now, for Diagnostics.
     pub fn reachable_peer_count(&self, phase: SessionPhase) -> usize {
         match phase {
@@ -195,6 +202,8 @@ mod tests {
         assert!(joined.is_host(APP_HOST) && !joined.is_host(1));
         for _ in 0..2 {
             let text = joined.coverage_text(JOINED);
+            assert_eq!(joined.awaits_what_the_host_runs(JOINED), joined.host_program().is_none());
+            assert!(!joined.awaits_what_the_host_runs(HOSTING));
             assert!(text.contains(NOTHING_SHARED_WITH_THE_PHONE_APP) && !text.contains("You share"), "{text}");
             assert_eq!(joined.reachable_peer_count(JOINED), 0);
             joined.on_peer_program_known(APP_HOST, PeerProgram::PhoneApp);

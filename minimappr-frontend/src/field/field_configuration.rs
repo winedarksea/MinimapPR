@@ -63,5 +63,9 @@ pub const MAXIMUM_RECEIVED_SPECIES_SCORES: usize = 32;
 /// Hosting or joining gives up after this. A join takes a few round trips;
 /// this allows for a slow cellular link.
 pub const SESSION_ENTRY_TIMEOUT_MILLISECONDS: u32 = 20_000;
+/// A joined page tells the host what it is this often, and at most this many
+/// times, until the host has shown what it runs.
+pub const PAGE_ANNOUNCEMENT_INTERVAL_MILLISECONDS: f64 = 5_000.0;
+pub const MAXIMUM_PAGE_ANNOUNCEMENTS: u32 = 5;
 /// Room for a code typed with spaces.
 pub const JOIN_CODE_INPUT_MAXIMUM_LENGTH: u32 = 24;

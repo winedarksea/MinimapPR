@@ -14,6 +14,7 @@ mod group_coverage;
 mod heard_age;
 mod join_code_state;
 mod joiner_key_exchange;
+mod page_announcement;
 mod peer_detection_check;
 mod phone_names;
 mod relay_message_presenter;

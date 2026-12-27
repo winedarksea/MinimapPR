@@ -36,6 +36,7 @@ use super::group_coverage::{GroupMembers, PeerProgram};
 use super::host_join_code::HostJoinCode;
 use super::join_code_state::JoinCodeState;
 use super::joiner_key_exchange::{JoinerAction, JoinerKeyExchange};
+use super::page_announcement::HostAnnouncements;
 use super::relay_message_receiver::{receive_peer_message, UnreadableMessageLog};
 use super::session_notice::UnsentSounds;
 use super::session_phase::{SessionEntryFailure, SessionEntryStep, SessionPhase, SessionRole};
@@ -168,6 +169,7 @@ fn entry_failure(role: SessionRole, error: WebRelayError) -> SessionEntryFailure
 fn open_relay(driver: WebRelayDriver, attempt: &SessionAttempt, join_code: Option<Rc<HostJoinCode>>) -> Result<(), SessionEntryFailure> {
     let ticking_driver = driver.clone();
     let mut unreadable_messages = UnreadableMessageLog::default();
+    let mut host_announcements = HostAnnouncements::default();
     let signals = attempt.signals;
     let tick_timer = Interval::new(RELAY_TICK_INTERVAL_MILLISECONDS, move || {
         ticking_driver.tick();
@@ -175,6 +177,7 @@ fn open_relay(driver: WebRelayDriver, attempt: &SessionAttempt, join_code: Optio
         if let Some(line) = unreadable_messages.line_for_new(&statistics) {
             signals.log_relay(line);
         }
+        announce_to_silent_host(&mut host_announcements, signals);
     });
     let is_host = attempt.role == SessionRole::Host;
     let connecting_driver = driver.clone();
@@ -207,7 +210,9 @@ fn handle_common_event(event: &RelayClientEvent, attempt: &SessionAttempt) {
         }
         RelayClientEvent::MessageReceived { sender, message } => {
             let is_new = note_peer_program(sender.0, PeerProgram::ThisPage, signals);
-            if is_new && attempt.role == SessionRole::Host {
+            // A joiner that announces itself again did not get the first answer.
+            let asks = is_new || matches!(message, FieldMessage::Heartbeat(_));
+            if asks && attempt.role == SessionRole::Host {
                 announce_this_page(sender.0, signals);
             }
             receive_peer_message(sender.0, message, signals, &attempt.app_state);
@@ -221,11 +226,16 @@ fn handle_common_event(event: &RelayClientEvent, attempt: &SessionAttempt) {
                 signals.unsent_sounds.update(|unsent| unsent.relay_dropped_a_message = true);
             }
         }
-        RelayClientEvent::KeyExchangeFlightReceived { .. } => {}
+        // The second is for the phone app's lane only.
+        RelayClientEvent::KeyExchangeFlightReceived { .. } | RelayClientEvent::FieldMessagePeerHeard { .. } => {}
         // Its content is for other phone apps; that it came says who sent it.
         RelayClientEvent::TunnelledEnvelopeReceived { sender, .. } => {
             if note_peer_program(sender.0, PeerProgram::PhoneApp, signals) {
                 signals.log_relay(format!("peer {} uses the phone app: its messages are not read here", sender.0));
+                // It may have spoken before it heard from this page.
+                if signals.group_members.with_untracked(|members| members.is_host(sender.0)) {
+                    announce_this_page(sender.0, signals);
+                }
             }
         }
     }
@@ -243,6 +253,16 @@ fn announce_this_page(peer_id: u32, signals: FieldSignals) {
     let announcement = build_heartbeat(local_peer_id, 0, device_sample_index_now(), signals.capture_gap_count.get_untracked());
     if let Err(error) = send_sealed_message_to(NodeId(peer_id), &announcement) {
         signals.log_relay(format!("announcement to {peer_id} not sent: {error}"));
+    }
+}
+
+fn announce_to_silent_host(announcements: &mut HostAnnouncements, signals: FieldSignals) {
+    let phase = signals.session_phase.get_untracked();
+    let awaits_host = signals.group_members.with_untracked(|members| members.awaits_what_the_host_runs(phase));
+    if announcements.take_due(awaits_host, js_sys::Date::now()) {
+        if let Some(host_peer_id) = signals.group_members.with_untracked(GroupMembers::host_peer_id) {
+            announce_this_page(host_peer_id, signals);
+        }
     }
 }
 
@@ -399,9 +419,6 @@ async fn open_joined_session(typed_code: &str, attempt: &SessionAttempt) -> Resu
                 sink_driver.with_session(|session, _now| session.install_session_key(&key, &session_id));
                 sink_attempt.set_in_session(provisional_peer_id, true);
                 signals.log_relay("join code accepted; session key installed".to_string());
-                if let Some(host_peer_id) = signals.group_members.with_untracked(GroupMembers::host_peer_id) {
-                    announce_this_page(host_peer_id, signals);
-                }
             }
             JoinerAction::Fail(RelayJoinExchangeError::RejectedByHost) => sink_attempt.fail(SessionEntryFailure::CodeRefusedByHost),
             JoinerAction::Fail(error) => {

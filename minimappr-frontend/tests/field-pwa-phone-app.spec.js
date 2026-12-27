@@ -50,6 +50,10 @@ test("the page joins a session hosted by the phone app, whose peer id is its own
   await phone.line(/ADMITTED \d+/, RELAY_STEP_TIMEOUT_MILLISECONDS);
   await expect(page.getByTestId("connection-badge")).toHaveText("Relay online");
   await expect(page.getByTestId("group-coverage")).toContainText("does not share identified sounds with the phone app");
+  await expect(page.getByTestId("group-coverage")).toContainText("The host uses the phone app", soon);
+  // And the app knows that a browser joined, so it does not wait for it.
+  const [, browserPeerId] = await phone.line(/BROWSER (\d+)/, RELAY_STEP_TIMEOUT_MILLISECONDS);
+  expect(Number(browserPeerId)).not.toBe(Number(hostPeerId));
   await sendHeartbeat(page);
   await expect(page.getByTestId("relay-log")).toContainText("sent sealed Heartbeat");
 
