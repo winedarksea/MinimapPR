@@ -40,6 +40,7 @@ class ExportedComponentsTest {
             "androidx.profileinstaller.ProfileInstallReceiver" to DUMP_PERMISSION,
         )
         val debugOnly = mapOf(
+            "com.minimappr.field.android.debug.ScriptLaunchActivity" to DUMP_PERMISSION,
             "com.minimappr.field.android.debug.ChirpLabDebugReceiver" to DUMP_PERMISSION,
             "com.minimappr.field.android.debug.DebugAudioPlaybackReceiver" to DUMP_PERMISSION,
             // Compose UI test host (ui-test-manifest, debugImplementation).

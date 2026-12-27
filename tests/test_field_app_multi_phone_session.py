@@ -28,7 +28,8 @@ from session_health_checks import (  # noqa: E402
 from session_launch_extras import SessionEntryOptions, parse_models_argument, session_launch_extras  # noqa: E402
 from session_picture_pulls import pull_record_from_raw_dump  # noqa: E402
 from session_scoring import MatchSettings  # noqa: E402
-from chirp_lab_devices import DEVICES_FILE, load_lab_config  # noqa: E402  (on sys.path via session_device_roles)
+import chirp_lab_devices  # noqa: E402
+from chirp_lab_devices import DEVICES_FILE, load_lab_config, start_activity  # noqa: E402  (on sys.path via session_device_roles)
 
 RAW_DEVICES = json.loads(DEVICES_FILE.read_text())
 HOST_NODE, FIRST_JOINER_NODE, SECOND_JOINER_NODE = 11, 22, 33
@@ -39,6 +40,16 @@ NANOSECONDS = 1e9
 
 
 # --- devices.json roles -----------------------------------------------------
+
+def test_scripts_start_runs_through_the_debug_only_screen(monkeypatch):
+    commands = []
+    monkeypatch.setattr(chirp_lab_devices, "shell", lambda config, device, command, check=True: commands.append(command) or "")
+    config = load_lab_config()
+    start_activity(config, config.session_device("host"), {"mode": "capture"})
+    assert commands == ["am start -n com.minimappr.field/com.minimappr.field.android.debug.ScriptLaunchActivity --es mode capture"]
+    debug_manifest = (chirp_lab_devices.REPO_ROOT / "field-app/androidApp/src/debug/AndroidManifest.xml").read_text(encoding="utf-8")
+    assert 'android:name=".debug.ScriptLaunchActivity"' in debug_manifest
+
 
 def test_joiner_role_names_keep_two_phone_name_first():
     assert [joiner_role_name(index) for index in range(3)] == ["join", "join2", "join3"]

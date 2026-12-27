@@ -10,12 +10,14 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import com.minimappr.field.android.debug.ScriptLaunchActivity
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.permissions.FieldRuntimePermission
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -33,6 +35,7 @@ import org.junit.runner.RunWith
 class FieldPermissionOnDeviceTest {
     private val waitTimeoutMilliseconds = 15_000L
     private val pollIntervalMilliseconds = 100L
+    private val ignoredLaunchWatchMilliseconds = 3_000L
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
@@ -50,8 +53,9 @@ class FieldPermissionOnDeviceTest {
 
     private fun capturedSamples() = FieldServiceStatusBoard.status.value.session?.capturedSampleCount ?: 0
 
-    private fun launchSoloAsAScriptDoes(): ActivityScenario<FieldMainActivity> = ActivityScenario.launch(
-        Intent(context, FieldMainActivity::class.java).putExtra(FieldLaunchExtras.MODE, FieldServiceMode.CAPTURE.wireName),
+    private fun launchSoloAsAScriptDoes(): ActivityScenario<ScriptLaunchActivity> = ActivityScenario.launch(
+        // The same app, so the system does not ask this test for DUMP.
+        Intent(context, ScriptLaunchActivity::class.java).putExtra(FieldLaunchExtras.MODE, FieldServiceMode.CAPTURE.wireName),
     )
 
     private fun awaitRunning() = await("the run") {
@@ -70,6 +74,33 @@ class FieldPermissionOnDeviceTest {
             awaitRunning()
             // A permission dialog would have paused the activity.
             assertEquals(Lifecycle.State.RESUMED, scenario.state)
+        }
+    }
+
+    /** What tapping the notification and its Stop send; works where notifications are not allowed. */
+    @Test
+    fun theNotificationOpensTheLauncherScreenAndStopsTheRun() {
+        launchSoloAsAScriptDoes().use {
+            awaitRunning()
+            val notification = FieldCaptureNotification.build(context)
+            val launcherScreen = instrumentation.addMonitor(FieldMainActivity::class.java.name, null, false)
+            notification.contentIntent.send()
+            val opened = checkNotNull(launcherScreen.waitForActivityWithTimeout(waitTimeoutMilliseconds)) { "the notification opened nothing" }
+            assertEquals(FieldCaptureServiceState.RUNNING, FieldServiceStatusBoard.status.value.serviceState)
+
+            notification.actions.single().actionIntent.send()
+            await("the service to stop") { FieldCaptureForegroundService.activeInstance == null }
+            instrumentation.runOnMainSync(opened::finish)
+        }
+    }
+
+    @Test
+    fun theLauncherScreenIgnoresLaunchExtras() {
+        val request = Intent(context, FieldMainActivity::class.java).putExtra(FieldLaunchExtras.MODE, FieldServiceMode.CAPTURE.wireName)
+        ActivityScenario.launch<FieldMainActivity>(request).use { scenario ->
+            assertEquals(Lifecycle.State.RESUMED, scenario.state)
+            SystemClock.sleep(ignoredLaunchWatchMilliseconds)
+            assertNull(FieldCaptureForegroundService.activeInstance)
         }
     }
 

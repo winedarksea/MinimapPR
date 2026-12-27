@@ -20,11 +20,10 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Launch-intent extras: the contract the laptop scripts use with
- * `adb shell am start ... --es mode chirp_lab|session ...`. Missing extras
- * take defaults. Debug builds only: a release build ignores them
- * ([ExternalLaunchGate]); inside the app the same keys carry a start to the
- * service and through saved state. An intent without `mode` opens the normal UI. Session and
+ * Keys that carry a start to the service and through saved state, and the
+ * contract the laptop scripts use with `adb shell am start ... --es mode
+ * chirp_lab|session ...` on the debug build's `ScriptLaunchActivity`.
+ * Missing extras take defaults; without `mode` there is no start. Session and
  * capture (solo) modes read the keys in [SessionLaunchExtraKeys] (shared, so
  * the parser is JVM-tested); the session constants here alias them.
  */

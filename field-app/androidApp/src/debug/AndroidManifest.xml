@@ -3,6 +3,12 @@
      Guarded by DUMP, which `adb shell` holds and no installable app can get. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- `am start` with mode extras. singleTop: a second launch reaches onNewIntent. -->
+        <activity
+            android:name=".debug.ScriptLaunchActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:permission="android.permission.DUMP" />
         <receiver
             android:name=".debug.ChirpLabDebugReceiver"
             android:exported="true"

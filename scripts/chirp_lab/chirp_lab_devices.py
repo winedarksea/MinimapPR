@@ -36,7 +36,8 @@ class Device:
 @dataclass(frozen=True)
 class LabConfig:
     package: str
-    activity: str
+    # Debug builds only; needs DUMP, which adb shell holds. The launcher screen ignores extras.
+    script_launch_activity: str
     service: str
     debug_receiver: str
     adb: str
@@ -66,7 +67,7 @@ def load_lab_config(use_wifi: bool = False) -> LabConfig:
     }
     return LabConfig(
         package=raw["package"],
-        activity=raw["activity"],
+        script_launch_activity=raw["script_launch_activity"],
         service=raw["service"],
         debug_receiver=raw["debug_receiver"],
         adb=os.path.expanduser(os.environ.get("ADB", raw["adb"])),
@@ -95,7 +96,7 @@ def is_connected(config: LabConfig, device: Device) -> bool:
 
 def start_activity(config: LabConfig, device: Device, extras: dict[str, object]) -> str:
     """``am start`` with typed extras: str → --es, bool → --ez, int → --ei, float → --ef."""
-    parts = ["am", "start", "-n", f"{config.package}/{config.activity}"]
+    parts = ["am", "start", "-n", f"{config.package}/{config.script_launch_activity}"]
     for key, value in extras.items():
         if value is None:
             continue
