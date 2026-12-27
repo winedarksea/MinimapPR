@@ -9,6 +9,7 @@ use minimappr_relay_wire::{decode_relay_frame, RelayFrameHeader, RelayFrameKind}
 use super::{RelayClientSession, SealedPlaintextLane};
 use crate::clip_chunking::ClipReassemblyProgress;
 use crate::relay_client_events::RelayClientEvent;
+use crate::tunnelled_envelope_lane::is_whole_phone_app_envelope;
 
 impl RelayClientSession {
     pub fn on_binary_frame(&mut self, frame: &[u8], now_milliseconds: u64) {
@@ -75,6 +76,11 @@ impl RelayClientSession {
             return;
         }
         match self.sealed_plaintext_lane {
+            // A phone app in a browser's session: reported as what it is, not
+            // as a message of some unknown kind.
+            SealedPlaintextLane::FieldMessageFrames if is_whole_phone_app_envelope(&plaintext) => {
+                self.deliver_tunnelled_plaintext(routing.sender_node_id, &plaintext, now_milliseconds)
+            }
             SealedPlaintextLane::FieldMessageFrames => {
                 self.deliver_plaintext_frame(routing.sender_node_id, &plaintext, now_milliseconds, true)
             }

@@ -23,6 +23,9 @@ extern "C" {
     #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = labelCount, catch)]
     fn birdnet_label_count() -> Result<u32, JsValue>;
 
+    #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = loadStage, catch)]
+    fn birdnet_load_stage() -> Result<Option<String>, JsValue>;
+
     #[wasm_bindgen(js_namespace = mmpFieldBirdnet, js_name = labelFor, catch)]
     fn birdnet_label_for(class_index: u32) -> Result<JsValue, JsValue>;
 }
@@ -61,7 +64,8 @@ pub struct BirdnetLoadReport {
     pub model_from_cache: bool,
     /// False when Cache Storage refused the model (quota): online-only.
     pub model_stored_for_offline: bool,
-    pub storage_persisted: bool,
+    /// `None`: the browser asked the person, who has not answered.
+    pub storage_persisted: Option<bool>,
     pub label_count: u32,
     pub fetch_milliseconds: f64,
     pub session_create_milliseconds: f64,
@@ -140,6 +144,11 @@ pub async fn load_birdnet(options: &BirdnetLoadOptions) -> Result<BirdnetLoadRep
 pub async fn classify_with_birdnet(samples_32_khz: &[f32], top_count: u32) -> Result<BirdnetClassification, String> {
     let array = js_sys::Float32Array::from(samples_32_khz);
     from_js(await_promise(birdnet_classify(array, top_count)).await?)
+}
+
+/// `None` when no load runs or it has not begun.
+pub fn birdnet_model_load_stage() -> Option<String> {
+    birdnet_load_stage().ok().flatten()
 }
 
 /// `None` until the label table has loaded; it can load without the model.
