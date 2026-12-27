@@ -209,7 +209,7 @@ test.describe("a low window with a mouse", () => {
 });
 
 for (const width of [320, 390]) {
-  test(`the text of a camera's buttons stays inside them at ${width} px`, async ({ page, open, api, scene }) => {
+  test(`the text of a camera's buttons keeps off their edges at ${width} px`, async ({ page, open, api, scene }) => {
     for (const path of ["effector/calibration", "effector/status", "effector/snapshot.jpg", "safety"]) {
       api.override(`GET /api/v1/nodes/:id/${path}`, { status: 503, json: { detail: "Camera off" } });
     }
@@ -221,7 +221,8 @@ for (const width of [320, 390]) {
       const text = document.createRange();
       text.selectNodeContents(button);
       const [inner, outer] = [text.getBoundingClientRect(), button.getBoundingClientRect()];
-      return inner.left < outer.left - 1 || inner.right > outer.right + 1 || outer.right > innerWidth;
+      const leastMargin = Math.min(inner.left - outer.left, outer.right - inner.right);
+      return leastMargin < 5 || outer.right > innerWidth;
     }).map((button) => button.textContent))).toEqual([]);
   });
 }
