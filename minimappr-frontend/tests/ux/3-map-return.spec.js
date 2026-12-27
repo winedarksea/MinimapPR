@@ -122,3 +122,31 @@ for (const [size, viewport] of [["phone", VIEWPORTS.phone], ["laptop", VIEWPORTS
     }
   });
 }
+
+test("a map that somebody has moved never centres itself, also when the first record comes later", async ({ page, open, scene }) => {
+  const { nodes, detections, tracks } = scene;
+  Object.assign(scene, { nodes: [], detections: [], tracks: [] });
+  await open("/cop");
+  await waitForStillMap(page);
+  const center = () => page.evaluate(() => {
+    const { lng, lat } = globalThis.__uxMaps.at(-1).getCenter();
+    return [lng.toFixed(5), lat.toFixed(5)];
+  });
+  const box = await page.locator("#mmp-map").boundingBox();
+  const middle = [box.x + box.width / 2, box.y + box.height / 2];
+  const atFirst = await center();
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0] + 60, middle[1] + 40, { steps: 6 });
+  await page.mouse.up();
+  await waitForStillMap(page);
+  const moved = await center();
+  expect(moved).not.toEqual(atFirst);
+  await linkTo(page, /Review/).click();
+  await expect(page.locator("#mmp-map")).toHaveCount(0);
+  Object.assign(scene, { nodes, detections, tracks });
+  await linkTo(page, /Live/).click();
+  await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+  await waitForStillMap(page);
+  expect(await center()).toEqual(moved);
+});

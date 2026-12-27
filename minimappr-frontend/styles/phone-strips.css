@@ -80,6 +80,8 @@
     pointer-events: none;
   }
   .camera-strip:not(.has-hidden-lines) > .camera-strip-all { display: none; }
+  /* The lane for scrolling goes on beside it: it would take the touches just below its edge. */
+  .camera-strip.has-hidden-lines > .camera-strip-all { margin-right: 48px; }
   /* Two rows and the edge of the next one. "Stop all" stays above them. */
   .camera-strip.has-hidden-lines > .camera-strip-lines {
     max-height: 114px;

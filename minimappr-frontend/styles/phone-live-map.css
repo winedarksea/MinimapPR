@@ -166,13 +166,25 @@
     min-width: 0;
     overflow: hidden;
     padding: 0;
+    white-space: nowrap;
   }
-  .is-one-line > .selected-item-body > :not(.selected-item-name) { display: none; }
-  .is-one-line .selected-item-name {
+  /* By name: what a new kind of item adds shows until it is listed here, instead of leaving no name. */
+  .is-one-line .selected-item-body :is(
+    .feed-notice, .selected-item-facts, .selected-item-warning, .selected-item-message:not(.stays-in-one-line), .selected-item-place,
+    .selected-item-actions, .selected-item-technical, .selected-bird-evidence, .compact-detail
+  ) { display: none; }
+  .is-one-line .selected-bird { min-width: 0; }
+  .is-one-line :is(.selected-item-name, .stays-in-one-line) {
     overflow: hidden;
+    margin: 0;
     font-size: var(--md-sys-typescale-body-medium-size);
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .is-one-line .selected-item-not-updating {
+    display: inline-flex;
+    flex: none;
+    order: 1;
+    color: var(--mmp-sys-color-warn);
   }
   .is-one-line .topbar-iconbtn { order: 1; }
   .is-one-line .selected-item-details::after {
@@ -239,6 +251,16 @@
   .map-context-close,
   .map-context-actions button,
   .map-context-effector-list button { min-width: 44px; min-height: 44px; }
+}
+
+/* No room for the kind beside a name of two words: for screen readers only. */
+@media (max-width: 819.98px) and (max-width: 359.98px) {
+  .is-one-line .selected-item-kind {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 /* What moves takes room from the details of the selected item: its buttons would hide all facts. */

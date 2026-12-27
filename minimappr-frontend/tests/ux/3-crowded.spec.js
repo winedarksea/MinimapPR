@@ -289,6 +289,25 @@ for (const [fromTheEdgePx, radiusX] of [[14, 1], [28, 1], [31, 1], [31, 12], [38
   });
 }
 
+for (const [fromTheEdgePx, radiusX] of [[31, 20], [38, 20]]) {
+  test(`a swipe from just below "Stop all" ${fromTheEdgePx} px from the edge stops no camera`, async ({ page, open, api, scene, context }) => {
+    serveFollowingCameras(api, scene, 8);
+    await open("/cop");
+    const box = await page.locator(".camera-strip-lines").boundingBox();
+    const finger = await context.newCDPSession(page);
+    const touch = (type, y) => finger.send("Input.dispatchTouchEvent", {
+      type, touchPoints: y === undefined ? [] : [{ x: PHONE.width - fromTheEdgePx, y, radiusX, radiusY: radiusX }],
+    });
+    await touch("touchStart", box.y + 8);
+    for (const moved of [18, 36, 54]) await touch("touchMove", box.y + 8 + moved);
+    await touch("touchEnd");
+    // A Stop would be sent by the press, so before the answer to this one.
+    await page.getByRole("button", { name: "Stop cam-1", exact: true }).tap();
+    await expect.poll(() => stoppedCameras(api)).toContain("cam-1");
+    expect(stoppedCameras(api)).toEqual(["cam-1"]);
+  });
+}
+
 test("the menu of a place opens on a phone on its side with three cameras", async ({ page, open, api, scene }) => {
   test.slow();
   await page.setViewportSize(ON_ITS_SIDE);

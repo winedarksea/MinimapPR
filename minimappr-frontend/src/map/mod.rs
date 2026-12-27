@@ -104,12 +104,12 @@ pub fn MapPanel() -> impl IntoView {
     //   1. most recent track with a geo position,
     //   2. most recent detection with a geo position,
     //   3. otherwise a node position (most recently seen).
-    // Later visits find it where it was left.
+    // Later visits, and whoever has moved it before, find it where it was left.
     // Runs on every data update until it succeeds once, so it works regardless of
     // whether tracks, detections, or only node positions arrive first.
     {
         Effect::new(move |already_centered: Option<bool>| {
-            if already_centered.unwrap_or_else(live_map_has_its_place) {
+            if already_centered.unwrap_or(false) || live_map_has_its_place() {
                 return true;
             }
 

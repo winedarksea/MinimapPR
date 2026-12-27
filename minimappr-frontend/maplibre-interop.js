@@ -14,7 +14,7 @@
   // Set while the heatmap page has the map (`map-heatmap-page.js`).
   let _heatmapPage = null;
   let _liveMapHasNoCamera = false;
-  // From the first movement to something on: then it stays where it is left, also over other pages.
+  // From the first movement by a person or to something on: then it stays where it is left, also over other pages.
   let _liveMapHasItsPlace = false;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
@@ -548,6 +548,10 @@
     installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", openMapPointMenu);
     _map.on("resize", aimAgainAtPanGoal);
+    // Only a person's movement has an event of the page behind it.
+    _map.on("movestart", function (event) {
+      if (event.originalEvent && !_heatmapPage) _liveMapHasItsPlace = true;
+    });
     showMapPointPicking();
   }
 
@@ -1595,6 +1599,7 @@
   function fitMapToZoneDraft() {
     if (!_zoneDraft || !_zoneDraft.map || _zoneDraft.points.length === 0) return;
     const map = _zoneDraft.map;
+    _liveMapHasItsPlace = true;
     const bounds = new maplibregl.LngLatBounds();
     _zoneDraft.points.forEach(function (point) { bounds.extend([point[1], point[0]]); });
     const free = freeMapBox(map);

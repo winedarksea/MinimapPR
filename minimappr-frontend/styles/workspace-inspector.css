@@ -30,6 +30,7 @@
 }
 
 /* For phones (`phone-live-map.css`). */
+.selected-item-not-updating,
 .selected-item-details {
   display: none;
 }

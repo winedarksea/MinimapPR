@@ -151,6 +151,7 @@ pub fn SelectedItemSection() -> impl IntoView {
             >
                 <header class="selected-item-header">
                     <span class="selected-item-kind">{format!("Selected {}", kind.as_label().to_lowercase())}</span>
+                    {not_updating_mark(kind, is_in_feed, selected_item)}
                     <DetailsButton one_line />
                     <button type="button" class="topbar-iconbtn" title="Close inspector" on:click=close>
                         <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
@@ -189,6 +190,27 @@ fn update_notice(
     }
 }
 
+/// Stands for `update_notice` while the item is one line.
+fn not_updating_mark(
+    kind: CopItemKind,
+    is_in_feed: Memo<bool>,
+    selected_item: Memo<Option<SelectedCopItem>>,
+) -> impl IntoView {
+    let status = section_status_memo(Some(feed_of(kind)), Signal::derive(|| 1));
+    let is_shown = Memo::new(move |_| {
+        if is_in_feed.get() {
+            status.with(|status| status.notice_text(None).is_some())
+        } else {
+            selected_item.with(|item| item.as_ref().is_some_and(|item| item.record.is_some()))
+        }
+    });
+    move || is_shown.get().then(|| view! {
+        <span class="selected-item-not-updating" role="img" aria-label="Not updating" title="Not updating">
+            <span class="material-symbols-rounded" aria-hidden="true">"sync_problem"</span>
+        </span>
+    })
+}
+
 /// One view per kind of record. Each follows its record with a memo of its own.
 fn selected_record_view(
     selection: CopSelection,
@@ -225,7 +247,7 @@ fn NotInTheLists(selection: CopSelection) -> impl IntoView {
     let kind = selection.kind.as_label().to_lowercase();
     let call_id = (selection.kind == CopItemKind::Detection).then(|| selection.id.clone());
     view! {
-        <p class="selected-item-message">{format!("This {kind} is not in the live lists, which hold the newest only.")}</p>
+        <p class="selected-item-message stays-in-one-line">{format!("This {kind} is not in the live lists, which hold the newest only.")}</p>
         <p class="selected-item-message"><code>{selection.id}</code></p>
         {call_id.map(|call_id| view! {
             <div class="selected-item-actions">
