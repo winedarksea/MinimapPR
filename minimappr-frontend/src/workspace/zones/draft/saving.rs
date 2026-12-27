@@ -1,7 +1,7 @@
 //! What a save does to the draft: it is locked meanwhile, and remembers what was not answered.
 
 use super::{SaveStep, ZoneDraft, ZoneDraftPurpose};
-use crate::api::{is_same_zone_id, SaveOffer};
+use crate::api::{SaveOffer, UnansweredSaves};
 use crate::state::ZoneSpec;
 use crate::workspace::zones::usage::UsageSentence;
 
@@ -20,15 +20,15 @@ impl ZoneDraft {
         self.step = SaveStep::Editing;
         self.offer = None;
         self.problem = Some(reason);
-        if self.unanswered.sent.is_empty() {
-            // Seen during this save, which did not store it: somebody else's zone.
-            self.unanswered.seen_stored = None;
-        }
     }
 
-    pub fn save_unanswered(&mut self, sent: ZoneSpec, reason: String) {
-        self.unanswered.sent.push(sent);
-        self.save_failed(reason);
+    /// Before the request goes out: its zone can be seen, and deleted, before the answer is overdue.
+    pub fn note_sent(&mut self, zone: ZoneSpec) {
+        self.unanswered.sent.push(zone);
+    }
+
+    pub fn forget_last_sent(&mut self) {
+        self.unanswered.forget_last_sent();
     }
 
     pub fn ask_first(&mut self, offer: SaveOffer, reason: String) {
@@ -50,14 +50,11 @@ impl ZoneDraft {
         let offer = self.offer.filter(|_| !self.is_saving())?;
         let mut taken = self.clone();
         let ZoneDraftPurpose::NewZone(details) = &mut taken.purpose else { return None };
-        taken.unanswered.seen_stored = None;
-        if offer == SaveOffer::SaveAsAnotherZone {
-            // An ID typed for this zone is kept.
-            if self.unanswered.has_sent_id(&details.id) {
-                details.id = new_id;
-            }
-            taken.unanswered.sent.clear();
+        // The first attempt is settled: it was stored, and is another zone now or deleted. A typed ID is kept.
+        if offer == SaveOffer::SaveAsAnotherZone && self.unanswered.has_sent_id(&details.id) {
+            details.id = new_id;
         }
+        taken.unanswered = UnansweredSaves::default();
         Some(taken)
     }
 
@@ -68,11 +65,11 @@ impl ZoneDraft {
 
     /// The zone among `stored` that an attempt to create this one may have stored, unless known.
     pub fn newly_seen_among<'a>(&self, stored: &'a [ZoneSpec]) -> Option<&'a ZoneSpec> {
-        let details = self.new_zone_details()?;
-        // The save under way counts too: the zone can be seen, and deleted, before its answer is overdue.
-        let may_be_own =
-            |id: &str| self.unanswered.has_sent_id(id) || (self.is_saving() && is_same_zone_id(id, &details.id));
-        stored.iter().find(|zone| may_be_own(&zone.id)).filter(|zone| self.unanswered.seen_stored.as_ref() != Some(*zone))
+        self.new_zone_details()?;
+        stored
+            .iter()
+            .find(|zone| self.unanswered.has_sent_id(&zone.id))
+            .filter(|zone| self.unanswered.seen_stored.as_ref() != Some(*zone))
     }
 
     pub fn note_seen_stored(&mut self, zone: ZoneSpec) {
@@ -96,17 +93,17 @@ mod tests {
         let mut draft = named_square();
         let sent = created(&draft).0;
         draft.begin_save();
-        draft.save_unanswered(sent.clone(), "no answer".to_string());
+        draft.note_sent(sent.clone());
+        draft.save_failed("no answer".to_string());
         (draft, sent)
     }
 
     #[test]
     fn a_new_zone_remembers_only_what_was_not_answered() {
-        let mut draft = named_square();
-        draft.begin_save();
-        draft.save_failed("HTTP 422".to_string());
-        assert_eq!(created(&draft).1.sent, [], "refused, so not stored");
-        let (draft, sent) = unanswered_square();
+        let (mut draft, sent) = unanswered_square();
+        assert_eq!(created(&draft).1.sent, [sent.clone()]);
+        draft.note_sent(ZoneSpec { name: "Refused".to_string(), ..sent.clone() });
+        draft.forget_last_sent();
         assert_eq!(created(&draft).1.sent, [sent]);
     }
 
@@ -134,20 +131,29 @@ mod tests {
         let sent = created(&named_square()).0;
         let stored = [pond(), own(&sent)];
         let mut draft = named_square();
-        assert_eq!(draft.newly_seen_among(&stored), None, "nothing was sent");
         draft.begin_save();
+        assert_eq!(draft.newly_seen_among(&stored), None, "nothing was sent: somebody else's");
+        draft.note_sent(sent.clone());
         assert_eq!(draft.newly_seen_among(&stored), Some(&stored[1]), "before the answer is overdue");
         draft.note_seen_stored(stored[1].clone());
         assert_eq!(draft.newly_seen_among(&stored), None, "known");
         let mut refused = draft.clone();
-        refused.save_failed("HTTP 422".to_string());
+        refused.forget_last_sent();
         assert_eq!(created(&refused).1, UnansweredSaves::default(), "somebody else's");
-        draft.save_unanswered(sent.clone(), "no answer".to_string());
-        assert_eq!(created(&draft).1.seen_stored, Some(stored[1].clone()));
+        // Another ID later, which somebody else's zone has: that one is still not seen as the own.
+        draft.save_failed("no answer".to_string());
+        draft.edit_details(|details| details.id = "zone-pond".to_string());
+        draft.begin_save();
+        assert_eq!(draft.newly_seen_among(&stored), None);
+        draft.note_sent(ZoneSpec { id: "zone-pond".to_string(), ..sent.clone() });
+        draft.forget_last_sent();
+        draft.save_failed("HTTP 422".to_string());
+        assert_eq!(created(&draft).1, UnansweredSaves { sent: vec![sent], seen_stored: Some(stored[1].clone()) });
+        draft.edit_details(|details| details.id = "zone-1".to_string());
 
         draft.ask_first(SaveOffer::CreateAgain, "deleted".to_string());
         let (zone, unanswered) = created(&draft.with_offer_taken("zone-2".to_string()).unwrap());
-        assert_eq!((zone.id.as_str(), unanswered.sent.len(), unanswered.seen_stored), ("zone-1", 1, None));
+        assert_eq!((zone.id.as_str(), unanswered), ("zone-1", UnansweredSaves::default()));
     }
 
     #[test]
@@ -160,7 +166,7 @@ mod tests {
         assert!(draft.has_changes());
         draft.apply(OutlineEvent::Remove(1));
         assert!(!draft.has_changes(), "back as it was");
-        draft.save_unanswered(pond(), "no answer".to_string());
+        draft.note_sent(pond());
         assert!(draft.has_changes());
         assert!(draft.change_to_save().unwrap().is_some(), "the server may hold another outline");
     }

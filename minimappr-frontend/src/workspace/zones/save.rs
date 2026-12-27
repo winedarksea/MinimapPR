@@ -3,7 +3,7 @@
 use super::draft::{SaveStep, ZoneDraft};
 use super::draft_watch::note_stored_zones;
 use super::usage::{check_usage, PlannedChange};
-use crate::api::{refresh_zones, save_zone_change, ChangeProblem, ZoneChange};
+use crate::api::{refresh_zones, send_changed_zone, stored_zones_for, ChangeProblem, ZoneChange};
 use crate::state::{AppState, CopItemKind, ZoneSpec};
 use crate::ui::cop_sidebar_element_id;
 use crate::workspace::zones_pane::next_zone_id;
@@ -58,7 +58,7 @@ pub fn take_save_offer(state: &AppState) {
             send_change(state, change, taken, Some(before));
         }
         Ok(None) => {}
-        Err(problem) => update_draft(state, |draft| draft.offer_failed(format!("Not saved. {problem}"))),
+        Err(problem) => update_draft(state, |draft| draft.offer_failed(format!("{}. {problem}", taken.not_saved()))),
     }
 }
 
@@ -68,8 +68,21 @@ pub fn save_zone_draft(state: &AppState) {
     match draft.change_to_save() {
         Ok(Some(change)) => send_change(state, change, draft, None),
         Ok(None) => state.zone_draft.set(None),
-        Err(problem) => update_draft(state, |draft| draft.save_failed(format!("Not saved. {problem}"))),
+        Err(problem) => update_draft(state, |draft| draft.save_failed(format!("{}. {problem}", draft.not_saved()))),
     }
+}
+
+/// Answers with the zone as saved. The draft remembers what was sent until it is refused.
+async fn store_change(state: &AppState, change: &ZoneChange) -> Result<ZoneSpec, ChangeProblem> {
+    let stored = stored_zones_for(change).await?;
+    note_stored_zones(state.zone_draft, &stored);
+    let zone = change.applied_to(&stored)?;
+    update_draft(state, |draft| draft.note_sent(zone.clone()));
+    let answer = send_changed_zone(change, &zone).await;
+    if let Err(ChangeProblem::NotSaved(_)) = &answer {
+        update_draft(state, ZoneDraft::forget_last_sent);
+    }
+    answer.map(|()| zone)
 }
 
 /// `before_offer`: the draft to return to when nothing was stored.
@@ -84,7 +97,7 @@ fn send_change(state: &AppState, change: ZoneChange, draft: ZoneDraft, before_of
                 return update_draft(&state, |draft| draft.ask_for_confirmation(sentences));
             }
         }
-        match save_zone_change(&change, |zones| note_stored_zones(state.zone_draft, zones)).await {
+        match store_change(&state, &change).await {
             Ok(saved) => {
                 let zone_id = saved.id.clone();
                 show_saved_zone(&state, saved);
@@ -99,9 +112,7 @@ fn send_change(state: &AppState, change: ZoneChange, draft: ZoneDraft, before_of
                 }
                 None => draft.save_failed(reason),
             }),
-            Err(ChangeProblem::NotAnswered { reason, sent }) => {
-                update_draft(&state, |draft| draft.save_unanswered(*sent, reason));
-            }
+            Err(ChangeProblem::NotAnswered(reason)) => update_draft(&state, |draft| draft.save_failed(reason)),
             Err(ChangeProblem::AskFirst { reason, offer }) => update_draft(&state, |draft| draft.ask_first(offer, reason)),
             Err(ChangeProblem::ChangedElsewhere { reason, stored }) => {
                 update_draft(&state, |draft| draft.outline_changed_elsewhere(&stored, reason));

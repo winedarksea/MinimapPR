@@ -31,7 +31,7 @@ pub enum ChangeProblem {
     /// Not sent, or refused by the server.
     NotSaved(String),
     /// Sent, and nobody knows whether it was carried out.
-    NotAnswered { reason: String, sent: Box<ZoneSpec> },
+    NotAnswered(String),
     /// Not sent: an unanswered attempt to create this zone seems to have been carried out.
     AskFirst { reason: String, offer: SaveOffer },
     /// Someone else changed the same field. Nothing was sent.
@@ -42,7 +42,7 @@ impl ChangeProblem {
     pub fn reason(&self) -> &str {
         match self {
             Self::NotSaved(reason)
-            | Self::NotAnswered { reason, .. }
+            | Self::NotAnswered(reason)
             | Self::AskFirst { reason, .. }
             | Self::ChangedElsewhere { reason, .. } => reason,
         }
@@ -56,6 +56,12 @@ fn stored_zone(stored: &[ZoneSpec], zone_id: &str) -> Result<ZoneSpec, ChangePro
 }
 
 impl ZoneChange {
+    pub fn unanswered(&self) -> &UnansweredSaves {
+        match self {
+            Self::Create { unanswered, .. } | Self::Rename { unanswered, .. } | Self::Reshape { unanswered, .. } => unanswered,
+        }
+    }
+
     /// The zone to send.
     pub fn applied_to(&self, stored: &[ZoneSpec]) -> Result<ZoneSpec, ChangeProblem> {
         match self {

@@ -1,7 +1,7 @@
 //! The name of a zone, edited in its row.
 
 use super::save::show_saved_zone;
-use crate::api::{save_zone_change, ChangeProblem, UnansweredSaves, ZoneChange};
+use crate::api::{send_changed_zone, stored_zones_for, ChangeProblem, UnansweredSaves, ZoneChange};
 use crate::state::{AppState, ZoneSpec};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -57,6 +57,16 @@ impl ZoneRename {
     }
 }
 
+/// Answers with the zone as saved.
+async fn store_new_name(rename: ZoneRename, change: &ZoneChange) -> Result<ZoneSpec, ChangeProblem> {
+    let zone = change.applied_to(&stored_zones_for(change).await?)?;
+    let answer = send_changed_zone(change, &zone).await;
+    if let Err(ChangeProblem::NotAnswered(_)) = &answer {
+        rename.update(|draft| draft.unanswered.sent.push(zone.clone()));
+    }
+    answer.map(|()| zone)
+}
+
 #[component]
 pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<()>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
@@ -84,16 +94,16 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
         let change = ZoneChange::Rename { zone_id, known_name: draft.known_name, new_name, unanswered: draft.unanswered };
         let state = state.clone();
         spawn_local(async move {
-            match save_zone_change(&change, |_| {}).await {
+            match store_new_name(rename, &change).await {
                 Ok(saved) => {
                     close();
                     show_saved_zone(&state, saved);
                 }
-                Err(ChangeProblem::NotAnswered { reason, sent }) => {
-                    rename.update(|draft| draft.unanswered.sent.push(*sent));
-                    rename.fail(reason);
-                }
-                Err(ChangeProblem::NotSaved(reason) | ChangeProblem::AskFirst { reason, .. }) => rename.fail(reason),
+                Err(
+                    ChangeProblem::NotSaved(reason)
+                    | ChangeProblem::NotAnswered(reason)
+                    | ChangeProblem::AskFirst { reason, .. },
+                ) => rename.fail(reason),
                 Err(ChangeProblem::ChangedElsewhere { reason, stored }) => {
                     rename.update(|draft| draft.known_name = stored.name.clone());
                     rename.fail(reason);

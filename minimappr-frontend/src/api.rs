@@ -58,9 +58,9 @@ pub use review_queue::{
 };
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
-pub use unanswered_saves::{is_same_zone_id, UnansweredSaves};
+pub use unanswered_saves::UnansweredSaves;
 pub use zone_change::{ChangeProblem, SaveOffer, ZoneChange};
-pub use zones::{delete_zone, get_zone_usage, save_zone_change, SoundsDiscarded, SpeechCaptureInZone, ZoneUsage};
+pub use zones::{delete_zone, get_zone_usage, send_changed_zone, stored_zones_for, SoundsDiscarded, SpeechCaptureInZone, ZoneUsage};
 
 use crate::state::NodeStatus;
 use gloo_net::http::Request;

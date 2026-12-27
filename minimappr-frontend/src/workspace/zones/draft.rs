@@ -152,6 +152,11 @@ impl ZoneDraft {
         self.problem.as_deref()
     }
 
+    /// How the line about a save that was not sent begins.
+    pub fn not_saved(&self) -> &'static str {
+        self.unanswered.not_saved()
+    }
+
     pub fn offer(&self) -> Option<SaveOffer> {
         self.offer
     }

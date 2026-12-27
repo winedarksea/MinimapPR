@@ -95,27 +95,25 @@ pub async fn get_zone_usage(zone_id: &str) -> Result<ZoneUsage, String> {
     answer.json().await.map_err(|error| format!("unreadable answer: {error}"))
 }
 
-/// Puts the change onto the zone as it is stored now. Answers with the zone as saved.
-/// `on_stored_zones` gets the list the change is put onto.
-pub async fn save_zone_change(
-    change: &ZoneChange,
-    on_stored_zones: impl FnOnce(&[ZoneSpec]),
-) -> Result<ZoneSpec, ChangeProblem> {
-    let not_saved = |reason: String| ChangeProblem::NotSaved(format!("Not saved: {reason}"));
-    let stored = list_zones().await.map_err(not_saved)?;
-    on_stored_zones(&stored);
-    let zone = change.applied_to(&stored)?;
-    let body = serde_json::to_string(&zone).map_err(|error| not_saved(error.to_string()))?;
-    send(Request::put(&zone_url(&zone.id)), Some(body)).await.map_err(|failure| {
-        if failure.is_refused {
-            return not_saved(failure.reason);
-        }
-        ChangeProblem::NotAnswered {
-            reason: format!("It is not known whether this was saved: {}. Save again to make sure.", failure.reason),
-            sent: Box::new(zone.clone()),
-        }
-    })?;
-    Ok(zone)
+/// The zones to put `change` onto.
+pub async fn stored_zones_for(change: &ZoneChange) -> Result<Vec<ZoneSpec>, ChangeProblem> {
+    list_zones().await.map_err(|reason| not_saved(change, &reason))
+}
+
+/// `zone` is `change` put onto the stored zones.
+pub async fn send_changed_zone(change: &ZoneChange, zone: &ZoneSpec) -> Result<(), ChangeProblem> {
+    let body = serde_json::to_string(zone).map_err(|error| not_saved(change, &error.to_string()))?;
+    match send(Request::put(&zone_url(&zone.id)), Some(body)).await {
+        Ok(_) => Ok(()),
+        Err(RequestFailure { reason, is_refused: true }) => Err(not_saved(change, &reason)),
+        Err(RequestFailure { reason, is_refused: false }) => Err(ChangeProblem::NotAnswered(format!(
+            "It is not known whether this was saved: {reason}. Save again to make sure."
+        ))),
+    }
+}
+
+fn not_saved(change: &ZoneChange, reason: &str) -> ChangeProblem {
+    ChangeProblem::NotSaved(format!("{}: {reason}", change.unanswered().not_saved()))
 }
 
 /// The error is a whole sentence.
