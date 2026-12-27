@@ -59,7 +59,7 @@ data class SessionLaunchParameters(
     val role: SessionLaunchRole,
     /** "ip:port" typed or from the launch intent; null = NSD discovery (LAN join only). */
     val hostAddress: String? = null,
-    /** From NSD TXT `sid`: the joiner insists on this session id. */
+    /** From NSD TXT `sid`, which every host advertises: the joiner insists on this session id. Null with a typed address. */
     val expectedSessionIdHex: String? = null,
     val airTemperatureC: Double,
     val periodicRoundIntervalMilliseconds: Int? = null,

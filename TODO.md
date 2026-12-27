@@ -214,7 +214,7 @@ Acceptance numbers: `docs/recording_objects_acceptance_report.md`.
 
 ### Field app (phone mesh)
 
-Status: [docs/field_mode_progress/summary.md](docs/field_mode_progress/summary.md).
+What the app does now: [field-app/README.md](field-app/README.md). Build-out history: [docs/field_mode_progress/summary.md](docs/field_mode_progress/summary.md).
 
 **Session and relay**
 - [ ] Seal the LAN transport with the join-code SPAKE2 exchange (the relay path is already sealed).

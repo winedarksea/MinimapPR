@@ -487,6 +487,7 @@ unzip -l dist/minimappr-*.whl | grep frontend
 | [minimappr/sim/run_demo.py](minimappr/sim/run_demo.py) | realtime two-node simulator |
 | [minimappr-frontend/](minimappr-frontend/) | Leptos/WASM operator UI |
 | [minimappr-ingest-sidecar/](minimappr-ingest-sidecar/) | Rust firmware-facing ingest + DSP fast path |
+| [field-app/](field-app/) | Android app: names and locates sounds with phones alone |
 | [firmware/](firmware/) | shared embedded node runtime + Sirith/point firmware targets |
 | [tests/](tests/) | pipeline, localization, classifier, and integration tests |
 
@@ -498,6 +499,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - [docs/ui_architecture.md](docs/ui_architecture.md) — frontend structure
 - [docs/classifier_routing.md](docs/classifier_routing.md) — how audio reaches which classifier
 - [docs/home_assistant_integration.md](docs/home_assistant_integration.md) — MQTT entity contract
+- [field-app/README.md](field-app/README.md) — the Field app for phones: use, sessions, permissions, building
 - [docs/tracking.md](docs/tracking.md) — track lifecycle, coast guard, class-aware association, dormant reacquisition
 - [docs/effectors.md](docs/effectors.md) — PTZ driver behavior, dwell/return, safety interlocks
 - [docs/distributed_localization_verification.md](docs/distributed_localization_verification.md) — multi-node accuracy

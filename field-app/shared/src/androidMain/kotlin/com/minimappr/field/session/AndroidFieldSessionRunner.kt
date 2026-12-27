@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -264,10 +266,10 @@ class AndroidFieldSessionRunner(
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
-        openedTransport.lanHostAddress?.let { hostAndPort ->
+        openedTransport.noAnswerFromLanHost?.let { noAnswer ->
             scope.launch {
                 recordingEntryFailure {
-                    requireFirstAnswerFromLanHost(sessionController.status, hostAndPort, sessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds)
+                    requireFirstAnswerFromLanHost(sessionController.status, noAnswer, sessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds)
                 }
             }
         }
@@ -315,9 +317,9 @@ class AndroidFieldSessionRunner(
             combine(sessionController.status, relayFacts) { status, facts ->
                 runningSessionEntryState(parameters.role, transportKind, status, lanJoinAddresses(listenPort), facts)
             }.collect { state ->
-                if (mutableEntryState.value is SessionEntryState.Failed) return@collect
-                mutableEntryState.value = state
-                if (state is SessionEntryState.HostingWifi) advertiser?.updateMemberCount(state.memberCount)
+                // One step: another coroutine may record a failure at any moment, and nothing may replace it.
+                val shown = mutableEntryState.updateAndGet { current -> current as? SessionEntryState.Failed ?: state }
+                if (shown is SessionEntryState.HostingWifi) advertiser?.updateMemberCount(shown.memberCount)
             }
         }
     }
@@ -383,7 +385,7 @@ class AndroidFieldSessionRunner(
         }
         recording?.close()
         recording = null
-        if (mutableEntryState.value !is SessionEntryState.Failed) mutableEntryState.value = SessionEntryState.Idle
+        mutableEntryState.update { current -> current as? SessionEntryState.Failed ?: SessionEntryState.Idle }
     }
 
     /**
