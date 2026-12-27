@@ -2,6 +2,7 @@
 
 package com.minimappr.field.ui.start
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,12 @@ internal fun startFlowTestServices(
 }
 
 /** The whole app, with a stand-in for activity recreation: saved state survives, everything else is built anew. */
-internal class StartFlowUiHarness(private val test: ComposeUiTest, private val services: FieldAppServices) {
+internal class StartFlowUiHarness(
+    private val test: ComposeUiTest,
+    private val services: FieldAppServices,
+    /** What the app is drawn in, such as a theme. */
+    private val surroundings: @Composable (app: @Composable () -> Unit) -> Unit = { it() },
+) {
     var serviceStatus by mutableStateOf(FieldServiceStatus())
     private var savedState by mutableStateOf(SaveableStateRegistry(null) { true })
     private var isShown by mutableStateOf(true)
@@ -54,7 +60,9 @@ internal class StartFlowUiHarness(private val test: ComposeUiTest, private val s
         test.setContent {
             if (isShown) {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides savedState) {
-                    FieldApp(serviceStatus, ffiSurfaceVersion = 0, discoveredHosts = emptyList(), actions = FieldAppActions(), services = services)
+                    surroundings {
+                        FieldApp(serviceStatus, ffiSurfaceVersion = 0, discoveredHosts = emptyList(), actions = FieldAppActions(), services = services)
+                    }
                 }
             }
         }
