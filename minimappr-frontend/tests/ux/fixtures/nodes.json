@@ -1,0 +1,347 @@
+[
+ {
+  "audio_debug": {
+   "active_sensor_count": 0,
+   "age_seconds": null,
+   "last_sample_time_ns": null,
+   "max_buffer_samples": null,
+   "max_buffer_seconds": null,
+   "per_sensor": null,
+   "recent_coverage_ratio": null,
+   "recent_coverage_window_seconds": null,
+   "recent_max_gap_seconds": null,
+   "recent_min_coverage_ratio": null,
+   "recent_missing_ratio": null,
+   "rms": null,
+   "sample_rate_hz": null,
+   "sensor_count": 0,
+   "status": "no_audio"
+  },
+  "capabilities": [
+   "audio"
+  ],
+  "capability_config": {},
+  "effective_position_filter": "kde",
+  "health_status": "online",
+  "id": "creek",
+  "last_seen_ns": 1781103599000000000,
+  "metadata": {},
+  "mobility": "stationary",
+  "node_type": "sirith_tetra",
+  "orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "origin": "ingest",
+  "overrides": {},
+  "permissions": {},
+  "position_filter": null,
+  "position_geo": {
+   "alt_m": 220.0,
+   "lat": 40.0,
+   "lon": -88.0
+  },
+  "position_m": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "properties": {},
+  "reported_capabilities": [
+   "audio"
+  ],
+  "reported_mobility": "stationary",
+  "reported_orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "reported_position_geo": {
+   "alt_m": 220.0,
+   "lat": 40.0,
+   "lon": -88.0
+  },
+  "reported_position_m": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "reported_sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "safety": {},
+  "sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "transport": {}
+ },
+ {
+  "audio_debug": {
+   "active_sensor_count": 0,
+   "age_seconds": null,
+   "last_sample_time_ns": null,
+   "max_buffer_samples": null,
+   "max_buffer_seconds": null,
+   "per_sensor": null,
+   "recent_coverage_ratio": null,
+   "recent_coverage_window_seconds": null,
+   "recent_max_gap_seconds": null,
+   "recent_min_coverage_ratio": null,
+   "recent_missing_ratio": null,
+   "rms": null,
+   "sample_rate_hz": null,
+   "sensor_count": 0,
+   "status": "no_audio"
+  },
+  "capabilities": [
+   "audio"
+  ],
+  "capability_config": {},
+  "effective_position_filter": "kde",
+  "health_status": "online",
+  "id": "orchard",
+  "last_seen_ns": 1781103598000000000,
+  "metadata": {},
+  "mobility": "stationary",
+  "node_type": "sirith_tetra",
+  "orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "origin": "ingest",
+  "overrides": {},
+  "permissions": {},
+  "position_filter": null,
+  "position_geo": {
+   "alt_m": 220.0,
+   "lat": 40.0003597,
+   "lon": -87.998239
+  },
+  "position_m": [
+   150.0,
+   40.0,
+   0.0
+  ],
+  "properties": {},
+  "reported_capabilities": [
+   "audio"
+  ],
+  "reported_mobility": "stationary",
+  "reported_orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "reported_position_geo": {
+   "alt_m": 220.0,
+   "lat": 40.0003597,
+   "lon": -87.998239
+  },
+  "reported_position_m": [
+   150.0,
+   40.0,
+   0.0
+  ],
+  "reported_sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "safety": {},
+  "sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "transport": {}
+ },
+ {
+  "audio_debug": {
+   "active_sensor_count": 0,
+   "age_seconds": null,
+   "last_sample_time_ns": null,
+   "max_buffer_samples": null,
+   "max_buffer_seconds": null,
+   "per_sensor": null,
+   "recent_coverage_ratio": null,
+   "recent_coverage_window_seconds": null,
+   "recent_max_gap_seconds": null,
+   "recent_min_coverage_ratio": null,
+   "recent_missing_ratio": null,
+   "rms": null,
+   "sample_rate_hz": null,
+   "sensor_count": 0,
+   "status": "no_audio"
+  },
+  "capabilities": [
+   "audio"
+  ],
+  "capability_config": {},
+  "effective_position_filter": "kde",
+  "health_status": "offline",
+  "id": "ridge",
+  "last_seen_ns": 1781096400000000000,
+  "metadata": {},
+  "mobility": "stationary",
+  "node_type": "sirith_tetra",
+  "orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "origin": "ingest",
+  "overrides": {},
+  "permissions": {},
+  "position_filter": null,
+  "position_geo": {
+   "alt_m": 225.0,
+   "lat": 40.0015288,
+   "lon": -87.9992956
+  },
+  "position_m": [
+   60.0,
+   170.0,
+   5.0
+  ],
+  "properties": {},
+  "reported_capabilities": [
+   "audio"
+  ],
+  "reported_mobility": "stationary",
+  "reported_orientation": {
+   "pitch_deg": 0.0,
+   "roll_deg": 0.0,
+   "yaw_deg": 0.0
+  },
+  "reported_position_geo": {
+   "alt_m": 225.0,
+   "lat": 40.0015288,
+   "lon": -87.9992956
+  },
+  "reported_position_m": [
+   60.0,
+   170.0,
+   5.0
+  ],
+  "reported_sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "safety": {},
+  "sensor_offsets_m": [
+   [
+    0.05,
+    0.05,
+    0.05
+   ],
+   [
+    0.05,
+    -0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    0.05,
+    -0.05
+   ],
+   [
+    -0.05,
+    -0.05,
+    0.05
+   ]
+  ],
+  "transport": {}
+ }
+]

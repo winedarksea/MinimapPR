@@ -12,7 +12,7 @@
  * (sigmoid applied in-graph) and `embeddings` [batch, 1280]. INT8 was
  * rejected there (quantized conv stack broke the scores), hence FP16 pruned.
  *
- * Exposes window.mmpFieldBirdnet = { load, classify, isLoaded, release }.
+ * Exposes window.mmpFieldBirdnet = { load, classify, isLoaded, release, labelCount, labelFor }.
  */
 (function () {
   "use strict";
@@ -115,13 +115,27 @@
     await Promise.all(urls.map((url) => cache.delete(url)));
   }
 
+  async function fetchModelBytes(modelUrl) {
+    const model = await fetchThroughModelCache(modelUrl);
+    return { model, modelBytes: await model.response.arrayBuffer() };
+  }
+
+  async function fetchLabelTable(labelsUrl) {
+    const labels = await fetchThroughModelCache(labelsUrl);
+    return { labels, table: parseLabelCsv(await labels.response.text()) };
+  }
+
+  // The label table is kept even when the model fails: a phone that cannot
+  // identify birds itself still names the calls its peers send.
   async function fetchModelAndLabels(options) {
-    const [model, labels] = await Promise.all([
-      fetchThroughModelCache(options.modelUrl),
-      fetchThroughModelCache(options.labelsUrl),
+    const [modelOutcome, labelOutcome] = await Promise.allSettled([
+      fetchModelBytes(options.modelUrl),
+      fetchLabelTable(options.labelsUrl),
     ]);
-    const [modelBytes, labelText] = await Promise.all([model.response.arrayBuffer(), labels.response.text()]);
-    return { model, labels, modelBytes, labelText };
+    if (labelOutcome.status === "fulfilled") labelTable = labelOutcome.value.table;
+    if (modelOutcome.status === "rejected") throw modelOutcome.reason;
+    if (labelOutcome.status === "rejected") throw labelOutcome.reason;
+    return { ...modelOutcome.value, labels: labelOutcome.value.labels };
   }
 
   function createSession(modelBytes) {
@@ -153,8 +167,7 @@
       inferenceSession = await createSession(fetched.modelBytes);
     }
     const sessionCreateMilliseconds = performance.now() - createStarted;
-    const { model, labels, modelBytes, labelText } = fetched;
-    labelTable = parseLabelCsv(labelText);
+    const { model, labels, modelBytes } = fetched;
     return {
       modelBytes: modelBytes.byteLength,
       modelFromCache: model.fromCache,
@@ -167,6 +180,15 @@
       crossOriginIsolated: self.crossOriginIsolated === true,
       ortVersion: ort.env.versions ? ort.env.versions.common : "unknown",
     };
+  }
+
+  function labelCount() {
+    return labelTable.length;
+  }
+
+  function labelFor(classIndex) {
+    const label = labelTable[classIndex];
+    return label ? { commonName: label.commonName, scientificName: label.scientificName } : null;
   }
 
   function isLoaded() {
@@ -212,5 +234,5 @@
     };
   }
 
-  window.mmpFieldBirdnet = { load, classify, isLoaded, release: releaseSession };
+  window.mmpFieldBirdnet = { load, classify, isLoaded, release: releaseSession, labelCount, labelFor };
 })();

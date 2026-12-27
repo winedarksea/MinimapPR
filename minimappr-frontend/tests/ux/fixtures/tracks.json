@@ -1,0 +1,55 @@
+[
+ {
+  "capability_tier": "full_3d",
+  "confidence": 0.77,
+  "contributor_count": 0,
+  "contributor_node_ids": [],
+  "contributors": [],
+  "first_seen_ns": 1781103510000000000,
+  "id": "track-goose",
+  "iff_category": "unknown",
+  "label": "Canada Goose",
+  "label_category": "wildlife",
+  "label_id": null,
+  "last_seen_ns": 1781103597000000000,
+  "position_covariance_m2": [
+   [
+    16.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    9.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0,
+    36.0
+   ]
+  ],
+  "position_geo": {
+   "alt_m": 250.0,
+   "lat": 40.0008544,
+   "lon": -87.9990608
+  },
+  "position_m": [
+   80.0,
+   95.0,
+   30.0
+  ],
+  "species_belief": null,
+  "species_top_label": null,
+  "species_top_probability": null,
+  "status": "confirmed",
+  "tqi": 0.7,
+  "track_kind": "acoustic",
+  "update_count": 9,
+  "velocity_mps": [
+   6.0,
+   2.0,
+   0.0
+  ]
+ }
+]

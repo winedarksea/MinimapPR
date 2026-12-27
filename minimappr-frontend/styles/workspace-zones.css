@@ -1,0 +1,228 @@
+/* ═══ Zones: drawing an outline, and the rows of the zones pane ═══ */
+.zone-editor {
+  display: grid;
+  gap: var(--mmp-density-gap-sm);
+  box-sizing: border-box;
+  width: min(460px, 100%);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: var(--mmp-density-pad-panel);
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-sm);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-3);
+  font-size: var(--md-sys-typescale-label-large-size);
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+.zone-editor:focus { outline: none; }
+
+.zone-editor p { margin: 0; }
+
+.zone-editor-title {
+  margin: 0;
+  font-size: var(--md-sys-typescale-title-medium-size);
+  overflow-wrap: anywhere;
+}
+
+/* Only there to switch its fields off together. */
+.zone-editor-new { display: contents; }
+
+.zone-editor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--mmp-density-gap-sm);
+}
+
+.zone-editor-type-effect,
+.zone-editor-id { grid-column: 1 / -1; }
+
+.zone-editor-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.zone-editor-field > span,
+.zone-editor-type-effect,
+.zone-editor-hint,
+.zone-editor-id summary {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+
+.zone-editor-field input,
+.zone-editor-field select,
+.zone-editor-square input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-xs);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+}
+
+.zone-editor-square {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+}
+
+.zone-editor-square .number-field { flex: 0 1 6.5rem; }
+
+.zone-editor-problem { color: var(--mmp-sys-color-danger); }
+
+.zone-editor-question {
+  display: grid;
+  gap: var(--mmp-density-gap-xs);
+}
+
+.zone-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mmp-density-gap-sm);
+}
+
+.zone-editor-actions .btn-sm { min-height: 32px; }
+
+.zone-editor-spacer { flex: 1; }
+
+.zone-usage {
+  display: grid;
+  gap: var(--mmp-density-gap-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.zone-usage > li {
+  padding: var(--mmp-density-gap-xs) var(--mmp-density-gap-sm);
+  border-left: 3px solid var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.zone-usage > .zone-usage-warning {
+  border-left-color: var(--mmp-sys-color-danger);
+  background: var(--mmp-sys-color-danger-container);
+  color: var(--mmp-sys-color-on-danger-container);
+}
+
+/* The button is as large as a fingertip; what is seen of it is smaller. */
+.zone-point,
+.zone-side {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+}
+
+.zone-side {
+  width: 32px;
+  height: 32px;
+}
+
+.zone-side[hidden] { display: none; }
+
+.zone-point > span,
+.zone-side > span {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--md-sys-color-primary);
+  border-radius: 50%;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.zone-side > span {
+  border-width: 1px;
+  border-color: var(--md-sys-color-outline);
+}
+
+.zone-point[aria-pressed="true"] > span {
+  width: 24px;
+  height: 24px;
+  background: var(--md-sys-color-primary);
+  border-color: var(--md-sys-color-surface);
+  outline: 2px solid var(--md-sys-color-primary);
+}
+
+.zone-point:focus-visible,
+.zone-side:focus-visible { outline: none; }
+
+.zone-point:focus-visible > span,
+.zone-side:focus-visible > span {
+  outline: 3px solid var(--md-sys-color-on-surface);
+  outline-offset: 2px;
+}
+
+/* A click on a bird or a node places a point there, too. */
+.zone-draft-open .maplibregl-marker:not(.zone-point, .zone-side) {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* In the middle of the map, where points are placed. It is back when the panel closes. */
+.cop-workspace:has(.zone-editor) .heard-nearby-tray { display: none; }
+
+/* The map is under the docks here, and drawing needs it. */
+@media (max-width: 820px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .cop-workspace:has(.zone-editor) .workspace-dock,
+  .zone-editor-keyboard-hint { display: none; }
+}
+
+.zones-pane-actions { padding-bottom: var(--mmp-density-gap-sm); }
+
+/* The name first: in a narrow dock type and state go below it. */
+.live-row-summary:has(> .zone-row-name) { flex-wrap: wrap; }
+
+.live-row-summary > .zone-row-name {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.zone-row-name + .row-summary-meta {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.zone-occupied {
+  border-color: var(--mmp-severity-medium);
+  color: var(--mmp-severity-medium);
+}
+
+.zone-row-body {
+  display: grid;
+  gap: var(--mmp-density-gap-sm);
+  padding: var(--mmp-density-gap-sm) var(--mmp-density-pad-panel);
+  font-size: var(--md-sys-typescale-label-large-size);
+  line-height: 1.4;
+}
+
+.zone-row-body p { margin: 0; }
+
+/* What depends on a zone must be readable without scrolling in two lines of text. */
+.workspace-drawer:has(.zone-removal-question) { min-height: 22rem; }
+
+.zone-row-form {
+  display: grid;
+  gap: var(--mmp-density-gap-sm);
+}

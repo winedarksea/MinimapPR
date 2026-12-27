@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
  * the JVM loopback tests (fakes), so both exercise one path.
  *
  * [reportDetections] runs on the classifier thread once per member that
- * detected something in a window, with the window as the device announced
+ * detected something in a window (once more for species uncertain here), with the window as the device announced
  * it and that member's detections. All species in one call share one
  * [ScoredSpecies.classifierModelId] (their label ids are in its label
  * space), which is the `classifierModelId` `report_classification` needs.
@@ -97,5 +97,7 @@ class FieldSessionClassifierBridge(
     private fun onWindowClassified(report: FieldWindowClassificationReport) {
         val window = windowInFlight?.takeIf { it.firstDeviceSampleIndex.toLong() == report.windowKey.firstDeviceSampleIndex } ?: return
         if (report.reportedSpecies.isNotEmpty()) reportDetections(window, report.reportedSpecies)
+        // Its own detection: in the same one its higher score would name the likely species' call.
+        if (report.uncertainSpecies.isNotEmpty()) reportDetections(window, report.uncertainSpecies)
     }
 }

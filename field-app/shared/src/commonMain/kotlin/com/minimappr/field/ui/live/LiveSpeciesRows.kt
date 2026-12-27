@@ -1,24 +1,24 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
-import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.session.callCaptureTimesNs
 import com.minimappr.field.ui.phoneName
 import kotlin.math.abs
 
 private const val NANOSECONDS_PER_SECOND = 1e9
 
-/** One species heard in the session (the species cards and the notification's newest line build on it). */
+/** One species heard in the session (the species cards and the sound alerts build on it). */
 data class SpeciesRow(
     val labelId: UInt?,
     val commonName: String,
     /**
-     * Best window score of the newest call only: a faint newest call can read
-     * well below an earlier clear one (0.52 vs 0.92), so cards show both.
+     * Best window score of the newest call only: it can read well below an
+     * earlier call's (0.52 vs 0.92), so cards show both.
      */
     val latestScore: Float?,
     /** Best window score over every call of this species. */
@@ -29,6 +29,7 @@ data class SpeciesRow(
     val heardByNodeIds: List<UInt>,
     /** Display names of [heardByNodeIds], same order. */
     val heardBy: List<String>,
+    val newestCallId: ULong,
     /** Node ids that heard the newest call (what "heard nearby" points at). */
     val newestCallHeardByNodeIds: List<UInt>,
     /** Picture time minus the newest call's onset (or, anchorless, its first window start); null without session times. */
@@ -40,29 +41,9 @@ data class SpeciesRow(
     val newestCallSessionTimeNs: Long?,
     val category: FieldSoundCategory,
     val isHumanVoice: Boolean,
-    /** This phone's range-model verdict (UI-only); UNKNOWN when the check is not active. */
-    val regionalLikelihood: FieldRegionalLikelihood = FieldRegionalLikelihood.UNKNOWN,
+    /** The mark of this species' best-scored call: one sure call is enough for the species not to be uncertain. */
+    val regionalMark: FieldRegionalMark = FieldRegionalMark.NONE,
 )
-
-/**
- * A call's time: its onset, else the earliest window start among its listed
- * detections. A hop window without a Stage-1 onset gives an anchorless call
- * with no onset, but its window still has a session time, so its row can
- * still be aged and matched to a bearing.
- */
-private fun FieldPictureCall.sessionTimeNs(earliestWindowStartNsByCallId: Map<ULong, Long>): Long? =
-    onsetSessionTimeNs ?: earliestWindowStartNsByCallId[callId]
-
-private fun FieldSessionPicture.earliestWindowStartNsByCallId(): Map<ULong, Long> = recentDetections
-    .mapNotNull { detection -> detection.callId?.let { callId -> detection.sessionTimeNs?.let { callId to it } } }
-    .groupBy({ it.first }, { it.second })
-    .mapValues { (_, windowStartsNs) -> windowStartsNs.min() }
-
-/** Every call's session time (see [sessionTimeNs]), by call id; absent when unknown. */
-internal fun FieldSessionPicture.callSessionTimesNs(): Map<ULong, Long> {
-    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
-    return calls.mapNotNull { call -> call.sessionTimeNs(earliestWindowStartNsByCallId)?.let { call.callId to it } }.toMap()
-}
 
 /** Picture time minus [eventSessionTimeNs], seconds; null when either is unknown. */
 internal fun FieldSessionPicture.ageSecondsOf(eventSessionTimeNs: Long?): Double? =
@@ -71,40 +52,42 @@ internal fun FieldSessionPicture.ageSecondsOf(eventSessionTimeNs: Long?): Double
 /**
  * Species rows (birds and other sounds alike), newest first, built from the
  * host's calls: a call counts once however many overlapping windows or
- * phones heard it. "Newest" is position in `calls`, the host's log order,
- * which every phone shares and which needs no clock. A row's bearing is
- * the couple bearing of its newest call that has one, joined by call id
- * (the host keeps at most one per call), unless that call is more than the
- * match window older than the row's newest call.
+ * phones heard it. "Newest" follows [order]. A row sums up several calls: its
+ * phones are everyone who heard the species, and its bearing is the couple
+ * bearing of its newest call that has one, joined by call id (the host
+ * keeps at most one per call), unless that call is more than the match
+ * window older than the row's newest call. For one call's own phones and
+ * bearing use [headlineCall].
  */
 fun FieldSessionPicture.speciesRows(
     names: FieldSpeciesNameLookup,
     configuration: FieldLiveViewConfiguration,
     regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+    order: LiveCallOrder = LiveCallOrder.CAPTURE_TIME,
+    captureTimesNs: Map<ULong, Long> = callCaptureTimesNs(),
 ): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
     val bearingsByCallId = coupleBearings.associateBy { it.callId }
-    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
-    return calls.withIndex()
-        .groupBy { it.value.labelId }
-        .map { (labelId, indexedCalls) ->
-            val newestIndexed = indexedCalls.last()
-            val newest = newestIndexed.value
-            val newestNs = newest.sessionTimeNs(earliestWindowStartNsByCallId)
-            val bearing = indexedCalls.asReversed().firstNotNullOfOrNull { (_, call) ->
-                call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf {
-                    withinWindow(call.sessionTimeNs(earliestWindowStartNsByCallId), newestNs, matchWindowNs)
-                }
+    // groupBy keeps first-seen order, so rows come out by their newest call.
+    return callsNewestFirst(order, captureTimesNs)
+        .groupBy { it.call.labelId }
+        .map { (labelId, callsOfLabel) ->
+            val newest = callsOfLabel.first().call
+            val newestNs = callsOfLabel.first().captureSessionTimeNs
+            val bearing = callsOfLabel.firstNotNullOfOrNull { (call, _, captureNs) ->
+                call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf { withinWindow(captureNs, newestNs, matchWindowNs) }
             }
-            val heardByNodeIds = indexedCalls.flatMap { it.value.heardByNodeIds }.distinct().sorted()
-            newestIndexed.index to SpeciesRow(
+            val heardByNodeIds = callsOfLabel.flatMap { it.call.heardByNodeIds }.distinct().sorted()
+            val bestScore = callsOfLabel.mapNotNull { it.call.bestScore }.maxOrNull()
+            SpeciesRow(
                 labelId = labelId,
                 commonName = names.commonNameOrId(labelId),
                 latestScore = newest.bestScore,
-                bestScore = indexedCalls.mapNotNull { it.value.bestScore }.maxOrNull(),
-                callCount = indexedCalls.size,
+                bestScore = bestScore,
+                callCount = callsOfLabel.size,
                 heardByNodeIds = heardByNodeIds,
                 heardBy = heardByNodeIds.map(::phoneName),
+                newestCallId = newest.callId,
                 newestCallHeardByNodeIds = newest.heardByNodeIds.distinct().sorted(),
                 ageSeconds = ageSecondsOf(newestNs),
                 bearingText = bearing?.let { coupleBearingText(it, configuration) },
@@ -112,11 +95,9 @@ fun FieldSessionPicture.speciesRows(
                 newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),
-                regionalLikelihood = regional.likelihoodFor(labelId),
+                regionalMark = regional.markFor(labelId, bestScore, markedUnlikelyByAPhone = callsOfLabel.any { it.call.regionallyUnlikely }),
             )
         }
-        .sortedByDescending { (newestCallIndex, _) -> newestCallIndex }
-        .map { (_, row) -> row }
 }
 
 private fun withinWindow(bearingCallNs: Long?, newestCallNs: Long?, windowNs: Long): Boolean =

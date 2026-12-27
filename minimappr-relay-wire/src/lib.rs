@@ -5,6 +5,7 @@
 //! The relay is untrusted: it routes on a cleartext header and never holds a
 //! session key or a join-code secret.
 
+pub mod connect_credentials;
 pub mod join_code_lookup;
 pub mod relay_control_notice;
 pub mod relay_frame;

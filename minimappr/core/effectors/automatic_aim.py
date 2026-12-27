@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.follow_endings import FOLLOW_ENDINGS_IN_WORDS
 from minimappr.interfaces import StorageBackend
 from minimappr.models import AlertStatus, Vec3
 
@@ -28,15 +29,17 @@ logger = logging.getLogger(__name__)
 _NANOSECONDS = 1_000_000_000
 SHUT_DOWN_REASON = "camera_shut_down"
 SUPERSEDED_REASON = "superseded"
-# Ordinary reasons to leave a target alone. Nobody has to act on them, so they do not
-# escalate the alert; a failure, or a refusal such as "not calibrated", does.
+# Ordinary reasons to leave a target alone. Nobody has to act on them, so the
+# alert stays "sent"; a failure, or a refusal such as "not calibrated", makes it "action_failed".
 ROUTINE_SKIP_REASONS = frozenset(
     {
         SUPERSEDED_REASON,
         SHUT_DOWN_REASON,
         "held_by_manual",
+        "held_by_follow",
         "held_by_calibration",
-        "stopped",
+        # What people did after the sound was heard.
+        *FOLLOW_ENDINGS_IN_WORDS,
         "placed_at_node",
         "bearing_only_camera_far",
         "target_too_old",
@@ -71,6 +74,8 @@ class CameraRequest:
     # Only a request that aims has these two.
     target_position_m: Vec3 | None = None
     heard_ns: int | None = None
+    # Its place among the requests of people; see ``ptz_movement_permit``.
+    arrival: int | None = None
     # Kept until it is stored, so a shutdown in between can store it.
     result: ExecutionResult | None = None
 
@@ -134,6 +139,7 @@ class AutomaticAimWorkers:
             return SHUT_DOWN_REASON
         if not self._manager.has_camera(request.node_id):
             return "not_found"
+        request.arrival = self._manager.next_arrival()
         camera = self._queues.setdefault(request.node_id, _CameraQueue())
         replaced = camera.put(request)
         if camera.worker is None:
@@ -184,13 +190,14 @@ class AutomaticAimWorkers:
             if refusal is not None:
                 return _rejected(refusal)
         links = {"track_id": request.track_id, "detection_id": request.detection_id}
+        aim = {**links, "arrival": request.arrival}
         try:
             async with asyncio.timeout(self._config.request_time_limit_seconds):
                 if request.kind is CameraRequestKind.CAPTURE:
                     return await self._manager.capture(request.node_id, **links)
                 if request.kind is CameraRequestKind.CUE_AND_CAPTURE:
-                    return await self._manager.aim_and_capture(request.node_id, request.target_position_m, **links)
-                return await self._manager.slew_to_target(request.node_id, request.target_position_m, **links)
+                    return await self._manager.aim_and_capture(request.node_id, request.target_position_m, **aim)
+                return await self._manager.slew_to_target(request.node_id, request.target_position_m, **aim)
         except Exception as exc:  # noqa: BLE001 - one failed request must not end the worker
             reason = short_failure_reason(exc)
             logger.warning("ptz node %s automatic %s failed: %s", request.node_id, request.kind.value, reason)
@@ -209,7 +216,7 @@ class AutomaticAimWorkers:
         try:
             await self._storage.update_alert_status(
                 alert_id=request.alert_id,
-                status=(AlertStatus.SENT if delivered or skipped else AlertStatus.ESCALATED).value,
+                status=(AlertStatus.SENT if delivered or skipped else AlertStatus.ACTION_FAILED).value,
                 # A person may have acknowledged or dismissed it while the camera moved.
                 only_if_status=AlertStatus.SENT.value,
                 updated_ns=time.time_ns(),

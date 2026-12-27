@@ -503,6 +503,10 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "fusion_report_window_localized_emission_cap",
             "fusion_offline_replay_mode",
             "localized_handoff_duplicate_merge_max_separation_m",  # localization overhaul
+            # what the status calls stopped (core/detection_progress_settings.py)
+            "detection_health_quiet_seconds",
+            "detection_health_stall_seconds",
+            "detection_health_failure_run_items",
         ),
     ),
     # --- Field Mode W3-entity ---
@@ -560,6 +564,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "retention_alert_audio_seconds",
             "retention_detection_metadata_seconds",
             "retention_effector_snapshot_seconds",
+            "retention_alert_actions_seconds",
             "retention_policy_path",
             "transcript_retention_seconds",
             "capture_final_tracks_settle_seconds",

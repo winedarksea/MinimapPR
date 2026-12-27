@@ -1,19 +1,27 @@
 //! Unified Nodes settings surface: a node table + Add Node wizard (`NodesView`)
 //! and a capability-driven per-node detail page (`NodeDetailView`).
 
+mod audio_override_form;
 mod audio_pipeline;
 pub(crate) mod camera_calibration;
 mod camera_height;
 mod detail;
+mod location_section;
+mod node_detail_store;
 mod placement;
+mod ptz_section;
+mod safety_section;
 mod wizard;
 
 pub use detail::NodeDetailView;
 
-use crate::api::delete_node;
-use crate::state::{AppState, NodeStatus};
+use crate::components::encoded_link::EncodedLink;
+use crate::panels::node_delete::NodeDeleteControl;
+use crate::state::{AppState, NodeStatus, PolledFeed};
+use crate::workspace::dock_section::{section_status_memo, FeedNotice};
+use crate::workspace::section_status::SectionStatus;
+use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wizard::AddNodeWizard;
 
 // ---------------------------------------------------------------------------
@@ -80,13 +88,20 @@ pub fn NodesView() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let nodes = state.nodes;
     let show_wizard = RwSignal::new(false);
+    let node_count = Signal::derive(move || nodes.with(Vec::len));
+    let status = section_status_memo(Some(PolledFeed::Nodes), node_count);
+    let count_text = move || match status.get() {
+        SectionStatus::Loading => "Loading…".to_string(),
+        SectionStatus::Failed { .. } => "Not loaded".to_string(),
+        _ => format!("{} registered", node_count.get()),
+    };
 
     view! {
         <div class="nodes-page">
             <div class="nodes-toolbar">
                 <div>
                     <h2>"Nodes"</h2>
-                    <span class="muted">{move || format!("{} registered", nodes.get().len())}</span>
+                    <span class="muted">{count_text}</span>
                 </div>
                 <button class="btn-primary" on:click=move |_| show_wizard.update(|value| *value = !*value)>
                     {move || if show_wizard.get() { "Close" } else { "＋ Add Node" }}
@@ -97,100 +112,80 @@ pub fn NodesView() -> impl IntoView {
                 <AddNodeWizard nodes=nodes on_close=Callback::new(move |_| show_wizard.set(false)) />
             })}
 
-            {move || {
-                if nodes.get().is_empty() {
-                    view! {
-                        <div class="node-empty">
-                            <span class="material-symbols-rounded" aria-hidden="true">"sensors"</span>
-                            <p>"No nodes yet."</p>
-                            <p class="muted">"Add a camera, or point a sensor's firmware at this server's ingest endpoint."</p>
-                        </div>
-                    }.into_any()
-                } else {
-                    view! {
-                        <div class="node-table-wrap">
-                            <table class="node-table">
-                                <thead>
-                                    <tr>
-                                        <th>"ID"</th>
-                                        <th>"Type"</th>
-                                        <th>"Capabilities"</th>
-                                        <th>"Health"</th>
-                                        <th></th>
-                                        <th></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {move || nodes.get().into_iter().map(|node| view! {
-                                        <NodeRow node=node nodes=nodes />
-                                    }).collect_view()}
-                                </tbody>
-                            </table>
-                        </div>
-                    }.into_any()
-                }
-            }}
+            <FeedNotice feed=PolledFeed::Nodes status />
+
+            <Show when=move || !nodes.with(Vec::is_empty) fallback=move || view! {
+                <Show when=move || { status.get() == SectionStatus::Empty }>
+                    <div class="node-empty">
+                        <span class="material-symbols-rounded" aria-hidden="true">"sensors"</span>
+                        <p>"No nodes yet."</p>
+                        <p class="muted">"Add a camera, or point a sensor's firmware at this server's ingest endpoint."</p>
+                    </div>
+                </Show>
+            }>
+                <div class="node-table-wrap">
+                    <table class="node-table">
+                        <thead>
+                            <tr>
+                                <th>"ID"</th>
+                                <th>"Type"</th>
+                                <th>"Capabilities"</th>
+                                <th>"Health"</th>
+                                <th></th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            // Keyed, so that a poll does not take the focus or an open confirmation.
+                            <For
+                                each=move || nodes.with(|all| all.iter().map(|node| node.node_id.clone()).collect::<Vec<_>>())
+                                key=|node_id| node_id.clone()
+                                let:node_id
+                            >
+                                <NodeRow node_id=node_id nodes=nodes />
+                            </For>
+                        </tbody>
+                    </table>
+                </div>
+            </Show>
         </div>
     }
 }
 
 #[component]
-fn NodeRow(node: NodeStatus, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
-    let node_id = node.node_id.clone();
-    let detail_href = format!("/settings/nodes/{node_id}");
-    let node_type = node
-        .node_type
-        .clone()
-        .unwrap_or_else(|| "unknown".to_string());
-    let health = node.health.clone();
-    let pinned = is_pinned(&node);
-    let capabilities = capability_list(&node);
-    let delete_id = node_id.clone();
-
-    let confirming = RwSignal::new(false);
+fn NodeRow(node_id: String, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
+    let detail_href = format!("/settings/nodes/{}", encode_uri_component_pure(&node_id));
+    let (id_of_node, link_text) = (node_id.clone(), node_id.clone());
+    let node = Memo::new(move |_| nodes.with(|all| all.iter().find(|node| node.node_id == id_of_node).cloned()));
+    let node_type = move || {
+        node.with(|node| node.as_ref().and_then(|node| node.node_type.clone()))
+            .unwrap_or_else(|| "unknown".to_string())
+    };
+    let health = move || node.with(|node| node.as_ref().map(|node| node.health.clone())).unwrap_or_default();
+    let pinned = move || node.with(|node| node.as_ref().is_some_and(is_pinned));
+    let capabilities = move || node.with(|node| node.as_ref().map(capability_list)).unwrap_or_default();
 
     view! {
         <tr>
             <td>
-                <a class="node-id-link" href=detail_href>{node.node_id.clone()}</a>
-                {pinned.then(|| view! { <span class="pin-indicator is-pinned" title="Has operator overrides">"📌"</span> })}
+                <EncodedLink class="node-id-link" href=detail_href.clone()>{link_text}</EncodedLink>
+                {move || pinned().then(|| view! { <span class="pin-indicator is-pinned" title="Has operator overrides">"📌"</span> })}
             </td>
             <td><span class="node-type-tag">{node_type}</span></td>
             <td>
                 <div class="node-cap-chips">
-                    {capabilities.into_iter().map(|capability| {
+                    {move || capabilities().into_iter().map(|capability| {
                         let tone = capability_tone(&capability);
                         view! { <span class=format!("cap-chip {tone}")>{capability}</span> }
                     }).collect_view()}
                 </div>
             </td>
-            <td><span class=format!("health-chip {}", health)>{health.clone()}</span></td>
+            <td><span class=move || format!("health-chip {}", health())>{health}</span></td>
             <td>
-                <a class="btn-sm" href=format!("/settings/nodes/{}", node.node_id)>"Configure"</a>
+                <EncodedLink class="btn-sm" href=detail_href>"Configure"</EncodedLink>
             </td>
             <td>
-                {move || if confirming.get() {
-                    let id = delete_id.clone();
-                    let nodes_for_delete = nodes;
-                    let on_delete = move |_| {
-                        let id = id.clone();
-                        spawn_local(async move {
-                            if delete_node(&id).await.is_ok() {
-                                nodes_for_delete.update(|items| items.retain(|node| node.node_id != id));
-                            }
-                        });
-                    };
-                    view! {
-                        <span class="node-del-confirm">
-                            <button class="btn-sm btn-danger" on:click=on_delete>"Confirm"</button>
-                            <button class="btn-sm" on:click=move |_| confirming.set(false)>"Cancel"</button>
-                        </span>
-                    }.into_any()
-                } else {
-                    view! {
-                        <button class="btn-sm" on:click=move |_| confirming.set(true)>"Delete"</button>
-                    }.into_any()
-                }}
+                <NodeDeleteControl node_id=node_id button_text="Delete" />
             </td>
         </tr>
     }

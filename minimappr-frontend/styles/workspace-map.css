@@ -7,6 +7,9 @@
   background: var(--md-sys-color-surface-dim);
 }
 
+/* Markers have z-indexes of their own; without this they cover the docks and panels. */
+.cop-workspace .maplibregl-map { isolation: isolate; }
+
 .cop-workspace-map,
 .cop-workspace .map-column,
 .cop-workspace .leaflet-container-wrap {
@@ -251,166 +254,48 @@
   font-size: var(--md-sys-typescale-label-small-size);
 }
 
-.zone-draft-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: var(--mmp-z-modal);
+/* ═══ Warnings on the live map, below the ribbon ════════════════ */
+.map-warnings {
   display: grid;
-  place-items: center;
-  padding: var(--mmp-density-gap-lg);
-  background: var(--mmp-scrim-strong);
-  pointer-events: auto;
+  gap: var(--mmp-density-gap-xs);
+  width: min(640px, 100%);
+  pointer-events: none;
 }
 
-.zone-draft-dialog {
-  width: min(420px, calc(100vw - 24px));
-  display: grid;
-  gap: 0.7rem;
-  padding: 0.85rem;
-  border: 1px solid var(--mmp-glass-border);
-  border-radius: 8px;
-  background: var(--md-sys-color-surface-container);
-  box-shadow: var(--md-sys-elevation-4);
-}
+.map-warnings:empty { display: none; }
 
-.zone-draft-header,
-.zone-draft-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-}
-
-.zone-draft-header h3 {
-  margin: 0.25rem 0 0;
-  font-size: var(--md-sys-typescale-title-medium-size);
-}
-
-.zone-draft-field {
-  display: grid;
-  gap: 0.3rem;
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-label-medium-size);
-  font-weight: 800;
-}
-
-.zone-draft-field input,
-.zone-draft-field select {
-  min-height: 36px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: 6px;
-  padding: 0.35rem 0.5rem;
-  color: var(--md-sys-color-on-surface);
-  background: var(--md-sys-color-surface-container-high);
-}
-
-.zone-draft-dialog code {
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--md-sys-typescale-mono);
-  font-size: var(--md-sys-typescale-label-small-size);
-}
-
-/* ═══ Field Mode: "Heard nearby" tray (unlocalized bird entities) ═══
-   Listed, never pinned: the map stays spatial-only. Top-centre under the
-   status ribbon so neither dock can cover it. */
-.heard-nearby-tray {
-  position: absolute;
-  z-index: var(--mmp-z-toolbar);
-  top: calc(var(--mmp-density-gap-md) * 4.5);
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(360px, calc(100% - 32px));
-  border: 1px solid var(--mmp-glass-border);
-  border-radius: var(--md-sys-shape-corner-md);
-  background: var(--mmp-glass-bg);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--md-sys-elevation-2);
-  color: var(--md-sys-color-on-surface);
-  pointer-events: auto;
-}
-
-.heard-nearby-header {
-  display: flex;
-  align-items: center;
-  gap: var(--mmp-density-gap-sm);
-  width: 100%;
-  padding: 0.45rem 0.7rem;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.heard-nearby-title {
-  font-weight: 600;
-}
-
-.heard-nearby-badge {
-  min-width: 1.4rem;
-  padding: 0 0.4rem;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--mmp-sys-color-warn-container);
-  color: var(--mmp-sys-color-on-warn-container);
-  font-size: 0.8rem;
-  text-align: center;
-}
-
-.heard-nearby-spatial {
-  margin-left: auto;
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.8rem;
-}
-
-.heard-nearby-list {
-  display: grid;
-  gap: 2px;
-  max-height: 40vh;
-  margin: 0;
-  padding: 0 0.4rem 0.4rem;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.heard-nearby-row {
+.map-warning {
   display: flex;
   align-items: flex-start;
   gap: var(--mmp-density-gap-sm);
-  padding: 0.35rem 0.4rem;
-  border-radius: var(--md-sys-shape-corner-sm, 8px);
-  background: color-mix(in srgb, var(--md-sys-color-surface-container-high) 70%, transparent);
+  padding: var(--mmp-density-gap-sm) var(--mmp-density-pad-panel);
+  border: 1px solid var(--mmp-sys-color-warn);
+  border-radius: var(--md-sys-shape-corner-sm);
+  background: var(--mmp-sys-color-warn-container);
+  color: var(--mmp-sys-color-on-warn-container);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: var(--md-sys-typescale-label-large-size);
+  line-height: 1.35;
+  pointer-events: auto;
 }
 
-.heard-nearby-icon {
-  color: var(--mmp-sys-color-warn);
-  font-size: 1.1rem;
+.map-warning.danger {
+  border-color: var(--mmp-sys-color-danger);
+  background: var(--mmp-sys-color-danger-container);
+  color: var(--mmp-sys-color-on-danger-container);
 }
 
-.heard-nearby-text {
+.map-warning-icon {
+  flex: none;
+  font-size: 20px;
+}
+
+.map-warning-text {
+  display: grid;
   min-width: 0;
-  flex: 1;
 }
 
-.heard-nearby-species {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--mmp-density-gap-sm);
-  font-weight: 500;
-  text-transform: capitalize;
-}
-
-.heard-nearby-probability {
-  color: var(--md-sys-color-on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-
-.heard-nearby-meta,
-.heard-nearby-empty {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.78rem;
-}
-
-.heard-nearby-empty {
-  margin: 0;
-  padding: 0 0.8rem 0.6rem;
+.map-warning-detail {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  overflow-wrap: anywhere;
 }

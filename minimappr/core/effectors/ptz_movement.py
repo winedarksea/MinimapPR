@@ -13,10 +13,11 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Protocol
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.follow_endings import CALIBRATION, MANUAL_MOVE, STOPPED
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,15 @@ class HoldToMoveConfig:
     check_seconds: float = 0.05
 
 
+class Follower(Protocol):
+    """Aims again and again until ``end``, which must not wait."""
+
+    def end(self, reason: str) -> None: ...
+
+
+HELD_BY_FOLLOW_REASON = "held_by_follow"
+
+
 @dataclass(slots=True)
 class MovementState:
     """One camera's movement; lives in ``PtzRuntime``."""
@@ -47,11 +57,48 @@ class MovementState:
     manual_until_monotonic: float = 0.0
     # Counts stops, so a move that was waiting its turn does not start after one.
     stop_count: int = 0
+    # Why the last of them: Stop itself, or what ended the movement in its place.
+    stop_reason: str = STOPPED
+    # The newest request by a person, as numbered on arrival, and what it was for.
+    taken_by_arrival: int = 0
+    taken_for: str = MANUAL_MOVE
+    # The held button that took it. Its repeats can overtake each other before it starts.
+    taken_by_hold_id: str | None = None
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hold_id: str | None = None
+    starting_hold_id: str | None = None
     hold_renewed_monotonic: float = 0.0
     # A renewal can arrive after the Stop that ended its hold.
     ended_hold_ids: deque[str] = field(default_factory=lambda: deque(maxlen=32))
+    # The one session that may aim. It keeps automatic moves away, also between its aims.
+    follow: Follower | None = None
+
+    def end_follow(self, reason: str) -> None:
+        follow, self.follow = self.follow, None
+        if follow is not None:
+            follow.end(reason)
+
+    def take(self, arrival: int, owner: MovementOwner, reason: str, *, hold_id: str | None = None) -> None:
+        """A person wants the camera now: what was asked for earlier may not move it any more."""
+        if arrival <= self.taken_by_arrival:
+            return
+        if hold_id is not None and hold_id == self.taken_by_hold_id:
+            # Nobody takes it from themselves: the first request of this hold still stands.
+            return
+        self.end_waiting_hold()
+        self.taken_by_arrival, self.taken_for, self.taken_by_hold_id = arrival, reason, hold_id
+        self.end_follow(reason)
+        if self.is_moving and self.owner <= owner:
+            self.task.cancel()
+
+    def end_waiting_hold(self) -> None:
+        """Also one that has not started: a repeat that is still looked up must not start it later."""
+        hold_id, self.taken_by_hold_id = self.taken_by_hold_id, None
+        if hold_id is not None:
+            self.ended_hold_ids.append(hold_id)
+
+    def is_new_hold(self, hold_id: str) -> bool:
+        return hold_id != self.hold_id and hold_id not in self.ended_hold_ids
 
     @property
     def is_moving(self) -> bool:
@@ -74,13 +121,17 @@ class PtzMovementControl:
         move: Callable[[], Awaitable[ExecutionResult]],
         *,
         on_started: Callable[[], None] | None = None,
+        refusal: Callable[[], str | None] | None = None,
+        follow: Follower | None = None,
     ) -> ExecutionResult:
         """Run ``move`` as the only movement and return its result.
 
-        ``move`` must stop the camera itself when cancelled.
+        ``move`` must stop the camera itself when cancelled. ``refusal`` says why the
+        request no longer stands; it is asked again right before ``move`` begins.
+        ``follow`` is the session this move belongs to; any other move by a person ends it.
         """
         stop_count = state.stop_count
-        task_or_rejection = await self._start(state, owner, move, on_started)
+        task_or_rejection = await self._start(state, owner, move, on_started, refusal, follow)
         if isinstance(task_or_rejection, ExecutionResult):
             return task_or_rejection
         task = task_or_rejection
@@ -94,52 +145,73 @@ class PtzMovementControl:
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
         if task.cancelled():
-            return _rejected("superseded" if state.stop_count == stop_count else "stopped")
+            return _rejected("superseded" if state.stop_count == stop_count else state.stop_reason)
         error = task.exception()
         if error is not None:
             logger.warning("camera movement failed: %s", short_failure_reason(error))
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(error))
         return task.result()
 
-    async def _start(self, state, owner, move, on_started) -> asyncio.Task[ExecutionResult] | ExecutionResult:
+    async def _start(
+        self, state, owner, move, on_started, refusal, follow=None
+    ) -> asyncio.Task[ExecutionResult] | ExecutionResult:
         stop_count = state.stop_count
-        async with state.start_lock:
+
+        def _refusal() -> str | None:
             if state.stop_count != stop_count:
-                return _rejected("stopped")
+                return state.stop_reason
+            if follow is not None and state.follow is not follow:
+                return STOPPED
+            return refusal() if refusal is not None else None
+
+        async with state.start_lock:
+            # Before anything is taken from a movement that may be newer than this request.
+            if (reason := _refusal()) is not None:
+                return _rejected(reason)
+            if follow is None and owner >= MovementOwner.MANUAL:
+                state.end_follow(CALIBRATION if owner == MovementOwner.CALIBRATION else MANUAL_MOVE)
+            elif follow is None and state.follow is not None:
+                return _rejected(HELD_BY_FOLLOW_REASON)
             if owner < MovementOwner.MANUAL and time.monotonic() < state.manual_until_monotonic:
                 return _rejected("held_by_manual")
             if state.is_moving:
                 if state.owner > owner:
                     return _rejected("held_by_" + state.owner.name.lower())
                 await self._cancel_current(state)
-                if state.stop_count != stop_count:
-                    return _rejected("stopped")
+                if (reason := _refusal()) is not None:
+                    return _rejected(reason)
             if owner >= MovementOwner.MANUAL:
                 self._extend_manual_hold(state)
             state.owner = owner
-            state.task = asyncio.create_task(_as_coroutine(move), name="ptz-movement")
+            state.task = asyncio.create_task(_move_unless_refused(move, _refusal), name="ptz-movement")
             if on_started is not None:
                 on_started()
             return state.task
 
     async def hold(
         self, state: MovementState, hold_id: str, move_until: Callable[[Callable[[], bool]], Awaitable[ExecutionResult]],
-        *, on_started: Callable[[], None] | None = None,
+        *, on_started: Callable[[], None] | None = None, refusal: Callable[[], str | None] | None = None,
     ) -> ExecutionResult:
         """Start a hold-to-move, or renew it when ``hold_id`` is already moving.
 
         ``move_until(expired)`` moves until ``expired()`` is true. Returns at once.
         """
         if hold_id in state.ended_hold_ids:
-            return _rejected("hold_ended")
+            # What ended it while this request was looked up; nothing for a repeat that came later.
+            reason = refusal() if refusal is not None else None
+            return _rejected(reason or "hold_ended")
         state.hold_renewed_monotonic = time.monotonic()
-        if state.hold_id == hold_id and state.is_moving:
+        if state.hold_id == hold_id and (state.is_moving or state.starting_hold_id == hold_id):
             self._extend_manual_hold(state)
             return ExecutionResult(status="COMPLETED")
         if state.hold_id == hold_id:
             # It ended by itself: a limit, an error or another command.
             state.ended_hold_ids.append(hold_id)
             return _rejected(_why_it_ended(state.task))
+        if refusal is not None and (reason := refusal()) is not None:
+            # Before it takes the place of a hold that began after the Stop.
+            state.ended_hold_ids.append(hold_id)
+            return _rejected(reason)
         started = time.monotonic()
 
         def _expired() -> bool:
@@ -156,7 +228,12 @@ class PtzMovementControl:
         previous_hold_id, state.hold_id = state.hold_id, hold_id
         if previous_hold_id is not None:
             state.ended_hold_ids.append(previous_hold_id)
-        outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started)
+        state.starting_hold_id = hold_id
+        try:
+            outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started, refusal)
+        finally:
+            if state.starting_hold_id == hold_id:
+                state.starting_hold_id = None
         if isinstance(outcome, ExecutionResult):
             # Or a renewal would take whatever is moving instead for this hold.
             state.ended_hold_ids.append(hold_id)
@@ -167,24 +244,37 @@ class PtzMovementControl:
         return ExecutionResult(status="COMPLETED")
 
     async def stop(
-        self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None
+        self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None,
+        wait_for_rest: Callable[..., Awaitable[None]] | None = None,
     ) -> ExecutionResult:
-        """Stop now. Skips every queue, lock and interlock."""
+        """Stop now. Skips every queue, lock and interlock.
+
+        ``wait_for_rest(since_monotonic=...)`` raises when the motor may turn again after an accepted Stop.
+        """
+        pressed_monotonic = time.monotonic()
+        state.end_follow(STOPPED)
         state.stop_count += 1
+        state.stop_reason = STOPPED
+        state.end_waiting_hold()
         for ended in {hold_id, state.hold_id} - {None}:
             state.ended_hold_ids.append(ended)
         state.hold_id = None
         self._extend_manual_hold(state)
-        if state.task is not None:
-            state.task.cancel()
+        stopped_task = state.task
+        if stopped_task is not None:
+            stopped_task.cancel()
         if stop_motor is None:
             return _rejected("stop_unsupported")
         try:
             await stop_motor()
-            if state.is_moving:
-                # A start request already on its way can land after the first Stop.
-                await asyncio.wait({state.task})
-                await stop_motor()
+            if stopped_task is not None and not stopped_task.done():
+                await asyncio.wait({stopped_task})
+                # A start request already on its way can land after the first Stop. A newer
+                # movement waited for the same end and must not be halted by this.
+                if state.task is stopped_task:
+                    await stop_motor()
+            if wait_for_rest is not None:
+                await wait_for_rest(since_monotonic=pressed_monotonic)
         except Exception as exc:
             logger.error("camera did not accept Stop: %s", short_failure_reason(exc))
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
@@ -198,9 +288,12 @@ class PtzMovementControl:
             and time.monotonic() >= state.manual_until_monotonic
         )
 
-    async def end_current(self, state: MovementState) -> None:
-        """For disarm and shutdown: end the running move, and drop one still waiting."""
+    async def end_current(self, state: MovementState, reason: str) -> None:
+        """For disarm and shutdown: end Follow and the running move, and drop one still waiting."""
+        state.end_follow(reason)
+        state.end_waiting_hold()
         state.stop_count += 1
+        state.stop_reason = reason
         await self._cancel_current(state)
 
     async def _cancel_current(self, state: MovementState) -> None:
@@ -221,7 +314,12 @@ def _why_it_ended(task: asyncio.Task[ExecutionResult] | None) -> str:
     return task.result().failure_class or "hold_ended"
 
 
-async def _as_coroutine(move: Callable[[], Awaitable[ExecutionResult]]) -> ExecutionResult:
+async def _move_unless_refused(
+    move: Callable[[], Awaitable[ExecutionResult]], refusal: Callable[[], str | None]
+) -> ExecutionResult:
+    # A task starts one turn of the event loop after it is created. From here on a Stop cancels it.
+    if (reason := refusal()) is not None:
+        return _rejected(reason)
     return await move()
 
 

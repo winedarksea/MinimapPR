@@ -29,8 +29,8 @@ private fun sigmaSuffix(sigmaRad: Double): String = sigmaRad.radiansToRoundedDeg
 /**
  * Couple-frame bearing in words, short enough for one line on a 720 px
  * phone. θ is measured from the node_a → node_b axis, so the off-line
- * angle is θ toward B's end and 180° − θ toward A's. Mirror ambiguity is
- * stated once under the scene rather than on every card. A large σ is
+ * angle is θ toward B's end and 180° − θ toward A's. Whether it could be on
+ * either side of the line is [fitsEitherSideOfTheLine]. A large σ is
  * worded "direction unclear" rather than a precise-looking angle.
  * "40° off the line, SM-A037F's end (±3°)", "along the line, past this
  * phone (±6°)", "broadside to the line (±18°)".
@@ -52,6 +52,15 @@ fun FieldSessionPicture.shortCoupleBearingText(bearing: FieldPictureCoupleBearin
     val offLine = offLineDegrees(bearing, nearer)
     if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line past ${phoneName(nearer)}$sigma"
     return "$offLine° toward ${phoneName(nearer)}$sigma"
+}
+
+/**
+ * Two phones hear the same delay from either side of their line. Along the
+ * line the two sides are the same direction, so there is nothing to say.
+ */
+internal fun FieldPictureCoupleBearing.fitsEitherSideOfTheLine(configuration: FieldLiveViewConfiguration): Boolean {
+    val nearer = nearerNode
+    return hasLargeSigma(configuration) || nearer == null || offLineDegrees(this, nearer) > configuration.alongTheLineMaximumOffLineDegrees
 }
 
 private fun offLineDegrees(bearing: FieldPictureCoupleBearing, nearer: UInt): Int {

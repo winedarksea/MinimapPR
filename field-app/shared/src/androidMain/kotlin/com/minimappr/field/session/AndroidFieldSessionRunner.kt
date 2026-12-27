@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -118,12 +120,14 @@ class AndroidFieldSessionRunner(
     private var recording: FieldRunRecording? = null
     private var advertiser: AndroidNsdHostAdvertiser? = null
     private var browser: AndroidNsdHostBrowser? = null
-    private var conditionMonitor: AndroidDeviceConditionMonitor? = null
+    /** Set once audio runs; until then [startSession] still reads every permission itself. */
+    @Volatile private var captureHasStarted = false
+    @Volatile private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
     /** Owned here, not by the service scope: cancelled in [stop] before the device closes. */
     private var labelNameLoggingJob: Job? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
-    private var locationAndRegion: AndroidSessionLocationAndRegion? = null
+    @Volatile private var locationAndRegion: AndroidSessionLocationAndRegion? = null
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
     private val mutableLocationStatus = MutableStateFlow<FieldLocationStatus?>(null)
 
@@ -146,11 +150,13 @@ class AndroidFieldSessionRunner(
     /** Null before the rig exists. */
     val silentCaptureDropCounters: SilentCaptureDropCounterSnapshot? get() = rig?.silentDropCounters?.snapshot()
 
-    /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. */
+    /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. Also from [scope], later. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun start(scope: CoroutineScope) {
+    suspend fun start(scope: CoroutineScope) = recordingEntryFailure { startSession(scope) }
+
+    private suspend fun recordingEntryFailure(block: suspend () -> Unit) {
         try {
-            startSession(scope)
+            block()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -210,7 +216,7 @@ class AndroidFieldSessionRunner(
                 stageFactory = AndroidFieldClassifierChainStageFactory(modelStore, configuration.classifier),
                 configuration = configuration.classifier,
                 eventLog = eventLog,
-                birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission(configuration.regional.unusualSpeciesReportScore) },
+                birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission() },
                 // A lambda, not a bound reference: a bound reference reads the lateinit controller now, before it exists.
                 reportClassifierModelLoadFailed = { classifierModelId -> sessionController.reportClassifierModelLoadFailed(classifierModelId) },
             ) { window, species -> sessionController.reportClassification(window, species) }
@@ -260,7 +266,15 @@ class AndroidFieldSessionRunner(
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
+        openedTransport.noAnswerFromLanHost?.let { noAnswer ->
+            scope.launch {
+                recordingEntryFailure {
+                    requireFirstAnswerFromLanHost(sessionController.status, noAnswer, sessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds)
+                }
+            }
+        }
         // After capture: fix times map to device samples through the capture anchor.
+        captureHasStarted = true
         runLocationAndRegion.startLocation()
         val transport = openedTransport.transport
         if (transport is KtorHostWebSocketServer && transport.advertisesLocally) advertise(identity, transport)
@@ -280,6 +294,7 @@ class AndroidFieldSessionRunner(
         return FieldSessionRegionLink(
             publishesRegion = parameters.role != SessionLaunchRole.JOIN,
             publishSessionRegion = { hostFix -> controllers.first().publishSessionRegion(hostFix) },
+            applyUnlikelySpecies = { regional -> controllers.first().applyRegionallyUnlikelySpecies(regional) },
             sessionRegions = controllers.flatMapLatest { controller -> controller.status.map { it.sessionSettings?.sessionRegion } },
         )
     }
@@ -302,9 +317,9 @@ class AndroidFieldSessionRunner(
             combine(sessionController.status, relayFacts) { status, facts ->
                 runningSessionEntryState(parameters.role, transportKind, status, lanJoinAddresses(listenPort), facts)
             }.collect { state ->
-                if (mutableEntryState.value is SessionEntryState.Failed) return@collect
-                mutableEntryState.value = state
-                if (state is SessionEntryState.HostingWifi) advertiser?.updateMemberCount(state.memberCount)
+                // One step: another coroutine may record a failure at any moment, and nothing may replace it.
+                val shown = mutableEntryState.updateAndGet { current -> current as? SessionEntryState.Failed ?: state }
+                if (shown is SessionEntryState.HostingWifi) advertiser?.updateMemberCount(shown.memberCount)
             }
         }
     }
@@ -332,6 +347,14 @@ class AndroidFieldSessionRunner(
         host ?: throw SessionEntryFailedException(SessionEntryFailure.NoHostFound)
         Log.i(LOG_TAG, "joining NSD host ${host.serviceName} at ${host.hostAddress}:${host.port}")
         return DiscoveredLanHostAddress("${host.hostAddress}:${host.port}", host.sessionIdHex)
+    }
+
+    /** A permission was granted during the run: use it without a restart. Idempotent. */
+    fun adoptGrantedPermissions() {
+        // A fix delivered earlier would reach a controller that does not exist yet and has no capture anchor.
+        if (!captureHasStarted) return
+        locationAndRegion?.startLocation()
+        conditionMonitor?.startStepDetector()
     }
 
     /** Idempotent. Audio first (playback outcomes still reach the device), then device, transport and files. */
@@ -362,7 +385,7 @@ class AndroidFieldSessionRunner(
         }
         recording?.close()
         recording = null
-        if (mutableEntryState.value !is SessionEntryState.Failed) mutableEntryState.value = SessionEntryState.Idle
+        mutableEntryState.update { current -> current as? SessionEntryState.Failed ?: SessionEntryState.Idle }
     }
 
     /**

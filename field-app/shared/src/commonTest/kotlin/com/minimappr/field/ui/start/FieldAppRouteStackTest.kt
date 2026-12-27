@@ -31,10 +31,11 @@ class FieldAppRouteStackTest {
     }
 
     @Test
-    fun startingARunDropsJoinAndHostButKeepsSettings() {
+    fun startingARunDropsWhatIsChosenBeforeItButKeepsSettings() {
         val stack = FieldAppRouteStack(listOf(FieldAppRoute.START, FieldAppRoute.HOST, FieldAppRoute.SETTINGS))
         assertEquals(listOf(FieldAppRoute.START, FieldAppRoute.SETTINGS), stack.afterRunStarted().routes)
         assertEquals(listOf(FieldAppRoute.START), FieldAppRouteStack().push(FieldAppRoute.JOIN).afterRunStarted().routes)
+        assertEquals(listOf(FieldAppRoute.START), FieldAppRouteStack().push(FieldAppRoute.SOUND_CHOICE).afterRunStarted().routes)
     }
 
     @Test

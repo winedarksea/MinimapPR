@@ -49,7 +49,7 @@ data class FieldDevicePreferences(
     /** A `ChirpLabCaptureSource` wire name; null = the normal capture-source preference chain. */
     val captureSourceWireName: String?,
     val allowModelDownloadOnMeteredNetwork: Boolean,
-    /** Null = the build's configured relay. */
+    /** Null = none set: cellular sessions are unavailable (no relay is built in). */
     val relayUrl: String?,
     /** Mute and sort below species the range model says are unlikely here this week (never hides them). */
     val flagRegionallyUnusualSpecies: Boolean,

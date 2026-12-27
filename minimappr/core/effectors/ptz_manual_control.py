@@ -6,7 +6,9 @@ import asyncio
 from typing import Any
 
 from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.follow_endings import MANUAL_MOVE
 from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime, ptz_spec_from_node_row
 from minimappr.core.effectors.reolink_http import PtzDirection
 from minimappr.models import Vec3
@@ -55,12 +57,18 @@ class PtzManualControlMixin:
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
         runtime.cancel_home_return()
-        result = await self._movements.stop(runtime.movement, getattr(runtime.driver, "stop", None), hold_id=hold_id)
+        driver = runtime.driver
+        result = await self._movements.stop(
+            runtime.movement,
+            getattr(driver, "stop", None),
+            hold_id=hold_id,
+            wait_for_rest=getattr(driver, "wait_for_rest", None),
+        )
         self._refresh_status_in_background(runtime)
         return result
 
     async def hold_to_move(
-        self, node_id: str, direction: PtzDirection, *, speed: str, hold_id: str
+        self, node_id: str, direction: PtzDirection, *, speed: str, hold_id: str, permit: MovementPermit | None = None
     ) -> ExecutionResult:
         """Start moving, or keep moving, while a button is held."""
         runtime = self._runtimes.get(node_id)
@@ -68,14 +76,25 @@ class PtzManualControlMixin:
         if rejection is not None:
             return rejection
         driver = runtime.driver
+        held = permit if permit is not None else self.movement_permit(node_id)
+        self.take_camera_to_hold(node_id, held, hold_id)
         return await self._movements.hold(
             runtime.movement,
             hold_id,
             lambda expired: driver.move_until(direction, MANUAL_SPEEDS[speed], expired),
             on_started=lambda: self._movement_started(runtime),
+            refusal=self._permit_check(runtime, held),
         )
 
-    async def center_on_picture_point(self, node_id: str, x_fraction: float, y_fraction: float) -> ExecutionResult:
+    def take_camera_to_hold(self, node_id: str, permit: MovementPermit, hold_id: str) -> None:
+        """Only the start of a hold takes the camera, not a repeat, which can be late."""
+        runtime = self._runtimes.get(node_id)
+        if runtime is not None and runtime.movement.is_new_hold(hold_id):
+            self.take_camera(node_id, permit, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE, hold_id=hold_id)
+
+    async def center_on_picture_point(
+        self, node_id: str, x_fraction: float, y_fraction: float, *, permit: MovementPermit | None = None
+    ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         rejection = self._manual_rejection(runtime, "center_on_picture_point")
         if rejection is not None:
@@ -86,6 +105,7 @@ class PtzManualControlMixin:
             MovementOwner.MANUAL,
             lambda: driver.center_on_picture_point(x_fraction, y_fraction),
             on_started=lambda: self._movement_started(runtime),
+            refusal=self._permit_check_of_person(runtime, permit, MovementOwner.MANUAL, MANUAL_MOVE),
         )
         self._refresh_status_in_background(runtime)
         return result

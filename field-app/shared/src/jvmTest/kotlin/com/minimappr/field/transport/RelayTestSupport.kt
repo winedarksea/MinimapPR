@@ -8,6 +8,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 class RecordingTransportListener : FieldSessionTransportListener {
     val envelopes = ConcurrentLinkedQueue<ByteArray>()
     val linkStates = ConcurrentLinkedQueue<Boolean>()
+    /** Runs inside the report, after it was recorded. */
+    @Volatile var onLinkState: (Boolean) -> Unit = {}
     val relaySessionCapReports = java.util.concurrent.atomic.AtomicInteger()
 
     override fun onEnvelopeReceived(envelope: ByteArray) {
@@ -16,6 +18,7 @@ class RecordingTransportListener : FieldSessionTransportListener {
 
     override fun onLinkStateChanged(linkUp: Boolean) {
         linkStates += linkUp
+        onLinkState(linkUp)
     }
 
     override fun onRelaySessionCapReached() {

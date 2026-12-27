@@ -9,6 +9,9 @@
 #mmp-map {
   position: absolute;
   inset: 0;
+  /* A stacking context of its own: markers are numbered in the millions and must
+     still stay below the interface. */
+  z-index: var(--mmp-z-map);
   background: var(--md-sys-color-surface-dim);
 }
 #mmp-map .maplibregl-canvas {
@@ -158,66 +161,5 @@
 }
 .legend-shape-track.dropped::after { background: var(--mmp-sys-color-map-track-dropped); }
 
-/* Detection: concentric rings */
-.legend-shape-detection {
-  width: 11px; height: 11px;
-  border: 1.5px solid var(--mmp-sys-color-map-detection);
-  border-radius: 50%;
-  position: relative;
-  flex-shrink: 0;
-}
-.legend-shape-detection::after {
-  content: "";
-  position: absolute;
-  top: 50%; left: 50%;
-  width: 3.5px; height: 3.5px;
-  background: var(--mmp-sys-color-map-detection);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.legend-shape-bearing-detection {
-  width: 10px; height: 10px;
-  border: 1.5px solid var(--mmp-sys-color-map-bearing);
-  border-radius: 50%;
-  opacity: 0.62;
-  position: relative;
-  flex-shrink: 0;
-}
-.legend-shape-bearing-detection::after {
-  content: "";
-  position: absolute;
-  top: 50%; left: 50%;
-  width: 3px; height: 3px;
-  background: var(--mmp-sys-color-map-bearing);
-  border-radius: 50%;
-  opacity: 0.55;
-  transform: translate(-50%, -50%);
-}
-
-.legend-shape-bearing-wedge {
-  width: 16px;
-  height: 14px;
-  clip-path: polygon(50% 100%, 6% 0, 94% 0);
-  background: color-mix(in srgb, var(--mmp-sys-color-map-bearing) 42%, transparent);
-  border: 1px solid color-mix(in srgb, var(--mmp-sys-color-map-bearing) 70%, transparent);
-  flex-shrink: 0;
-}
-
-.legend-shape-omni-halo {
-  width: 13px; height: 13px;
-  border: 1.5px solid var(--mmp-sys-color-map-omni);
-  border-radius: 50%;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--mmp-sys-color-map-omni) 18%, transparent);
-  position: relative;
-  flex-shrink: 0;
-}
-.legend-shape-omni-halo::after {
-  content: "";
-  position: absolute;
-  top: 50%; left: 50%;
-  width: 4px; height: 4px;
-  background: var(--mmp-sys-color-map-omni);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
+/* The heatmap page has the map of the live map (`map-heatmap-page.js`). */
+.map-shows-heatmap-only .maplibregl-marker { display: none; }

@@ -3,6 +3,7 @@ package com.minimappr.field.testsupport
 import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.classify.FieldSpeciesClassifier
 import com.minimappr.field.classify.FieldSpeciesRowAdmission
+import com.minimappr.field.classify.FieldWindowSpeciesRanking
 import com.minimappr.field.classify.ScoredSpecies
 
 /**
@@ -47,12 +48,13 @@ class FakeFieldSpeciesClassifier(
         return currentAvailability()
     }
 
-    override fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int, rowAdmission: FieldSpeciesRowAdmission): List<ScoredSpecies> {
+    override fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int, rowAdmission: FieldSpeciesRowAdmission): FieldWindowSpeciesRanking {
         check(loaded) { "classifyWindow before ensureLoaded" }
         require(samples.size == windowSampleCount) { "window has ${samples.size} samples" }
         beforeClassify()
         classifiedWindowCount += 1
-        return scoreWindow(samples).filter { rowAdmission.admits(it.labelId, it.score) }.sortedByDescending { it.score }.take(rankedSpeciesCount)
+        val (admitted, uncertain) = scoreWindow(samples).sortedByDescending { it.score }.partition { rowAdmission.admits(it.labelId, it.score) }
+        return FieldWindowSpeciesRanking(admitted.take(rankedSpeciesCount), uncertain.take(rankedSpeciesCount))
     }
 
     override fun release() {

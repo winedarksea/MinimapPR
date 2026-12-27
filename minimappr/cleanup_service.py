@@ -285,11 +285,13 @@ class CleanupService:
                 "pings": self._settings.retention_pings_seconds,
                 "track_updates": self._settings.retention_track_updates_seconds,
                 "alerts": self._settings.retention_alerts_seconds,
+                "alert_actions": self._settings.retention_alert_actions_seconds,
                 "environment": self._settings.retention_environment_seconds,
                 "dropped_tracks": self._settings.retention_dropped_tracks_seconds,
                 "audio_outages": self._settings.retention_audio_outages_seconds,
                 "audio_streams": self._settings.retention_audio_outages_seconds,
                 "audio_loss_daily": self._settings.retention_audio_outages_seconds,
+                "detection_list_changes": self._settings.retention_detection_list_changes_seconds,
             },
         )
         transcript_cutoff_ns = effective_now_ns - int(

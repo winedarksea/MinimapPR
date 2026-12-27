@@ -4,6 +4,7 @@ import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ui.live.LiveCallOrder
 import com.minimappr.field.ui.live.reportableSoundCategory
 import com.minimappr.field.ui.live.speciesRows
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -40,7 +41,7 @@ fun FieldSessionPicture.soundAlerts(
     names: FieldSpeciesNameLookup,
     sessionCategories: List<FieldReportableSoundCategory>,
     configuration: FieldLiveViewConfiguration,
-): List<NotificationSoundAlert> = speciesRows(names, configuration)
+): List<NotificationSoundAlert> = speciesRows(names, configuration, order = LiveCallOrder.RECEIVED)
     .mapNotNull { row ->
         val category = row.category.reportableSoundCategory() ?: return@mapNotNull null
         if (category !in sessionCategories || notificationChannelFor(category) != FieldSoundNotificationChannel.SOUND_ALERT) return@mapNotNull null

@@ -9,6 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use minimappr_relay_wire::connect_credentials::{ConnectCredentials, RELAY_SUBPROTOCOL, SUBPROTOCOL_HEADER_NAME};
 use minimappr_relay_wire::relay_http_api::{
     CONNECT_QUERY_PEER_ID, CONNECT_QUERY_RESUME_TOKEN, CONNECT_QUERY_ROLE_TOKEN,
 };
@@ -186,7 +187,17 @@ impl SessionRelayObject {
         else {
             return Response::error("missing or invalid peer id", 400);
         };
-        let role_token = query_value(CONNECT_QUERY_ROLE_TOKEN).unwrap_or_default();
+        let subprotocol_credentials = request
+            .headers()
+            .get(SUBPROTOCOL_HEADER_NAME)?
+            .and_then(|header| ConnectCredentials::from_subprotocol_header(&header));
+        let answer_subprotocol = subprotocol_credentials.is_some();
+        // Native clients, and web clients from before the subprotocol.
+        let ConnectCredentials { role_token, resume_token: presented_resume_token } =
+            subprotocol_credentials.unwrap_or_else(|| ConnectCredentials {
+                role_token: query_value(CONNECT_QUERY_ROLE_TOKEN).unwrap_or_default(),
+                resume_token: query_value(CONNECT_QUERY_RESUME_TOKEN),
+            });
         let storage = self.state.storage();
         let Some(role) = storage
             .get::<RelayRole>(&token_storage_key(&sha256_hex(&role_token)))
@@ -202,7 +213,6 @@ impl SessionRelayObject {
                 }
             }
         }
-        let presented_resume_token = query_value(CONNECT_QUERY_RESUME_TOKEN);
         let peer_key = peer_storage_key(peer_id);
         let rebinding = match storage.get::<PeerBinding>(&peer_key).await? {
             None => false,
@@ -275,7 +285,11 @@ impl SessionRelayObject {
                 send_notice(&other_socket, &joined);
             }
         }
-        Response::from_websocket(pair.client)
+        let mut response = Response::from_websocket(pair.client)?;
+        if answer_subprotocol {
+            response.headers_mut().set(SUBPROTOCOL_HEADER_NAME, RELAY_SUBPROTOCOL)?;
+        }
+        Ok(response)
     }
 
     fn reject(&self, socket: &WebSocket, reason: FrameRejectionReason, recipient_peer_id: Option<u32>) {

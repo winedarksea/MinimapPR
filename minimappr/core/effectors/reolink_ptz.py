@@ -32,6 +32,7 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkHttpClient,
     ReolinkPosition,
 )
+from minimappr.core.effectors.reolink_motor_orders import ReolinkMotorOrdersMixin, ReolinkMovementConfig
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -44,33 +45,10 @@ class ReolinkLiveViewConfig:
     height: int = 512
 
 
-@dataclass(frozen=True, slots=True)
-class ReolinkMovementConfig:
-    degrees_per_count: float = 360.0 / PAN_AXIS.counts_per_turn
-    # Tilt 460 is taken as straight up (90 degrees). Good enough for click-to-center;
-    # calibration measures it.
-    zenith_tilt_counts: int = 460
-    # Holding "up" ends this many seconds of travel below the top: one position
-    # read, the wait for the next one, and the Stop.
-    hold_up_reaction_seconds: float = 0.7
-    # A move in progress already reads the position; status reuses reads this fresh.
-    status_reuse_seconds: float = 0.6
-    # A read slower than this ends an upward hold, before the motor reaches the top.
-    hold_up_read_limit_seconds: float = 0.4
-    hold_check_seconds: float = 0.05
-    # An unanswered start may already turn the motor, so a hold does not wait longer for it.
-    # Answers normally take 0.2 to 0.45 s.
-    hold_start_limit_seconds: float = 0.9
-    # A start request that was cut short may reach the camera after the Stop that ended it.
-    late_start_seconds: float = 1.0
-    # Tracking, patrol and guard can be switched on in the camera's app at any time.
-    self_movement_check_interval_seconds: float = 15.0
-
-
 _UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
 
 
-class ReolinkPtzDriver:
+class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
     def __init__(
         self,
         *,
@@ -88,9 +66,7 @@ class ReolinkPtzDriver:
         self._movement = ReolinkMovementConfig()
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
-        self._stop_failed = False
-        self._start_may_land_until_monotonic = float("-inf")
-        self._repeated_stop: asyncio.Task[None] | None = None
+        self._init_motor_orders()
         self._picture: CameraPictureSettings | None = None
         self._position_m: Vec3 | None = None
         self.calibration: PtzCalibration | None = None
@@ -106,7 +82,9 @@ class ReolinkPtzDriver:
         await self._client.login()
         # A previous connection, or a server that was killed, may have left it turning:
         # this camera does not stop by itself.
+        self._motor_count.may_turn_since_before()
         await self._client.stop()
+        self._motor_count.movement_stopped(time.monotonic())
         self._model = (await self._client.device_info()).get("model")
         await self._check_camera_settings()
 
@@ -133,11 +111,7 @@ class ReolinkPtzDriver:
         self._self_movement_sources = sources
 
     async def close(self) -> None:
-        stop_is_due = self._stop_failed or self._repeated_stop is not None
-        self._cancel_repeated_stop()
-        if stop_is_due:
-            with contextlib.suppress(ReolinkCameraError):
-                await self._client.stop()
+        await self._stop_for_good()
         await self._client.close()
 
     async def get_capabilities(self) -> EffectorCapabilities:
@@ -229,6 +203,18 @@ class ReolinkPtzDriver:
         return True
 
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
+        refusal = self.aim_refusal()
+        if refusal is not None:
+            return refusal
+        try:
+            direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
+        except CalibrationError as exc:
+            return ExecutionResult(status="REJECTED", failure_class=exc.reason)
+        await self.turn_to_counts(*self.counts_at(*self.calibration.mount.pan_and_elevation(direction)))
+        return ExecutionResult(status="COMPLETED")
+
+    def aim_refusal(self) -> ExecutionResult | None:
+        """Why no aim at a site position would work now, wherever it is."""
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
@@ -237,12 +223,7 @@ class ReolinkPtzDriver:
         outdated_by = self.calibration_outdated_by()
         if outdated_by:
             return ExecutionResult(status="REJECTED", failure_class=f"calibration_outdated:{outdated_by[0]}")
-        try:
-            direction, _ = direction_to(self.calibration.camera_position_m, command.target_position_m)
-        except CalibrationError as exc:
-            return ExecutionResult(status="REJECTED", failure_class=exc.reason)
-        await self.turn_to_counts(*self.counts_at(*self.calibration.mount.pan_and_elevation(direction)))
-        return ExecutionResult(status="COMPLETED")
+        return None
 
     def movement_refusal(self) -> ExecutionResult | None:
         if self._self_movement_sources:
@@ -250,42 +231,6 @@ class ReolinkPtzDriver:
                 status="REJECTED", failure_class=f"camera_moves_itself:{self._self_movement_sources[0]}"
             )
         return None
-
-    async def stop(self) -> None:
-        try:
-            await self._client.stop()
-        except BaseException:
-            # Repeated by the next status poll.
-            self._stop_failed = True
-            raise
-        self._stop_failed = False
-        self._motor_count.movement_stopped(time.monotonic())
-        self._cancel_repeated_stop()
-        if time.monotonic() < self._start_may_land_until_monotonic:
-            self._repeated_stop = asyncio.create_task(self._stop_again(), name=f"ptz-stop-again-{self._effector_id}")
-
-    async def _stop_again(self) -> None:
-        await asyncio.sleep(self._start_may_land_until_monotonic - time.monotonic())
-        # From here on nothing may cancel it, itself included.
-        self._repeated_stop = None
-        with contextlib.suppress(ReolinkCameraError):
-            await self.stop()
-
-    def _cancel_repeated_stop(self) -> None:
-        task, self._repeated_stop = self._repeated_stop, None
-        if task is not None:
-            task.cancel()
-
-    async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
-        # This move sends its own Stop; repeating an older one would cut it short.
-        self._stop_failed = False
-        self._cancel_repeated_stop()
-        self._motor_count.movement_started(speed)
-        try:
-            await self._client.start_moving(direction, speed=speed)
-        except BaseException:
-            self._start_may_land_until_monotonic = time.monotonic() + self._movement.late_start_seconds
-            raise
 
     async def position(self) -> ReolinkPosition:
         """Raises ``position_jumped`` instead of steering by a count that just shifted."""
@@ -307,8 +252,10 @@ class ReolinkPtzDriver:
             self._count_epoch_of_move = outer
 
     async def _read_position(self) -> tuple[ReolinkPosition, bool]:
+        self._refuse_when_closing()
+        asked = time.monotonic()
         position = await self._client.position()
-        jumped = self._motor_count.observe(position, time.monotonic())
+        jumped = self._motor_count.observe(position, asked=asked, answered=time.monotonic())
         if jumped:
             self.count_epoch = object()
             logger.error(
@@ -332,6 +279,7 @@ class ReolinkPtzDriver:
         at_the_top = ExecutionResult(status="REJECTED", failure_class="target_out_of_range")
         if going_up and not await self._may_go_up(speed):
             return at_the_top
+        await self._let_late_stop_finish()
         try:
             async with asyncio.timeout(self._movement.hold_start_limit_seconds):
                 await self.start_moving(direction, speed=speed)
@@ -364,8 +312,9 @@ class ReolinkPtzDriver:
         return 90.0 - (self._movement.zenith_tilt_counts - position.tilt_counts) * self._movement.degrees_per_count
 
     async def get_status(self) -> dict[str, Any]:
-        if self._stop_failed:
-            await self.stop()
+        self._refuse_when_closing()
+        if self._stop_is_due:
+            await self._repeat_failed_stop()
         check_age_seconds = time.monotonic() - self._self_movement_checked_monotonic
         if check_age_seconds > self._movement.self_movement_check_interval_seconds:
             await self._check_camera_settings()

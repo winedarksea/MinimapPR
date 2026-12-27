@@ -117,6 +117,9 @@ pub struct Track {
     /// REST tracks never carry it.
     #[serde(default)]
     pub provisional: bool,
+    /// Says whether the position is measured (see `location_evidence`). Only REST
+    /// sends it.
+    pub capability_tier: Option<String>,
 }
 
 const UNCLASSIFIED_LABEL_CATEGORY: &str = "unknown";
@@ -147,66 +150,6 @@ pub struct GeoPoint {
     pub lat: f64,
     pub lon: f64,
     pub alt_m: Option<f64>,
-}
-
-/// Solve-time bearing (`feature_summary.localization_solve_bearing`, backend
-/// `DetectionSolveBearing`): the ray from the contributing-sensor centroid, so
-/// every reporter of one solve draws the same wedge. Compass degrees.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-pub struct DetectionSolveBearing {
-    pub origin_node_id: String,
-    pub origin_geo: Option<GeoPoint>,
-    pub bearing_deg: f64,
-    pub half_width_deg: f64,
-    pub elevation_deg: f64,
-    pub range_min_m: Option<f64>,
-    pub range_max_m: Option<f64>,
-    pub range_projection_mode: Option<String>,
-    pub range_observable: bool,
-}
-
-/// Decoded by `detection_wire` (accepts flat REST and nested live shapes).
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct Detection {
-    pub event_id: String,
-    pub node_id: Option<String>,
-    pub reporting_modality: Option<String>,
-    pub spatial_display_mode: Option<String>,
-    pub localization_range_projection_mode: Option<String>,
-    pub localization_range_observability: Option<f64>,
-    pub localization_method: Option<String>,
-    pub capability_tier: Option<String>,
-    pub solve_bearing: Option<DetectionSolveBearing>,
-    pub label: Option<String>,
-    pub confidence: Option<f64>,
-    pub label_confidence: Option<f64>,
-    pub received_ns: Option<i64>,
-    pub position_m: Option<Vec<f64>>,
-    pub position_geo: Option<GeoPoint>,
-    pub position_covariance_m2: Option<Vec<Vec<f64>>>,
-    pub has_audio: Option<bool>,
-    pub snippet_path: Option<String>,
-    pub track_id: Option<String>,
-    pub contributors: Vec<ContributorSummary>,
-}
-
-impl Detection {
-    pub fn spatial_display_mode(&self) -> &str {
-        self.spatial_display_mode
-            .as_deref()
-            .unwrap_or(match self.reporting_modality.as_deref() {
-                Some("omni") => "node_only",
-                _ => "localized",
-            })
-    }
-
-    pub fn uncertainty_summary(&self) -> &'static str {
-        match self.spatial_display_mode() {
-            "node_only" => "Node heard this; no bearing/range localization.",
-            "bearing_only" => "Bearing/elevation estimate; range weak.",
-            _ => "Localized estimate; ellipse shows selected covariance.",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -248,6 +191,21 @@ pub struct PtzStatusData {
     pub last_seen_ns: Option<i64>,
     pub active_track_id: Option<String>,
     pub failure_reason: Option<String>,
+    pub follow: Option<PtzFollowData>,
+}
+
+/// The track that a camera follows, or followed last.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
+pub struct PtzFollowData {
+    pub active: bool,
+    pub alert_id: Option<String>,
+    pub started_ns: Option<i64>,
+    pub label: Option<String>,
+    /// It ends then at the latest.
+    pub until_ns: Option<i64>,
+    pub ended_ns: Option<i64>,
+    pub ended_reason: Option<String>,
+    pub ended_reason_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -323,7 +281,6 @@ pub struct CopStatus {
     pub degraded_nodes: u32,
     pub offline_nodes: u32,
     pub active_tracks: u32,
-    #[serde(default, alias = "recent_alert_count")]
     pub open_alerts: u32,
     #[serde(default)]
     pub detections_last_60s: u32,
@@ -337,6 +294,24 @@ pub struct FusionHealth {
     pub seconds_since_last_emission: Option<f64>,
     #[serde(default)]
     pub seconds_since_last_trigger: Option<f64>,
+    #[serde(default)]
+    pub detection_stop_reason: Option<String>,
+    #[serde(default)]
+    pub sounds_heard_none_recognised: bool,
+    #[serde(default)]
+    pub seconds_since_stop_began: Option<f64>,
+    /// `None`: not known.
+    #[serde(default)]
+    pub has_examined_a_sound: Option<bool>,
+    #[serde(default)]
+    pub seconds_since_last_examined_sound: Option<f64>,
+    #[serde(default)]
+    pub failed_sounds_since_one_got_through: u32,
+    #[serde(default)]
+    pub seconds_since_last_failed_sound: Option<f64>,
+    /// Through the stage that failed, if one did. `None`: never.
+    #[serde(default)]
+    pub seconds_since_a_sound_got_through: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
@@ -418,15 +393,23 @@ pub struct ConfigSnapshot {
     pub detection_min_confidence: f64,
     pub beamformer_type: String,
     pub tracking_filter: String,
-    pub fusion_worker_count: u32,
+    pub fusion_worker_count: f64,
     pub coordinate_mode: String,
     #[serde(default)]
     pub hass: HassConfigSnapshot,
     #[serde(default)]
     pub site_origin: Option<SiteOriginSnapshot>,
+    /// What the live lists leave out. `None`: this server does not say.
+    #[serde(default)]
+    pub cop: Option<LiveListLimits>,
     /// Populated only on PATCH responses: sidecar-restart-required patched keys.
     #[serde(default)]
     pub restart_required: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct LiveListLimits {
+    pub detections_max_age_seconds: f64,
 }
 
 fn default_classification_audio_source() -> String {
@@ -435,7 +418,8 @@ fn default_classification_audio_source() -> String {
 
 /// Every field is `#[serde(default)]` with a default matching the backend, so an
 /// older backend that does not yet send the MQTT-bridge fields still
-/// deserializes rather than blanking the whole config snapshot.
+/// deserializes rather than blanking the whole config snapshot. Whole numbers are
+/// `f64` for the same reason: any stored value has to load to be corrected.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct HassConfigSnapshot {
     #[serde(default)]
@@ -447,8 +431,8 @@ pub struct HassConfigSnapshot {
     pub token: String,
     #[serde(default)]
     pub mqtt_host: String,
-    #[serde(default = "default_hass_mqtt_port")]
-    pub mqtt_port: u32,
+    #[serde(default = "default_hass_config_mqtt_port")]
+    pub mqtt_port: f64,
     #[serde(default)]
     pub mqtt_username: String,
     #[serde(default)]
@@ -456,7 +440,7 @@ pub struct HassConfigSnapshot {
     #[serde(default = "default_hass_client_id")]
     pub mqtt_client_id: String,
     #[serde(default = "default_hass_keepalive")]
-    pub mqtt_keepalive_seconds: u32,
+    pub mqtt_keepalive_seconds: f64,
     #[serde(default)]
     pub mqtt_tls_enabled: bool,
     #[serde(default)]
@@ -476,17 +460,17 @@ pub struct HassConfigSnapshot {
     #[serde(default = "default_hass_reconcile_interval")]
     pub reconcile_interval_seconds: f64,
     #[serde(default = "default_hass_queue_size")]
-    pub queue_size: u32,
+    pub queue_size: f64,
     #[serde(default = "default_hass_backoff_initial")]
     pub reconnect_backoff_initial_seconds: f64,
     #[serde(default = "default_hass_backoff_max")]
     pub reconnect_backoff_max_seconds: f64,
     #[serde(default = "default_hass_off_delay")]
-    pub detection_off_delay_seconds: u32,
+    pub detection_off_delay_seconds: f64,
     #[serde(default)]
     pub detection_classes: Vec<String>,
     #[serde(default = "default_hass_track_slot_count")]
-    pub track_slot_count: u32,
+    pub track_slot_count: f64,
     #[serde(default = "default_hass_spl_window")]
     pub zone_spl_window_seconds: f64,
     #[serde(default = "default_true")]
@@ -509,12 +493,16 @@ fn default_hass_mqtt_port() -> u32 {
     1883
 }
 
+fn default_hass_config_mqtt_port() -> f64 {
+    f64::from(default_hass_mqtt_port())
+}
+
 fn default_hass_client_id() -> String {
     "minimappr".to_string()
 }
 
-fn default_hass_keepalive() -> u32 {
-    60
+fn default_hass_keepalive() -> f64 {
+    60.0
 }
 
 fn default_hass_discovery_prefix() -> String {
@@ -541,8 +529,8 @@ fn default_hass_reconcile_interval() -> f64 {
     60.0
 }
 
-fn default_hass_queue_size() -> u32 {
-    2000
+fn default_hass_queue_size() -> f64 {
+    2000.0
 }
 
 fn default_hass_backoff_initial() -> f64 {
@@ -553,12 +541,12 @@ fn default_hass_backoff_max() -> f64 {
     60.0
 }
 
-fn default_hass_off_delay() -> u32 {
-    30
+fn default_hass_off_delay() -> f64 {
+    30.0
 }
 
-fn default_hass_track_slot_count() -> u32 {
-    8
+fn default_hass_track_slot_count() -> f64 {
+    8.0
 }
 
 fn default_hass_spl_window() -> f64 {
@@ -624,4 +612,26 @@ pub struct SiteOriginSnapshot {
     pub reconcile_delay_seconds: Option<f64>,
     pub mode: Option<String>,
     pub source: Option<String>,
+}
+
+#[cfg(test)]
+mod cop_status_tests {
+    use super::CopStatus;
+
+    /// The server sends both counts. While one was an alias of the other, serde refused the
+    /// body as a duplicate field and the whole status disappeared.
+    #[test]
+    fn open_and_recent_alert_counts_arrive_together() {
+        let body = r#"{"active_nodes":2,"degraded_nodes":0,"offline_nodes":1,"active_tracks":1,
+            "open_alerts":3,"recent_alert_count":7}"#;
+        let status: CopStatus = serde_json::from_str(body).expect("both counts in one body");
+        assert_eq!(status.open_alerts, 3);
+    }
+
+    #[test]
+    fn a_missing_open_count_is_not_read_as_none_open() {
+        let body = r#"{"active_nodes":2,"degraded_nodes":0,"offline_nodes":1,"active_tracks":1,
+            "recent_alert_count":7}"#;
+        assert!(serde_json::from_str::<CopStatus>(body).is_err());
+    }
 }

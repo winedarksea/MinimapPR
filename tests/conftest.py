@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import functools
 import sys
+import threading
 from pathlib import Path
 
+import aiosqlite.core
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+# A test that fails before `storage.close()` leaves its connection's thread waiting, and the
+# interpreter joins such threads at exit: the run printed its summary and then never ended.
+aiosqlite.core.Thread = functools.partial(threading.Thread, daemon=True)
 
 
 @pytest.fixture(autouse=True)

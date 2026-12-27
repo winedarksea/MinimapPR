@@ -252,6 +252,7 @@ mod tests {
             stage1_active_band: None,
             anchor_onset_device_sample_index: None,
             onset_device_sample_indices: None,
+            regionally_unlikely_in: None,
         }
     }
 

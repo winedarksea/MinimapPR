@@ -43,7 +43,9 @@ class AccessibilityUiTest {
     @Test
     fun startChoicesAndSettingsMeetTheTouchTarget() {
         showApp(SessionEntryState.Idle)
-        listOf(StartFlowTestTags.START_SETTINGS, StartFlowTestTags.START_JOIN, StartFlowTestTags.START_HOST, StartFlowTestTags.START_SOLO).forEach { tag ->
+        // In the bar, which does not scroll.
+        composeRule.onNodeWithTag(StartFlowTestTags.START_SETTINGS).assertIsDisplayed().assertHeightIsAtLeast(minimumTouchTarget).assertWidthIsAtLeast(minimumTouchTarget)
+        listOf(StartFlowTestTags.START_SOUNDS, StartFlowTestTags.START_JOIN, StartFlowTestTags.START_HOST, StartFlowTestTags.START_SOLO).forEach { tag ->
             composeRule.onNodeWithTag(tag).performScrollTo().assertHeightIsAtLeast(minimumTouchTarget).assertWidthIsAtLeast(minimumTouchTarget)
         }
     }

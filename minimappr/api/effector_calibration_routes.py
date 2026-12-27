@@ -11,8 +11,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from minimappr.api.effector_routes import require_ptz_manager
+from minimappr.api.effector_routes import require_ptz_manager, require_ptz_manager_to_move
 from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.follow_endings import CALIBRATION
+from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.effectors.tag_layout_fit import TagToTagDistance, TapedTag
 from minimappr.models import Vec3
@@ -87,6 +90,14 @@ class _TapeFitBody(BaseModel):
         return tags
 
 
+async def _require_ptz_manager_to_calibrate(
+    request: Request, node_id: str, *, takes_only_at_rest: bool = False
+) -> tuple[EffectorManager, MovementPermit]:
+    return await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.CALIBRATION, reason=CALIBRATION, takes_only_at_rest=takes_only_at_rest
+    )
+
+
 def _response(manager: EffectorManager, node_id: str, result: ExecutionResult) -> JSONResponse:
     return JSONResponse(
         status_code=200 if result.status == "COMPLETED" else 409,
@@ -105,30 +116,32 @@ async def get_calibration(node_id: str, request: Request) -> dict:
 
 @effector_calibration_router.post("/survey")
 async def survey_tags_in_view(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _response(manager, node_id, await manager.survey_tags(node_id))
+    manager, permit = await _require_ptz_manager_to_calibrate(request, node_id)
+    return _response(manager, node_id, await manager.survey_tags(node_id, permit=permit))
 
 
 @effector_calibration_router.post("/pointed-at")
 async def calibrate_from_pointing(node_id: str, payload: _PointedAtBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _response(manager, node_id, await manager.calibrate_from_pointing(node_id, (*payload.point, 0.0)))
+    manager, permit = await _require_ptz_manager_to_calibrate(request, node_id, takes_only_at_rest=True)
+    result = await manager.calibrate_from_pointing(node_id, (*payload.point, 0.0), permit=permit)
+    return _response(manager, node_id, result)
 
 
 @effector_calibration_router.post("/fit")
 async def calibrate_from_tags(node_id: str, payload: _TagFitBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
+    manager, permit = await _require_ptz_manager_to_calibrate(request, node_id, takes_only_at_rest=True)
     result = await manager.calibrate_from_tags(
         node_id,
         {tag.tag_id: tag.position_m for tag in payload.tags},
         relative_to_camera=payload.relative_to_camera,
+        permit=permit,
     )
     return _response(manager, node_id, result)
 
 
 @effector_calibration_router.post("/fit-tape")
 async def calibrate_from_tape(node_id: str, payload: _TapeFitBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
+    manager, permit = await _require_ptz_manager_to_calibrate(request, node_id, takes_only_at_rest=True)
     result = await manager.calibrate_from_tape(
         node_id,
         [
@@ -136,17 +149,18 @@ async def calibrate_from_tape(node_id: str, payload: _TapeFitBody, request: Requ
             for tag in payload.tags
         ],
         [TagToTagDistance(*pair.tag_ids, pair.distance_m) for pair in payload.tag_distances],
+        permit=permit,
     )
     return _response(manager, node_id, result)
 
 
 @effector_calibration_router.post("/check")
 async def check_calibration(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _response(manager, node_id, await manager.check_calibration(node_id))
+    manager, permit = await _require_ptz_manager_to_calibrate(request, node_id)
+    return _response(manager, node_id, await manager.check_calibration(node_id, permit=permit))
 
 
 @effector_calibration_router.delete("")
 async def clear_calibration(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
+    manager, _ = await _require_ptz_manager_to_calibrate(request, node_id)
     return _response(manager, node_id, await manager.clear_calibration(node_id))
