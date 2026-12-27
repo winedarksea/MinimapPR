@@ -4,7 +4,6 @@
 use super::clip_load::{load_and_draw_clip, ClipAvailability, ClipLoad};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::components::A;
 use wasm_bindgen::JsCast;
 
 /// Header bar: title and expand link, with play/pause and download unless there is no clip to play.
@@ -47,9 +46,10 @@ pub(super) fn AudioAnalysisHeader(
             <h2 style="margin:0">{analysis_title} " " <code>{analysis_id}</code></h2>
             {transport}
             {expand_href.map(|href| view! {
-                <A href=href>
+                // Takes the place of the drawer's own history entry (`drawer_history.rs`).
+                <a href=href prop:replace=true>
                     <span class="btn-sm">"Expand"</span>
-                </A>
+                </a>
             })}
         </div>
     }

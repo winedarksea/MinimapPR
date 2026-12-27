@@ -5,7 +5,10 @@ use crate::pages::analysis::daily::DailyResponse;
 use crate::pages::analysis::filter_address::AnalysisFilters;
 use crate::pages::analysis::hour_headings::{date_spans, hour_headings, HourHeading};
 use crate::pages::analysis::links::{calls_address, label_heatmap_address, label_history_address, AddressLink};
+use crate::pages::analysis::keyboard_place::wait_until_in_document;
+use crate::shell::phone_window::is_phone_window;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 
 const NARROWEST_HOUR_COLUMN: &str = "28px";
 /// Room for "−05:00" under a repeated hour.
@@ -63,11 +66,13 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
     let dates = date_spans(&data.bucket_starts);
     let row_values = values_of_whole_rows(&values, &data);
     let card = NodeRef::<leptos::html::Div>::new();
+    let grid = NodeRef::<leptos::html::Div>::new();
+    show_newest_hours_on_a_phone(grid);
     filters.focus_followed_link_when_shown(card);
 
     view! {
         <div class="daily-card card" node_ref=card>
-            <div class="daily-grid-wrap">
+            <div class="daily-grid-wrap" node_ref=grid>
                 <div class="daily-grid-row daily-histogram" style:grid-template-columns=columns.clone()>
                     <span></span>
                     {data.bucket_totals.iter().zip(&headings).map(|(&total, heading)| {
@@ -143,6 +148,20 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
             </div>
         </div>
     }
+}
+
+/// A phone has room for a few of the hours. Before the focus goes to a followed link, which may
+/// scroll elsewhere.
+fn show_newest_hours_on_a_phone(grid: NodeRef<leptos::html::Div>) {
+    Effect::new(move |_| {
+        let Some(grid) = grid.get().filter(|_| is_phone_window()) else { return };
+        let while_page_is_open = StoredValue::new(()); // Goes with the page.
+        spawn_local(async move {
+            if wait_until_in_document(&grid, || while_page_is_open.try_get_value().is_none()).await {
+                grid.set_scroll_left(grid.scroll_width());
+            }
+        });
+    });
 }
 
 /// `address`: the calls of this hour. An empty hour opens nothing, so it is no link.

@@ -1,5 +1,5 @@
 /* ═══ Phones: Review and Analysis ═══════════════════════════════ */
-@media (max-width: 819.98px) {
+@media (max-width: 819.98px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
   .review-page {
     display: block;
     overflow: hidden auto;
@@ -103,7 +103,7 @@
 }
 
 /* With the keyboard open, buttons that stay in place would take half of what is left. */
-@media (max-width: 819.98px) and (max-height: 560px) {
+@media (max-width: 819.98px) and (max-height: 560px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
   .review-page { scroll-padding-bottom: 8px; }
   .review-call .detection-review-actions { position: static; }
 }

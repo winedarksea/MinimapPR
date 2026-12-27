@@ -8,7 +8,7 @@ use leptos::prelude::*;
 /// Beside and between the docks: four times the widest `--mmp-density-gap-md`.
 const DOCK_MARGINS_PX: f64 = 48.0;
 /// Up to this width the centre lies above the docks (`workspace-docks.css`). A narrower window
-/// is a phone and shows one panel instead (`phone*.css`); the choices then wait for a wider one.
+/// is a phone and shows one panel instead (`shell/phone_window.rs`); the choices then wait for a wider one.
 const CENTER_ABOVE_DOCKS_MAX_WINDOW_PX: f64 = 820.0;
 const DOCK_MARGINS_BELOW_CENTER_PX: f64 = 32.0;
 
@@ -118,17 +118,9 @@ mod tests {
     }
 
     #[test]
-    fn the_phone_styles_begin_right_below_the_narrowest_window_with_docks() {
-        let phone_limit = format!("(max-width: {}px)", CENTER_ABOVE_DOCKS_MAX_WINDOW_PX - 0.02);
-        for styles in [
-            include_str!("../../styles/phone.css"),
-            include_str!("../../styles/phone-live-map.css"),
-            include_str!("../../styles/phone-pages.css"),
-        ] {
-            let conditions: Vec<&str> = styles.lines().filter(|line| line.starts_with("@media")).collect();
-            assert!(!conditions.is_empty());
-            assert!(conditions.iter().all(|condition| condition.contains(&phone_limit)), "{conditions:?}");
-        }
+    fn a_window_too_narrow_for_docks_beside_the_centre_is_a_phone() {
+        let limit = format!("(max-width: {}px)", CENTER_ABOVE_DOCKS_MAX_WINDOW_PX - 0.02);
+        assert!(crate::shell::phone_window::PHONE_WINDOW.starts_with(&limit));
     }
 
     #[test]

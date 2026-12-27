@@ -112,9 +112,14 @@ pub fn SelectedItemSection() -> impl IntoView {
         selected_item.with(|item| item.as_ref().map(|item| (item.selection.clone(), item.record.is_some())))
     });
     let selection = Memo::new(move |_| shown.with(|shown| shown.as_ref().map(|(selection, _)| selection.clone())));
+    let body = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if let Some(selection) = selection.get() {
             keep_selected_row_in_view(selection);
+            // The same element shows the next item: that one begins with its name.
+            if let Some(body) = body.get_untracked() {
+                body.set_scroll_top(0);
+            }
         }
     });
 
@@ -138,7 +143,7 @@ pub fn SelectedItemSection() -> impl IntoView {
                         <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
                     </button>
                 </header>
-                <div class="selected-item-body">
+                <div class="selected-item-body" node_ref=body>
                     {update_notice(kind, is_in_feed, selected_item)}
                     {selected_record_view(selection, selected_item)}
                 </div>

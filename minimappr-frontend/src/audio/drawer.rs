@@ -1,3 +1,4 @@
+use crate::audio::drawer_history::close_with_browser_back;
 use crate::audio::detection_analysis::DetectionAudioAnalysisView;
 use crate::state::AppState;
 use leptos::prelude::*;
@@ -14,8 +15,10 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
         is_open.set(false);
     };
 
-    // The drawer lies over the page it was opened from. Expand and browser Back lead to another
-    // page, which may show the same detection: left open, there would be two forms for it.
+    close_with_browser_back(is_open);
+
+    // The drawer lies over the page it was opened from. Expand leads to another page, which may
+    // show the same detection: left open, there would be two forms for it.
     let pathname = use_location().pathname;
     Effect::new(move |previous_pathname: Option<String>| {
         let current_pathname = pathname.get();

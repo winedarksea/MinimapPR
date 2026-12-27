@@ -64,6 +64,8 @@ web-sys = { version = "0.3", features = [
     "AudioContext",
     "AudioBuffer",
     "DomRect",
+    "History",
+    "MediaQueryList",
     "ServiceWorkerContainer",
     "ServiceWorkerRegistration",
 ] }

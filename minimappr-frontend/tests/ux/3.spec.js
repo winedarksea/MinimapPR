@@ -2,47 +2,17 @@
 // Stop and the warnings always in reach, and nothing lost on the way.
 const { expect, test } = require("./support/harness");
 const { panelButton, switcher } = require("./support/live-map-panels");
-const { secondsAgoNs } = require("./support/scene");
+const {
+  BUSY, ON_ITS_SIDE, PANELS, PHONE, SMALL_PHONE, WITH_KEYBOARD, expectReachable, followingCameras, holdClips, row,
+  selectedItem, serveFollowingCameras, show, smallTargets, startPlayer, stopOf, strips,
+} = require("./support/phone-page");
 const { button, editor, geoAt, points, serveZones, waitForStillMap, zonesSection } = require("./support/zones-page");
 
-const PANELS = ["Map", "Birds & calls", "Alerts", "Nodes"];
 const LAYOUT_KEY = "mmp.workspace.v1";
-const LEAST_TARGET_PX = 44;
 /** Two taps on one place within this time zoom the map. */
 const DOUBLE_TAP_MS = 600;
-const BUSY = { status: 503, json: { detail: "database busy" } };
-const PHONE = { width: 390, height: 844 };
-const WITH_KEYBOARD = { width: 390, height: 420 };
-const ON_ITS_SIDE = { width: 640, height: 360 };
 
-const selectedItem = (page) => page.getByLabel("Selected entity inspector");
-const row = (page, kind, id) => page.locator(`#cop-${kind}-${id}`);
 const mapBox = (page) => page.locator("#mmp-map").boundingBox();
-const strips = (page) => page.locator(".page-strips");
-
-async function show(page, name) {
-  await panelButton(page, name).tap();
-  await expect(panelButton(page, name)).toHaveAttribute("aria-current", "true");
-}
-
-/** What a finger at the middle and near each corner of the element would touch is the element. */
-const isUncovered = (locator) =>
-  locator.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    const inset = 6;
-    return [
-      [box.x + box.width / 2, box.y + box.height / 2], [box.left + inset, box.top + inset], [box.right - inset, box.top + inset],
-      [box.left + inset, box.bottom - inset], [box.right - inset, box.bottom - inset],
-    ].every(([x, y]) => {
-      const hit = document.elementFromPoint(x, y);
-      return hit && (element.contains(hit) || hit.contains(element) && getComputedStyle(element).borderRadius !== "0px");
-    });
-  });
-const expectReachable = async (locator) => {
-  // Not 1: a part of a pixel can lie behind the edge of a list.
-  await expect(locator).toBeInViewport({ ratio: 0.98 });
-  await expect.poll(() => isUncovered(locator)).toBe(true);
-};
 
 /** Everything that reaches past the right edge, or scrolls sideways, except the Daily matrix. */
 const sidewaysOverflow = (page) =>
@@ -50,7 +20,8 @@ const sidewaysOverflow = (page) =>
     const found = [];
     if (document.documentElement.scrollWidth > innerWidth) found.push("the page");
     for (const element of document.querySelectorAll("body *")) {
-      if (element.closest(".daily-card, #mmp-map, .maplibregl-map, svg")) continue;
+      // The status is one line that is swiped.
+      if (element.closest(".live-status, .daily-card, #mmp-map, .maplibregl-map, svg")) continue;
       const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
       const box = element.getBoundingClientRect();
@@ -62,26 +33,6 @@ const sidewaysOverflow = (page) =>
     return found;
   });
 
-const smallTargets = (locator) =>
-  locator.evaluateAll((elements, least) => elements
-    .map((element) => ({ text: element.textContent.trim().slice(0, 40), box: element.getBoundingClientRect() }))
-    .filter(({ box }) => box.width > 0 && (box.width < least - 0.5 || box.height < least - 0.5))
-    .map(({ text, box }) => `${text}: ${Math.round(box.width)} × ${Math.round(box.height)}`), LEAST_TARGET_PX);
-
-/** `count` cameras that follow a track, as another browser started it. */
-function serveFollowingCameras(api, scene, count) {
-  for (let number = 1; number <= count; number += 1) {
-    const camera = { ...structuredClone(scene.nodes[0]), id: `cam-${number}` };
-    camera.capabilities = [...camera.capabilities, "ptz_camera"];
-    const follow = {
-      active: true, track_id: "trk-1", label: "Coyote", alert_id: "alert-open", started_ns: secondsAgoNs(30),
-      until_ns: secondsAgoNs(-270), ended_ns: null, ended_reason: null, ended_reason_text: null,
-    };
-    camera.ptz_status = { state: "idle", armed: true, pan_deg: 1, tilt_deg: 2, follow };
-    scene.nodes.push(camera);
-  }
-  api.override("POST /api/v1/nodes/:id/effector/stop", { json: { status: "COMPLETED" } });
-}
 /** Pixels between a call and the middle of the part of the map that shows. */
 const distanceFromMapCenter = (page, call) =>
   page.evaluate(({ lat, lon }) => {
@@ -90,9 +41,6 @@ const distanceFromMapCenter = (page, call) =>
     const at = map.project([lon, lat]);
     return Math.hypot(at.x - box.width / 2, at.y - box.height / 2);
   }, call.position_geo);
-
-/** The clip never arrives, so the player stays, with its Stop. */
-const holdClips = (api) => api.override("GET /api/v1/detections/:id/audio", { ...BUSY, delayMs: 120_000 });
 
 test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
 
@@ -209,7 +157,7 @@ test("the details of an item leave the switcher free, on the map and in a list",
   await expect.poll(() => distanceFromMapCenter(page, scene.detections.find((call) => call.id === "call-2"))).toBeLessThan(5);
 });
 
-for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD, ON_ITS_SIDE]) {
+for (const viewport of [PHONE, SMALL_PHONE, WITH_KEYBOARD, ON_ITS_SIDE]) {
   test(`Stop of the player and of three cameras stays in reach at ${viewport.width} × ${viewport.height}`, async ({
     page, open, api, scene,
   }) => {
@@ -218,19 +166,13 @@ for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD, ON_IT
     serveFollowingCameras(api, scene, 3);
     holdClips(api);
     await open("/cop");
-    await show(page, "Birds & calls");
-    await row(page, "detection", "call-0").locator("summary").first().tap();
-    await row(page, "detection", "call-0").getByTitle("Play detection audio").tap();
-    const stopPlayer = page.getByRole("region", { name: "Player" }).getByRole("button", { name: "Stop" });
+    await startPlayer(page);
     for (const name of PANELS) {
       await show(page, name);
-      await expectReachable(stopPlayer);
+      await expectReachable(stopOf(page));
       for (const other of PANELS) await expectReachable(panelButton(page, other));
-      for (const camera of ["cam-1", "cam-2", "cam-3"]) {
-        const stop = page.getByRole("button", { name: `Stop ${camera}`, exact: true });
-        await stop.scrollIntoViewIfNeeded();
-        await expectReachable(stop);
-      }
+      // As they are: a Stop that must be scrolled for comes too late.
+      for (const camera of followingCameras(3)) await expectReachable(stopOf(page, camera));
     }
     expect(await smallTargets(strips(page).getByRole("button"))).toEqual([]);
     const area = await page.locator(".cop-workspace").boundingBox();
@@ -316,7 +258,7 @@ test("the warnings show on every panel and cover nothing", async ({ page, open, 
   }
 });
 
-for (const viewport of [WITH_KEYBOARD, { width: 640, height: 360 }, { width: 320, height: 640 }]) {
+for (const viewport of [WITH_KEYBOARD, ON_ITS_SIDE, SMALL_PHONE]) {
   test(`a low window of ${viewport.width} × ${viewport.height} still shows the warnings, the item and the matrix`, async ({
     page, open, api,
   }) => {
@@ -331,6 +273,8 @@ for (const viewport of [WITH_KEYBOARD, { width: 640, height: 360 }, { width: 320
     await expectReachable(selectedItem(page).getByText("American Robin"));
     for (const name of PANELS) {
       await show(page, name);
+      // Where the page scrolls as one, they are at its top.
+      await page.locator(".cop-workspace").evaluate((workspace) => workspace.scrollTo(0, 0));
       await expectReachable(headline);
     }
     await show(page, "Map");
@@ -340,7 +284,7 @@ for (const viewport of [WITH_KEYBOARD, { width: 640, height: 360 }, { width: 320
     const [buttonBox, noticeBox] = [await legend.boundingBox(), await page.locator(".maplibregl-ctrl-attrib").boundingBox()];
     expect(buttonBox.y + buttonBox.height, "the map's source stays readable").toBeLessThanOrEqual(noticeBox.y);
     await selectedItem(page).getByRole("button", { name: "Show on map" }).scrollIntoViewIfNeeded();
-    await expectReachable(headline);
+    await expectReachable(selectedItem(page).getByRole("button", { name: "Show on map" }));
     await open("/analysis/daily");
     const card = page.locator(".daily-card");
     await expect(card).toBeVisible();

@@ -45,6 +45,16 @@ pub enum StopState {
 }
 
 impl StopState {
+    /// For the narrow buttons of a phone.
+    pub fn short_text(&self) -> &'static str {
+        match self {
+            Self::Sending => "Stopping…",
+            Self::Confirmed => "Stopped",
+            Self::NotConfirmed { is_repeating: true, .. } => "Not confirmed yet",
+            Self::NotConfirmed { is_repeating: false, .. } => "Press again",
+        }
+    }
+
     pub fn text(&self) -> String {
         match self {
             Self::Sending => "Stopping…".to_string(),

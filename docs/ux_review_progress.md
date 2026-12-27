@@ -755,9 +755,19 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 6. The warning states of 1F are visible on every panel.
 7. At 820 px and wider, 1440 and 1920 px look as before this package (screenshots compared). Rotating or resizing across the limit does not lose saved dock widths.
 8. In Review at 390 × 420 (a phone with its keyboard open) the focused field and the decision buttons can be scrolled into view and are not covered.
+9. The live map draws its map, markers and layers when it is opened from another page of the app, at 390 and 1440 px; there and back again keeps one map.
+10. Every control in Layers and every line of the legend can be brought into view and used at 640 × 360, 390 × 420, 320 × 640 (with a camera and the player) and 915 × 412.
+11. Every moving camera's Stop is in view without scrolling for up to six cameras with the player, at 390 × 420, 320 × 640, 640 × 360 and 915 × 412, also with long names. With more than six on a phone, and more than four elsewhere, "Stop all" is always in view and sends each camera its Stop.
+12. In a low window the status and the warnings are one line each and scroll away with the page; each panel is found again where it was left. "Ack" can be reached at 320 × 256, and the "Map point" menu at 640 × 360 with three cameras.
+13. At 390 × 844 with three cameras, the player, a warning and a selection the map keeps more than 200 px, its buttons are one row that leaves the map's source readable, and the item's facts can be brought into view.
+14. A phone on its side (844 × 390, 915 × 412, 932 × 430 with a coarse pointer) has the phone layout; the same window with a mouse keeps its docks.
+15. Back closes the audio drawer and stays on the page. Status links, buttons of alerts, of the drawer and of Review are at least 44 px. The Daily matrix opens at the newest hours on a phone.
 
-**What it provides.** A phone is a window under 820 px: `@media (max-width: 819.98px)`, only in `styles/phone.css` (the frame of every page),
-`phone-live-map.css` and `phone-pages.css` (Review, Analysis), which come last. A test compares the limit with `dock_widths.rs`.
+**What it provides.** A phone is a window under 820 px, or a phone on its side: under 1024 px wide, at most 500 px high, with a coarse pointer.
+`src/shell/phone_window.rs` has the condition and `is_phone_window()`; its tests compare it with the styles. (A tablet with its keyboard open
+is as low as a phone, so from 1024 px on the layout never changes: it would hide the field that is typed in.) The rules are only in
+`styles/phone.css` (the frame of every page), `phone-strips.css` (Stop for cameras and player), `phone-live-map.css` and `phone-pages.css`
+(Review, Analysis), which come last.
 All panels stay in the page; `data-live-map-panel` on `.cop-workspace` says which one the phone styles show.
 
 | Module (`src/`) | Use |
@@ -765,8 +775,10 @@ All panels stay in the page; `data-live-map-panel` on `.cop-workspace` says whic
 | `workspace/live_map_panels.rs` | `use_shown_live_map_panel().show(LiveMapPanel::Map)`: call it where something on the map, or in a list, is to be seen next. Wider windows ignore it. |
 | `workspace/panel_switcher.rs` | The bar at the bottom of `/cop`. The strips with Stop lie above it, and both take room of their own below the page. |
 | `map/map_point_button.rs` | "Map point", then a tap: the menu that a right click opens. |
+| `audio/drawer_history.rs` | `close_with_browser_back(is_open)`: gives something that covers the page a history entry of its own, so that Back closes it. |
 
 In a spec: `showPanel(page, "Alerts")` from `tests/ux/support/live-map-panels.js` before using a panel; it does nothing in a wide window.
+`tests/ux/support/phone-page.js` has `expectReachable`, `smallTargets` and cameras that follow a track.
 At exactly 820 px the older layout with the centre over the docks remains, because condition 7 asks for no change there.
 
 ## Wave 4

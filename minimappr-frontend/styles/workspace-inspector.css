@@ -52,7 +52,7 @@
 }
 
 /* There the center lies over the docks, and would cover the count of the open alerts. */
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
   .cop-workspace:has(.selected-item) .workspace-dock-right {
     z-index: calc(var(--mmp-z-toolbar) + 1);
   }
