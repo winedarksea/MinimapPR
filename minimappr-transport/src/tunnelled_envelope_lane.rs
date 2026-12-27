@@ -14,7 +14,7 @@
 //! Field protocol minor, so the tunnel never needs a wire bump of its own.
 
 use minimappr_core::protocol::detection_messages::ClipPayloadChunk;
-use minimappr_core::protocol::NodeId;
+use minimappr_core::protocol::{decode_field_message_frame, NodeId};
 use minimappr_relay_wire::RelayFrameKind;
 
 use crate::clip_chunking::{split_payload_frame_into_chunks, ClipReassemblyProgress};
@@ -75,6 +75,12 @@ pub fn encode_envelope_chunk_plaintext(chunk: &ClipPayloadChunk) -> Vec<u8> {
 /// 1 with a minor version of 128 or more.
 pub(crate) fn is_whole_phone_app_envelope(plaintext: &[u8]) -> bool {
     plaintext.starts_with(&[TAG_WHOLE_ENVELOPE, PHONE_APP_ENVELOPE_FIRST_BYTE])
+}
+
+/// The other way round: whether a peer on the tunnelled lane was sent a
+/// `FieldMessage` frame, that is, by the Field web page.
+fn is_field_message_frame(plaintext: &[u8]) -> bool {
+    !is_whole_phone_app_envelope(plaintext) && decode_field_message_frame(plaintext).is_ok()
 }
 
 /// `authenticated_sender` becomes the chunk's node id (see module notes).
@@ -148,6 +154,10 @@ impl RelayClientSession {
     /// Inbound half: a whole envelope is delivered at once, chunks once the
     /// transfer is complete (duplicates after a resend are ignored).
     pub(crate) fn deliver_tunnelled_plaintext(&mut self, sender: NodeId, plaintext: &[u8], now_milliseconds: u64) {
+        if self.sealed_plaintext_lane() == SealedPlaintextLane::TunnelledEnvelopes && is_field_message_frame(plaintext) {
+            self.push_event(RelayClientEvent::FieldMessagePeerHeard { sender });
+            return;
+        }
         match decode_tunnelled_plaintext(plaintext, sender) {
             Ok(TunnelledPlaintext::WholeEnvelope(envelope)) => {
                 self.push_event(RelayClientEvent::TunnelledEnvelopeReceived { sender, envelope })
