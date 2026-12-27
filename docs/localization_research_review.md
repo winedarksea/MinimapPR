@@ -398,13 +398,14 @@ as stored, and with channels 2 and 3 swapped. Only one is true.
 
 - **T3 depends on rounding.** 99 of the 161 tests have four sensors, exactly as many as the solve needs, with none left to check it.
   About 15 of those fixes flip with rounding, and none of the 62 with more sensors. Moving the delays by 1 fs
-  moves the score between 48 and 50 % and the median between 24 and 38 m. The correlation peaks are the same on both machines. Whether to change the pass mark is undecided; until then T3 counts as failed.
+  moves the score between 48 and 50 % and the median between 24 and 38 m. The correlation peaks are the same on both
+  machines. Whether to change the pass mark is undecided; until then T3 counts as failed.
 - **I2 looked better in the first small tests.** On eight tuning recordings, seeds 300-327 (756 calls per reading) gave ratios of
   0.78-0.87 for the best forms, and 0.90 and 0.99 for the form proposed here (noise from before the trigger); the intervals in B
   reached 1. Weighting the phase slope as well helped on seeds 328-351 (648 calls), but every form tried there, also with a weight
   per microphone, made impulses in A 1.3 to 1.6 times worse. The limit is 1.25,
-  whether or not the loss is proven, and with 72 impulses it is not: the intervals include 1. Leaving out one recording at a time, the upper end
-  was 1.04 or more in A. Several forms were compared on the same recordings, so the best figure flatters. Step 2 was not
+  whether or not the loss is proven, and with 72 impulses it is not: the intervals include 1. Leaving out one recording
+  at a time, the upper end was 1.04 or more in A. Several forms were compared on the same recordings, so the best figure flatters. Step 2 was not
   tried in the engine. Worth another try once the true channel order is known, or with the weight left off for impulses, on new
   recordings.
 - **The limits for I4 pull against each other.** The guard recovers bearings for lost calls, but it also adds many poor ones.
