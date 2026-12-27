@@ -6,7 +6,6 @@
 use super::restart_notice::RestartNotice;
 use crate::api::{patch_config, readable_refusal_without_secrets, ConfigSaveProblem};
 use crate::components::draft::{not_saved, Draft, NumberDraft};
-use crate::components::number_field::NumberField;
 use crate::components::number_rules::{json_number, NumberRules};
 use crate::state::{AppState, ConfigSnapshot, PolledFeed};
 use leptos::prelude::*;
@@ -14,6 +13,8 @@ use leptos::task::spawn_local;
 use serde_json::Value;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
+/// A hundred years; the server's `LONGEST_RETENTION_SECONDS`.
+const LONGEST_RETENTION_DAYS: f64 = 36_500.0;
 /// What the server sends in place of a stored secret, and ignores when it comes back.
 const STORED_SECRET_MASK: &str = "***";
 const SAVED_BUT_UNREADABLE: &str = "Saved, but the server's answer could not be read. Reload the page.";
@@ -143,7 +144,7 @@ impl ConfigForm {
     }
 
     pub fn days(self, key: &'static str, label: &'static str, read_seconds: fn(&ConfigSnapshot) -> f64) -> NumberDraft {
-        let rules = NumberRules::required().above(0.0);
+        let rules = NumberRules::required().above(0.0).at_most(LONGEST_RETENTION_DAYS);
         let stored = self.stored(move |config| (read_seconds(config) / SECONDS_PER_DAY).to_string());
         let draft = NumberDraft::of(label, rules, stored);
         self.add(key, FieldDraft::Days(draft));
@@ -272,45 +273,6 @@ pub fn ConfigFormFooter(form: ConfigForm, #[prop(optional)] on_save: Option<Call
             </button>
             {move || form.error.get().map(|error| view! { <span class="save-error" role="alert">{error}</span> })}
             {move || (form.was_saved.get() && !form.is_changed()).then(|| view! { <span class="save-ok">"Saved ✓"</span> })}
-        </div>
-    }
-}
-
-#[component]
-pub fn ConfigNumber(draft: NumberDraft) -> impl IntoView {
-    view! {
-        <div class="config-field">
-            <label>{draft.label}</label>
-            <NumberField draft=draft />
-        </div>
-    }
-}
-
-#[component]
-pub fn ConfigFlag(label: &'static str, draft: Draft<bool>) -> impl IntoView {
-    view! {
-        <div class="config-field">
-            <label>{label}</label>
-            <input
-                type="checkbox"
-                aria-label=label
-                prop:checked=move || draft.get()
-                on:change=move |event| draft.change(event_target_checked(&event))
-            />
-        </div>
-    }
-}
-
-#[component]
-pub fn ConfigSelect(label: &'static str, draft: Draft<String>, options: &'static [&'static str]) -> impl IntoView {
-    view! {
-        <div class="config-field">
-            <label>{label}</label>
-            <select aria-label=label on:change=move |event| draft.change(event_target_value(&event))>
-                {options.iter().map(|&option| view! {
-                    <option value=option selected=move || draft.get() == option>{option}</option>
-                }).collect_view()}
-            </select>
         </div>
     }
 }

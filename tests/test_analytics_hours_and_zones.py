@@ -214,7 +214,7 @@ async def test_label_detail_counts_one_classifier_everywhere(client, storage):
     )
 
 
-@pytest.mark.parametrize("route", ["daily", "labels/Coyote"])
+@pytest.mark.parametrize("route", ["daily", "labels", "labels/Coyote", "heatmap", "detections"])
 @pytest.mark.parametrize("zone", ["Mars/Olympus", "", "../../etc/passwd", "/etc/localtime", "America", "x" * 300, "A\0"])
 async def test_an_unknown_zone_is_refused(client, route, zone):
     answer = await client.get(f"/api/v1/analytics/{route}", params={"tz": zone})

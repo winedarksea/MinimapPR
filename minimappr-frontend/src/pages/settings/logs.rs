@@ -137,7 +137,7 @@ pub fn ServerLogsView() -> impl IntoView {
     };
 
     view! {
-        <div class="page-stub">
+        <div class="settings-page">
             <div class="daily-toolbar">
                 <h2 style="margin:0">"Server logs"</h2>
                 <select

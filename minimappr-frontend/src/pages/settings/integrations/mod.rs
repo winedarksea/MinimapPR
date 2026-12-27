@@ -14,7 +14,7 @@ use leptos::prelude::*;
 #[component]
 pub fn IntegrationsView() -> impl IntoView {
     view! {
-        <div class="page-stub integrations-page">
+        <div class="settings-page integrations-page">
             <HassForm />
             <HassStatusCard />
         </div>
