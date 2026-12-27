@@ -290,7 +290,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "tcp_keepalive_idle_seconds",
         "tcp_keepalive_probe_interval_seconds",
         "tcp_keepalive_probe_count",
-        "shutdown_request_wait_seconds",
+        "shutdown_upload_wait_seconds",
         "cors_allow_origins",
         "cors_allow_credentials",
         "map_overlay_dir",

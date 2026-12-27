@@ -7,10 +7,12 @@ use crate::browser_time_zone::browser_time_zone;
 use crate::pages::analysis::count_basis::basis_name;
 use crate::pages::analysis::keyboard_place::FollowedLinks;
 use crate::url_encoding::{decode_path_part, encode_uri_component_pure};
+use leptos::html::ElementType;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_location, use_navigate};
 use leptos_router::NavigateOptions;
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
 
 pub const LABEL_HISTORY_PATH: &str = "/analysis/labels/";
 pub const HEATMAP_PATH: &str = "/analysis/heatmap";
@@ -117,8 +119,12 @@ impl AnalysisFilters {
         self.followed_links.focus_heading_when_shown(heading);
     }
 
-    pub fn focus_followed_link_when_shown(self, links: NodeRef<leptos::html::Div>) {
-        self.followed_links.focus_followed_link_when_shown(self.path.get_untracked(), links);
+    pub fn focus_followed_link_when_shown<E>(self, part: NodeRef<E>)
+    where
+        E: ElementType + 'static,
+        E::Output: AsRef<web_sys::Element> + JsCast + Clone + 'static,
+    {
+        self.followed_links.focus_followed_link_when_shown(self.path.get_untracked(), part);
     }
 
     /// Go to an address of this app as it is written. A click on a plain link
