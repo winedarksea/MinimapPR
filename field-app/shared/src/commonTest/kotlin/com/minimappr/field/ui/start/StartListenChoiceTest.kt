@@ -27,16 +27,16 @@ class StartListenChoiceTest {
     fun theButtonIsTheSameForEverySoundAndTheLineUnderItNamesThem() {
         fun choice(vararg chosen: FieldReportableSoundCategory) = startListenChoice(allOn, models(), chosen.toList())
         for (chosen in listOf(choice(birds), choice(drone), choice(drone, birds))) assertEquals("Start listening" to true, chosen.title to chosen.namesSounds)
-        assertEquals("Naming: birds", choice(birds).soundsText)
-        assertEquals("Naming: drones", choice(drone).soundsText)
-        assertEquals("Naming: birds and drones", choice(drone, birds).soundsText)
-        assertEquals("Naming: birds, drones and gunshots", choice(*FieldReportableSoundCategory.entries.toTypedArray()).soundsText)
+        assertEquals("Sounds to report: birds", choice(birds).soundsText)
+        assertEquals("Sounds to report: drones", choice(drone).soundsText)
+        assertEquals("Sounds to report: birds and drones", choice(drone, birds).soundsText)
+        assertEquals("Sounds to report: birds, drones and gunshots", choice(*FieldReportableSoundCategory.entries.toTypedArray()).soundsText)
     }
 
     @Test
     fun aKindWithoutAllItsModelsIsNotPromised() {
-        assertEquals("Naming: birds. Not ready: drones", startListenChoice(allOn, models(droneHead = FieldModelFileState.Missing), listOf(birds, drone)).soundsText)
-        assertEquals("Naming: drones. Not ready: birds", startListenChoice(allOn, models(birdnet = FieldModelFileState.Downloading(1, 2)), listOf(birds, drone)).soundsText)
+        assertEquals("Sounds to report: birds. Not ready: drones", startListenChoice(allOn, models(droneHead = FieldModelFileState.Missing), listOf(birds, drone)).soundsText)
+        assertEquals("Sounds to report: drones. Not ready: birds", startListenChoice(allOn, models(birdnet = FieldModelFileState.Downloading(1, 2)), listOf(birds, drone)).soundsText)
     }
 
     @Test
@@ -49,7 +49,7 @@ class StartListenChoiceTest {
         nothingReady.forEach {
             assertEquals("Listen without names", it.title)
             assertFalse(it.namesSounds)
-            assertEquals("Chosen: birds", it.soundsText)
+            assertEquals("Sounds to report: birds (not ready)", it.soundsText)
         }
     }
 }

@@ -45,6 +45,9 @@ class ToneGateConfig:
     # Each further level halves the share; the noise floor bounds them all.
     pulse_level_ratio: float
     level_count: int
+    # Another intermittent sound in the band can pulse more clearly than the
+    # alarm, so this many tones are followed.
+    followed_tone_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +85,22 @@ def _reference_frequencies_hz(band_low_hz: float, band_high_hz: float, sample_ra
     offsets_hz = bandwidth_hz * np.array(_REFERENCE_BIN_OFFSETS_IN_BANDWIDTHS)
     candidates = np.concatenate([band_low_hz - offsets_hz, band_high_hz + offsets_hz])
     usable = (candidates > 0.0) & (candidates < _HIGHEST_REFERENCE_SHARE_OF_SAMPLE_RATE * sample_rate_hz)
+    if not usable.any():
+        raise ValueError(
+            f"Alarm tone band {band_low_hz:g}-{band_high_hz:g} Hz leaves no reference frequency beside it "
+            f"at a sample rate of {sample_rate_hz} Hz; choose a narrower or lower band"
+        )
     return candidates[usable]
+
+
+def require_reference_below_band(band_low_hz: float, band_high_hz: float) -> None:
+    """Reject a band too wide for a reference frequency below it: whether one fits
+    above depends on each node's sample rate."""
+    if band_low_hz - min(_REFERENCE_BIN_OFFSETS_IN_BANDWIDTHS) * (band_high_hz - band_low_hz) <= 0.0:
+        raise ValueError(
+            f"Alarm tone band {band_low_hz:g}-{band_high_hz:g} Hz is too wide: "
+            "its high edge must be below three times its low edge"
+        )
 
 
 def _energy_per_frame_and_bin(
@@ -103,14 +121,10 @@ def _energy_per_frame_and_bin(
 
 def _hysteresis_state(envelope: np.ndarray, turn_on_level: float, turn_off_level: float) -> np.ndarray:
     """On from ``turn_on_level``, off below ``turn_off_level``: no chatter at pulse edges."""
-    may_turn_on = (envelope >= turn_on_level).tolist()
-    may_stay_on = (envelope >= turn_off_level).tolist()
-    state = np.zeros(envelope.size, dtype=bool)
-    on = False
-    for frame, (turns_on, stays_on) in enumerate(zip(may_turn_on, may_stay_on)):
-        on = stays_on if on else turns_on
-        state[frame] = on
-    return state
+    # Between the two levels the state is that of the last frame outside them.
+    decides = (envelope >= turn_on_level) | (envelope < turn_off_level)
+    last_deciding_frame = np.maximum.accumulate(np.where(decides, np.arange(envelope.size), -1))
+    return (last_deciding_frame >= 0) & (envelope[last_deciding_frame] >= turn_on_level)
 
 
 def band_energy(samples: np.ndarray, sample_rate_hz: int, config: ToneGateConfig) -> BandEnergy | None:
@@ -133,20 +147,28 @@ def band_energy(samples: np.ndarray, sample_rate_hz: int, config: ToneGateConfig
     )
 
 
-def follow_steady_tone(band: BandEnergy) -> FollowedTone:
-    """Follow the band's clearest pulsing tone."""
+def follow_steady_tones(band: BandEnergy, config: ToneGateConfig) -> Iterator[FollowedTone]:
+    """The band's clearest pulsing tones, clearest first.
+
+    Only bins clearer than both neighbours: a loud sound also shows in the bins
+    beside its own, which would take the place of a quieter alarm.
+    """
     background_levels, pulse_levels = (
         np.percentile(band.tone_energy, [_BACKGROUND_PERCENTILE, _PULSE_PERCENTILE], axis=0) + _EPSILON
     )
-    followed_bin = int(np.argmax(pulse_levels / background_levels))
-    return FollowedTone(
-        tone_energy=band.tone_energy[:, followed_bin],
-        reference_energy=band.reference_energy,
-        background_level=float(background_levels[followed_bin]),
-        pulse_level=float(pulse_levels[followed_bin]),
-        tone_hz=float(band.tone_hz[followed_bin]),
-        hop_seconds=band.hop_seconds,
-    )
+    clearness = pulse_levels / background_levels
+    beside_first_and_last = np.pad(clearness, 1, constant_values=-np.inf)
+    is_peak = (clearness >= beside_first_and_last[:-2]) & (clearness >= beside_first_and_last[2:])
+    peaks_clearest_first = sorted(np.flatnonzero(is_peak), key=lambda peak: -clearness[peak])
+    for tone_bin in peaks_clearest_first[: config.followed_tone_count]:
+        yield FollowedTone(
+            tone_energy=band.tone_energy[:, tone_bin],
+            reference_energy=band.reference_energy,
+            background_level=float(background_levels[tone_bin]),
+            pulse_level=float(pulse_levels[tone_bin]),
+            tone_hz=float(band.tone_hz[tone_bin]),
+            hop_seconds=band.hop_seconds,
+        )
 
 
 def gate_states(tone: FollowedTone, config: ToneGateConfig) -> Iterator[np.ndarray]:

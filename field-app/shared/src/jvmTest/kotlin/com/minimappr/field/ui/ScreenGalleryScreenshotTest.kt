@@ -33,6 +33,7 @@ import com.minimappr.field.session.entry.JoinTarget
 import com.minimappr.field.session.entry.SessionCompatibility
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.ui.live.LiveScreenUiFixtures
+import com.minimappr.field.ui.live.wordsBrokenInside
 import com.minimappr.field.ui.settings.FakeFieldModelStore
 import com.minimappr.field.ui.settings.FieldSettingsTestTags
 import com.minimappr.field.ui.start.FakeSessionEntryCoordinator
@@ -44,6 +45,7 @@ import com.minimappr.field.ui.start.startFlowTestServices
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val PHONE_WIDTH_DP = 360
@@ -54,7 +56,8 @@ private const val PIXELS_PER_DP = 2f
 /**
  * Every main screen in both themes and three text sizes, as
  * `shared/build/ui-gallery/screen-theme-font.png`, for people to look at and
- * compare between builds; nothing compares the pictures.
+ * compare between builds; nothing compares the pictures. The one thing it
+ * checks itself is that no word is broken inside.
  */
 class ScreenGalleryScreenshotTest {
     private val outputDirectory = File("build/ui-gallery").apply { mkdirs() }
@@ -78,6 +81,7 @@ class ScreenGalleryScreenshotTest {
         fontScales: List<Float> = listOf(1f, 1.3f, 2f),
         show: SkikoComposeUiTest.(Drawn) -> Unit = {},
     ) {
+        val brokenWords = mutableSetOf<String>()
         for (theme in listOf(SystemTheme.Light, SystemTheme.Dark)) for (fontScale in fontScales) {
             runSkikoComposeUiTest(Size(PHONE_WIDTH_DP * PIXELS_PER_DP, heightDp * PIXELS_PER_DP), Density(PIXELS_PER_DP, fontScale)) {
                 val coordinator = FakeSessionEntryCoordinator(entryState, relayMissing)
@@ -90,10 +94,12 @@ class ScreenGalleryScreenshotTest {
                 waitForIdle()
                 show(Drawn(harness, coordinator, permissions))
                 waitForIdle()
+                brokenWords += wordsBrokenInside().map { "$screen $fontScale: $it" }
                 val file = File(outputDirectory, "$screen-${theme.name.lowercase()}-$fontScale.png")
                 assertTrue(ImageIO.write(captureToImage().toAwtImage(), "png", file), "no PNG writer for $file")
             }
         }
+        assertEquals(emptySet(), brokenWords)
     }
 
     private fun SkikoComposeUiTest.tap(testTag: String) {

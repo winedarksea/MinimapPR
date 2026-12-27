@@ -46,7 +46,9 @@ window, and reports an alarm only if new audio is part of it.
 
 `t3t4_alarm` listens for tones between 2.7 and 4 kHz
 (`MINIMAPPR_T3T4_TONE_BAND_LOW_HZ` / `_HIGH_HZ`) in three patterns, each of which must
-repeat three times in the window (`MINIMAPPR_T3T4_MIN_REPEATS`):
+repeat three times in the window (`MINIMAPPR_T3T4_MIN_REPEATS`). The server refuses to start
+if the band's high edge is three times its low edge or more, which older versions accepted:
+the detector needs a reference frequency below the band.
 
 | Label | Signal | Pattern |
 |---|---|---|
@@ -58,9 +60,13 @@ For the 0.5 s patterns the on/off threshold is a share of the pulse energy, neve
 noise floor bound (`MINIMAPPR_T3T4_PULSE_LEVEL_RATIO`, default `0.4`; a half and a quarter
 of it are tried too), so an echo or a background that gets louder does not hide the pauses.
 Three carbon monoxide groups span 12.3 s, so they always fit the 21 s window.
+The four clearest pulsing tones in the band are checked, so an alarm is still heard beside up
+to three other intermittent sounds, such as birds. In simulations a sound as loud as a 0.5 s
+pattern hid it when less than 75 Hz away in pitch, and a 14-28 dB louder one when less than
+150 Hz away.
 
 Not detected: 520 Hz sounders; a carbon monoxide alarm after its first four minutes, when
-the pause may grow to 60 s; a smoke alarm that sounds only three cycles and stops.
+the pause may grow to 60 s; an alarm of fewer than three full cycles within one window.
 
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —

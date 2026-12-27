@@ -2,17 +2,20 @@
 
 package com.minimappr.field.ui.start
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -60,11 +63,28 @@ class StartScreenUiTest {
             assertTrue(smaller.boundsInRoot.top >= listen.boundsInRoot.bottom, "$tag is below Listen")
             assertTrue(smaller.size.height < listen.size.height, "$tag is smaller than Listen")
         }
-        val sounds = onNodeWithTag(StartFlowTestTags.START_SOUNDS).assertIsDisplayed().assertTextContains("Naming: birds").fetchSemanticsNode()
+        val sounds = onNodeWithTag(StartFlowTestTags.START_SOUNDS).assertIsDisplayed().assertTextContains("Sounds to report: birds").fetchSemanticsNode()
         assertTrue(sounds.boundsInRoot.top >= listen.boundsInRoot.bottom, "the sounds are under Listen")
         onNodeWithTag(StartFlowTestTags.START_BANNER).assertDoesNotExist()
         onNodeWithTag(StartFlowTestTags.START_SOLO).performClick()
         assertEquals(listOf<SessionEntryRequest>(SessionEntryRequest.Solo), coordinator.startedRequests)
+    }
+
+    @Test
+    fun theSettingsGearIsRightOfTheTitleAtEveryTextSize() {
+        val places = listOf(1f, 1.3f, 2f).map { fontScale ->
+            lateinit var place: Rect
+            runSmallPhoneUiTest(fontScale) {
+                showStart(ready)
+                val gear = onNodeWithTag(StartFlowTestTags.START_SETTINGS).assertIsDisplayed().assertContentDescriptionEquals("Settings").fetchSemanticsNode()
+                val title = onNodeWithText("MinimapPR Field").fetchSemanticsNode()
+                assertTrue(title.boundsInRoot.right <= gear.boundsInRoot.left, "beside the title at $fontScale")
+                assertTrue(title.boundsInRoot.center.y in gear.boundsInRoot.top..gear.boundsInRoot.bottom, "on its line at $fontScale")
+                place = gear.boundsInRoot
+            }
+            place
+        }
+        assertEquals(1, places.map { it.left }.toSet().size, "$places")
     }
 
     @Test

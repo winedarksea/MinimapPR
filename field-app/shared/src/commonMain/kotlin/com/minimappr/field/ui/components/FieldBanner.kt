@@ -70,7 +70,7 @@ fun FieldBanner(
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
             action?.let {
-                FieldButton(it.label, FieldButtonRole.SECONDARY, it.onClick, Modifier.testTag(it.testTag))
+                FieldButton(it.label, FieldButtonRole.SECONDARY, it.onClick, Modifier.testTag(it.testTag), onMessage = toneColors)
             }
         }
     }

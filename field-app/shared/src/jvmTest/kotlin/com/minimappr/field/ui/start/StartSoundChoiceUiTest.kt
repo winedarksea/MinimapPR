@@ -51,7 +51,7 @@ class StartSoundChoiceUiTest {
         for (fontScale in listOf(1f, 1.3f, 2f)) runSmallPhoneUiTest(fontScale) {
             val services = openStart()
             onNode(hasText("Start listening") and hasClickAction()).assertIsDisplayed()
-            val sounds = onNode(hasText("Naming: birds") and hasClickAction()).performScrollTo().assertIsDisplayed()
+            val sounds = onNode(hasText("Sounds to report: birds") and hasClickAction()).performScrollTo().assertIsDisplayed()
             val spoken = sounds.fetchSemanticsNode().config
             assertEquals(Role.Button, spoken[SemanticsProperties.Role])
             assertEquals("change the sounds", spoken[SemanticsActions.OnClick].label)
@@ -67,19 +67,19 @@ class StartSoundChoiceUiTest {
             onNode(hasContentDescriptionExactly("Back")).performClick()
             waitForIdle()
             onNodeWithTag(StartFlowTestTags.START_SCREEN).assertIsDisplayed()
-            onNode(hasText("Naming: birds and drones") and hasClickAction()).assertExists()
+            onNode(hasText("Sounds to report: birds and drones") and hasClickAction()).assertExists()
         }
     }
 
     @Test
     fun aChosenSoundWhoseModelIsMissingIsSaidNotToBeReady() = runSmallPhoneUiTest(fontScale = 1.3f) {
         openStart(yamnet = FieldModelFileState.Missing)
-        onNode(hasText("Naming: birds") and hasClickAction()).performScrollTo().performClick()
+        onNode(hasText("Sounds to report: birds") and hasClickAction()).performScrollTo().performClick()
         waitForIdle()
         switchDrones()
         onNode(hasContentDescriptionExactly("Back")).performClick()
         waitForIdle()
-        onNode(hasText("Naming: birds. Not ready: drones") and hasClickAction()).assertExists()
+        onNode(hasText("Sounds to report: birds. Not ready: drones") and hasClickAction()).assertExists()
         assertNothingCutOffAndEveryTargetLargeEnough()
     }
 }

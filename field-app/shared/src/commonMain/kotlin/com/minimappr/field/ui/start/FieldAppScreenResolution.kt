@@ -76,7 +76,7 @@ sealed interface FieldAppBackAction {
     /** Preparing: abandon the start. Failed: dismiss back to the choice that failed. Both are `SessionEntryActions.cancel()`. */
     data object CancelSessionEntry : FieldAppBackAction
 
-    /** The list was read: the same as its Done. */
+    /** The list was read: the same as its Back. */
     data object DismissHeardSession : FieldAppBackAction
 
     /** Live, a chirp-lab run and the Start root: the platform handles it (leaving the app keeps a run going in its service). */

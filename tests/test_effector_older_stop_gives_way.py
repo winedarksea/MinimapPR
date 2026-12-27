@@ -16,8 +16,8 @@ from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkCameraErr
 from minimappr.core.effectors.reolink_ptz import ReolinkMovementConfig
 from tests.effector_test_helpers import motor_operations, reolink_camera_manager
 
-_STOP_TIMEOUT_SECONDS = 0.2
-_ALL_ATTEMPTS_SECONDS = 3 * _STOP_TIMEOUT_SECONDS + 0.2
+_STOP_REPEAT_SECONDS = 0.2
+_ALL_ATTEMPTS_SECONDS = 3 * _STOP_REPEAT_SECONDS + 0.2
 
 
 def _with_time_limit(camera):
@@ -36,8 +36,11 @@ async def slow_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     driver = manager._runtimes["cam-1"].driver
     # The fake transport itself knows no time limits.
     driver._client._http = httpx.AsyncClient(transport=httpx.MockTransport(_with_time_limit(camera)))
-    driver._client._config = ReolinkHttpConfig(stop_timeout_seconds=_STOP_TIMEOUT_SECONDS)
-    camera.answer_delays["Stop"] = 2 * _STOP_TIMEOUT_SECONDS
+    driver._client._config = ReolinkHttpConfig(
+        stop_repeat_after_seconds=_STOP_REPEAT_SECONDS, stop_answer_limit_seconds=3 * _STOP_REPEAT_SECONDS
+    )
+    # Never heard in time, although the camera obeys.
+    camera.answer_delays["Stop"] = 5 * _STOP_REPEAT_SECONDS
     camera.commands.clear()
     yield manager, camera, driver
     camera.answer_delays.clear()
@@ -87,7 +90,7 @@ async def test_a_status_read_does_not_send_an_older_failed_stop_into_a_new_hold(
     stop = asyncio.create_task(manager.stop_movement("cam-1"))
     # The last attempt is on its way when the hold begins.
     await _until_ordered(camera, "Stop", 3)
-    holding = asyncio.create_task(_keep_holding(manager, 2 * _STOP_TIMEOUT_SECONDS))
+    holding = asyncio.create_task(_keep_holding(manager, 2 * _STOP_REPEAT_SECONDS))
     assert (await stop).status == "FAILED"
     assert not holding.done()
     await driver.get_status()
@@ -173,7 +176,7 @@ async def test_a_start_without_an_answer_does_not_hold_the_older_stop_back_for_l
 @pytest.mark.asyncio
 async def test_a_stop_that_is_confirmed_during_a_newer_hold_does_not_wait_for_it(slow_stops) -> None:
     manager, camera, driver = slow_stops
-    camera.answer_delays["Stop"] = _STOP_TIMEOUT_SECONDS / 2
+    camera.answer_delays["Stop"] = _STOP_REPEAT_SECONDS / 2
     stop = asyncio.create_task(manager.stop_movement("cam-1"))
     await _until_ordered(camera, "Stop")
     await _keep_holding(manager, 0.4)

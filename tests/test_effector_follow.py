@@ -31,6 +31,7 @@ from tests.follow_scene import (  # noqa: F401
     EFFECTOR,
     effector_status,
     ended_row,
+    expire_tracks_after,
     FOLLOW,
     movement_state,
     newest_row,
@@ -305,6 +306,8 @@ def test_the_track_is_lost(server: TestClient, camera, track) -> None:
     start_following(server, camera)
     if track is not None:
         put_track(server, 60.0, **track)
+    else:
+        expire_tracks_after(1.0)
     assert_ended(server, camera, "track_lost")
 
 
@@ -332,6 +335,8 @@ def test_the_track_becomes_direction_only(server: TestClient, camera) -> None:
 
 
 def test_an_update_that_does_not_say_how_it_was_measured_is_not_aimed_at(server: TestClient, camera) -> None:
+    # Read by the session when it starts, so it has to leave a slow computer time for that.
+    expire_tracks_after(8.0)
     start_following(server, camera)
     already = len(camera.starts)
     put_track(server, 60.0, range_mode=None)
@@ -348,6 +353,7 @@ def test_an_update_that_does_not_say_how_it_was_measured_is_not_aimed_at(server:
 def test_another_track_of_the_same_species_does_not_take_over(server: TestClient, camera) -> None:
     start_following(server, camera)
     already = len(camera.starts)
+    expire_tracks_after(1.0)
     while newest_row(server)["running"]:
         put_track(server, 60.0, id="trk-2")
         time.sleep(0.1)

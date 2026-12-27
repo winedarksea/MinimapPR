@@ -21,6 +21,7 @@ import com.minimappr.field.ui.phoneName
 data class LiveHeadlineCall(
     val callId: ULong,
     val labelId: UInt,
+    val category: FieldReportableSoundCategory,
     val commonName: String,
     val score: Float?,
     /** When the call was captured; null without a session clock or before the call can be placed on it. */
@@ -68,13 +69,15 @@ internal fun FieldSessionPicture.namedCall(
     regional: FieldRegionalPicture,
     categories: Set<FieldReportableSoundCategory>,
 ): LiveHeadlineCall? {
-    val labelId = call.labelId?.takeIf { names.isHeadlineEligible(it, categories) } ?: return null
+    val labelId = call.labelId ?: return null
+    val category = names.headlineCategory(labelId)?.takeIf { it in categories } ?: return null
     val captureNs = capturedSessionTimeNs?.takeIf { sessionTimeNs != null }
     val heardByNodeIds = call.heardByNodeIds.distinct().sorted()
     val bearing = coupleBearings.firstOrNull { it.callId == call.callId }
     return LiveHeadlineCall(
         callId = call.callId,
         labelId = labelId,
+        category = category,
         commonName = names.commonNameOrId(labelId),
         score = call.bestScore,
         captureSessionTimeNs = captureNs,
@@ -92,13 +95,17 @@ internal fun FieldSessionPicture.namedCall(
 fun FieldServiceStatus.headlineCall(configuration: FieldLiveViewConfiguration): LiveHeadlineCall? =
     session?.picture?.headlineCall(sessionSpeciesNames(), configuration, regional, session.callCaptureTimesNs, headlineSoundCategories())
 
-/** Birds even before the session's settings have arrived, when their calls may already have. */
+/**
+ * What the session reports, which can be without birds: YAMNet says "Bird"
+ * also when it runs for gunshots. Birds until a joiner has the host's
+ * settings, when their calls may already have come.
+ */
 fun FieldServiceStatus.headlineSoundCategories(): Set<FieldReportableSoundCategory> =
-    session?.sessionSettings?.reportableSoundCategories.orEmpty().toSet() + FieldReportableSoundCategory.BIRDS
+    session?.sessionSettings?.reportableSoundCategories?.toSet() ?: setOf(FieldReportableSoundCategory.BIRDS)
 
-/** Shared with any list that must match the headline's privacy rule. */
-fun FieldSpeciesNameLookup.isHeadlineEligible(labelId: UInt?, categories: Set<FieldReportableSoundCategory>): Boolean =
-    soundCategory(labelId).reportableSoundCategory() in categories && !isHumanVoice(labelId)
+/** Null for a voice, whatever else it is, and for a sound that cannot be chosen. */
+private fun FieldSpeciesNameLookup.headlineCategory(labelId: UInt): FieldReportableSoundCategory? =
+    soundCategory(labelId).reportableSoundCategory().takeUnless { isHumanVoice(labelId) }
 
 /** "12 s ago", or "received, time unknown". */
 fun LiveHeadlineCall.timeText(): String = ageSeconds?.let(LiveUserFacingText::age) ?: LiveUserFacingText.RECEIVED_TIME_UNKNOWN

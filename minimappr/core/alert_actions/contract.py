@@ -96,6 +96,13 @@ class AlertActionHandler(Protocol):
         """
         ...
 
+    def still_stands(self, target_id: str | None, state_at_arrival: Any) -> bool:
+        """False when the running request with this state was overruled and will do nothing more.
+
+        The same request is then a new wish, not a second click.
+        """
+        ...
+
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
     ) -> ActionOutcome | OngoingAction:

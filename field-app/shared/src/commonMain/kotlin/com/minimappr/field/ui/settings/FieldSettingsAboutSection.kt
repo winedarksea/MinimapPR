@@ -38,7 +38,7 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
             Text(FieldSettingsUserFacingText.OPEN_SOURCE_LIBRARIES, style = MaterialTheme.typography.titleSmall)
             state.libraryNotices.forEach { notice ->
                 Text("${notice.libraryName} — ${notice.licenceKind.displayName}", style = MaterialTheme.typography.bodyMedium)
-                Text("${notice.copyrightNotice}. ${notice.sourceUrl}", style = MaterialTheme.typography.bodySmall)
+                Text("${notice.copyrightNotice}. ${notice.sourceUrl.wrappableAtUrlParts()}", style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
             state.libraryNotices.map { it.licenceKind }.distinct().forEach { kind -> LicenceTextExpander(kind) }
@@ -56,6 +56,9 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
         }
     }
 }
+
+/** An address wider than a phone wraps after its slashes and dots instead of inside a word. */
+private fun String.wrappableAtUrlParts(): String = replace(Regex("[/.]"), "$0\u200B")
 
 /** Full licence text, collapsed by default (the Apache text is ~10 kB). Expansion is view-only state. */
 @Composable

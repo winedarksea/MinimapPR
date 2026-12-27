@@ -19,9 +19,6 @@ from minimappr.core.effectors.reolink_http import ReolinkPosition
 class MotorCountMonitorConfig:
     # Measured motor speeds repeat to within a few percent.
     speed_margin: float = 1.15
-    # A count can be this much older or newer than the time between two answers suggests:
-    # requests take 0.2 to 0.45 s, and a status poll can overlap with the aiming loop's reads.
-    answer_age_spread_seconds: float = 0.35
     # The camera may still act on a command, or coast, this long after it was answered.
     command_tail_seconds: float = 0.8
     moving_slack_counts: int = 40
@@ -31,6 +28,7 @@ class MotorCountMonitorConfig:
 class MotorCountMonitor:
     def __init__(self, config: MotorCountMonitorConfig | None = None) -> None:
         self._config = config or MotorCountMonitorConfig()
+        # With the time when it was asked for.
         self._last: tuple[ReolinkPosition, float] | None = None
         self._moving = False
         self._active_until = float("-inf")
@@ -49,18 +47,26 @@ class MotorCountMonitor:
     def trust_again(self) -> None:
         self.jumped = False
 
-    def observe(self, position: ReolinkPosition, now: float) -> bool:
-        """True when this reading cannot follow from the last one."""
-        previous, self._last = self._last, (position, now)
+    def observe(self, position: ReolinkPosition, *, asked: float, answered: float) -> bool:
+        """True when this reading cannot follow from the last one.
+
+        The camera read its count at an unknown moment between the two times. With a slow
+        camera or server they are seconds apart, which must not look like a shift.
+        """
+        previous = self._last
+        if previous is not None and asked < previous[1]:
+            # Overtaken by the answer to a later question, which already tells of any shift.
+            return False
+        self._last = (position, asked)
         active = self._moving or (previous is not None and self._active_until >= previous[1])
         speed = self._fastest_speed
-        if not self._moving and now >= self._active_until:
+        if not self._moving and asked >= self._active_until:
             self._fastest_speed = 0
         if previous is None:
             return False
-        last_position, last_seen = previous
+        last_position, last_asked = previous
         jumped = any(
-            abs(axis.error(before, after)) > self._largest_change(axis, active, speed, now - last_seen)
+            abs(axis.error(before, after)) > self._largest_change(axis, active, speed, answered - last_asked)
             for axis, before, after in (
                 (PAN_AXIS, last_position.pan_counts, position.pan_counts),
                 (TILT_AXIS, last_position.tilt_counts, position.tilt_counts),
@@ -72,5 +78,4 @@ class MotorCountMonitor:
     def _largest_change(self, axis: PtzAxis, active: bool, speed: int, seconds: float) -> float:
         if not active:
             return self._config.resting_slack_counts
-        turning_seconds = seconds + self._config.answer_age_spread_seconds
-        return self._config.moving_slack_counts + self._config.speed_margin * axis.rate(speed) * turning_seconds
+        return self._config.moving_slack_counts + self._config.speed_margin * axis.rate(speed) * seconds
