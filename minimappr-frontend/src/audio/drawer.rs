@@ -1,6 +1,7 @@
+use crate::audio::drawer_focus::DrawerFocus;
 use crate::audio::drawer_history::close_with_browser_back;
 use crate::audio::detection_analysis::DetectionAudioAnalysisView;
-use crate::state::AppState;
+use crate::state::{AppState, CopItemKind, CopSelection};
 use leptos::prelude::*;
 use leptos_router::hooks::use_location;
 
@@ -29,10 +30,15 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
     });
 
     // Without the focus, Tab walks through the covered page first and Escape does nothing.
+    let shown_item = Signal::derive(move || {
+        let call = selected_detection_id.get().map(|id| CopSelection::new(CopItemKind::Detection, id));
+        call.or_else(|| selected_track_id.get().map(|id| CopSelection::new(CopItemKind::Track, id)))
+    });
+    let focus = DrawerFocus::return_when_closed(is_open, shown_item);
     let panel = NodeRef::<leptos::html::Aside>::new();
     Effect::new(move |_| {
         if let Some(panel) = panel.get() {
-            let _ = panel.focus();
+            focus.move_into(&panel);
         }
     });
 

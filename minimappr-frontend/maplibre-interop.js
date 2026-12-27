@@ -14,6 +14,8 @@
   // Set while the heatmap page has the map (`map-heatmap-page.js`).
   let _heatmapPage = null;
   let _liveMapHasNoCamera = false;
+  // From the first movement by a person or to something on: then it stays where it is left, also over other pages.
+  let _liveMapHasItsPlace = false;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
   let _copHighlightData = { type: "FeatureCollection", features: [] };
@@ -479,6 +481,11 @@
 
   function init(lat, lon, zoom) {
     closeHeatmapPage();
+    if (_liveMapHasItsPlace && ensureMap()) {
+      const center = _map.getCenter();
+      placeMap(center.lat, center.lng, _map.getZoom());
+      return;
+    }
     placeMap(lat, lon, zoom);
     if (_liveMapHasNoCamera && ensureMap()) _map.jumpTo({ center: [lon, lat], zoom });
     _liveMapHasNoCamera = false;
@@ -541,6 +548,10 @@
     installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", openMapPointMenu);
     _map.on("resize", aimAgainAtPanGoal);
+    // Only a person's movement has an event of the page behind it.
+    _map.on("movestart", function (event) {
+      if (event.originalEvent && !_heatmapPage) _liveMapHasItsPlace = true;
+    });
     showMapPointPicking();
   }
 
@@ -1048,6 +1059,7 @@
   function panTo(lat, lon) {
     const map = ensureMap();
     if (!map) return;
+    _liveMapHasItsPlace = true;
     // Ends the movement before it, and with that its goal.
     map.panTo([lon, lat], { duration: 500 });
     _panGoal = { lat, lon };
@@ -1587,6 +1599,7 @@
   function fitMapToZoneDraft() {
     if (!_zoneDraft || !_zoneDraft.map || _zoneDraft.points.length === 0) return;
     const map = _zoneDraft.map;
+    _liveMapHasItsPlace = true;
     const bounds = new maplibregl.LngLatBounds();
     _zoneDraft.points.forEach(function (point) { bounds.extend([point[1], point[0]]); });
     const free = freeMapBox(map);
@@ -1606,7 +1619,7 @@
   }
 
   globalThis.mapInterop = {
-    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, panTo, flyTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, flyTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,

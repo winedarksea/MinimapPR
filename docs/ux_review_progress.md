@@ -771,6 +771,11 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 17. A warning that is not on the screen has a mark on the panel switcher, with a text for screen readers; nothing moves when it comes. A tap on the shown panel brings the warning into view.
 18. In a low window with a mouse (844 × 390) "Stop all" is in view from two moving cameras on. A finger can scroll the Stop buttons at their right edge without stopping a camera.
 19. A panel is found where it was left also after a visit to another page.
+20. On a phone the item selected before is one line on Alerts and Nodes. A tap on it opens the details, the arrow closes them again; an item chosen there shows its details at once. The line names every kind of item (call, track, bird, alert, node, camera, zone, one that is not in the lists) and has a mark when it is not updating.
+21. A finger that starts within 38 px of the window's edge scrolls the Stop buttons and stops nothing, whatever its size (Chromium gives a button touches that miss it by up to 16 px). The same distance is kept beside "Stop all".
+22. The live map centres itself only on the first visit. After Review and the heatmap page it has the place and zoom it was left with. A map that somebody has moved never centres itself, also when the first record comes later.
+23. A panel is found where it was left after the phone was turned and back, from either position.
+24. Closing the audio drawer (Escape, Close, browser Back) returns the focus to the button that opened it, or to the row of the call when that button is gone. A panel chosen over the open drawer keeps the focus.
 
 **What it provides.** A phone is a window under 820 px, or a phone on its side: under 1024 px wide, at most 500 px high, with a coarse pointer.
 `src/shell/phone_window.rs` has the condition and `is_phone_window()`; its tests compare it with the styles. (A tablet with its keyboard open
@@ -784,10 +789,14 @@ All panels stay in the page; `data-live-map-panel` on `.cop-workspace` says whic
 | `workspace/live_map_panels.rs` | `use_shown_live_map_panel().show(LiveMapPanel::Map)`: call it where something on the map, or in a list, is to be seen next. Wider windows ignore it. |
 | `workspace/panel_switcher.rs` | The bar at the bottom of `/cop`. The strips with Stop lie above it, and both take room of their own below the page. |
 | `map/map_point_button.rs` | "Map point", then a tap: the menu that a right click opens. |
+| `inspector/one_line.rs` | Whether the selected item is one line on a phone. Any new selection opens it. |
+| `audio/drawer_focus.rs` | Where the focus goes when the audio drawer closes. |
 | `audio/drawer_history.rs` | `close_with_browser_back(is_open)`: gives something that covers the page a history entry of its own, so that Back closes it. |
 
 In a spec: `showPanel(page, "Alerts")` from `tests/ux/support/live-map-panels.js` before using a panel; it does nothing in a wide window.
 `tests/ux/support/phone-page.js` has `expectReachable`, `smallTargets` and cameras that follow a track.
+Known limit of condition 17: the mark knows only whether the warning is scrolled away, not whether the Layers panel or the selected item covers it.
+The browser tells a page what is out of view, not what is covered; the page would have to test points of the warning again and again.
 At exactly 820 px the older layout with the centre over the docks remains, because condition 7 asks for no change there.
 
 ## Wave 4
