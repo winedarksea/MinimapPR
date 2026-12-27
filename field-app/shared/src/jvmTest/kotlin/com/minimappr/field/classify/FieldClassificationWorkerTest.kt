@@ -1,6 +1,7 @@
 package com.minimappr.field.classify
 
 import com.minimappr.field.FieldClassifierConfiguration
+import com.minimappr.field.capture.DropWhileBusyBackpressureGate
 import com.minimappr.field.json.JsonObjectBuilder
 import com.minimappr.field.recording.FieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventTypes
@@ -16,6 +17,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class FieldClassificationWorkerTest {
     private val awaitSeconds = 5L
@@ -94,6 +99,53 @@ class FieldClassificationWorkerTest {
         assertTrue(worker.offerWindow(windowKey(192_000)) { FloatArray(16) })
         assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
         assertEquals(2, worker.status.value.acceptedWindowCount)
+    }
+
+    /** Whoever sees "not in flight" may offer at once; here that is the status change itself. */
+    @Test
+    fun aWindowOfferedAsSoonAsTheStatusIsIdleIsAccepted() = runBlocking {
+        val worker = startWorker(FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) }))
+        val acceptedOnIdle = LinkedBlockingQueue<Boolean>()
+        // Unconfined: runs inside the worker's own status update.
+        val watching = launch(Dispatchers.Unconfined) {
+            worker.status.first { it.acceptedWindowCount == 1L && !it.windowInFlight }
+            acceptedOnIdle.put(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+        }
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertEquals(true, acceptedOnIdle.poll(awaitSeconds, TimeUnit.SECONDS), "accepted although the first window has only just ended")
+        watching.join()
+    }
+
+    /** The next window arrives between the end of one and its status. */
+    @Test
+    fun theEndOfAWindowNeverHidesTheNextOne() {
+        val secondInFlight = CountDownLatch(1)
+        val finishSecond = CountDownLatch(1)
+        lateinit var worker: FieldClassificationWorker
+        val gate = object : DropWhileBusyBackpressureGate() {
+            override fun release() {
+                super.release()
+                if (acceptedWindowCount == 1L) assertTrue(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+            }
+        }
+        var windows = 0
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, beforeClassify = {
+            windows += 1
+            if (windows == 2) {
+                secondInFlight.countDown()
+                finishSecond.await(awaitSeconds, TimeUnit.SECONDS)
+            }
+        }, scoreWindow = { listOf(robin) })
+        worker = FieldClassificationWorker(
+            FieldClassifierChainPlanSource.fixed(FieldClassifierChainPlan.birdnetOnly(configuration.reportScoreThreshold.toDouble())),
+            { FieldClassifierChainStage.Species(classifier) }, configuration, eventLog = events, backpressureGate = gate,
+        ).also { this.worker = it }
+        worker.start()
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertTrue(secondInFlight.await(awaitSeconds, TimeUnit.SECONDS))
+        assertTrue(worker.status.value.windowInFlight, "the second window is being classified")
+        finishSecond.countDown()
+        assertTrue(awaitCondition { !worker.status.value.windowInFlight })
     }
 
     @Test

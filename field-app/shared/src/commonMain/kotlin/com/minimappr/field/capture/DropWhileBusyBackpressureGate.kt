@@ -16,13 +16,16 @@ import kotlinx.atomicfu.atomic
  * Never put this in front of the rolling buffer: capture blocks must all
  * reach it or clip timing breaks. It guards only work that may be skipped.
  */
-class DropWhileBusyBackpressureGate {
+open class DropWhileBusyBackpressureGate {
     private val windowInFlight = atomic(false)
     private val acceptedWindowCounter = atomic(0L)
     private val droppedWindowCounter = atomic(0L)
 
     val acceptedWindowCount: Long get() = acceptedWindowCounter.value
     val droppedWindowCount: Long get() = droppedWindowCounter.value
+
+    /** Between a successful [tryAcquire] and its [release]. */
+    val isBusy: Boolean get() = windowInFlight.value
 
     /** True when the caller owns the stage and must call [release]. */
     fun tryAcquire(): Boolean {
@@ -34,7 +37,8 @@ class DropWhileBusyBackpressureGate {
         return false
     }
 
-    fun release() {
+    /** Open so that a test can act at the very moment the stage is free. */
+    open fun release() {
         check(windowInFlight.compareAndSet(expect = true, update = false)) { "release without acquire" }
     }
 }
