@@ -4,6 +4,7 @@ package com.minimappr.field.ui.start
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -52,6 +53,8 @@ internal class StartFlowUiHarness(
     /** What the app is drawn in, such as a theme. */
     private val surroundings: @Composable (app: @Composable () -> Unit) -> Unit = { it() },
 ) {
+    private var handledBack: (() -> Unit)? = null
+
     var serviceStatus by mutableStateOf(FieldServiceStatus())
     private var savedState by mutableStateOf(SaveableStateRegistry(null) { true })
     private var isShown by mutableStateOf(true)
@@ -61,11 +64,18 @@ internal class StartFlowUiHarness(
             if (isShown) {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides savedState) {
                     surroundings {
-                        FieldApp(serviceStatus, ffiSurfaceVersion = 0, discoveredHosts = emptyList(), actions = FieldAppActions(), services = services)
+                        FieldApp(serviceStatus, ffiSurfaceVersion = 0, discoveredHosts = emptyList(), actions = FieldAppActions(), services = services,
+                            platformBackHandler = { enabled, onBack -> SideEffect { handledBack = onBack.takeIf { enabled } } })
                     }
                 }
             }
         }
+    }
+
+    /** The phone's own Back gesture or button. */
+    fun systemBack() {
+        test.runOnIdle { checkNotNull(handledBack) { "the app leaves Back to Android here" }() }
+        test.waitForIdle()
     }
 
     fun rotate() {

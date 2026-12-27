@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** What the fixed bar says. [phonesText] is null while there is no session to count phones in. */
@@ -84,9 +84,7 @@ internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarAction
                 )
                 bar.phonesText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(LiveScreenTestTags.PHONE_COUNT)) }
             }
-            Button(onClick = actions.onStop, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(LiveScreenTestTags.STOP)) {
-                Text(LiveUserFacingText.STOP)
-            }
+            FieldButton(LiveUserFacingText.STOP, FieldButtonRole.STOP, actions.onStop, Modifier.testTag(LiveScreenTestTags.STOP))
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -102,5 +100,5 @@ internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarAction
 
 @Composable
 private fun BarTextButton(label: String, onClick: () -> Unit, testTag: String) {
-    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) { Text(label) }
+    FieldButton(label, FieldButtonRole.MINOR, onClick, Modifier.testTag(testTag))
 }

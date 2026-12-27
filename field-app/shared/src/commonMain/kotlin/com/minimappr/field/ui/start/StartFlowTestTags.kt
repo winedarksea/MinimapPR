@@ -8,6 +8,10 @@ object StartFlowTestTags {
     const val START_HOST = "field-start-host"
     const val START_SOLO = "field-start-solo"
     const val START_BANNER = "field-start-banner"
+    /** Which sounds are named, and the way to their choice. */
+    const val START_SOUNDS = "field-start-sounds"
+    const val SOUND_CHOICE_SCREEN = "field-sound-choice"
+    const val SOUND_CHOICE_BACK = "field-sound-choice-back"
     const val START_BANNER_ACTION = "field-start-banner-action"
     const val START_BANNER_PROGRESS = "field-start-banner-progress"
     const val START_BANNER_DETAILS_TOGGLE = "field-start-banner-details-toggle"
@@ -48,6 +52,7 @@ object StartFlowTestTags {
 
     const val PREPARING_SCREEN = "field-entry-preparing"
     const val PREPARING_STEP = "field-entry-preparing-step"
+    const val PREPARING_BACK = "field-entry-preparing-back"
     const val PREPARING_CANCEL = "field-entry-preparing-cancel"
     const val FAILED_SCREEN = "field-entry-failed"
     const val FAILED_REASON = "field-entry-failed-reason"
@@ -56,5 +61,6 @@ object StartFlowTestTags {
 
     /** Wraps the Live screen when the services-driven app shows it (Live's own tags are inside). */
     const val LIVE_CONTAINER = "field-app-live"
+    const val DEVELOPER_TOOLS_SCREEN = "field-developer"
     const val DEVELOPER_TOOLS_BACK = "field-developer-back"
 }

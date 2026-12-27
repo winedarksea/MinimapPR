@@ -3,12 +3,9 @@ package com.minimappr.field.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +13,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.theme.FieldSpacing
@@ -46,14 +45,14 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
         }
         FieldCard {
             Text(FieldSettingsUserFacingText.DEVELOPER_TOOLS, style = MaterialTheme.typography.titleSmall)
-            OutlinedButton(
-                onClick = navigation.onOpenChirpLab,
-                modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.DEVELOPER_CHIRP_LAB),
-            ) { Text(FieldSettingsUserFacingText.CHIRP_LAB) }
-            OutlinedButton(
-                onClick = navigation.onOpenSyncStatus,
-                modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.DEVELOPER_SYNC_STATUS),
-            ) { Text(FieldSettingsUserFacingText.SYNC_STATUS_PANEL) }
+            FieldButton(
+                FieldSettingsUserFacingText.CHIRP_LAB, FieldButtonRole.SECONDARY, navigation.onOpenChirpLab,
+                Modifier.fillMaxWidth().testTag(FieldSettingsTestTags.DEVELOPER_CHIRP_LAB),
+            )
+            FieldButton(
+                FieldSettingsUserFacingText.SYNC_STATUS_PANEL, FieldButtonRole.SECONDARY, navigation.onOpenSyncStatus,
+                Modifier.fillMaxWidth().testTag(FieldSettingsTestTags.DEVELOPER_SYNC_STATUS),
+            )
         }
     }
 }
@@ -62,9 +61,9 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
 @Composable
 private fun LicenceTextExpander(kind: FieldOpenSourceLicenceKind) {
     var expanded by rememberSaveable(kind) { mutableStateOf(false) }
-    TextButton(
-        onClick = { expanded = !expanded },
-        modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.licenceTextToggle(kind)),
-    ) { Text(if (expanded) FieldSettingsUserFacingText.hideLicence(kind.displayName) else FieldSettingsUserFacingText.showLicence(kind.displayName)) }
+    FieldButton(
+        if (expanded) FieldSettingsUserFacingText.hideLicence(kind.displayName) else FieldSettingsUserFacingText.showLicence(kind.displayName),
+        FieldButtonRole.MINOR, onClick = { expanded = !expanded }, modifier = Modifier.testTag(FieldSettingsTestTags.licenceTextToggle(kind)),
+    )
     if (expanded) Text(FieldOpenSourceLicenceTexts.textFor(kind), style = MaterialTheme.typography.bodySmall)
 }

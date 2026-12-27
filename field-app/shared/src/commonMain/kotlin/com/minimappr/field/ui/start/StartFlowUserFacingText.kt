@@ -17,6 +17,7 @@ object StartScreenCopy {
     const val HOST_TITLE = "Host a session"
     const val TOGETHER_HEADER = "Listen with other phones"
     const val TOGETHER_EXPLANATION = "Several phones can tell where a sound is."
+    const val LISTEN_TITLE = "Start listening"
     const val LISTEN_EXPLANATION = "On this phone. Starts right away."
     const val LISTEN_WITHOUT_NAMES_TITLE = "Listen without names"
 
@@ -29,11 +30,20 @@ object StartScreenCopy {
         FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> "gunshots"
     }
 
-    /** "Listen for birds, drones and gunshots". */
-    fun listenFor(soundNouns: List<String>): String {
-        val allButLast = soundNouns.dropLast(1)
-        return "Listen for " + if (allButLast.isEmpty()) soundNouns.last() else "${allButLast.joinToString()} and ${soundNouns.last()}"
+    /** "Naming: birds, drones and gunshots"; [notReady] lack a model. */
+    fun chosenSounds(naming: List<String>, notReady: List<String>): String = when {
+        naming.isEmpty() -> "Chosen: ${inWords(notReady)}"
+        notReady.isEmpty() -> "Naming: ${inWords(naming)}"
+        else -> "Naming: ${inWords(naming)}. Not ready: ${inWords(notReady)}"
     }
+
+    private fun inWords(soundNouns: List<String>): String =
+        if (soundNouns.size < 2) soundNouns.joinToString() else "${soundNouns.dropLast(1).joinToString()} and ${soundNouns.last()}"
+
+    const val CHANGE_SOUNDS = "Change"
+
+    /** After "double tap to". */
+    const val CHANGE_SOUNDS_SPOKEN = "change the sounds"
     const val SETTINGS = "Settings"
 }
 
@@ -72,7 +82,7 @@ object HostChoiceCopy {
     val cellularReasons = listOf(
         "No shared Wi-Fi needed, works anywhere with signal.",
         "Uses a little mobile data.",
-        "Phones still need to be within earshot of each other to locate birds.",
+        "Phones still need to be within earshot of each other to locate sounds.",
     )
     const val READY_LABEL = "Ready"
     const val BLOCKED_LABEL = "Not ready"
@@ -81,10 +91,8 @@ object HostChoiceCopy {
 
 /** Buttons shared by the start-flow screens. */
 object StartFlowCommonText {
-    const val BACK = "← Back"
     const val CANCEL = "Cancel"
     const val TRY_AGAIN = "Try again"
-    const val FAILED_BACK = "Back"
     const val SETTINGS = "Settings"
     const val DOWNLOAD = "Download"
     const val RETRY = "Retry"

@@ -3,15 +3,11 @@ package com.minimappr.field.ui.start
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -25,9 +21,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.minimappr.field.session.entry.JoinTarget
 import com.minimappr.field.ui.components.FieldBanner
 import com.minimappr.field.ui.components.FieldBannerAction
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldEmptyState
+import com.minimappr.field.ui.components.FieldScreenScaffold
 import com.minimappr.field.ui.components.FieldSectionHeader
+import com.minimappr.field.ui.components.FieldTopBarBack
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
 
@@ -50,11 +50,11 @@ fun JoinScreen(
     /** The local-network prompt, where Android needs one to list sessions. */
     nearbySessionsPermission: @Composable () -> Unit = {},
 ) {
-    StartFlowScaffold(
+    FieldScreenScaffold(
         title = JoinScreenCopy.TITLE,
         screenTestTag = StartFlowTestTags.JOIN_SCREEN,
         modifier = modifier,
-        backButton = StartFlowBackButton(onBack, StartFlowTestTags.JOIN_BACK),
+        back = FieldTopBarBack(onBack, StartFlowTestTags.JOIN_BACK),
     ) {
         FieldSectionHeader(JoinScreenCopy.NEARBY_HEADER, supportingText = JoinScreenCopy.NEARBY_SUPPORTING.takeIf { rows.isNotEmpty() })
         nearbySessionsPermission()
@@ -121,11 +121,11 @@ private fun JoinCodeEntry(
         keyboardActions = KeyboardActions(onGo = { submit() }),
         modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.JOIN_CODE_INPUT),
     )
-    FilledTonalButton(
-        onClick = submit,
+    FieldButton(
+        JoinScreenCopy.CODE_SUBMIT, FieldButtonRole.MAIN, submit,
+        modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.JOIN_CODE_SUBMIT),
         enabled = codeCanBeJoined,
-        modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.JOIN_CODE_SUBMIT),
-    ) { Text(JoinScreenCopy.CODE_SUBMIT) }
+    )
 }
 
 @Composable
@@ -136,10 +136,11 @@ private fun JoinAddressSection(
     onJoin: (JoinTarget) -> Unit,
 ) {
     val showAdvanced = draft.advancedIsShown
-    TextButton(
+    FieldButton(
+        if (showAdvanced) JoinScreenCopy.ADVANCED_HIDE else JoinScreenCopy.ADVANCED_SHOW, FieldButtonRole.MINOR,
         onClick = { onDraftChange(draft.copy(advancedIsShown = !showAdvanced)) },
-        modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.JOIN_ADVANCED_TOGGLE),
-    ) { Text(if (showAdvanced) JoinScreenCopy.ADVANCED_HIDE else JoinScreenCopy.ADVANCED_SHOW) }
+        modifier = Modifier.testTag(StartFlowTestTags.JOIN_ADVANCED_TOGGLE),
+    )
     if (!showAdvanced) return
     val trimmedAddress = draft.typedAddress.trim()
     val submit = { if (trimmedAddress.isNotEmpty()) onJoin(JoinTarget.Address(trimmedAddress)) }
@@ -155,10 +156,10 @@ private fun JoinAddressSection(
             keyboardActions = KeyboardActions(onGo = { submit() }),
             modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.JOIN_ADDRESS_INPUT),
         )
-        OutlinedButton(
-            onClick = submit,
+        FieldButton(
+            JoinScreenCopy.ADDRESS_SUBMIT, FieldButtonRole.SECONDARY, submit,
+            modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.JOIN_ADDRESS_SUBMIT),
             enabled = trimmedAddress.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.JOIN_ADDRESS_SUBMIT),
-        ) { Text(JoinScreenCopy.ADDRESS_SUBMIT) }
+        )
     }
 }

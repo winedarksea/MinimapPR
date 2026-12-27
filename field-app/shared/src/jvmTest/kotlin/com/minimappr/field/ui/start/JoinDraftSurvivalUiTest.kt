@@ -30,7 +30,7 @@ class JoinDraftSurvivalUiTest {
         assertEquals(listOf<SessionEntryRequest>(SessionEntryRequest.Join(JoinTarget.Code("K7QX-731904"))), coordinator.startedRequests)
         coordinator.state.value = SessionEntryState.Failed(SessionEntryFailure.NoInternetConnection)
         waitForIdle()
-        onNodeWithTag(StartFlowTestTags.FAILED_BACK).performScrollTo().performClick()
+        onNodeWithTag(StartFlowTestTags.FAILED_BACK).performClick()
 
         onNodeWithTag(StartFlowTestTags.JOIN_CODE_INPUT).assertTextContains("K7QX-731904")
     }

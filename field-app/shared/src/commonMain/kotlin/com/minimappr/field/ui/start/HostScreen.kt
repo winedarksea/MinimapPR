@@ -3,16 +3,18 @@ package com.minimappr.field.ui.start
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.minimappr.field.session.entry.HostingChoice
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldChoiceCard
+import com.minimappr.field.ui.components.FieldScreenScaffold
 import com.minimappr.field.ui.components.FieldStatusChip
+import com.minimappr.field.ui.components.FieldTopBarBack
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** Two cards, Over Wi-Fi and Over cellular, each with its reasons and its pre-flight readiness. */
@@ -24,11 +26,11 @@ fun HostScreen(
     modifier: Modifier = Modifier,
     onSetUpRelay: () -> Unit = {},
 ) {
-    StartFlowScaffold(
+    FieldScreenScaffold(
         title = HOST_SCREEN_TITLE,
         screenTestTag = StartFlowTestTags.HOST_SCREEN,
         modifier = modifier,
-        backButton = StartFlowBackButton(onBack, StartFlowTestTags.HOST_BACK),
+        back = FieldTopBarBack(onBack, StartFlowTestTags.HOST_BACK),
     ) {
         cards.forEach { card ->
             val (cardTag, readinessTag) = when (card.choice) {
@@ -45,10 +47,7 @@ fun HostScreen(
             )
             // Beside the card, not in it: the card itself is one disabled touch target.
             if (card.offersRelaySetup) {
-                FilledTonalButton(
-                    onClick = onSetUpRelay,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.HOST_RELAY_SETUP),
-                ) { Text(RelaySetupCopy.TITLE) }
+                FieldButton(RelaySetupCopy.TITLE, FieldButtonRole.SECONDARY, onSetUpRelay, Modifier.fillMaxWidth().testTag(StartFlowTestTags.HOST_RELAY_SETUP))
             }
         }
     }

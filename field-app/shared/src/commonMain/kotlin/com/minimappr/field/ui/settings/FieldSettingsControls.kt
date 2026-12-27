@@ -12,7 +12,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -22,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldStatusChip
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
@@ -141,9 +142,10 @@ internal fun FieldSettingsSetByHostChip(testTag: String) {
 
 @Composable
 internal fun FieldSettingsAdvancedToggle(expanded: Boolean, testTag: String, onToggle: (Boolean) -> Unit) {
-    TextButton(onClick = { onToggle(!expanded) }, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) {
-        Text(if (expanded) FieldSettingsUserFacingText.ADVANCED_HIDE else FieldSettingsUserFacingText.ADVANCED_SHOW)
-    }
+    FieldButton(
+        if (expanded) FieldSettingsUserFacingText.ADVANCED_HIDE else FieldSettingsUserFacingText.ADVANCED_SHOW,
+        FieldButtonRole.MINOR, onClick = { onToggle(!expanded) }, modifier = Modifier.testTag(testTag),
+    )
 }
 
 /** Plain one-decimal text without `String.format` (not in common Kotlin). */

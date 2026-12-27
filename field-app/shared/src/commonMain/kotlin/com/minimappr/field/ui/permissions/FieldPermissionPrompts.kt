@@ -6,13 +6,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,9 +19,12 @@ import com.minimappr.field.permissions.FieldPermissionFlow
 import com.minimappr.field.permissions.FieldPermissionStanding
 import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.permissions.optionalPermissionToOffer
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
+import com.minimappr.field.ui.components.FieldScreenScaffold
 import com.minimappr.field.ui.components.FieldSectionHeader
-import com.minimappr.field.ui.start.StartFlowScaffold
+import com.minimappr.field.ui.components.FieldTopBarBack
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** Full screen while a start waits for [permission]: why it is needed, then ask, try again or go to Android's settings. */
@@ -39,8 +37,12 @@ fun FieldEntryPermissionScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val buttonModifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget)
-    StartFlowScaffold(title = FieldPermissionText.entryTitle(permission, standing), screenTestTag = FieldPermissionTestTags.ENTRY_SCREEN, modifier = modifier) {
+    FieldScreenScaffold(
+        title = FieldPermissionText.entryTitle(permission, standing),
+        screenTestTag = FieldPermissionTestTags.ENTRY_SCREEN,
+        modifier = modifier,
+        back = FieldTopBarBack(onBack, FieldPermissionTestTags.ENTRY_BACK),
+    ) {
         Text(
             FieldPermissionText.purpose(permission),
             style = MaterialTheme.typography.bodyLarge,
@@ -48,16 +50,19 @@ fun FieldEntryPermissionScreen(
         )
         FieldPermissionText.wayForward(permission, standing)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (standing.askingAgainCanHelp) {
-            Button(onClick = onAsk, modifier = buttonModifier.testTag(FieldPermissionTestTags.ENTRY_ASK)) {
-                Text(if (standing == FieldPermissionStanding.NOT_ASKED) FieldPermissionText.CONTINUE else FieldPermissionText.TRY_AGAIN)
-            }
+            FieldButton(
+                if (standing == FieldPermissionStanding.NOT_ASKED) FieldPermissionText.CONTINUE else FieldPermissionText.TRY_AGAIN,
+                FieldButtonRole.MAIN, onAsk, Modifier.fillMaxWidth().testTag(FieldPermissionTestTags.ENTRY_ASK),
+            )
         }
         if (standing.systemSettingsCanHelp) {
-            FilledTonalButton(onClick = onOpenSystemSettings, modifier = buttonModifier.testTag(FieldPermissionTestTags.ENTRY_OPEN_SETTINGS)) {
-                Text(FieldPermissionText.OPEN_ANDROID_SETTINGS)
-            }
+            FieldButton(
+                FieldPermissionText.OPEN_ANDROID_SETTINGS,
+                // The main action once Android no longer shows its own dialog.
+                if (standing.askingAgainCanHelp) FieldButtonRole.SECONDARY else FieldButtonRole.MAIN,
+                onOpenSystemSettings, Modifier.fillMaxWidth().testTag(FieldPermissionTestTags.ENTRY_OPEN_SETTINGS),
+            )
         }
-        OutlinedButton(onClick = onBack, modifier = buttonModifier.testTag(FieldPermissionTestTags.ENTRY_BACK)) { Text(FieldPermissionText.BACK) }
     }
 }
 
@@ -76,16 +81,10 @@ fun FieldPermissionCard(
         Text(FieldPermissionText.name(permission), style = MaterialTheme.typography.titleMedium)
         Text(FieldPermissionText.purpose(permission), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-            FilledTonalButton(
-                onClick = onAllow,
-                modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldPermissionTestTags.cardAllow(permission)),
-            ) { Text(allowLabel(standing)) }
+            FieldButton(allowLabel(standing), FieldButtonRole.SECONDARY, onAllow, Modifier.testTag(FieldPermissionTestTags.cardAllow(permission)))
             AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.cardOpenSettings(permission), onOpenSystemSettings)
             onNotNow?.let {
-                TextButton(
-                    onClick = it,
-                    modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldPermissionTestTags.cardNotNow(permission)),
-                ) { Text(FieldPermissionText.NOT_NOW) }
+                FieldButton(FieldPermissionText.NOT_NOW, FieldButtonRole.MINOR, it, Modifier.testTag(FieldPermissionTestTags.cardNotNow(permission)))
             }
         }
     }
@@ -139,10 +138,11 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
                         )
                     }
                     if (!standing.isUsable) {
-                        TextButton(
+                        FieldButton(
+                            allowLabel(standing), FieldButtonRole.SECONDARY,
                             onClick = { permissions.askForOptional(permission) },
-                            modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldPermissionTestTags.settingsAction(permission)),
-                        ) { Text(allowLabel(standing)) }
+                            modifier = Modifier.testTag(FieldPermissionTestTags.settingsAction(permission)),
+                        )
                     }
                 }
                 AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.settingsOpenSettings(permission)) { permissions.openSystemSettings(permission) }
@@ -155,9 +155,7 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
 @Composable
 private fun AndroidSettingsButtonBesideAllow(standing: FieldPermissionStanding, testTag: String, onOpenSystemSettings: () -> Unit) {
     if (!standing.askingAgainCanHelp || !standing.systemSettingsCanHelp) return
-    TextButton(onClick = onOpenSystemSettings, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) {
-        Text(FieldPermissionText.OPEN_ANDROID_SETTINGS)
-    }
+    FieldButton(FieldPermissionText.OPEN_ANDROID_SETTINGS, FieldButtonRole.MINOR, onOpenSystemSettings, Modifier.testTag(testTag))
 }
 
 private fun allowLabel(standing: FieldPermissionStanding): String =

@@ -3,11 +3,9 @@ package com.minimappr.field.ui.live
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,13 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
-import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
 import com.minimappr.field.ui.theme.FieldTheme
-import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlinx.coroutines.delay
 
 private const val MILLISECONDS_PER_SECOND = 1_000L
 private const val SECONDS_PER_MINUTE = 60L
@@ -155,7 +154,7 @@ private fun CellularJoinCodeBody(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
         )
-        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
+        FieldButton(LiveUserFacingText.NEW_CODE, FieldButtonRole.SECONDARY, onRequestNewCode, Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE))
     }
     joinCodeFailedAttemptsText(state.failedAttempts, state.maximumFailedAttempts)?.let { text ->
         Text(

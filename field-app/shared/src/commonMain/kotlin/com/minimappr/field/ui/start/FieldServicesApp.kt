@@ -157,6 +157,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
                 onOpenChirpLab = { push(FieldAppRoute.DEVELOPER_CHIRP_LAB) },
                 onOpenSyncStatus = { push(FieldAppRoute.DEVELOPER_SYNC_STATUS) },
             )
+            FieldAppRoute.SOUND_CHOICE -> SoundChoiceDestination(services, onBack = pop)
             FieldAppRoute.DEVELOPER_CHIRP_LAB -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = pop)
             FieldAppRoute.DEVELOPER_SYNC_STATUS -> FieldDeveloperToolsDestination(inputs, FieldScreen.SESSION, onBack = pop)
         }
@@ -190,6 +191,7 @@ private fun FieldStartDestination(
         callbacks = StartScreenCallbacks(
             onOpenJoin = { push(FieldAppRoute.JOIN) },
             onOpenHost = { push(FieldAppRoute.HOST) },
+            onChooseSounds = { push(FieldAppRoute.SOUND_CHOICE) },
             onListenSolo = { startRequest(SessionEntryRequest.Solo) },
             onOpenSettings = { push(FieldAppRoute.SETTINGS) },
             onBannerAction = { action ->

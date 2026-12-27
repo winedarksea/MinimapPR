@@ -7,12 +7,12 @@ import com.minimappr.field.models.FieldModelFileState
 import com.minimappr.field.settings.orderedSoundCategories
 import com.minimappr.field.ui.settings.ClassifierChainParseResult
 
-/** The Listen button's words, and whether a run started now would name anything. */
-data class StartListenChoice(val title: String, val explanation: String, val namesSounds: Boolean)
+/** The Listen button's words, whether a run started now would name anything, and which sounds. */
+data class StartListenChoice(val title: String, val explanation: String, val namesSounds: Boolean, val soundsText: String)
 
 /**
- * Names the chosen kinds of sound whose models are all on the phone: a run
- * looks for its models only when it starts, so a missing one is not
+ * Only kinds of sound whose models are all on the phone are said to be named:
+ * a run looks for its models only when it starts, so a missing one is not
  * promised (the banner says what is missing).
  */
 fun startListenChoice(
@@ -25,7 +25,11 @@ fun startListenChoice(
         .filter { it.enabled && it.memberId in readyMemberIds }
         .map { it.classifierModelId }
         .toSet()
-    val nameable = orderedSoundCategories(chosenCategories).filter { usableModelIds.containsAll(classifierModelIdsForSoundCategories(listOf(it))) }
-    if (nameable.isEmpty()) return StartListenChoice(StartScreenCopy.LISTEN_WITHOUT_NAMES_TITLE, StartScreenCopy.LISTEN_WITHOUT_NAMES_EXPLANATION, namesSounds = false)
-    return StartListenChoice(StartScreenCopy.listenFor(nameable.map(StartScreenCopy::soundNoun)), StartScreenCopy.LISTEN_EXPLANATION, namesSounds = true)
+    val (nameable, notReady) = orderedSoundCategories(chosenCategories).partition { usableModelIds.containsAll(classifierModelIdsForSoundCategories(listOf(it))) }
+    val soundsText = StartScreenCopy.chosenSounds(nameable.map(StartScreenCopy::soundNoun), notReady.map(StartScreenCopy::soundNoun))
+    return if (nameable.isEmpty()) {
+        StartListenChoice(StartScreenCopy.LISTEN_WITHOUT_NAMES_TITLE, StartScreenCopy.LISTEN_WITHOUT_NAMES_EXPLANATION, namesSounds = false, soundsText)
+    } else {
+        StartListenChoice(StartScreenCopy.LISTEN_TITLE, StartScreenCopy.LISTEN_EXPLANATION, namesSounds = true, soundsText)
+    }
 }

@@ -101,6 +101,11 @@ class ScreenGalleryScreenshotTest {
         waitForIdle()
     }
 
+    private fun SkikoComposeUiTest.tapScrolled(testTag: String) {
+        onNodeWithTag(testTag).performScrollTo()
+        tap(testTag)
+    }
+
     @Test
     fun start() {
         draw("start")
@@ -108,20 +113,22 @@ class ScreenGalleryScreenshotTest {
     }
 
     @Test
-    fun host() = draw("host") { tap(StartFlowTestTags.START_HOST) }
+    fun soundChoice() = draw("sound-choice") { tapScrolled(StartFlowTestTags.START_SOUNDS) }
+
+    @Test
+    fun host() = draw("host") { tapScrolled(StartFlowTestTags.START_HOST) }
 
     @Test
     fun join() = draw("join") {
         it.coordinator.discoveredSessions.value =
             listOf(DiscoveredSession("a1", "Pixel 7a", 3, SessionCompatibility.COMPATIBLE, JoinTarget.Discovered("192.0.2.20", 47_480, "a1")))
-        tap(StartFlowTestTags.START_JOIN)
+        tapScrolled(StartFlowTestTags.START_JOIN)
     }
 
     @Test
     fun relaySetup() = draw("relay-setup") {
-        tap(StartFlowTestTags.START_HOST)
-        onNodeWithTag(StartFlowTestTags.HOST_RELAY_SETUP).performScrollTo()
-        tap(StartFlowTestTags.HOST_RELAY_SETUP)
+        tapScrolled(StartFlowTestTags.START_HOST)
+        tapScrolled(StartFlowTestTags.HOST_RELAY_SETUP)
     }
 
     @Test

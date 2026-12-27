@@ -2,6 +2,8 @@ package com.minimappr.field.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -12,8 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +34,7 @@ data class FieldBannerAction(
  * shows at most one, only when something blocks use ("Bird model not
  * downloaded, 72 MB - Download").
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FieldBanner(
     message: String,
@@ -49,26 +50,26 @@ fun FieldBanner(
         color = toneColors.container,
         contentColor = toneColors.content,
     ) {
-        Row(
+        // A message too long to share its line with the action gets the full width, with the action below.
+        FlowRow(
             modifier = Modifier
+                .fillMaxWidth()
                 .heightIn(min = FieldSpacing.minimumTouchTarget)
                 .padding(start = FieldSpacing.large, end = FieldSpacing.small, top = FieldSpacing.small, bottom = FieldSpacing.small),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
-                Modifier
-                    .size(FieldSpacing.statusChipIndicatorDiameter)
-                    .background(toneColors.indicator, CircleShape)
-                    .testTag(FieldComponentTestTags.toneMarkerTag(testTag, tone)),
-            )
-            Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
+                Box(
+                    Modifier
+                        .size(FieldSpacing.statusChipIndicatorDiameter)
+                        .background(toneColors.indicator, CircleShape)
+                        .testTag(FieldComponentTestTags.toneMarkerTag(testTag, tone)),
+                )
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+            }
             action?.let {
-                TextButton(
-                    onClick = it.onClick,
-                    colors = ButtonDefaults.textButtonColors(contentColor = toneColors.content),
-                    modifier = Modifier.testTag(it.testTag),
-                ) { Text(it.label, style = MaterialTheme.typography.labelLarge) }
+                FieldButton(it.label, FieldButtonRole.MINOR, it.onClick, Modifier.testTag(it.testTag), contentColor = toneColors.content)
             }
         }
     }

@@ -19,7 +19,7 @@ class HostScreenPresentationTest {
         assertEquals("Over Wi-Fi", wifi.title)
         assertEquals(listOf("No mobile data, works with no cell signal.", "Everyone must be on the same Wi-Fi or hotspot."), wifi.reasons)
         assertEquals("Over cellular", cellular.title)
-        assertTrue("Phones still need to be within earshot of each other to locate birds." in cellular.reasons)
+        assertTrue("Phones still need to be within earshot of each other to locate sounds." in cellular.reasons)
         assertTrue(wifi.canStart && cellular.canStart)
         assertEquals(FieldStatusTone.OK, wifi.readinessTone)
         assertNull(wifi.blockedExplanation)

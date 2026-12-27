@@ -52,7 +52,7 @@ object LiveUserFacingText {
     fun phoneNotSynced(name: String) = "$name not synced yet"
 
     // Headline
-    const val NO_BIRD_NAMED_YET = "No bird named yet."
+    const val NO_SOUND_NAMED_YET = "No sound named yet."
 
     // Species cards
     const val EITHER_SIDE_SUFFIX = ", either side"
@@ -131,7 +131,7 @@ object LiveUserFacingText {
     // Scene hints
     const val MIRRORED_DIRECTION_HINT = "A direction from two phones is drawn on both sides: they can't tell which side of their line a sound is on."
     const val HEARD_NEARBY_HINT = "Rings mark phones that heard a sound with no direction."
-    const val HEARD_AGAIN_WITHOUT_POSITION_HINT = "A bird heard again without a new position stays where it was last placed."
+    const val HEARD_AGAIN_WITHOUT_POSITION_HINT = "A sound heard again without a new position stays where it was last placed."
     const val RELATIVE_TO_PHONES = "Relative to phones"
     const val RELATIVE_TO_PHONES_SUPPORTING = "Not a compass map: up is not north."
 
