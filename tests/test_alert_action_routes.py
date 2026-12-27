@@ -40,6 +40,8 @@ def turns(monkeypatch: pytest.MonkeyPatch, process_role: str, camera: FakeReolin
     async def _turn(self, pan_counts: int, tilt_counts: int) -> None:
         made.append((pan_counts, tilt_counts))
         camera.position["Ppos"], camera.position["Tpos"] = pan_counts, tilt_counts
+        # Each real turn ends with it. It also makes the status forget what was read during the turn.
+        await self.stop()
 
     monkeypatch.setattr(ReolinkPtzDriver, "turn_to_counts", _turn)
     monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, *, asked, answered: False)
