@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.PowerManager
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -37,6 +38,7 @@ import com.minimappr.field.ui.settings.RustClassifierChainEditor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
+private const val LOG_TAG = "FieldMainActivity"
 private const val SCREEN_WAKE_LOCK_TAG = "minimappr:launch-wake"
 private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
 /** Saved-state keys for launches still waiting on a permission answer or window focus. */
@@ -47,8 +49,8 @@ private const val SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY = "field_launch_awaitin
 /**
  * Hosts the shared Compose UI, owns the permission flow, and forwards
  * launch-intent extras (`am start --es mode ...`, the laptop script
- * contract) to the foreground service, which must start while we are
- * visible. Also runs the NSD browser behind Join's session list.
+ * contract, debug builds only: [ExternalLaunchGate]) to the foreground
+ * service, which must start while we are visible. Also runs the NSD browser behind Join's session list.
  *
  * Process services: the settings and model stores are opened once per
  * process ([FieldProcessStoreHolder]); the content is set once they are, so
@@ -58,6 +60,7 @@ private const val SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY = "field_launch_awaitin
 class FieldMainActivity : ComponentActivity() {
     private val appConfiguration = FieldAppConfiguration()
     private val discoveredHosts = MutableStateFlow<List<DiscoveredFieldHost>>(emptyList())
+    private val externalLaunchGate = ExternalLaunchGate(logLine = { Log.i(LOG_TAG, it) })
     private var processStores: FieldProcessStores? = null
     private var hostBrowser: AndroidNsdHostBrowser? = null
     private var pendingLaunch: FieldLaunchRequest? = null
@@ -133,7 +136,7 @@ class FieldMainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
-        val request = parseFieldLaunchRequest(intent?.extras, appConfiguration) ?: return
+        val request = externalLaunchGate.admit(intent?.extras) { parseFieldLaunchRequest(it, appConfiguration) } ?: return
         // Script launches often hit a dozing phone, and a microphone FGS may
         // only start while we are really visible ("top sleeping" is refused):
         // show over the keyguard, wake the screen, start on window focus.

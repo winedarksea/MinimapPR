@@ -36,7 +36,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MinimapprField">
 
-        <!-- singleTop: a second am-start launch (mode extras) reaches onNewIntent
+        <!-- Exported for the launcher. Extras from outside count in debug builds
+             only (ExternalLaunchGate). singleTop: a second am-start launch (mode extras) reaches onNewIntent
              instead of stacking activities. -->
         <activity
             android:name=".FieldMainActivity"

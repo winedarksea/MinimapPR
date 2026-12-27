@@ -75,6 +75,7 @@ Needs JDK 21, the Android SDK and NDK, and Rust. Run from `field-app/`; `scripts
 
 ```sh
 ./gradlew :shared:jvmTest :shared:testDebugUnitTest   # tests, no phone needed
+./gradlew :androidApp:testDebugUnitTest :androidApp:testReleaseUnitTest   # what other apps can reach, per build type
 ./gradlew :androidApp:assembleDebug                   # APK for arm64 phones, Android 12 or later
 scripts/push_birdnet_model.sh <serial>                # optional: copy BirdNET over USB instead of downloading it
 ```
@@ -83,5 +84,7 @@ scripts/push_birdnet_model.sh <serial>                # optional: copy BirdNET o
 - `androidApp/`: activity, foreground service, notifications and permissions.
 - Detection, clock sync and localization are Rust, in `minimappr-core` through `minimappr-ffi`.
 - Release signing reads `keystore.properties` (not in git).
+- Test scripts start runs with launch extras (`adb shell am start … --es mode capture`). Only debug builds accept them, and
+  then from any app on the phone; a release build ignores them. The APK that CI attaches to a release is a debug build.
 - Every text a user reads is in a `*UserFacingText.kt` file or beside the state it describes. `ScreenGalleryScreenshotTest`
   draws every screen in both themes and three text sizes to `shared/build/ui-gallery/`.
