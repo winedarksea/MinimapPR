@@ -133,8 +133,8 @@ fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matr
 }
 
 /// What an indefinite term adds across the line of sight, without what it takes away.
-/// A bearing's cone already caps the range, and does not hold the pair variances the clock
-/// term subtracts: the whole term gave it negative variances. Without any of it, regions
+/// A bearing's cone already states its range error, and does not hold the pair variances the
+/// clock term subtracts: the whole term gave it negative variances, or thousands of km of range. Without any of it, regions
 /// held the true direction too seldom. The largest standard deviation caps each axis: where
 /// the pairs measure no bearing across it, the term is huge and says no more than that.
 fn widening_across_bearing_m2(term_m2: &Matrix3<f64>, bearing: &BearingAcrossWhichToWiden) -> Result<Matrix3<f64>, TdoaSolverError> {
@@ -184,7 +184,7 @@ mod tests {
         let axis = Vector3::new(0.6, 0.0, 0.8);
         let (across, vertical_plane) = (Vector3::new(0.0, 1.0, 0.0), Vector3::new(-0.8, 0.0, 0.6));
         let outer = |vector: Vector3<f64>| vector * vector.transpose();
-        let term_m2 = outer(across) * 9.0 - outer(vertical_plane) * 4.0 - outer(axis) * 1.0e12
+        let term_m2 = outer(across) * 9.0 - outer(vertical_plane) * 4.0 + outer(axis) * 1.0e6
             + (across * axis.transpose() + axis * across.transpose()) * 50.0;
         for (largest_std_m, expected_variance_m2) in [(100.0, 9.0), (2.0, 4.0)] {
             let widening = widening_across_bearing_m2(&term_m2, &BearingAcrossWhichToWiden { axis, largest_std_m }).unwrap();

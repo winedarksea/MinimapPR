@@ -49,9 +49,9 @@ COVERAGE_CHANGE_UPPER_BOUND_FLOOR = 0.0
 # ... also counting only those the old build stated without a negative variance, and in no
 # geometry, clock and engine by more than this.
 LARGEST_SLICE_COVERAGE_LOSS = 0.10
-# Coverage alone cannot fail a region that is too wide. The change only takes away what was
-# negative, so regions that were sound before stay as wide in the median, and none grows by
-# more than the range itself. The outlier refit is left as it was.
+# Coverage alone cannot fail a region that is too wide. Regions that were sound before stay as
+# wide across the line of sight in the median, and none grows by more than the range itself.
+# The outlier refit is left as it was.
 LARGEST_MEDIAN_WIDENING = 1.10
 ROUNDING = 1.0e-6
 

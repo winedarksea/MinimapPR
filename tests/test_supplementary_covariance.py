@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from minimappr.core.cartesian_supplementary_covariance import widening_across_bearing_m2
-from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.cartesian_tdoa import CartesianTdoaSolve, solve_cartesian_tdoa
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty, clock_correlation_covariance_m2
 from minimappr.core.node_position_covariance import WeightedTdoaRow
 from minimappr.core.pair_timing_uncertainty import inverse_variance_pair_weight
@@ -251,13 +251,40 @@ def test_only_the_widening_across_the_bearing_is_kept_and_capped() -> None:
     bearing_axis = np.array([0.6, 0.0, 0.8])
     across, vertical_plane = np.array([0.0, 1.0, 0.0]), np.array([-0.8, 0.0, 0.6])
     term_m2 = (
-        9.0 * np.outer(across, across) - 4.0 * np.outer(vertical_plane, vertical_plane) - 1.0e12 * np.outer(bearing_axis, bearing_axis)
+        9.0 * np.outer(across, across) - 4.0 * np.outer(vertical_plane, vertical_plane) + 1.0e6 * np.outer(bearing_axis, bearing_axis)
         + 50.0 * (np.outer(across, bearing_axis) + np.outer(bearing_axis, across))
     )
     for largest_std_m, expected_variance_m2 in ((100.0, 9.0), (2.0, 4.0)):
         np.testing.assert_allclose(
             widening_across_bearing_m2(term_m2, bearing_axis, largest_std_m), expected_variance_m2 * np.outer(across, across), atol=1.0e-2
         )
+
+
+def _solve_outlier_scene(spec: OutlierSceneSpec, *, outlier_scale_s: float, with_clocks: bool = True) -> CartesianTdoaSolve:
+    scene = draw_outlier_scene(spec)
+    sensor_ids = sorted(scene.sensor_positions)
+    return solve_cartesian_tdoa(
+        sensor_positions=scene.sensor_positions, measurements=scene.measurements, sound_speed_mps=SOUND_SPEED_MPS,
+        sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=INTERPOLATION_FACTOR, reference_sensor=sensor_ids[0],
+        reference_tdoa_s=solve_reference_tdoas(
+            measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
+        ),
+        sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=5000.0, tdoa_outlier_scale_seconds=outlier_scale_s,
+        clock_offset_uncertainty=SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
+            sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
+        ) if with_clocks else None,
+    )
+
+
+def test_clocks_widen_a_bearing_by_no_more_than_its_range() -> None:
+    """Here the pairs hardly measure the direction, and the uncapped term is 130 times the range."""
+    spec = OutlierSceneSpec("3 tetras", 300, "gps+ntp", "exact", 0.1, 503)
+    widened, without = (_solve_outlier_scene(spec, outlier_scale_s=0.0, with_clocks=clocks) for clocks in (True, False))
+    np.testing.assert_array_equal(widened.position_m, without.position_m)
+    centroid_m = np.mean(list(draw_outlier_scene(spec).sensor_positions.values()), axis=0)
+    range_m = np.linalg.norm(widened.position_m - centroid_m)
+    largest_m2 = np.linalg.eigvalsh(widened.covariance_m2 - without.covariance_m2)[-1]
+    assert largest_m2 == pytest.approx(range_m**2, rel=1.0e-3)
 
 
 # Of the first three, two end as a cone and the last as a bearing with a capped axis.
@@ -276,19 +303,8 @@ def test_a_bearing_region_stays_positive_semidefinite_with_stated_clocks(
 ) -> None:
     """The clock term takes back what the pair covariance already holds, but a bearing's
     cone or cap has replaced that one: the difference alone reached variances of -5e13 m^2."""
-    scene = draw_outlier_scene(OutlierSceneSpec(geometry, diameter_m, clock, environment, wrong_peak_rate, seed))
-    sensor_ids = sorted(scene.sensor_positions)
-    solve = solve_cartesian_tdoa(
-        sensor_positions=scene.sensor_positions, measurements=scene.measurements, sound_speed_mps=SOUND_SPEED_MPS,
-        sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=INTERPOLATION_FACTOR, reference_sensor=sensor_ids[0],
-        reference_tdoa_s=solve_reference_tdoas(
-            measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
-        ),
-        sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=5000.0, tdoa_outlier_scale_seconds=outlier_scale_s,
-        clock_offset_uncertainty=SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
-            sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
-        ),
-    )
+    spec = OutlierSceneSpec(geometry, diameter_m, clock, environment, wrong_peak_rate, seed)
+    solve = _solve_outlier_scene(spec, outlier_scale_s=outlier_scale_s)
     assert solve.range_projection_mode in {RANGE_ASYMPTOTIC, RANGE_BEARING_PROJECTED}
     eigenvalues = np.linalg.eigvalsh(solve.covariance_m2)
     assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues

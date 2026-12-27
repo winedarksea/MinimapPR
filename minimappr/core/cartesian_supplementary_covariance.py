@@ -30,8 +30,8 @@ from minimappr.core.plane_mirror_covariance import solve_plane_mirror_covariance
 def widening_across_bearing_m2(term_m2: np.ndarray, bearing_axis: np.ndarray, largest_std_m: float) -> np.ndarray:
     """What an indefinite term adds across the line of sight, without what it takes away.
 
-    A bearing's cone already caps the range, and does not hold the pair variances the clock
-    term subtracts: the whole term gave it negative variances. Without any of it, regions
+    A bearing's cone already states its range error, and does not hold the pair variances the
+    clock term subtracts: the whole term gave it negative variances, or thousands of km of range. Without any of it, regions
     held the true direction too seldom. ``largest_std_m`` caps each axis: where the pairs
     measure no bearing across it, the term is huge and says no more than that.
     """
