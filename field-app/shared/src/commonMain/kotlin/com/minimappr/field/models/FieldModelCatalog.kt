@@ -55,10 +55,10 @@ object FieldModelCatalog {
     private val YAMNET_MODEL_SHA256_HEX: String? = "399b8ed4d022f0f92889573512aaab296ce53713943dfeab4651e710fea6e245"
     private val YAMNET_CLASS_MAP_SIZE_BYTES: Long? = 13_574L
     private val YAMNET_CLASS_MAP_SHA256_HEX: String? = "b03d48f9ebe23f69ea825193de7e736934086a12410f0af47babe897b78bc0d3"
-    private val DRONE_HEAD_MODEL_SIZE_BYTES: Long? = 139_214L
-    private val DRONE_HEAD_MODEL_SHA256_HEX: String? = "efafe63e237b89d63041fdfa7b25fe5616cccf10f38f4e229bd461c064e73664"
-    private val DRONE_HEAD_METADATA_SIZE_BYTES: Long? = 1_912L
-    private val DRONE_HEAD_METADATA_SHA256_HEX: String? = "271baeccaea2c46a89aaada766c4b2de97c4b272466249c09d075b6b1cff0950"
+    private val DRONE_HEAD_MODEL_SIZE_BYTES: Long? = 138_937L
+    private val DRONE_HEAD_MODEL_SHA256_HEX: String? = "e68e90041acb66eb3cc1c918799f800f402acef32c6b72c2c1456d04a0e24ba4"
+    private val DRONE_HEAD_METADATA_SIZE_BYTES: Long? = 2_233L
+    private val DRONE_HEAD_METADATA_SHA256_HEX: String? = "fc766ff2a22398489f8febc0d9beec1918e1982c72bf79566367b6ac973321e8"
 
     private fun zenodoBirdnetFileUrl(percentEncodedFileName: String): String =
         ZENODO_BIRDNET_V3_FILE_URL_PREFIX + percentEncodedFileName + ZENODO_FILE_URL_SUFFIX
