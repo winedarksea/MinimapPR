@@ -7,6 +7,9 @@ import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.classify.birdnetRowOfSessionLabelId
 import com.minimappr.field.classify.FieldRegionalCheckState
 import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.ffi.FieldChirpScheduleMode
+import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldChirpWaveformSpec
 import com.minimappr.field.ffi.FieldCouplePoint
 import com.minimappr.field.ffi.FieldDeviceRole
 import com.minimappr.field.ffi.FieldEntityState
@@ -18,7 +21,9 @@ import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureEntity
 import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ffi.FieldPictureNode
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldSyncStatus
 import com.minimappr.field.session.callCaptureTimesNs
@@ -63,6 +68,13 @@ internal object LiveTestPictures {
         }
     }
     val liveViewConfiguration = FieldLiveViewConfiguration()
+
+    fun sessionSettings(soundCategories: List<FieldReportableSoundCategory>) = FieldSessionSettings(
+        settingsEpoch = 1u, scheduleMode = FieldChirpScheduleMode.PERIODIC, periodicRoundIntervalMs = 10_000u, scheduleLeadTimeMs = 500u,
+        slotDurationMs = 300u, coarseScheduleUncertaintyMs = 50u,
+        waveform = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 12_000.0, 18_000.0, 0.05), airTemperatureC = 20.0,
+        reportableSoundCategories = soundCategories, stage1Modes = emptyList(), classifierMembers = emptyList(), locallyMissingClassifierModelIds = emptyList(),
+    )
     val screenConfiguration = LiveScreenConfiguration()
 
     /** A member; [east] null = not in a solved layout. [clockSynced] defaults to "placed means synced". */

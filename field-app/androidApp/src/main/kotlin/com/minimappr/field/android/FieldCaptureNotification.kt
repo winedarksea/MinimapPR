@@ -20,10 +20,10 @@ private const val STOP_CAPTURE_REQUEST_CODE = 1
 
 /**
  * Persistent notification the microphone foreground service must show.
- * During a session or solo run, once a bird is heard, the title is the
- * newest bird and its score and the text its short couple bearing
- * (re-posted by the service when either changes). Only confirmed birds
- * get here; other sounds (a human voice above all) never do.
+ * During a session or solo run, once a sound is named, the title is the
+ * newest one and its score and the text its short couple bearing
+ * (re-posted by the service when either changes). Only sounds of a kind
+ * the session reports get here; others (a human voice above all) never do.
  */
 internal object FieldCaptureNotification {
     const val NOTIFICATION_ID = 4801
@@ -84,7 +84,7 @@ internal object FieldCaptureNotification {
         FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> GUNSHOT_EXPLOSION_ALERT_NOTIFICATION_ID
     }
 
-    fun build(context: Context, newestBird: NotificationSpeciesSummary? = null): Notification {
+    fun build(context: Context, newestSound: NotificationSpeciesSummary? = null): Notification {
         val openAppIntent = PendingIntent.getActivity(
             context,
             OPEN_APP_REQUEST_CODE,
@@ -99,8 +99,8 @@ internal object FieldCaptureNotification {
         )
         return NotificationCompat.Builder(context, CAPTURE_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_field_listening)
-            .setContentTitle(newestBird?.title ?: context.getString(R.string.field_capture_notification_title))
-            .setContentText(newestBird?.text ?: context.getString(R.string.field_capture_notification_text))
+            .setContentTitle(newestSound?.title ?: context.getString(R.string.field_capture_notification_title))
+            .setContentText(newestSound?.text ?: context.getString(R.string.field_capture_notification_text))
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .addAction(0, context.getString(R.string.field_capture_notification_stop_action), stopCaptureIntent)
@@ -109,7 +109,7 @@ internal object FieldCaptureNotification {
             .build()
     }
 
-    fun update(context: Context, newestBird: NotificationSpeciesSummary?) {
-        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context, newestBird))
+    fun update(context: Context, newestSound: NotificationSpeciesSummary?) {
+        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context, newestSound))
     }
 }

@@ -26,14 +26,14 @@ object HeardSessionUserFacingText {
     const val TITLE = "Heard this session"
     const val DONE = "Done"
     const val TIME_UNKNOWN = "time unknown"
-    const val NOTHING_HEARD_TITLE = "No birds named"
-    const val NOTHING_HEARD_MESSAGE = "No sound in this session was recognized as a bird."
+    const val NOTHING_HEARD_TITLE = "No sounds named"
+    const val NOTHING_HEARD_MESSAGE = "None of the chosen sounds was recognized in this session."
     const val TEXT_ONLY = "This list is text only and goes away when you close it or listen again."
 
     fun callCount(session: HeardSession): String = when {
         session.leftOutCallCount > 0 ->
-            "${session.calls.size} of ${session.calls.size + session.leftOutCallCount} calls are listed, the most this list holds. " +
-                "Uncertain calls are left out first, then the oldest."
+            "${session.calls.size} of ${session.calls.size + session.leftOutCallCount} calls are listed. " +
+                "The list was full, so uncertain calls were left out first, then the oldest."
         session.calls.size == 1 -> "1 call"
         else -> "${session.calls.size} calls"
     }
@@ -44,6 +44,7 @@ object HeardSessionTestTags {
     const val SUMMARY = "field-heard-summary"
     const val LIST = "field-heard-list"
     const val EMPTY = "field-heard-empty"
+    const val BACK = "field-heard-back"
     const val DONE = "field-heard-done"
 
     /** By place in the list, newest first. */

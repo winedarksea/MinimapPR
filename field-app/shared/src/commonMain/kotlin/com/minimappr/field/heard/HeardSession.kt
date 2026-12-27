@@ -2,7 +2,7 @@ package com.minimappr.field.heard
 
 import com.minimappr.field.classify.FieldRegionalMark
 
-/** One named bird call of a finished run: words only, no audio and no way back to any. */
+/** One named call of a finished run: words only, no audio and no way back to any. */
 data class HeardCall(
     val commonName: String,
     /** Null when this phone never could place the call in time. */

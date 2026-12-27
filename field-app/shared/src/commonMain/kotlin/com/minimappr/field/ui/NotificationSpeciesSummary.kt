@@ -8,7 +8,7 @@ import com.minimappr.field.ui.live.LiveUserFacingText
 import com.minimappr.field.ui.live.headlineCall
 
 /**
- * Notification content for the newest bird: title = species and score, text
+ * Notification content for the newest named sound: title = its name and score, text
  * = short bearing. `newestCallSessionTimeNs` lets the service word its
  * age ([withAgeText]); it moves on clock-model refits, so compare posts
  * with [rendersSameAs], not `equals`.
