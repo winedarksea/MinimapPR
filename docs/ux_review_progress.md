@@ -431,6 +431,7 @@ answer is 400 and the list has to be begun again; the page says so and offers it
 
 Known limit: a call that is relabelled or reviewed into the filter while the list is read, and whose time also moves from among the sent
 calls to later in the list, is left out until the list is begun again. The change log holds times, not whether a call met the filter before.
+The same goes for a call that did not match, whose time moves first and which is relabelled into the filter afterwards: the total is one short.
 
 Analytics queries run on read-only connections of their own (`analytics_read_connections`, default 3), so they never delay the ingest. A
 request gets one with `async with self._analytics_snapshot() as db`: all its statements see the database at one moment, with everything
@@ -449,10 +450,11 @@ committed before. Use it for any new query that can read many calls, with `execu
   cut back to `sqlite_journal_size_limit_bytes`.
 - The first start with `idx_detections_classifier_heard` reads every stored call once (8 s for 300,000 calls on the development machine).
 
-Shutdown: open requests have `shutdown_request_wait_seconds` (8, more than an ingest request may take) to end, then they are cancelled; the
-server's own shutdown (ingest, cameras, Follow endings, live connections, storage) follows without that limit. A camera command cut off this way
-is ended by that shutdown, which lets every camera go. An alert action runs in a task of its own and is waited for there. A recording is not
-finished at shutdown, with or without the limit.
+Shutdown (`minimappr/core/server_stopping.py`): at SIGTERM the cameras are let go first, beside the open requests, and once more after them.
+Reads on `EndsWithItsClientRoute` end at once with 503. An upload that has begun has `shutdown_upload_wait_seconds` (8) to arrive; then its
+connection is closed before its handler has seen it complete. Everything else is finished, however long it takes, because a cancelled write
+stays half done; only then the server's own shutdown follows. There is no overall limit, so the service manager's one applies, and in split
+mode the 15 s after which the ingest process is killed, as before. A recording is not finished at shutdown.
 
 - 2A: `read_detection_page` in `minimappr/storage/detection_paging.py` pages any condition on `detections` the same way; give it such a snapshot.
 - Heatmap: `label` narrows it; `/analysis/heatmap?label=…` already asks for it. `excluded` has `direction_only`, `heard_only`, `no_map_position`.

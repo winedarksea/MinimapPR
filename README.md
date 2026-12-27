@@ -253,6 +253,18 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_RETENTION_DROPPED_TRACKS_SECONDS` (default `604800`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS` (default `7776000`, `-1` disables cleanup): lost-audio records and daily
   totals, served by `GET /api/v1/audio-outages`
+- `MINIMAPPR_RETENTION_DETECTION_LIST_CHANGES_SECONDS` (default `86400`, `-1` disables cleanup): how long a list of calls that is read page by page can be
+  continued
+- `MINIMAPPR_DETECTION_LIST_CHANGES_KEPT` (default `50000`): most stored or moved calls remembered for such lists; beyond it they are begun again
+- `MINIMAPPR_CALLS_NAMED_IN_A_PAGE_CURSOR` (default `100`; 1 to 500): moved calls a page address may name before the list is begun again
+- `MINIMAPPR_ANALYTICS_READ_CONNECTIONS` (default `3`; at least 2): Analysis and Review requests that read at the same time. Requests over many
+  calls never use the last one
+- `MINIMAPPR_ANALYTICS_LIGHT_REQUEST_CALLS` (default `20000`): a period with no more calls than this counts as a quick request
+- `MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS` (default `120`): how far ahead of the server's clock a call may be stamped and
+  still be listed for review
+- `MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES` (default `67108864`, `-1` never cuts it): what the database's write-ahead log is cut back to after it grew
+- `MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS` (default `8`): at shutdown, how long an upload that has begun may take to arrive. Requests
+  that have arrived are finished; reads of the Analysis and Review pages end at once
 
 **Site geometry**
 - `MINIMAPPR_SITE_ORIGIN_SOURCE` (`auto` default; uses the midpoint of active nodes with GPS `position_geo` when available, otherwise the configured fallback coordinates)

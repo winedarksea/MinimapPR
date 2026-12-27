@@ -12,50 +12,54 @@ from __future__ import annotations
 
 from typing import Any
 
+from minimappr.storage.schema_steps import run_missing_steps, stored_schema
+
+
+# `timestamp_ns_before` is NULL for a stored call. AUTOINCREMENT: numbers must go
+# on counting when the cleanup has emptied the table.
+_CREATE_TABLE = """CREATE TABLE detection_list_changes (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    detection_id TEXT NOT NULL,
+    timestamp_ns_before INTEGER,
+    changed_ns INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000000)
+)"""
+
 
 async def ensure_detection_list_changes(db: Any, *, entries_kept: int) -> None:
-    columns = {row["name"] for row in await db.execute_fetchall("PRAGMA table_info(detection_list_changes)")}
-    if columns and "changed_ns" not in columns:
-        # From a development revision. Lists open now have to be begun again.
-        await db.execute("DROP TABLE detection_list_changes")
-    # `timestamp_ns_before` is NULL for a stored call. AUTOINCREMENT: numbers must go
-    # on counting when the cleanup has emptied the table.
-    await db.execute(
-        """
-        CREATE TABLE IF NOT EXISTS detection_list_changes (
-            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-            detection_id TEXT NOT NULL,
-            timestamp_ns_before INTEGER,
-            changed_ns INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000000000)
-        )
-        """
-    )
-    drop_oldest = f"""
-        DELETE FROM detection_list_changes
-        WHERE sequence <= (SELECT MAX(sequence) FROM detection_list_changes) - {int(entries_kept)};
-    """
-    # Created anew at every start, so that another number takes effect.
-    await db.execute("DROP TRIGGER IF EXISTS detection_list_change_stored")
-    await db.execute(
-        f"""
-        CREATE TRIGGER detection_list_change_stored AFTER INSERT ON detections
+    triggers = _triggers(entries_kept)
+
+    async def missing_steps(db: Any) -> list[str]:
+        steps = []
+        columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(detection_list_changes)")}
+        if "changed_ns" not in columns:
+            # Without the column it is from a development revision. Lists open now have to be begun again.
+            steps += ["DROP TABLE IF EXISTS detection_list_changes", _CREATE_TABLE]
+        stored = await stored_schema(db, "trigger")
+        for name, wanted in triggers.items():
+            if stored.get(name) != wanted:  # Also when another number of entries is to be kept.
+                steps += [f"DROP TRIGGER IF EXISTS {name}", wanted]
+        return steps
+
+    await run_missing_steps(db, missing_steps)
+
+
+def _triggers(entries_kept: int) -> dict[str, str]:
+    drop_oldest = f"""DELETE FROM detection_list_changes
+            WHERE sequence <= (SELECT MAX(sequence) FROM detection_list_changes) - {int(entries_kept)};"""
+    return {
+        "detection_list_change_stored": f"""CREATE TRIGGER detection_list_change_stored AFTER INSERT ON detections
         BEGIN
             INSERT INTO detection_list_changes (detection_id, timestamp_ns_before) VALUES (NEW.id, NULL);
             {drop_oldest}
-        END
-        """
-    )
-    await db.execute("DROP TRIGGER IF EXISTS detection_list_change_moved")
-    await db.execute(
-        f"""
-        CREATE TRIGGER detection_list_change_moved AFTER UPDATE OF timestamp_ns ON detections
+        END""",
+        "detection_list_change_moved": f"""CREATE TRIGGER detection_list_change_moved
+        AFTER UPDATE OF timestamp_ns ON detections
         WHEN OLD.timestamp_ns <> NEW.timestamp_ns
         BEGIN
             INSERT INTO detection_list_changes (detection_id, timestamp_ns_before) VALUES (NEW.id, OLD.timestamp_ns);
             {drop_oldest}
-        END
-        """
-    )
+        END""",
+    }
 
 
 async def newest_change(db: Any) -> int:

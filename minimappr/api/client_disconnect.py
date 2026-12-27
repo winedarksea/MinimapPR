@@ -1,8 +1,8 @@
-"""Ends the work for a request whose client has gone away.
+"""Ends a read whose client has gone away, or whose server is stopping.
 
 The server only notes that a connection is closed; the handler runs on. A read of a
 year of calls then keeps a database connection for seconds that nobody waits for,
-which is what switching between Analysis pages does.
+which is what switching between Analysis pages does, and a shutdown would wait for it.
 """
 
 from __future__ import annotations
@@ -12,7 +12,10 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+
+from minimappr.core.server_stopping import ServerStopping
 
 # Nobody receives it. The number is nginx's for "client closed request".
 _CLIENT_CLOSED_REQUEST = 499
@@ -36,17 +39,20 @@ class EndsWithItsClientRoute(APIRoute):
         async def answer_while_the_client_waits(request: Request) -> Response:
             answering = asyncio.create_task(answer(request))
             leaving = asyncio.create_task(_client_has_left(request))
+            stopping = asyncio.create_task(ServerStopping.of(request.scope.setdefault("state", {})).wait())
             try:
-                await asyncio.wait({answering, leaving}, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({answering, leaving, stopping}, return_when=asyncio.FIRST_COMPLETED)
                 if answering.done():
                     return answering.result()
+                if stopping.done():
+                    return JSONResponse(status_code=503, content={"detail": "The server is shutting down"})
                 leaving.result()
                 return Response(status_code=_CLIENT_CLOSED_REQUEST)
             finally:
-                answering.cancel()
-                leaving.cancel()
+                for task in (answering, leaving, stopping):
+                    task.cancel()
                 # Only once the handler has let go of what it held.
-                await asyncio.gather(answering, leaving, return_exceptions=True)
+                await asyncio.gather(answering, leaving, stopping, return_exceptions=True)
 
         return answer_while_the_client_waits
 
