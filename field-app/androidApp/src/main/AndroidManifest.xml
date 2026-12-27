@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -54,5 +55,12 @@
             android:name=".FieldCaptureForegroundService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback|location" />
+
+        <!-- ONNX Runtime reports usage to Microsoft by default. This provider
+             registers its HTTP client; without one the runtime sends nothing. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
     </application>
 </manifest>

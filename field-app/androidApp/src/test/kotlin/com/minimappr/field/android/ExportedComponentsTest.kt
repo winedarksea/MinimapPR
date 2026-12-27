@@ -27,9 +27,11 @@ class ExportedComponentsTest {
         manifest.getElementsByTagName("application").item(0) as Element
     }
 
-    /** Component name to the permission a caller needs ("" = none). */
-    private fun exportedComponents(): Map<String, String> = componentTags
+    private fun components(): List<Element> = componentTags
         .flatMap { tag -> application.getElementsByTagName(tag).let { nodes -> (0 until nodes.length).map { nodes.item(it) as Element } } }
+
+    /** Component name to the permission a caller needs ("" = none). */
+    private fun exportedComponents(): Map<String, String> = components()
         .filter { it.getAttributeNS(ANDROID_NAMESPACE, "exported") == "true" }
         .associate { it.getAttributeNS(ANDROID_NAMESPACE, "name") to it.getAttributeNS(ANDROID_NAMESPACE, "permission") }
 
@@ -47,6 +49,12 @@ class ExportedComponentsTest {
             "androidx.activity.ComponentActivity" to "",
         )
         assertEquals(if (BuildConfig.DEBUG) everyBuild + debugOnly else everyBuild, exportedComponents())
+    }
+
+    /** ONNX Runtime's only component starts its usage reports to Microsoft; inference needs none. */
+    @Test
+    fun onnxRuntimeCannotStartItsTelemetry() {
+        assertEquals(emptyList<String>(), components().map { it.getAttributeNS(ANDROID_NAMESPACE, "name") }.filter { it.startsWith("ai.onnxruntime.") })
     }
 
     @Test
