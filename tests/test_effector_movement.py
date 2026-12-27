@@ -133,10 +133,8 @@ async def test_up_is_refused_near_the_flip(tmp_path: Path, monkeypatch: pytest.M
     # Put there by the test, so not a count that shifted.
     manager._runtimes["cam-1"].driver._motor_count = MotorCountMonitor()
     await asyncio.sleep(0.02)
-    await manager.hold_to_move("cam-1", PtzDirection.UP, speed="normal", hold_id="press-1")
-    await asyncio.sleep(0.05)
     result = await manager.hold_to_move("cam-1", PtzDirection.UP, speed="normal", hold_id="press-1")
-    assert result.failure_class == "target_out_of_range"
+    assert (result.status, result.failure_class) == ("REJECTED", "near_the_top")
     assert "Up" not in motor_operations(camera)
     await manager.stop()
 
