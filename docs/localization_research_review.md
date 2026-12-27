@@ -394,10 +394,18 @@ as stored, and with channels 2 and 3 swapped. Only one is true.
 | T3, gunshots | Fails as written: 49 % within 25 m, median 33.0 m; with the refit 55 % and 18.1 m | See below |
 | I1, longer target guard | Worst tenth +10.3 dB [8.6, 11.9] with a late onset and 18 of 22 limits met, but 81 lines of the separation scoreboard regress, 5-9 dB worse | Not merged; default stays 50 ms |
 | I4, runaway guard on every fix | Fails. Lost calls fall only to 0.53-0.64 of before (limit 0.5). 59 to 116 more bearings are over 20 degrees off, and false tracks rise from 22 to 160 | Not merged |
+| I2 step 1, signal-to-noise weight | Stopped on the tuning recordings. Best form, with the phase slope weighted too: median error 0.67 [0.55, 0.94] of today's (A) and 0.69 [0.48, 0.91] (B). In A it makes impulses worse, 7.0 to 10.5 degrees | Not built; check recordings not scored |
 
-- **T3 depends on rounding.** 19 tests have exactly as many sensors as the solve needs, with none left to check it. Those fixes
-  flip with rounding: moving the delays by 1 fs moves the score between 48 and 50 % and the median between 24 and 38 m. The
+- **T3 depends on rounding.** 99 of the 161 tests have four sensors, exactly as many as the solve needs, with none left to check it.
+  About 15 of those fixes flip with rounding, and none of the 62 with more sensors: moving the delays by 1 fs moves the score between 48 and 50 % and the median between 24 and 38 m. The
   correlation peaks are the same on both machines. Whether to change the pass mark is undecided; until then T3 counts as failed.
+- **I2 looked better in the first small tests.** On eight tuning recordings, seeds 300-327 (756 calls per reading) gave ratios of
+  0.78-0.87 for the best forms, and 0.90 and 0.99 for the form proposed here (noise from before the trigger); the intervals in B
+  reached 1. Weighting the phase slope as well helped on seeds 328-351 (648 calls), but every form tried there, also with a weight
+  per microphone, made impulses in A 1.3 to 1.5 times worse. The limit is 1.25. Leaving out one recording at a time, the upper end
+  was 1.04 or more in A. Several forms were compared on the same recordings, so the best figure flatters. Step 2 was not
+  tried in the engine. Worth another try once the true channel order is known, or with the weight left off for impulses, on new
+  recordings.
 - **The limits for I4 pull against each other.** The guard recovers bearings for lost calls, but it also adds many poor ones.
 - **One T1 limit is close to the noise.** Without a call, bearings must jump by 45 degrees or more between windows. The official
   run gave 60 (A) and 46 (B). Over 240 other seeds, sets of the same size give 50-75 (A) and 38-60 (B), and 28 % of the sets in B
