@@ -156,6 +156,7 @@ for (const [address, shown] of [
 ]) {
   test(`a read that hangs while a Stop is unconfirmed does not hold up ${address}`, async ({ page, open, api, scene }) => {
     await openCamera({ page, open, api, scene }, { stop: REFUSED });
+    for (const empty of ["cameras", "recordings"]) api.override(`GET /api/v1/${empty}`, { json: [] });
     let hungCount = 0;
     api.override("GET /api/v1/slow-read", () => { hungCount += 1; return new Promise(() => {}); });
     await panelStop(page).click();
