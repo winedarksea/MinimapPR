@@ -10,12 +10,17 @@ use crate::state::{AppState, Detection, ReviewState};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+/// How often a call outside the live list is looked up again while its bird stays
+/// selected: only so does a review by somebody else, or its deletion, show.
+const LOOKUP_REFRESH_MS: f64 = 30_000.0;
+
 /// What the buttons and the line above them need.
 #[derive(Clone, Debug, PartialEq)]
 struct KnownCall {
     has_audio: bool,
     sound_time_ns: Option<i64>,
     review_state: ReviewState,
+    review_updated_ns: Option<i64>,
 }
 
 impl KnownCall {
@@ -24,6 +29,7 @@ impl KnownCall {
             has_audio: call.has_audio.unwrap_or(false) || call.snippet_path.is_some(),
             sound_time_ns: call.sound_time_ns,
             review_state: call.review_state,
+            review_updated_ns: call.review_updated_ns,
         }
     }
 }
@@ -68,6 +74,7 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
     };
     let is_in_live_list = Memo::new(move |_| in_live_list.with(Option::is_some));
     let lookup = RwSignal::new(Lookup::NotStarted);
+    let last_lookup_ms = StoredValue::new(0.0);
 
     let requested_id = call_id.clone();
     Effect::new(move |_| {
@@ -82,6 +89,7 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
             return;
         }
         lookup.set(Lookup::Loading);
+        last_lookup_ms.set_value(now_ms.get_untracked());
         let call_id = requested_id.clone();
         spawn_local(async move {
             let answer = get_linked_call(&call_id).await;
@@ -101,6 +109,14 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
         });
     });
 
+    Effect::new(move |_| {
+        let is_old = now_ms.get() - last_lookup_ms.get_value() >= LOOKUP_REFRESH_MS;
+        // After a failure there is a button to try again; it must not vanish under the finger.
+        if is_old && lookup.with_untracked(|lookup| matches!(lookup, Lookup::Found(_))) {
+            lookup.set(Lookup::NotStarted);
+        }
+    });
+
     let known_call = Memo::new(move |known_before: Option<&Option<KnownCall>>| {
         lookup.with(|lookup| newest_known(in_live_list.get(), lookup, known_before.cloned().flatten()))
     });
@@ -110,10 +126,9 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
         move || {
             known_call.with(|call| {
                 call.as_ref().map(|call| {
-                    // A review made here is in the store at once, and in the list with a later poll.
-                    let review_state = review_drafts
-                        .with(|drafts| drafts.saved(&call_id).map(|saved| saved.review_state))
-                        .unwrap_or(call.review_state);
+                    let review_state = review_drafts.with(|drafts| {
+                        drafts.newest_review_state(&call_id, call.review_state, call.review_updated_ns)
+                    });
                     format!("Heard {} · {}", age_text(call.sound_time_ns, now_ms.get()), review_state.as_text())
                 })
             })
@@ -151,7 +166,12 @@ mod tests {
     use super::*;
 
     fn known(sound_time_ns: i64) -> Option<KnownCall> {
-        Some(KnownCall { has_audio: true, sound_time_ns: Some(sound_time_ns), review_state: ReviewState::default() })
+        Some(KnownCall {
+            has_audio: true,
+            sound_time_ns: Some(sound_time_ns),
+            review_state: ReviewState::default(),
+            review_updated_ns: None,
+        })
     }
 
     #[test]

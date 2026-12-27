@@ -326,3 +326,23 @@ fn leaving_a_refused_decision_keeps_only_what_was_typed() {
     drafts.discard("a");
     assert!(!drafts.would_lose_entries() && drafts.unfinished().is_empty());
 }
+
+#[test]
+fn the_newer_of_the_stored_review_and_the_live_record_counts() {
+    let state_with = |stored_ns: Option<i64>, live_ns: Option<i64>| {
+        let mut drafts = ReviewDrafts::default();
+        let stored = SavedReview {
+            review_state: ReviewState::Rejected,
+            review_updated_ns: stored_ns,
+            ..saved("American Robin", None)
+        };
+        drafts.load_succeeded("a", stored);
+        drafts.newest_review_state("a", ReviewState::Confirmed, live_ns)
+    };
+    assert_eq!(state_with(None, Some(5)), ReviewState::Confirmed, "reviewed elsewhere since");
+    assert_eq!(state_with(Some(4), Some(5)), ReviewState::Confirmed);
+    assert_eq!(state_with(Some(5), Some(4)), ReviewState::Rejected, "reviewed here, not polled yet");
+    assert_eq!(state_with(Some(5), None), ReviewState::Rejected);
+    let empty = ReviewDrafts::default();
+    assert_eq!(empty.newest_review_state("a", ReviewState::Confirmed, None), ReviewState::Confirmed);
+}

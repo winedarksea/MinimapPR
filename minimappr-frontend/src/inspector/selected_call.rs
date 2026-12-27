@@ -58,7 +58,7 @@ fn is_voice_call(call: &Detection) -> bool {
 }
 
 #[component]
-pub fn SelectedCall(call: Memo<Detection>, #[prop(into)] is_in_feed: Signal<bool>) -> impl IntoView {
+pub fn SelectedCall(call: Memo<Detection>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let (nodes, review_drafts) = (state.nodes, state.review_drafts);
     let now_ms = ticking_now_ms();
@@ -72,12 +72,8 @@ pub fn SelectedCall(call: Memo<Detection>, #[prop(into)] is_in_feed: Signal<bool
     let review_state = {
         let event_id = event_id.clone();
         Memo::new(move |_| {
-            let in_record = call.with(|call| call.review_state);
-            if is_in_feed.get() {
-                return in_record;
-            }
-            // A review saved after the call left the feed no longer reaches the record.
-            review_drafts.with(|drafts| drafts.saved(&event_id).map(|saved| saved.review_state)).unwrap_or(in_record)
+            let (in_record, updated_ns) = call.with(|call| (call.review_state, call.review_updated_ns));
+            review_drafts.with(|drafts| drafts.newest_review_state(&event_id, in_record, updated_ns))
         })
     };
     let model_label_notice = move || {

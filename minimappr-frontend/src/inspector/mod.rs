@@ -140,7 +140,7 @@ pub fn SelectedItemSection() -> impl IntoView {
                 </header>
                 <div class="selected-item-body">
                     {update_notice(kind, is_in_feed, selected_item)}
-                    {selected_record_view(selection, is_in_feed, selected_item)}
+                    {selected_record_view(selection, selected_item)}
                 </div>
             </section>
         })
@@ -174,7 +174,6 @@ fn update_notice(
 /// One view per kind of record. Each follows its record with a memo of its own.
 fn selected_record_view(
     selection: CopSelection,
-    is_in_feed: Memo<bool>,
     selected_item: Memo<Option<SelectedCopItem>>,
 ) -> AnyView {
     /// `$variant` of the selected record, renewed by every poll.
@@ -191,7 +190,7 @@ fn selected_record_view(
     let first_copy = selected_item.with_untracked(|item| item.as_ref().and_then(|item| item.record.clone()));
     match first_copy {
         Some(CopRecord::Detection(call)) => {
-            view! { <SelectedCall call=record_memo!(Detection, call) is_in_feed /> }.into_any()
+            view! { <SelectedCall call=record_memo!(Detection, call) /> }.into_any()
         }
         Some(CopRecord::Track(track)) => view! { <SelectedTrack track=record_memo!(Track, track) /> }.into_any(),
         Some(CopRecord::Alert(alert)) => view! { <SelectedAlert alert=record_memo!(Alert, alert) /> }.into_any(),

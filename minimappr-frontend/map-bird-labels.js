@@ -18,6 +18,9 @@
   const LABEL_Z_INDEX = 500_000;
   const SELECTED_LABEL_Z_INDEX = 1_500_000;
   const OPEN_LIST_Z_INDEX = 2_000_000;
+  const MAX_LIST_HEIGHT_PX = 240;
+  /** Between the list and its chip, and between the list and the edge of the map. */
+  const LIST_GAP_PX = 4;
 
   const isDirection = function (label) { return label.shape === "direction"; };
 
@@ -85,11 +88,15 @@
     return placeInOrder([selected].concat(labels.filter(function (label) { return label !== selected; })), project);
   }
 
-  function createLabelElement(id, onSelect) {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.className = "map-bird-label";
-    element.dataset.entityId = id;
+  /** `element` is what the map moves about, `button` the label in it. MapLibre leaves its
+   *  classes and its transform on an element it had, so the button itself is never given
+   *  to it: in the list they would push it out of sight. */
+  function createLabel(id, onSelect) {
+    const element = document.createElement("div");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "map-bird-label";
+    button.dataset.entityId = id;
     const cue = document.createElement("span");
     cue.setAttribute("aria-hidden", "true");
     const text = document.createElement("span");
@@ -97,24 +104,24 @@
     const name = document.createElement("strong");
     const evidence = document.createElement("span");
     text.append(name, evidence);
-    element.append(cue, text);
-    element.addEventListener("click", function (event) {
+    button.append(cue, text);
+    button.addEventListener("click", function (event) {
       event.stopPropagation();
       onSelect(id);
     });
-    return { element, cue, name, evidence, marker: null, map: null, shape: null };
+    return { element, button, cue, name, evidence, marker: null, map: null, shape: null };
   }
 
-  function updateLabelElement(shown, label) {
+  function updateLabel(shown, label) {
     shown.cue.className = "location-cue location-cue-" + label.shape;
     shown.name.textContent = label.name;
     shown.evidence.textContent = label.evidence;
-    shown.element.title = label.name;
-    shown.element.setAttribute("aria-label", label.name + ", " + label.evidence);
-    shown.element.setAttribute("aria-pressed", String(label.selected));
+    shown.button.title = label.name;
+    shown.button.setAttribute("aria-label", label.name + ", " + label.evidence);
+    shown.button.setAttribute("aria-pressed", String(label.selected));
   }
 
-  function createCrowd(shape) {
+  function createCrowd() {
     const element = document.createElement("div");
     element.className = "map-bird-crowd";
     element.setAttribute("role", "group");
@@ -125,7 +132,7 @@
     const list = document.createElement("div");
     list.className = "map-bird-crowd-list";
     element.append(chip, list);
-    const crowd = { element, chip, list, shape, marker: null, map: null };
+    const crowd = { element, chip, list, memberIds: new Set(), marker: null, map: null, shape: null };
     setListOpen(crowd, false);
     chip.addEventListener("click", function (event) {
       event.stopPropagation();
@@ -153,9 +160,21 @@
   }
 
   function putListWhereThereIsRoom(crowd) {
-    crowd.element.classList.remove("opens-upward");
-    const mapBottom = crowd.map.getContainer().getBoundingClientRect().bottom;
-    crowd.element.classList.toggle("opens-upward", crowd.list.getBoundingClientRect().bottom > mapBottom);
+    const { element, chip, list } = crowd;
+    list.style.right = "0";
+    list.style.maxHeight = MAX_LIST_HEIGHT_PX + "px";
+    const map = crowd.map.getContainer().getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    const roomBelow = map.bottom - chipBox.bottom - 2 * LIST_GAP_PX;
+    const roomAbove = chipBox.top - map.top - 2 * LIST_GAP_PX;
+    const opensUpward = box.height > roomBelow && roomAbove > roomBelow;
+    element.classList.toggle("opens-upward", opensUpward);
+    list.style.maxHeight = Math.min(MAX_LIST_HEIGHT_PX, opensUpward ? roomAbove : roomBelow) + "px";
+    // To the left of zero is outside on the left, and the other way round.
+    const outsideLeft = Math.max(0, map.left + LIST_GAP_PX - box.left);
+    const outsideRight = Math.max(0, box.right - (map.right - LIST_GAP_PX));
+    list.style.right = (outsideRight - outsideLeft) + "px";
   }
 
   /** Puts `item.element` on the map at the label's place, `level` steps up. */
@@ -165,6 +184,8 @@
       if (item.marker) item.marker.remove();
       item.marker = new maplibregl.Marker({ element: item.element, anchor: isDirection(label) ? "right" : "left" });
       item.marker.setLngLat([label.lon, label.lat]).addTo(map);
+      // MapLibre names an unnamed marker "Map marker"; the button in it has the real name.
+      if (item.button) item.element.removeAttribute("aria-label");
       item.map = map;
       item.shape = label.shape;
     }
@@ -185,10 +206,14 @@
     let listenedMap = null;
     let selectedId = null;
     const shownById = new Map();
-    const crowdByPlace = new Map();
+    let shownCrowds = [];
+
+    function openCrowds() {
+      return shownCrowds.filter(function (crowd) { return !crowd.list.hidden; });
+    }
 
     function closeLists() {
-      crowdByPlace.forEach(function (crowd) { if (!crowd.list.hidden) setListOpen(crowd, false); });
+      openCrowds().forEach(function (crowd) { setListOpen(crowd, false); });
     }
 
     function listenTo(map) {
@@ -199,66 +224,112 @@
       map.on("click", closeLists);
     }
 
-    function removeMissing(shownItems, wantedKeys) {
-      shownItems.forEach(function (item, key) {
-        if (wantedKeys.has(key)) return;
+    function removeMissingLabels(wantedIds) {
+      shownById.forEach(function (item, id) {
+        if (wantedIds.has(id)) return;
         unpin(item);
-        item.element.remove();
-        shownItems.delete(key);
+        // A listed label is not in its own element.
+        item.button.remove();
+        shownById.delete(id);
       });
     }
 
+    /** The shown crowd that each of `crowds` continues: the one it shares most birds with.
+     *  Not by place, which changes a little with every new estimate. */
+    function findContinued(crowds) {
+      const pairs = crowds.flatMap(function (crowd) {
+        return shownCrowds.map(function (shown) {
+          const sharedCount = crowd.labels.filter(function (label) { return shown.memberIds.has(label.id); }).length;
+          return { crowd, shown, sharedCount };
+        });
+      });
+      const continued = new Map();
+      const taken = new Set();
+      pairs
+        .filter(function (pair) { return pair.sharedCount > 0; })
+        .sort(function (a, b) { return b.sharedCount - a.sharedCount; })
+        .forEach(function ({ crowd, shown }) {
+          if (continued.has(crowd) || taken.has(shown)) return;
+          continued.set(crowd, shown);
+          taken.add(shown);
+        });
+      return continued;
+    }
+
     function showCrowds(map, crowds) {
-      const places = new Set();
-      crowds.forEach(function (crowd) {
-        const first = crowd.labels[0];
-        // By place, so that an open list stays open while birds in it come and go.
-        const place = [first.shape, first.lat, first.lon].join();
-        places.add(place);
-        if (!crowdByPlace.has(place)) crowdByPlace.set(place, createCrowd(first.shape));
-        const shown = crowdByPlace.get(place);
-        pin(shown, map, first, crowd.level);
+      const continued = findContinued(crowds);
+      const nowShown = crowds.map(function (crowd) {
+        const shown = continued.get(crowd) || createCrowd();
+        shown.memberIds = new Set(crowd.labels.map(function (label) { return label.id; }));
+        pin(shown, map, crowd.labels[0], crowd.level);
         shown.chip.textContent = crowd.labels.length + " more birds";
         crowd.labels.forEach(function (label, index) {
           const item = shownById.get(label.id);
           unpin(item);
-          if (shown.list.children[index] !== item.element) {
-            shown.list.insertBefore(item.element, shown.list.children[index] || null);
+          if (shown.list.children[index] !== item.button) {
+            shown.list.insertBefore(item.button, shown.list.children[index] || null);
           }
         });
+        return shown;
       });
-      return places;
+      shownCrowds.forEach(function (shown) { if (!nowShown.includes(shown)) unpin(shown); });
+      shownCrowds = nowShown;
+    }
+
+    /** What has the focus, and what is beside it in its list, before anything moves. */
+    function rememberFocus() {
+      const focused = document.activeElement;
+      const crowd = shownCrowds.find(function (shown) { return shown.element.contains(focused); });
+      const entries = crowd ? Array.from(crowd.list.children) : [];
+      const index = entries.indexOf(focused);
+      const neighbours = entries.slice(index + 1).concat(entries.slice(0, Math.max(index, 0)).reverse());
+      return { focused, crowd, neighbours };
+    }
+
+    /** Moving an element drops its focus, and so does removing it. */
+    function restoreFocus({ focused, crowd, neighbours }) {
+      if (!focused || focused === document.activeElement) return;
+      let target = focused;
+      if (!focused.isConnected) {
+        const isOnMap = function (element) { return element.isConnected; };
+        const isStillListed = function (element) { return crowd.list.contains(element); };
+        const chip = crowd && crowd.chip;
+        // Without a list any more, its last bird has a label on the map.
+        target = chip && isOnMap(chip) ? neighbours.find(isStillListed) || chip : neighbours.find(isOnMap);
+      }
+      if (!target) return;
+      // An entry of a closed list leaves the focus to the list's chip.
+      const closedList = target.closest(".map-bird-crowd-list[hidden]");
+      (closedList ? closedList.previousElementSibling : target).focus({ preventScroll: true });
     }
 
     function show() {
       if (!labels.length && !shownById.size) return;
       const map = currentMap();
       const labelsById = new Map(labels.map(function (label) { return [label.id, label]; }));
-      // Moving an element drops its focus.
-      const focused = document.activeElement;
-      removeMissing(shownById, labelsById);
+      const focusBefore = rememberFocus();
+      const scrolledTo = openCrowds().map(function (crowd) { return [crowd.list, crowd.list.scrollTop]; });
+      removeMissingLabels(labelsById);
       if (!map) return;
       if (labels.length) listenTo(map);
       const { levelById, crowds } = placeLabels(labels, function (label) { return map.project([label.lon, label.lat]); });
       labels.forEach(function (label) {
-        if (!shownById.has(label.id)) shownById.set(label.id, createLabelElement(label.id, onSelect));
+        if (!shownById.has(label.id)) shownById.set(label.id, createLabel(label.id, onSelect));
         const shown = shownById.get(label.id);
-        updateLabelElement(shown, label);
+        updateLabel(shown, label);
         if (!levelById.has(label.id)) return;
         shown.element.style.zIndex = String(label.selected ? SELECTED_LABEL_Z_INDEX : LABEL_Z_INDEX);
+        if (shown.button.parentNode !== shown.element) shown.element.append(shown.button);
         pin(shown, map, label, levelById.get(label.id));
       });
-      removeMissing(crowdByPlace, showCrowds(map, crowds));
-      if (focused && focused !== document.activeElement && focused.isConnected) {
-        // A label that now lies in a closed list leaves the focus to the list's chip.
-        const closedList = focused.closest(".map-bird-crowd-list[hidden]");
-        (closedList ? closedList.previousElementSibling : focused).focus({ preventScroll: true });
-      }
+      showCrowds(map, crowds);
+      restoreFocus(focusBefore);
       const selected = labels.find(function (label) { return label.selected; });
       const newSelectedId = selected ? selected.id : null;
       if (newSelectedId !== selectedId) closeLists();
       selectedId = newSelectedId;
-      crowdByPlace.forEach(function (crowd) { if (!crowd.list.hidden) putListWhereThereIsRoom(crowd); });
+      openCrowds().forEach(putListWhereThereIsRoom);
+      scrolledTo.forEach(function ([list, scrollTop]) { list.scrollTop = scrollTop; });
     }
 
     return {
