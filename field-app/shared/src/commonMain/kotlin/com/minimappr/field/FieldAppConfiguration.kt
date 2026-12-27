@@ -205,9 +205,9 @@ data class FieldLiveViewConfiguration(
     val alongTheLineMaximumOffLineDegrees: Double = 10.0,
     /** What a sentence says about a place must hold over this many σ. */
     val wordingSigmaMultiple: Double = 2.0,
-    /** Closer than this to straight out, two phones are "about as near", however sure the angle. */
+    /** Closer than this to straight out, two phones are "roughly as near", however sure the angle. */
     val asNearMinimumDegreesFromStraightOut: Double = 5.0,
-    /** "About as near" is not said when the uncertainty reaches farther than this from straight out. */
+    /** "Roughly as near" is not said when the uncertainty reaches farther than this from straight out. */
     val asNearMaximumDegreesFromStraightOut: Double = 20.0,
     /** The newest bearing's species label on the plot is cut to this many characters. */
     val plotNewestBearingLabelMaximumCharacters: Int = 18,
