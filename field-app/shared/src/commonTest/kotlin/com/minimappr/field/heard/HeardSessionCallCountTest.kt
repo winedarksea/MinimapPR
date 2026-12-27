@@ -29,7 +29,7 @@ private const val CALLS_IN_A_PICTURE = 5
 
 /** Listed and left-out calls together are exactly the calls the run named. */
 class HeardSessionCallCountTest {
-    private fun newCollector() = HeardSessionCollector(HeardSessionConfiguration(maximumCallCount = LIST_LIMIT), LiveTestPictures.liveViewConfiguration, 0L)
+    private fun newCollector() = HeardSessionCollector(HeardSessionConfiguration(maximumCallCount = LIST_LIMIT), LiveTestPictures.liveViewConfiguration, 0L).asALiveRun()
 
     private fun status(calls: List<FieldPictureCall>): FieldServiceStatus {
         val shown = picture(emptyList(), emptyList(), calls)

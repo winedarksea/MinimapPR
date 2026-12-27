@@ -212,6 +212,11 @@ class FieldCaptureForegroundService : Service() {
             val collector = HeardSessionCollector(appConfiguration.heardSession, appConfiguration.liveView, startedAtUnixMs = System.currentTimeMillis())
             heardSessionCollector = collector
             scope.launch { collectHeardCalls(collector) }
+            scope.launch {
+                combine(FieldServiceStatusBoard.status, FieldSessionEntryBoard.state) { status, entryState -> Triple(status.serviceState, status.mode, entryState) }
+                    .distinctUntilChanged()
+                    .collect { (serviceState, mode, entryState) -> collector.follow(serviceState, mode, entryState) }
+            }
         }
         scope.launch { postNewestSpeciesToNotification() }
         soundAlertPolicy.start()

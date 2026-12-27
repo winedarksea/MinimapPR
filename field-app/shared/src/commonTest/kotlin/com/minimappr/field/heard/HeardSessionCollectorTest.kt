@@ -4,10 +4,15 @@ import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
+import com.minimappr.field.node.FieldCaptureServiceState
+import com.minimappr.field.node.FieldCaptureServiceState.RUNNING
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldCallCaptureTimeMemory
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.session.entry.SessionEntryPreparationStep
+import com.minimappr.field.session.entry.SessionEntryState
+import com.minimappr.field.session.entry.SessionTransportKind
 import com.minimappr.field.ui.live.LiveTestPictures
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.bearing
@@ -30,11 +35,16 @@ private const val STARTED_AT_MS = 1_800_000_000_000L
 /** How many calls a picture keeps. */
 private const val PICTURE_CALL_CAPACITY = 50
 
+/** As the service does once the run is up. */
+internal fun HeardSessionCollector.asALiveRun() = apply { follow(RUNNING, FieldServiceMode.CAPTURE, SessionEntryState.Idle) }
+
 class HeardSessionCollectorTest {
     private val captureTimes = FieldCallCaptureTimeMemory()
 
-    private fun collector(configuration: HeardSessionConfiguration = HeardSessionConfiguration()) =
+    private fun startingCollector(configuration: HeardSessionConfiguration = HeardSessionConfiguration()) =
         HeardSessionCollector(configuration, LiveTestPictures.liveViewConfiguration, STARTED_AT_MS)
+
+    private fun collector(configuration: HeardSessionConfiguration = HeardSessionConfiguration()) = startingCollector(configuration).asALiveRun()
 
     /** The status after one poll at session second [seconds]. */
     private fun poll(
@@ -288,6 +298,21 @@ class HeardSessionCollectorTest {
     fun aRunThatHeardNothingIsEmptyAndOneThatNeverListenedIsNone() {
         assertEquals(emptyList(), collector().finishAt(5, poll(5, emptyList())).calls)
         assertNull(collector().finish(FieldServiceStatus(mode = FieldServiceMode.SESSION, session = FieldSessionStatus()), wallClock(5)))
+    }
+
+    @Test
+    fun aStartThatIsCancelledHasAListOnlyIfSomethingWasHeard() {
+        val connecting = SessionEntryState.Preparing(SessionEntryPreparationStep.CONNECTING_TO_HOST, SessionTransportKind.LOCAL_WIFI)
+        fun cancelledJoin() = startingCollector().apply {
+            follow(FieldCaptureServiceState.STARTING, FieldServiceMode.SESSION, SessionEntryState.Idle)
+            follow(RUNNING, FieldServiceMode.SESSION, connecting)
+            // Stopping it makes the entry Idle before the service has stopped.
+            follow(RUNNING, FieldServiceMode.SESSION, SessionEntryState.Idle)
+        }
+        assertNull(cancelledJoin().finish(poll(5, emptyList()), wallClock(5)))
+        assertEquals(1, cancelledJoin().finishAt(5, poll(5, listOf(robin(1)))).calls.size)
+        val joined = cancelledJoin().apply { follow(RUNNING, FieldServiceMode.SESSION, SessionEntryState.Joined(SessionTransportKind.LOCAL_WIFI, "Pixel 7a")) }
+        assertEquals(emptyList(), joined.finishAt(5, poll(5, emptyList())).calls)
     }
 
     @Test

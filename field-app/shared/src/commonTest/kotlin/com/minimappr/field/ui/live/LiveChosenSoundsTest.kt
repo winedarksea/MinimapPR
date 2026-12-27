@@ -7,6 +7,7 @@ import com.minimappr.field.classify.YamnetClassMap
 import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.sessionLabelId
 import com.minimappr.field.heard.HeardSessionCollector
+import com.minimappr.field.heard.asALiveRun
 import com.minimappr.field.heard.HeardSessionConfiguration
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
@@ -46,7 +47,7 @@ class LiveChosenSoundsTest {
     private fun headline(status: FieldServiceStatus) = status.headlineCall(LiveTestPictures.liveViewConfiguration)?.commonName
 
     private fun heardSession(status: FieldServiceStatus, configuration: HeardSessionConfiguration = HeardSessionConfiguration()) =
-        assertNotNull(HeardSessionCollector(configuration, LiveTestPictures.liveViewConfiguration, 0L).finish(status, 100_000L))
+        assertNotNull(HeardSessionCollector(configuration, LiveTestPictures.liveViewConfiguration, 0L).asALiveRun().finish(status, 100_000L))
 
     private fun heardList(status: FieldServiceStatus) = heardSession(status).calls.map { it.commonName }
 

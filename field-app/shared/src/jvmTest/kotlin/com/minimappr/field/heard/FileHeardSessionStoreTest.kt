@@ -27,4 +27,12 @@ class FileHeardSessionStoreTest {
         assertNull(store.load())
         assertEquals(emptyList(), directory.list().orEmpty().toList())
     }
+
+    @Test
+    fun clearAlsoRemovesWhatAKilledWriteLeft() {
+        File(directory, "heard-session.txt.tmp").writeText("half a li")
+        assertNull(store.load())
+        store.clear()
+        assertEquals(emptyList(), directory.list().orEmpty().toList())
+    }
 }
