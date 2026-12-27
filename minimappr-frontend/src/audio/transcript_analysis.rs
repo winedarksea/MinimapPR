@@ -1,4 +1,5 @@
 use crate::audio::detection_analysis::DetectionAudioAnalysisView;
+use crate::shown_time::ShownTime;
 use gloo_net::http::Request;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -36,14 +37,6 @@ fn transcript_detail_url(transcript_id: &str) -> String {
 
 fn transcript_audio_url(transcript_id: &str) -> String {
     format!("{}/audio", transcript_detail_url(transcript_id))
-}
-
-fn fmt_ts_ns(ns: i64) -> String {
-    let ms = (ns as f64) / 1e6;
-    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms))
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
 }
 
 #[component]
@@ -99,8 +92,8 @@ pub fn TranscriptAudioAnalysisView(transcript_id: String) -> impl IntoView {
                                 <dt>"ID"</dt><dd><code>{record.id.clone()}</code></dd>
                                 <dt>"Node"</dt><dd>{record.node_id.clone().unwrap_or_else(|| "—".to_string())}</dd>
                                 <dt>"Sensor"</dt><dd>{record.sensor_id.clone().unwrap_or_else(|| "—".to_string())}</dd>
-                                <dt>"Captured"</dt><dd>{format!("{} – {}", fmt_ts_ns(record.start_ns), fmt_ts_ns(record.end_ns))}</dd>
-                                <dt>"Created"</dt><dd>{fmt_ts_ns(record.created_ns)}</dd>
+                                <dt>"Captured"</dt><dd><ShownTime time_ns=Some(record.start_ns) />" – "<ShownTime time_ns=Some(record.end_ns) /></dd>
+                                <dt>"Created"</dt><dd><ShownTime time_ns=Some(record.created_ns) /></dd>
                                 <dt>"Model"</dt><dd>{record.model.clone().unwrap_or_else(|| "—".to_string())}</dd>
                                 <dt>"Trigger confidence"</dt><dd>{record.trigger_confidence.map(|value| format!("{:.0}%", value * 100.0)).unwrap_or_else(|| "—".to_string())}</dd>
                                 {detection_href.map(|href| view! {

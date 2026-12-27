@@ -127,7 +127,7 @@ test("a refused zone or failed load is an error, not an empty history", async ({
   }
 });
 
-test("recent calls offer Analyze without audio and show when the sound was heard", async ({ page, open, scene }) => {
+test("recent calls can be opened without audio and show when the sound was heard", async ({ page, open, scene }) => {
   const [call] = scene.analytics_label_detail.recent;
   Object.assign(call, { snippet_path: null, timestamp_ns: call.timestamp_ns - 180_000_000_000 });
   scene.analytics_label_detail.recent = [call];
@@ -136,6 +136,6 @@ test("recent calls offer Analyze without audio and show when the sound was heard
   await expect(row).toContainText("3 min ago");
   await expect(row).toContainText("Clip unavailable");
   await expect(row.getByTitle("Play detection audio")).toHaveCount(0);
-  await row.getByRole("button", { name: "Analyze" }).click();
+  await row.getByRole("button", { name: "Open call" }).click();
   await expect(page.locator(".audio-drawer-panel")).toBeVisible();
 });

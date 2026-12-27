@@ -27,6 +27,7 @@ pub(super) struct ClassifierScore {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ClassifierScoreEvidence {
+    /// No map, or the empty one the server fills in, for a call without any score.
     NotRecorded,
     /// The classification timed out or failed; the server then stores an empty map.
     ClassificationInterrupted { reason: String },
@@ -40,6 +41,7 @@ pub(super) enum ClassifierScoreEvidence {
 pub(super) fn classifier_score_evidence(
     scores: Option<&ScoresByKey>,
     feature_summary: Option<&Value>,
+    label_confidence: Option<f64>,
 ) -> ClassifierScoreEvidence {
     let Some(scores) = scores else {
         return ClassifierScoreEvidence::NotRecorded;
@@ -50,6 +52,8 @@ pub(super) fn classifier_score_evidence(
         }
         return match interruption_reason(feature_summary) {
             Some(reason) => ClassifierScoreEvidence::ClassificationInterrupted { reason },
+            // The server's field is a number also for a call that was never scored: 0 then.
+            None if label_confidence.is_none_or(|score| score <= 0.0) => ClassifierScoreEvidence::NotRecorded,
             None => ClassifierScoreEvidence::KnownEmpty,
         };
     }
@@ -149,7 +153,7 @@ mod tests {
 
     fn evidence(scores: Value, features: Value) -> ClassifierScoreEvidence {
         let scores: Option<ScoresByKey> = serde_json::from_value(scores).unwrap();
-        classifier_score_evidence(scores.as_ref(), Some(&features))
+        classifier_score_evidence(scores.as_ref(), Some(&features), Some(0.9))
     }
 
     fn origins(scores: Value, features: Value) -> Vec<(String, String)> {
@@ -171,7 +175,20 @@ mod tests {
             evidence(json!({}), json!({"reason": "classification_error", "error_type": "OSError"})),
             ClassifierScoreEvidence::ClassificationInterrupted { reason: "it failed with OSError".to_string() }
         );
-        assert_eq!(classifier_score_evidence(Some(&ScoresByKey::new()), None), ClassifierScoreEvidence::KnownEmpty);
+    }
+
+    #[test]
+    fn an_empty_map_of_a_call_without_any_score_is_not_a_result() {
+        let empty = ScoresByKey::new();
+        let evidence_with = |id_score| classifier_score_evidence(Some(&empty), None, id_score);
+        assert_eq!(evidence_with(None), ClassifierScoreEvidence::NotRecorded);
+        assert_eq!(evidence_with(Some(0.0)), ClassifierScoreEvidence::NotRecorded);
+        assert_eq!(evidence_with(Some(0.9)), ClassifierScoreEvidence::KnownEmpty);
+        let failed = json!({"reason": "classification_timeout"});
+        assert!(matches!(
+            classifier_score_evidence(Some(&empty), Some(&failed), Some(0.0)),
+            ClassifierScoreEvidence::ClassificationInterrupted { .. }
+        ));
     }
 
     #[test]

@@ -4,6 +4,7 @@ use crate::recording::object_export_panel::ObjectExportPanel;
 use crate::recording::object_export_presentation::stop_reason_notice;
 use crate::recording::{RecordingLibraryEntry, RecordingStatus};
 use crate::state::AppState;
+use crate::shown_time::{nanoseconds_of, ShownTime};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -109,7 +110,7 @@ fn RecordingRow(
     let deleting = RwSignal::new(false);
     let row_error: RwSignal<Option<String>> = RwSignal::new(None);
 
-    let started = format_ms(entry.started_at_ms);
+    let started_ns = nanoseconds_of(entry.started_at_ms);
     let duration = entry
         .duration_seconds
         .map(format_duration)
@@ -147,7 +148,7 @@ fn RecordingRow(
 
     view! {
         <tr>
-            <td class="td-mono">{started}</td>
+            <td class="td-mono"><ShownTime time_ns=Some(started_ns) /></td>
             <td class="td-mono">{duration}</td>
             <td class="td-node">{listener}</td>
             <td>
@@ -328,18 +329,6 @@ fn RecordingRow(
 }
 
 // ── Formatting helpers ────────────────────────────────────────────
-
-fn format_ms(ms: f64) -> String {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        d.get_full_year(),
-        d.get_month() + 1,
-        d.get_date(),
-        d.get_hours(),
-        d.get_minutes(),
-    )
-}
 
 fn format_duration(secs: f64) -> String {
     let s = secs as u64;

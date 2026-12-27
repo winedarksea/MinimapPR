@@ -66,10 +66,11 @@ pub fn DetectionAudioActions(
             drawer_track_id.set(None);
             drawer_open.set(true);
         }>
-            "Analyze"
+            // The review is in there too, for a call without a clip as well.
+            {if has_audio { "Open clip" } else { "Open call" }}
         </button>
-        <A href=analysis_href attr:title="Open the analysis page" attr:aria-label="Open the analysis page">
-            <span class="btn-sm" aria-hidden="true">"⤢"</span>
+        <A href=analysis_href attr:class="btn-sm" attr:title="Open this call on a page of its own">
+            "Full page"
         </A>
         {(!has_audio).then(|| view! { <span class="age-unknown">"Clip unavailable"</span> })}
     }

@@ -26,7 +26,7 @@ test("after Expand one Back returns to the live map", async ({ page, open }) => 
   test.slow();
   await open("/cop");
   const drawer = await analyze(page);
-  await drawer.getByRole("link", { name: "Expand" }).tap();
+  await drawer.getByRole("link", { name: "Full page" }).tap();
   await expect(page).not.toHaveURL(/\/cop/);
   await page.goBack();
   await expect(page).toHaveURL(/\/cop/);
@@ -46,7 +46,7 @@ for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
       await showPanel(page, "Birds & calls");
       const call = row(page, "detection", "call-0");
       await call.locator("summary").first().click();
-      const opener = call.getByRole("button", { name: "Analyze" });
+      const opener = call.getByRole("button", { name: "Open clip" });
       const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
       await opener.click();
       await expect(drawer).toBeFocused();

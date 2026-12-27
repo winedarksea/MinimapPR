@@ -87,7 +87,7 @@ async function analyze(page) {
   await show(page, "Birds & calls");
   const call = row(page, "detection", "call-0");
   if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
-  await call.getByRole("button", { name: "Analyze" }).tap();
+  await call.getByRole("button", { name: "Open clip" }).tap();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer).toBeVisible();
   return drawer;

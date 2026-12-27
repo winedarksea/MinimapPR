@@ -83,12 +83,11 @@
   grid-template-rows: auto auto 1fr;
   align-items: start;
 }
-.review-call .audio-header { flex-wrap: wrap; }
 .review-call .audio-canvases { grid-column: 1; grid-row: 2; }
 .review-call .audio-meta { grid-column: 1; grid-row: 3; }
 .review-call .detection-review-card { grid-column: 2; grid-row: 2 / span 2; }
 /* Always in reach, however long the form and its messages are. */
-.review-call .detection-review-actions {
+.review-call .detection-review-decision {
   position: sticky;
   bottom: -12px;
   padding: 8px 0;
@@ -121,5 +120,6 @@
   .review-call .audio-layout > * { grid-column: 1; grid-row: auto; }
   .review-call .detection-review-card { order: 1; }
   .review-call .audio-meta:not(.detection-review-card) { order: 2; }
-  .review-call .detection-review-actions { bottom: 0; }
+  /* Kept at the lower edge, it grows upwards: the message above, or the buttons would move. */
+  .review-call .detection-review-decision { bottom: 0; flex-direction: column-reverse; }
 }

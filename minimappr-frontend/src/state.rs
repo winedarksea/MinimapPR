@@ -152,6 +152,8 @@ pub struct AppState {
     /// The row with the keyboard focus; use `begin_cop_focus` and `end_cop_focus`.
     /// Apart from the hover, so that a passing mouse does not end it.
     pub focused_cop_item: RwSignal<Option<CopSelection>>,
+    /// A call of another page, until the live map has centered on it; see `show_call_on_live_map`.
+    pub call_to_show_on_map: RwSignal<Option<Detection>>,
     /// The selection with its record, which stays after it left the feeds.
     pub selected_item: Memo<Option<SelectedCopItem>>,
     /// Unsaved reviews, one per detection id. First used by 1A.
@@ -192,9 +194,11 @@ impl AppState {
         let zones = RwSignal::new(vec![]);
         let bird_entities = RwSignal::new(vec![]);
         let selected_cop_item = RwSignal::new(None);
+        let call_to_show_on_map = RwSignal::new(None);
         let selected_item = selection::selected_item_memo(
             selected_cop_item,
             selection::CopRecordFeeds { tracks, detections, alerts, nodes, zones, bird_entities },
+            call_to_show_on_map,
         );
         // Keeps the memo running while no view shows the selection.
         Effect::new(move |_| selected_item.track());
@@ -231,6 +235,7 @@ impl AppState {
             selected_cop_item,
             hovered_cop_item: RwSignal::new(None),
             focused_cop_item: RwSignal::new(None),
+            call_to_show_on_map,
             selected_item,
             review_drafts: RwSignal::new(ReviewDrafts::default()),
             feed_health: FeedHealthSignals::new(),
