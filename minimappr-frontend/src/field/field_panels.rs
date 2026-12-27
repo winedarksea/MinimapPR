@@ -5,8 +5,10 @@
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::capture_controller::{load_classifier, start_microphone, stop_microphone};
+use super::capture_controller::{device_sample_index_now, load_classifier, start_microphone, stop_microphone};
+use super::field_message_builders::build_heartbeat;
 use super::field_signals::{FieldSignals, IdentificationProblem};
+use super::relay_session_controller::{local_peer_id, send_sealed_message};
 use crate::state::AppState;
 
 fn field_signals() -> FieldSignals {
@@ -49,13 +51,54 @@ pub fn ListeningPanel() -> impl IntoView {
             spawn_local(start_microphone(signals, app_state));
         }
     };
+    let starting = move || {
+        (signals.capture_changing.get() && !signals.capture_running.get()).then(|| view! { <p role="status">"Starting the microphone"</p> })
+    };
+    let failure = move || {
+        signals.microphone_failure.get().map(|error| {
+            view! {
+                <div class="field-problem" role="alert" data-testid="microphone-failure">
+                    <p>"The microphone did not start: " {error}</p>
+                    <p>"Check that this page may use the microphone, then start it again."</p>
+                </div>
+            }
+        })
+    };
     view! {
         <section class="field-card">
             <button data-testid="mic-toggle" prop:disabled=move || signals.capture_changing.get() on:click=toggle>
                 {move || if signals.capture_running.get() { "Stop microphone" } else { "Start microphone" }}
             </button>
-            <p data-testid="capture-status" aria-live="polite">{move || signals.capture_status.get()}</p>
+            {starting}
+            {failure}
         </section>
+    }
+}
+
+/// Sends one heartbeat, which the other side logs. Only with a session key:
+/// without one there is nothing to test.
+#[component]
+fn ConnectionTestButton() -> impl IntoView {
+    let signals = field_signals();
+    let heartbeat_sequence = RwSignal::new(0_u64);
+    let send_heartbeat = move |_| {
+        let Some(peer_id) = local_peer_id() else { return };
+        heartbeat_sequence.update(|sequence| *sequence += 1);
+        let message = build_heartbeat(
+            peer_id,
+            heartbeat_sequence.get_untracked(),
+            device_sample_index_now(),
+            signals.capture_gap_count.get_untracked(),
+        );
+        match send_sealed_message(&message) {
+            Ok(()) => signals.log_relay(format!("sent sealed Heartbeat seq {}", heartbeat_sequence.get_untracked())),
+            Err(error) => signals.log_relay(format!("send failed: {error}")),
+        }
+    };
+    move || {
+        signals.session_phase.get().session_key_installed().then(|| {
+            view! { <button data-testid="send-heartbeat" on:click=send_heartbeat>"Test the connection"</button> }
+        })
     }
 }
 
@@ -77,6 +120,7 @@ pub fn DiagnosticsPanel() -> impl IntoView {
         <details class="field-card" data-testid="field-diagnostics">
             <summary>"Diagnostics"</summary>
             <h3>"Capture + Stage-1"</h3>
+            <p data-testid="capture-status">{move || signals.capture_status.get()}</p>
             <dl class="field-stats">
                 <dt>"Triggers"</dt><dd data-testid="stage1-trigger-count">{move || signals.stage1_trigger_count.get()}</dd>
                 <dt>"Onsets"</dt><dd data-testid="stage1-onset-count">{move || signals.stage1_onset_count.get()}</dd>
@@ -95,6 +139,13 @@ pub fn DiagnosticsPanel() -> impl IntoView {
                 </span>
             </p>
             <h3>"Relay"</h3>
+            <p data-testid="relay-status">{move || signals.session_phase.get().status_text()}</p>
+            <p>
+                "Peers connected: "
+                <span data-testid="relay-peer-count">
+                    {move || signals.group_members.with(|members| members.reachable_peer_count(signals.session_phase.get()))}
+                </span>
+            </p>
             <p>
                 "Session key: "
                 <span data-testid="session-key-state">
@@ -103,6 +154,7 @@ pub fn DiagnosticsPanel() -> impl IntoView {
                 " · sealed received: "
                 <span data-testid="sealed-received-count">{move || signals.relay_sealed_messages_received.get()}</span>
             </p>
+            <ConnectionTestButton />
             <ul class="field-log" data-testid="relay-log">
                 {move || signals.relay_message_log.get().into_iter().map(|line| view! { <li>{line}</li> }).collect_view()}
             </ul>
