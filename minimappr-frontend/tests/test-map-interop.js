@@ -6,6 +6,7 @@ globalThis.maplibregl = {
 };
 
 require("../map-bird-labels.js");
+require("../map-heatmap-page.js");
 require("../maplibre-interop.js");
 
 test("covariance ellipse produces a closed polygon", () => {

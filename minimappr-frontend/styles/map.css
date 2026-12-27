@@ -161,3 +161,5 @@
 }
 .legend-shape-track.dropped::after { background: var(--mmp-sys-color-map-track-dropped); }
 
+/* The heatmap page has the map of the live map (`map-heatmap-page.js`). */
+.map-shows-heatmap-only .maplibregl-marker { display: none; }

@@ -87,7 +87,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
             if !wait_until_in_document(&container, || map_exists.try_get_untracked().is_none()).await {
                 return;
             }
-            lfi::init(44.987, -93.258, 13);
+            lfi::init_heatmap_page(44.987, -93.258, 13);
             map_exists.set(true);
             TimeoutFuture::new(LAYOUT_SETTLE_MS).await;
             lfi::invalidate_map_size();
@@ -104,10 +104,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
         });
     });
 
-    // Clean up heatmap when view unmounts to avoid leftover layers on COP map.
-    on_cleanup(|| {
-        lfi::clear_heatmap();
-    });
+    on_cleanup(lfi::close_heatmap_page);
 
     let label = Memo::new(move |_| filters.values().label);
     let map_message = move || {
@@ -154,7 +151,7 @@ pub fn GeoHeatmapView() -> impl IntoView {
                 <span class="daily-error" role="alert">{move || answer.with(AnalysisAnswer::failure_text)}</span>
             </div>
             <div class="leaflet-container-wrap heatmap-map-wrap">
-                <div id="mmp-map" node_ref=map_container></div>
+                <div id="mmp-map" data-map-page="heatmap" node_ref=map_container></div>
                 {move || map_message().map(|message| view! {
                     <div class="heatmap-map-message"><span>{message}</span></div>
                 })}

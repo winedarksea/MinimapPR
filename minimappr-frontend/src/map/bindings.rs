@@ -12,6 +12,14 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "init")]
     pub fn init(lat: f64, lon: f64, zoom: u32);
 
+    /// The heatmap page has the same map, without what the live map shows on it.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "initHeatmapPage")]
+    pub fn init_heatmap_page(lat: f64, lon: f64, zoom: u32);
+
+    /// Removes the heat too. Does nothing when the live map has taken the map back already.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "closeHeatmapPage")]
+    pub fn close_heatmap_page();
+
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "disposeCopMap")]
     pub fn dispose_cop_map();
 
