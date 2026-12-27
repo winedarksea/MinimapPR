@@ -77,7 +77,7 @@ fn drone_head_clip_config_fills_unset_gates_with_backend_defaults() {
     assert_eq!(
         config,
         EmbeddingHeadClipDecisionConfig {
-            min_confidence: 0.5,
+            min_confidence: 0.7,
             min_frame_fraction: 0.2,
             ambient_margin: 0.0,
             min_mean_confidence: 0.0,

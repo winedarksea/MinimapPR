@@ -8,12 +8,15 @@ Only the marked seconds are saved: promoting a clip on the server labels all 30 
 most of that is wind. A "no" clip gives the seconds that were actually heard, as ambient. "Unsure"
 clips are skipped. If there are too many "no" clips, those most like a coyote are kept first.
 
-Only held_out/ is a fair test. The trainer treats every crop as its own group, so calls from one
-night can land in both its training and its test part, and the scores it reports will look too good.
+Only held_out/ is a fair test. The trainer splits each label by night on its own, so it can train on
+other sounds of a night it tests on, and the scores it reports will look too good.
 
 Audio is cut from the original recording, not the cleaned-up listening copy.
 
     python -m scripts.coyote_review.export_training_crops
+
+``--all-nights`` writes training_crops/all/ instead, for the model that ships: every night, and every
+"no" clip, whole where all of it was heard. Judge that recipe by leaving nights out, never on these clips.
 """
 
 from __future__ import annotations
@@ -36,12 +39,16 @@ from scripts.coyote_review.labels import (
 MIN_CROP_SECONDS = 1.0
 MAX_NEGATIVE_CROPS = 40
 FAIR_TEST_NOTE = (
-    "Only held_out/ is a fair test. train_drone_head.py can put calls from one night in both its training and "
-    "test parts, so the scores it reports itself will be too good."
+    "Only held_out/ is a fair test. train_drone_head.py keeps a night's calls in one part, but can train on that "
+    "night's other sounds, so the scores it reports itself will be too good."
 )
 
 
-def crop_bounds(clip: LabelledClip, duration_seconds: float) -> tuple[float, float]:
+def crop_bounds(
+    clip: LabelledClip, duration_seconds: float, whole_negatives: bool = False
+) -> tuple[float, float]:
+    if whole_negatives and clip.answer == "no" and clip.heard_full_clip:
+        return 0.0, duration_seconds
     if clip.answer == "yes" and clip.start_seconds is not None and clip.end_seconds is not None:
         start, end = clip.start_seconds, clip.end_seconds
     else:
@@ -52,9 +59,9 @@ def crop_bounds(clip: LabelledClip, duration_seconds: float) -> tuple[float, flo
     return min(start, max(0.0, end - MIN_CROP_SECONDS)), end
 
 
-def export_clip(clip: LabelledClip, clip_path: Path, output_directory: Path) -> None:
+def export_clip(clip: LabelledClip, clip_path: Path, output_directory: Path, whole_negatives: bool = False) -> None:
     samples, sample_rate_hz = soundfile.read(str(clip_path), dtype="int16", always_2d=True)
-    start, end = crop_bounds(clip, len(samples) / sample_rate_hz)
+    start, end = crop_bounds(clip, len(samples) / sample_rate_hz, whole_negatives)
     output_directory.mkdir(parents=True, exist_ok=True)
     soundfile.write(
         str(output_directory / f"{clip.detection_id}.wav"),
@@ -119,16 +126,24 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIRECTORY)
     parser.add_argument("--summary-only", action="store_true", help="print the counts and write nothing")
+    parser.add_argument("--all-nights", action="store_true", help="every night and every \"no\" clip, for the final model")
     arguments = parser.parse_args()
     clips = load_labelled_clips(arguments.data_dir)
     print_summary(clips)
     if arguments.summary_only:
         return
     require_complete_round(arguments.data_dir, clips, 1)
-    set_aside = held_out_nights(arguments.data_dir, clips)
     output_root = arguments.data_dir / "training_crops"
     if output_root.exists():
         raise SystemExit(f"{output_root} exists; move it away first so old crops cannot mix with new ones")
+    if arguments.all_nights:
+        labelled = [clip for clip in clips if clip.answer != "unsure"]
+        for clip in labelled:
+            clip_path = arguments.data_dir / "clips" / f"{clip.detection_id}.wav"
+            export_clip(clip, clip_path, output_root / "all", whole_negatives=True)
+        print(f"all: {len(labelled)} crops written")
+        return
+    set_aside = held_out_nights(arguments.data_dir, clips)
     parts = {
         "train": [clip for clip in clips if clip.night not in set_aside],
         "held_out": [clip for clip in clips if clip.night in set_aside],

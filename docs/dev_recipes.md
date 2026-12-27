@@ -66,9 +66,16 @@ and writes the int8 ONNX model and its metadata to `data/models/`:
 python scripts/train_drone_head.py \
   --wav-dir drone_dataset/wav --promoted-dir data/training \
   --out-dir data/models --cache-dir drone_dataset/.embed_cache \
-  --labels ambient,drone,coyote --epochs 40 \
-  --aug-copies 1 --aug-copies-per-label coyote=8 --synth-ambient-count 1000
+  --labels ambient,drone,coyote --epochs 40 --batch-size 1024 \
+  --aug-copies 1 --aug-copies-per-label coyote=8 --synth-ambient-count 1000 \
+  --promoted-aug-copies 20 --site-mixes coyote=16000,drone=12000 --no-tflite
 ```
+
+`--site-mixes` lays drone and coyote recordings over the promoted site clips. Without it the head learns
+that "sounds like our microphones" means ambient, and misses real targets in site wind. To use reviewed
+coyote-candidate clips as the promoted folder, export them with
+`scripts/coyote_review/export_training_crops.py --all-nights`. Keep them out of git: they are private audio.
+When judging a recipe, hold out whole nights, because clips from one night share their background.
 
 Put coyote clips and false positives in `drone_dataset/wav/coyote/` and `drone_dataset/wav/ambient/`
 respectively. Run `python scripts/train_drone_head.py --help` for the quantization-gate and balancing
