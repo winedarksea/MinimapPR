@@ -13,6 +13,7 @@ mod limited_request;
 mod linked_call;
 mod live_feed_settings;
 mod overlays;
+mod page_id;
 mod polling;
 mod ptz;
 mod config_save;
@@ -37,6 +38,7 @@ pub use heatmap::{fetch_heatmap, ExcludedCalls, HeatmapBin, HeatmapResponse};
 pub use http_failure::http_failure_text;
 pub use hass::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
 pub use limited_request::{send_within, Answer};
+pub use page_id::page_id;
 pub use live_feed_settings::{
     ANALYSIS_REQUEST_TIMEOUT_MS, HANDLED_ALERT_LIST_LIMIT, OPEN_ALERT_LIST_LIMIT, TRACK_LIST_LIMIT,
 };
@@ -47,7 +49,7 @@ pub use overlays::{
 pub use polling::{refresh_nodes, refresh_overlays, refresh_zones, start_polling};
 pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
-    move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node, StopOutcome,
+    move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node, StopOutcome, StopReason,
 };
 pub use config_save::{patch_config, ConfigSaveProblem};
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};

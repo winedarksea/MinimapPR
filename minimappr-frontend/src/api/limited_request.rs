@@ -1,6 +1,7 @@
 //! One request that always ends: with an answer, or in words why there is none.
 
 use super::http_failure::failure_line;
+use super::page_id::{page_id, PAGE_HEADER};
 use futures::future::{select, Either};
 use gloo_net::http::RequestBuilder;
 use gloo_timers::future::TimeoutFuture;
@@ -39,7 +40,7 @@ pub async fn send_within(
     json_body: Option<String>,
 ) -> Result<Answer, String> {
     let abort = AbortOnDrop(web_sys::AbortController::new().map_err(|error| format!("{error:?}"))?);
-    let request = request.abort_signal(Some(&abort.0.signal()));
+    let request = request.abort_signal(Some(&abort.0.signal())).header(PAGE_HEADER, &page_id());
     let request = match json_body {
         Some(body) => request.header("Content-Type", "application/json").body(body),
         None => request.build(),

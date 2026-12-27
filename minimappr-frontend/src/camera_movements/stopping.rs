@@ -2,7 +2,7 @@
 
 use super::board::{CameraLine, CameraMovement, MovementBoard, StopState};
 use super::known_cameras::{with_known_cameras, KnownCameras};
-use crate::api::{hold_back_other_requests, stop_ptz_node, StopOutcome};
+use crate::api::{hold_back_other_requests, page_id, stop_ptz_node, StopOutcome, StopReason};
 use futures::future::{select, select_all, AbortHandle, Abortable, Either, LocalBoxFuture};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -165,8 +165,18 @@ impl CameraMovements {
     /// Stops the camera now, then again each second; see the module. A further press starts anew.
     pub fn stop(self, camera_id: &str, camera_name: &str) {
         let number = self.next_press_number();
+        let press_id = Some(format!("{}-{number}", page_id()));
+        self.press_stop(number, camera_id, camera_name, StopReason { press_id, ..Default::default() });
+    }
+
+    /// One of all cameras. Without a press id each repeat stops the camera, whoever moves it by then.
+    pub fn stop_with_all(self, camera_id: &str, camera_name: &str) {
+        self.press_stop(self.next_press_number(), camera_id, camera_name, StopReason::default());
+    }
+
+    fn press_stop(self, number: u32, camera_id: &str, camera_name: &str, reason: StopReason) {
         self.change(|board| board.press_stop(number, camera_id, camera_name));
-        self.repeat_stop(camera_id, number, None, MAX_STOP_ATTEMPTS);
+        self.repeat_stop(camera_id, number, reason, MAX_STOP_ATTEMPTS);
     }
 
     pub(super) fn next_press_number(self) -> u32 {
@@ -175,7 +185,7 @@ impl CameraMovements {
     }
 
     /// For a press that is on the board. Ends the repeats of the press before it.
-    pub(super) fn repeat_stop(self, camera_id: &str, number: u32, hold_id: Option<String>, max_attempts: u32) {
+    pub(super) fn repeat_stop(self, camera_id: &str, number: u32, reason: StopReason, max_attempts: u32) {
         let (repeats, registration) = AbortHandle::new_pair();
         self.with_requests(camera_id, |requests| {
             if let Some(repeats_before) = requests.repeats.replace(repeats) {
@@ -188,7 +198,7 @@ impl CameraMovements {
 
         let camera_id = camera_id.to_string();
         spawn_local(async move {
-            let repeats = self.send_until_stopped(camera_id, number, hold_id, max_attempts);
+            let repeats = self.send_until_stopped(camera_id, number, reason, max_attempts);
             // Err: a further press, or a held move, took its place.
             let _ = Abortable::new(repeats, registration).await;
         });
@@ -196,7 +206,7 @@ impl CameraMovements {
 
     /// Sends Stop again until it is confirmed and nothing is left to stop, or a newer move began;
     /// see the rule above.
-    async fn send_until_stopped(self, camera_id: String, number: u32, hold_id: Option<String>, max_attempts: u32) {
+    async fn send_until_stopped(self, camera_id: String, number: u32, reason: StopReason, max_attempts: u32) {
         let needs_another = || self.board.with_untracked(|board| board.needs_another_stop(&camera_id, number));
         let mut open_stops: Vec<OpenStop> = Vec::new();
         'sending: for attempt in 1..=max_attempts {
@@ -206,8 +216,8 @@ impl CameraMovements {
             // The oldest is the nearest to its answer.
             open_stops.truncate(MAX_OPEN_STOPS - 1);
             let sent_ms = monotonic_ms();
-            let (id, hold_id) = (camera_id.clone(), hold_id.clone());
-            let answer = async move { stop_ptz_node(&id, hold_id.as_deref(), STOP_ANSWER_LIMIT_MS).await };
+            let (id, reason) = (camera_id.clone(), reason.clone());
+            let answer = async move { stop_ptz_node(&id, &reason, STOP_ANSWER_LIMIT_MS).await };
             open_stops.push(OpenStop { sent_ms, answer: Box::pin(answer) });
             let unanswered_ms = if attempt == 1 { FIRST_REPEAT_UNANSWERED_MS } else { NEXT_REPEAT_UNANSWERED_MS };
             let mut due_ms = sent_ms + f64::from(unanswered_ms);

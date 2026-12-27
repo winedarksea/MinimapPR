@@ -28,7 +28,7 @@ pub fn CameraStrip() -> impl IntoView {
     let line_count = Memo::new(move |_| lines.with(Vec::len));
     let stop_all = Callback::new(move |()| {
         for line in lines.get_untracked() {
-            movements.stop(&line.camera_id, &line.camera_name);
+            movements.stop_with_all(&line.camera_id, &line.camera_name);
         }
     });
     let has_stop_all = Memo::new(move |_| line_count.get() > MAX_LINES_WITHOUT_STOP_ALL);
