@@ -5,6 +5,7 @@
 use crate::state::AppState;
 use crate::workspace::zones::draft::ZoneDraft;
 use leptos::prelude::*;
+use leptos::task::{spawn_local, tick};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LiveMapPanel {
@@ -99,8 +100,10 @@ impl ShownLiveMapPanel {
             self.scrolled_px.update_value(|scrolled| scrolled[shown_before as usize] = page.scroll_top());
         }
         self.panel.set(panel);
-        // The new panel has its size only after the styles have seen the change.
-        request_animation_frame(move || {
+        // As soon as the page has the new panel, not in the next frame: on a slow screen the reader
+        // may have scrolled by then, and would be taken back.
+        spawn_local(async move {
+            tick().await;
             if let Some(page) = live_map_page() {
                 page.set_scroll_top(self.scrolled_px.with_value(|scrolled| scrolled[panel as usize]));
             }

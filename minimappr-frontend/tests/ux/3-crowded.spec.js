@@ -294,7 +294,8 @@ test("lesser buttons and links are large enough for a finger too", async ({ page
   await show(page, "Alerts");
   const alert = page.locator("#cop-alert-alert-open");
   if ((await alert.locator("summary").count()) > 0) await alert.locator("summary").first().tap();
-  expect(await smallTargets(alert.locator("a, button"))).toEqual([]);
+  // Not the title: a tap anywhere on the card does the same.
+  expect(await smallTargets(alert.locator("a, button:not(.alert-card-select)"))).toEqual([]);
   const drawer = await analyze(page);
   await expect(drawer.getByRole("link", { name: "Expand" })).toBeVisible();
   expect(await smallTargets(drawer.locator("a, button"))).toEqual([]);

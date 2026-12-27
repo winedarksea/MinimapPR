@@ -126,7 +126,8 @@
     margin: var(--mmp-density-gap-sm);
   }
   .workspace-drawer-header { min-height: 44px; }
-  .compact-row > summary { min-height: 44px; }
+  .compact-row > summary,
+  .alert-evidence-chip { min-height: 44px; }
   .node-health-name { min-height: 44px; }
 
   .selected-item {
