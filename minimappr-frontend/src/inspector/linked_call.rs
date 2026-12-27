@@ -58,7 +58,7 @@ fn newest_known(in_live_list: Option<KnownCall>, lookup: &Lookup, known_before: 
 pub fn LinkedCallActions(call_id: Option<String>, now_ms: ReadSignal<f64>) -> impl IntoView {
     match call_id {
         Some(call_id) => view! { <LoadedLinkedCall call_id now_ms /> }.into_any(),
-        None => view! { <p class="muted">"No reviewable call is available for this animal."</p> }.into_any(),
+        None => view! { <p class="muted">"No reviewable call is available for this source."</p> }.into_any(),
     }
 }
 

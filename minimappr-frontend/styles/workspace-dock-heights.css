@@ -22,6 +22,11 @@
   --first-alert-height: clamp(5.5rem, 82vh - 20.6rem, 16.25rem);
 }
 
+/* Also there the buttons of the first alert show, as long as a call does below the tracks. */
+.workspace-dock:where(:not(:has(.selected-item))) > .workspace-drawer:where(:has(.alert-card):not(:has(> .feed-notice))) {
+  --first-alert-height: max(clamp(2.5rem, 82vh - 22.6rem, 14.25rem), min(12.3rem, 100% - 14.5rem));
+}
+
 /* More alerts share a high window with the tracks, four calls and the headings below them. */
 .workspace-dock:where(:not(:has(.selected-item))) > .workspace-drawer:where(:has(.alert-card:nth-child(2))) {
   min-height: max(var(--first-alert-height), min(50%, 100% - 31rem));

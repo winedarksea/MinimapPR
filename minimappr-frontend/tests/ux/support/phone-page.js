@@ -84,7 +84,7 @@ async function startPlayer(page) {
 
 /** Opens a call in the audio drawer. */
 async function analyze(page) {
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const call = row(page, "detection", "call-0");
   if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
   await call.getByRole("button", { name: "Open clip" }).tap();

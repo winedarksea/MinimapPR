@@ -169,6 +169,8 @@ test.describe("node table on a phone", () => {
 
   test("health and both buttons of every node are within the window", async ({ page, open, scene }) => {
     scene.nodes[0].capabilities = ["ptz_camera", "audio_multichannel", "gps", "speech", "ble"];
+    // Only a node out of contact can be deleted.
+    for (const node of scene.nodes) node.health_status = "offline";
     await open("/settings/nodes");
     const rows = page.locator(".node-table tbody tr");
     await expect(rows).toHaveCount(scene.nodes.length);

@@ -45,7 +45,7 @@ pub fn SelectedNode(node: Memo<NodeStatus>) -> impl IntoView {
 
     view! {
         <NameAndFacts name=node_id>
-            <span>{move || format!("Last contact {}", age_text(node.with(NodeStatus::last_contact_ns), now_ms.get()))}</span>
+            <span>{move || format!("Last contact {}", age_text(node.with(|node| node.last_seen_ns), now_ms.get()))}</span>
             <span class=move || health().chip_class()>{move || health().text()}</span>
             <span>{move || node.with(audio_status_label).unwrap_or("Audio not reported")}</span>
             <span>{clock}</span>

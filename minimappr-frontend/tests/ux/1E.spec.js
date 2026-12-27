@@ -9,7 +9,7 @@ const DRAWN_CALL_SOURCES = ["detections", "detection-directions"];
 const tray = (page) => page.getByLabel("Heard nearby");
 const trayRow = (page, name) => tray(page).getByRole("button", { name });
 const birdLabel = (page, id) => page.locator(`.map-bird-label[data-entity-id="${id}"]`);
-const selectedBird = (page) => page.getByRole("region", { name: "Selected animal" });
+const selectedBird = (page) => page.getByRole("region", { name: "Selected source" });
 const trackMarkers = (page) => page.locator(".mmpr-map-icon-track");
 
 /** A robin in `state`. The position is there in every state, as an old or careless server might send it. */
@@ -79,7 +79,7 @@ test("a drawn bird replaces its linked call only, and the layers are independent
   await setLayer(page, "bird_entities", false);
   await expect.poll(() => drawnCallIds(map)).toEqual(["call-0", "call-2", "call-3", "call-robin-2"]);
   await expect(birdLabel(page, "bird-creek")).toHaveCount(0);
-  await expect(tray(page)).toContainText("1 hidden: animal layer is off");
+  await expect(tray(page)).toContainText("1 hidden: source layer is off");
   await setLayer(page, "detections", false);
   await expect.poll(() => drawnCallIds(map)).toEqual([]);
   await setLayer(page, "bird_entities", true);
@@ -212,7 +212,7 @@ test("a bird without a linked call says so and asks for none", async ({ page, op
   scene.entities.entities[0].canonical_detection_id = null;
   await open("/cop");
   await trayRow(page, /American Robin/).click();
-  await expect(selectedBird(page)).toContainText("No reviewable call is available for this animal.");
+  await expect(selectedBird(page)).toContainText("No reviewable call is available for this source.");
   await expect(selectedBird(page).getByTitle("Play detection audio")).toHaveCount(0);
   await expect(selectedBird(page).getByRole("button", { name: /^Open (clip|call)$/ })).toHaveCount(0);
   expect(api.requestsTo("GET /api/v1/detections/:id")).toEqual([]);

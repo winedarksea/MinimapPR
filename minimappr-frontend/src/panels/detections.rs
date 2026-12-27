@@ -15,6 +15,16 @@ const LOST_AFTER_SECONDS: f64 = 300.0;
 
 /// What the list leaves out. The limits are the server's; the ID score limit does
 /// not apply to live events, so a fainter call may show until the next poll.
+/// What shows without opening the note: that calls are left out, and the limit that hides most.
+fn list_scope_summary(config: Option<&ConfigSnapshot>) -> String {
+    let lowest_score = config
+        .map(|config| config.detection_min_confidence)
+        .filter(|score| *score > 0.0)
+        .map(|score| format!(", ID score {} or more", percent_text(score)))
+        .unwrap_or_default();
+    format!("Only the newest calls{lowest_score}")
+}
+
 fn list_scope_text(config: Option<&ConfigSnapshot>) -> String {
     let max_age = config
         .and_then(|config| config.cop.as_ref())
@@ -46,7 +56,7 @@ pub fn DetectionsPane() -> impl IntoView {
         <div class="tab-pane">
             // One line, so that it takes no room from the calls.
             <details class="list-scope-note">
-                <summary>"The newest calls only: what is left out"</summary>
+                <summary>{move || config.with(|config| list_scope_summary(config.as_ref()))}</summary>
                 <p role="note" aria-label="What this list shows">
                     {move || config.with(|config| list_scope_text(config.as_ref()))}
                 </p>

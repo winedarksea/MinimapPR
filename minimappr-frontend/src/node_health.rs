@@ -1,9 +1,8 @@
 //! The health of a node: the server's values (`NodeHealthStatus`), what they are called, and the
-//! style class that colours the marker, the legend and the chips alike (`styles/node-health.css`).
+//! style class that gives marker, legend and chips its colour and symbol (`styles/node-health.css`).
 
 use crate::state::NodeStatus;
 
-const AUDIO: &str = "audio";
 const PTZ_CAMERA: &str = "ptz_camera";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,11 +15,6 @@ pub enum NodeHealth {
     #[default]
     Unknown,
     Online,
-}
-
-/// `state` as the server last had it from the camera.
-pub fn camera_state_is_an_answer(state: &str) -> bool {
-    !matches!(state, "" | "offline" | "error")
 }
 
 impl NodeHealth {
@@ -39,17 +33,7 @@ impl NodeHealth {
     }
 
     pub fn of(node: &NodeStatus) -> Self {
-        Self::with_camera(&node.health, node.is_camera_only(), node.ptz_status.as_ref().map(|camera| camera.state.as_str()))
-    }
-
-    /// The server takes the health from heartbeats alone, and a camera that it drives sends none.
-    /// So a node that is only a camera is online while the camera answers. One that also listens
-    /// keeps the reported health: the answer of its camera does not mean that it is heard.
-    pub fn with_camera(health: &str, is_camera_only: bool, camera_state: Option<&str>) -> Self {
-        match Self::from_server(health) {
-            Self::Offline if is_camera_only && camera_state.is_some_and(camera_state_is_an_answer) => Self::Online,
-            reported => reported,
-        }
+        Self::from_server(&node.health)
     }
 
     pub fn text(self) -> &'static str {
@@ -77,19 +61,10 @@ impl NodeHealth {
     }
 }
 
-pub fn is_camera_only(capabilities: &[String]) -> bool {
-    let has = |capability: &str| capabilities.iter().any(|item| item == capability);
-    has(PTZ_CAMERA) && !has(AUDIO)
-}
-
 impl NodeStatus {
+    /// It hears nothing, and its contact is that of its camera (`minimappr/core/node_contact.py`).
     pub fn is_camera_only(&self) -> bool {
-        self.capabilities.as_deref().is_some_and(is_camera_only)
-    }
-
-    /// The later of its last heartbeat and the last answer of its camera.
-    pub fn last_contact_ns(&self) -> Option<i64> {
-        self.last_seen_ns.max(self.ptz_status.as_ref().and_then(|camera| camera.last_seen_ns))
+        self.has_capability(PTZ_CAMERA) && self.capabilities.as_ref().is_some_and(|all| all.len() == 1)
     }
 }
 
@@ -112,32 +87,18 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_that_answers_is_not_offline_for_want_of_heartbeats() {
-        let node = |capabilities: &[&str], state: &str| -> NodeStatus {
-            serde_json::from_value(serde_json::json!({
-                "id": "cam", "health_status": "offline", "capabilities": capabilities,
-                "ptz_status": {"state": state, "last_seen_ns": 7},
-            }))
-            .unwrap()
-        };
-        assert_eq!(NodeHealth::of(&node(&["ptz_camera"], "idle")), NodeHealth::Online);
-        assert_eq!(NodeHealth::of(&node(&["ptz_camera"], "error")), NodeHealth::Offline);
-        assert_eq!(NodeHealth::of(&node(&["ptz_camera"], "offline")), NodeHealth::Offline);
-        assert_eq!(NodeHealth::of(&node(&["ptz_camera", "audio"], "idle")), NodeHealth::Offline);
-        assert_eq!(node(&["ptz_camera"], "idle").last_contact_ns(), Some(7));
-    }
-
-    #[test]
-    fn every_health_has_a_colour_of_its_own() {
+    fn every_health_has_a_colour_and_a_symbol_of_its_own() {
         const STYLES: &str = include_str!("../styles/node-health.css");
-        let colours: HashSet<&str> = NodeHealth::BY_URGENCY
-            .into_iter()
-            .map(|health| {
-                let (_, rule) = STYLES.split_once(&format!(".{} {{", health.style_class())).unwrap();
-                let (_, colour) = rule.split_once("--node-health-color: ").unwrap();
-                colour.split_once(';').unwrap().0
-            })
-            .collect();
-        assert_eq!(colours.len(), NodeHealth::BY_URGENCY.len());
+        for property in ["--node-health-color: ", "--node-health-symbol: "] {
+            let values: HashSet<&str> = NodeHealth::BY_URGENCY
+                .into_iter()
+                .map(|health| {
+                    let (_, rule) = STYLES.split_once(&format!(".{} {{", health.style_class())).unwrap();
+                    let (rule, _) = rule.split_once("\n}").unwrap();
+                    rule.split_once(property).unwrap().1.lines().next().unwrap()
+                })
+                .collect();
+            assert_eq!(values.len(), NodeHealth::BY_URGENCY.len(), "{property}");
+        }
     }
 }

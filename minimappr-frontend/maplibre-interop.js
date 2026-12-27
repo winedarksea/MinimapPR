@@ -588,14 +588,13 @@
     return '<div style="width:' + width + 'px;height:' + height + 'px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.42));">' + html + "</div>";
   }
 
-  /** The colours come from the class (`styles/node-health.css`). */
+  /** Colour and symbol come from the class (`styles/node-health.css`). */
   function makeNodeElement(healthClass) {
     const c = palette();
     return markerElement("mmpr-map-icon mmpr-map-icon-node " + healthClass, divSvg(
       '<svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">' +
         '<rect x="6" y="6" width="22" height="22" rx="7" fill="' + c.surface + '" stroke-width="2.4"></rect>' +
-        '<circle cx="17" cy="17" r="4.2"></circle>' +
-      "</svg>", 34, 34));
+      '</svg><span class="node-health-symbol"></span>', 34, 34));
   }
 
   function makeTrackElement(color, tqi, opacity, trackKind, provisional) {

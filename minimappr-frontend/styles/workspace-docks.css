@@ -238,7 +238,7 @@
 
 .node-health-group {
   display: grid;
-  grid-template-columns: 5.2rem minmax(0, 1fr);
+  grid-template-columns: 6.3rem minmax(0, 1fr);
   gap: var(--mmp-density-gap-sm);
   align-items: baseline;
 }

@@ -9,7 +9,7 @@ const PICTURES = process.env.UX_PICTURES;
 test.use({ hasTouch: true, isMobile: true, viewport: PHONE });
 
 const fromTheList = (kind, id) => async (page) => {
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await row(page, kind, id).locator("summary").first().tap();
 };
 const node = (id) => async (page) => {
@@ -25,7 +25,7 @@ const KINDS = [
     kind: "bird", name: "Barred Owl", on: "Alerts",
     prepare: ({ scene }) => { for (const bird of scene.entities.entities) bird.species_top_label = "Barred Owl"; },
     select: async (page) => {
-      await show(page, "Birds & calls");
+      await show(page, "Sounds");
       await page.locator(".heard-nearby-row").first().tap();
     },
   },

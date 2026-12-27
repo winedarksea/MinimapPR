@@ -21,7 +21,7 @@ use leptos::prelude::*;
 fn on_map_text(drawn_count: usize, drawable_count: usize) -> String {
     match drawable_count.saturating_sub(drawn_count) {
         0 => format!("{drawn_count} on map"),
-        hidden_count => format!("{hidden_count} hidden: animal layer is off"),
+        hidden_count => format!("{hidden_count} hidden: source layer is off"),
     }
 }
 
@@ -178,7 +178,7 @@ pub fn HeardNearbyTray() -> impl IntoView {
                 <UnreadableRecordsNotice feed=PolledFeed::BirdEntities />
                 <Show when=move || open.get()>
                     {move || is_known_empty().then(|| view! {
-                        <p class="heard-nearby-empty">"No animal of unknown place right now."</p>
+                        <p class="heard-nearby-empty">"Nothing is waiting for a place on the map."</p>
                     })}
                     <Show when=move || { unplaced_count.get() > 0 }>
                         <ul class="heard-nearby-list">
@@ -205,6 +205,6 @@ mod tests {
     #[test]
     fn a_hidden_bird_layer_is_not_reported_as_on_the_map() {
         assert_eq!(on_map_text(2, 2), "2 on map");
-        assert_eq!(on_map_text(0, 2), "2 hidden: animal layer is off");
+        assert_eq!(on_map_text(0, 2), "2 hidden: source layer is off");
     }
 }

@@ -143,7 +143,7 @@ test("plain controls use the font of the page", async ({ page, open, api }) => {
   refuseOtherPages(api);
   for (const address of ["/review", "/settings/config", "/settings/nodes", "/audio/record", "/analysis/daily", "/cop"]) {
     await open(address);
-    await expect(page.locator("button:visible").nth(3)).toBeVisible();
+    await expect(page.locator("button:visible").nth(2)).toBeVisible();
     const strangers = await page.locator(":is(button, input, select, textarea):visible").evaluateAll((controls) =>
       controls
         // The map library's own buttons have signs only.

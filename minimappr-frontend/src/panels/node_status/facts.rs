@@ -58,9 +58,9 @@ pub fn node_card_facts(node: &NodeStatus, now_ms: f64) -> Vec<String> {
     let humidity = environment.and_then(|environment| environment.humidity_fraction).or(node.humidity);
     let channels = channel_count(node);
     let active_channels = node.audio_debug.as_ref().and_then(|audio| audio.active_sensor_count).unwrap_or(0);
-    let last_seen = match (node.last_seen_seconds_ago, node.last_contact_ns()) {
+    let last_seen = match (node.last_seen_seconds_ago, node.last_seen_ns) {
         (Some(seconds), _) => Some(format!("seen {} ago", duration_text(seconds))),
-        (None, Some(_)) => Some(format!("seen {}", age_text(node.last_contact_ns(), now_ms))),
+        (None, Some(_)) => Some(format!("seen {}", age_text(node.last_seen_ns, now_ms))),
         (None, None) => None,
     };
     [

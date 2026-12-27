@@ -63,7 +63,7 @@ async function showMovingCamera(page) {
   await actions.click();
 }
 
-test("map, legend and panel give each node health the same colour, and each its own", async ({ page, open, scene }) => {
+test("map, legend and panel give each node health the same colour, and each its own symbol", async ({ page, open, scene }) => {
   const [node] = scene.nodes;
   scene.nodes = [node];
   await open("/cop");
@@ -71,6 +71,9 @@ test("map, legend and panel give each node health the same colour, and each its 
   const marker = page.locator(".mmpr-map-icon-node rect");
   const chip = page.locator(".node-health-group > .health-chip");
   const colours = new Map();
+  // Colour alone is lost on people who do not see red apart from amber.
+  const symbols = new Map();
+  const symbolOf = (locator, part) => locator.evaluate((element, part) => getComputedStyle(element, part).maskImage, part);
   for (const [health, text] of [
     ["online", "online"], ["degraded", "degraded"], ["offline", "offline"], ["bit_fail", "self-test failed"], ["asleep", "unknown"],
   ]) {
@@ -83,8 +86,14 @@ test("map, legend and panel give each node health the same colour, and each its 
     const legendSource = await legendItem.locator(".legend-shape-node").evaluate((shape) => getComputedStyle(shape).getPropertyValue("--node-health-color"));
     expect(chipColour, health).toBe(legendSource);
     colours.set(health, legendColour);
+    const symbol = await symbolOf(legendItem.locator(".legend-shape-node"), "::after");
+    expect(symbol, health).toContain("data:image/svg+xml");
+    expect(await symbolOf(page.locator(".mmpr-map-icon-node .node-health-symbol"), null), health).toBe(symbol);
+    expect(await symbolOf(chip, "::before"), health).toBe(symbol);
+    symbols.set(health, symbol);
   }
   expect(new Set(colours.values()).size).toBe(colours.size);
+  expect(new Set(symbols.values()).size).toBe(symbols.size);
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
@@ -160,7 +169,7 @@ test("the live map speaks of sounds and calls, without jargon", async ({ page, o
   await expect(page.getByLabel("Selected entity inspector")).toContainText("No audio received");
   await callRows(page).first().click();
   const text = await page.locator("body").innerText();
-  for (const word of [/\bCOP\b/i, /\bCFM\b/, /\bAck\b/, /\bbirds?\b/i, /unlocalized/i, /Audio offline/i, /⤢/]) expect(text).not.toMatch(word);
+  for (const word of [/\bCOP\b/i, /\bCFM\b/, /\bAck\b/, /\b(birds?|animals?|species)\b/i, /unlocalized/i, /Audio offline/i, /⤢/]) expect(text).not.toMatch(word);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(panelButton(page, "Sounds")).toBeVisible();
 });
@@ -218,21 +227,38 @@ test("the menu of a map point lists every camera that has a place", async ({ pag
   }
 });
 
-test("a camera that answers is online without heartbeats, and cannot be deleted as stale", async ({ page, open, scene }) => {
+test("the server says whether a camera is in contact, and one that is cannot be deleted in Settings", async ({ page, open, scene }) => {
+  const [sensor] = scene.nodes;
   const camera = {
-    ...structuredClone(scene.nodes[0]), id: "cam-1", capabilities: ["ptz_camera"], health_status: "offline",
-    last_seen_ns: null, last_seen_seconds_ago: null, audio_debug: null,
-    ptz_status: { state: "idle", armed: true, last_seen_ns: secondsAgoNs(5) },
+    ...structuredClone(sensor), id: "cam-1", capabilities: ["ptz_camera"], health_status: "degraded",
+    last_seen_ns: secondsAgoNs(20), audio_debug: null, ptz_status: { state: "error", armed: true, last_seen_ns: secondsAgoNs(20) },
   };
-  scene.nodes = [scene.nodes[0], camera];
-  scene.nodes[0].health_status = "online";
+  // Its camera answers, its sensors do not: the last contact is that of the sensors.
+  Object.assign(sensor, {
+    id: "both", capabilities: ["audio", "ptz_camera"], health_status: "offline", last_seen_ns: secondsAgoNs(7200),
+    ptz_status: { state: "idle", armed: true, last_seen_ns: secondsAgoNs(4) },
+  });
+  scene.nodes = [sensor, camera];
   await open("/cop");
-  const group = page.locator(".node-health-group");
-  await expect(group.filter({ hasText: "cam-1" }).locator(".health-chip")).toHaveText("online");
-  await page.getByRole("button", { name: "cam-1", exact: true }).first().click();
-  await expect(page.locator(".selected-item")).toContainText("online");
-  await expect(page.locator(".selected-item")).not.toContainText("contact time unknown");
-  await expect(page.getByRole("button", { name: "Delete stale node" })).toHaveCount(0);
-  camera.ptz_status = { ...camera.ptz_status, state: "error" };
-  await expect(group.filter({ hasText: "cam-1" }).locator(".health-chip")).toHaveText("offline", { timeout: 15_000 });
+  const groups = page.locator(".node-health-group");
+  await expect(groups.filter({ hasText: "both" })).toContainText("offline");
+  await expect(groups.filter({ hasText: "both" })).toContainText("last contact 2 h ago");
+  await expect(groups.filter({ hasText: "cam-1" }).locator(".health-chip")).toHaveText("degraded");
+  await expect(page.locator('[data-warning="NoSensorOnline"]')).toBeVisible();
+  await open("/settings/nodes");
+  await expect(page.locator("tr", { hasText: "both" }).getByRole("button", { name: /^Delete/ })).toBeVisible();
+  await expect(page.locator("tr", { hasText: "cam-1" }).getByRole("button", { name: /^Delete/ })).toHaveCount(0);
 });
+
+for (const viewport of [{ width: 960, height: 600 }, { width: 911, height: 512 }]) {
+  test(`${viewport.width} × ${viewport.height} (150 % zoom) shows the first alert's buttons and a call`, async ({ page, open, scene }) => {
+    withOpenAlerts(scene, 3);
+    await page.setViewportSize(viewport);
+    await open("/cop");
+    await expect(callRows(page).first()).toBeAttached();
+    for (const name of ["Acknowledge", "Dismiss"]) {
+      expect(await shownPart(page.locator(".alert-card").first().getByRole("button", { name })), name).toBeGreaterThan(0.97);
+    }
+    expect(await shownPart(callRows(page).first()), "the first call").toBeGreaterThan(0.97);
+  });
+}

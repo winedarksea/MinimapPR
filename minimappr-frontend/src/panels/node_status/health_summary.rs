@@ -63,7 +63,7 @@ pub fn NodeHealthSummary() -> impl IntoView {
                 .map(|(health, nodes)| {
                     let names = nodes.into_iter().map(|node| NodeName {
                         node_id: node.node_id.clone(),
-                        last_seen_ns: node.last_contact_ns().filter(|_| health != NodeHealth::Online),
+                        last_seen_ns: node.last_seen_ns.filter(|_| health != NodeHealth::Online),
                         map_anchor: node.position_geo.as_ref().map(|geo| (geo.lat, geo.lon)),
                     });
                     (health, names.collect::<Vec<_>>())

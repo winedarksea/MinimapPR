@@ -17,6 +17,7 @@ fn alert_destination(alert: &Alert) -> &str {
 pub fn alert_destination_text(alert: &Alert) -> &str {
     match alert_destination(alert) {
         "cop" => "Alerts list",
+        "log" => "Server log",
         "effector" => "Camera",
         "hass" | "home_assistant" => "Home Assistant",
         other => other,

@@ -76,7 +76,7 @@ pub const LAYER_DEFS: &[LayerDef] = &[
     },
     LayerDef {
         id: "bird_entities",
-        title: "Animals",
+        title: "Sound sources",
         group: LayerGroup::Entities,
         default_visible: true,
         get_visible: |layers| layers.bird_entities,

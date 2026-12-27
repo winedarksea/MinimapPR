@@ -39,7 +39,7 @@ fn feed_name(feed: PolledFeed) -> &'static str {
         PolledFeed::Zones => "zones",
         PolledFeed::Overlays => "map overlays",
         PolledFeed::ZoneOccupancy => "zone occupancy",
-        PolledFeed::BirdEntities => "animals",
+        PolledFeed::BirdEntities => "sound sources",
         PolledFeed::Transcripts => "speech",
     }
 }
@@ -315,7 +315,7 @@ mod tests {
         ]);
         let warnings = map_warnings(&some, None, one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionNotKnown, WarningKind::FeedsNotUpdating]);
-        assert_eq!(warnings[1].detail, "Failing: animals (40 s old), map overlays (not loaded). Trying again.");
+        assert_eq!(warnings[1].detail, "Failing: sound sources (40 s old), map overlays (not loaded). Trying again.");
     }
 
     #[test]

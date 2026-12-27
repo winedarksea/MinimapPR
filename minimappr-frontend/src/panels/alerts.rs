@@ -121,7 +121,6 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
         <div class="tab-pane alerts-triage-pane">
             <div class="alert-triage-toolbar">
                 <label class="alert-filter">
-                    "Show"
                     <select
                         aria-label="Which alerts to show"
                         prop:value=move || active_filter.get().label()
@@ -139,7 +138,10 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
                 </label>
                 // The number of open alerts is in the heading of the section.
                 {move || (critical_count() > 0).then(|| view! {
-                    <span class="tone-badge danger">{format!("{} open critical or high", critical_count())}</span>
+                    // Short, so that it stays beside the choice in the narrow dock of a small window.
+                    <span class="tone-badge danger" title="Open alerts of critical or high severity">
+                        {format!("{} critical or high", critical_count())}
+                    </span>
                 })}
             </div>
             {move || missing_rows_text.get().map(|text| view! { <p class="list-scope-note" role="note">{text}</p> })}
