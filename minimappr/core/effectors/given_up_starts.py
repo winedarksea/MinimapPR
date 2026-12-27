@@ -27,9 +27,12 @@ class _GivenUpStart:
     reached_again_monotonic: float | None = None
 
 
-def _is_refused(request: asyncio.Task[Any]) -> bool:
+def _may_land_later(request: asyncio.Task[Any]) -> bool:
+    """Not when the camera answered, whatever it said, nor when the request never left."""
+    if not request.done() or request.cancelled():
+        return True
     error = request.exception()
-    return isinstance(error, ReolinkCameraError) and error.reason == "command_refused"
+    return isinstance(error, ReolinkCameraError) and error.may_be_obeyed_later
 
 
 class GivenUpStarts:
@@ -47,23 +50,19 @@ class GivenUpStarts:
         request = asyncio.ensure_future(send_request())
         try:
             return await asyncio.shield(request)
-        except BaseException:
-            if not request.done() or request.cancelled() or not _is_refused(request):
+        except BaseException as exc:
+            # A failed one that is over needs nothing: the Stop that ends the move comes after it.
+            if isinstance(exc, asyncio.CancelledError) or _may_land_later(request):
                 start = _GivenUpStart(request, time.monotonic())
                 self._starts.append(start)
                 request.add_done_callback(lambda _: self._request_ended(start))
             raise
 
     def _request_ended(self, start: _GivenUpStart) -> None:
-        if start.request.cancelled():
-            return
-        if _is_refused(start.request):
-            self._forget(start)
-        elif start.request.exception() is None:
+        if not _may_land_later(start.request):
+            # Also after an error: a Stop costs nothing, and the camera may have turned first.
             start.obeyed_by_monotonic = time.monotonic()
-        else:
-            return
-        self._answered.set()
+            self._answered.set()
 
     def _forget(self, start: _GivenUpStart) -> None:
         with contextlib.suppress(ValueError):

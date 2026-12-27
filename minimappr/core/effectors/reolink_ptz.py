@@ -252,6 +252,7 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
             self._count_epoch_of_move = outer
 
     async def _read_position(self) -> tuple[ReolinkPosition, bool]:
+        self._refuse_when_closing()
         asked = time.monotonic()
         position = await self._client.position()
         jumped = self._motor_count.observe(position, asked=asked, answered=time.monotonic())
@@ -311,6 +312,7 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         return 90.0 - (self._movement.zenith_tilt_counts - position.tilt_counts) * self._movement.degrees_per_count
 
     async def get_status(self) -> dict[str, Any]:
+        self._refuse_when_closing()
         if self._stop_is_due:
             await self._repeat_failed_stop()
         check_age_seconds = time.monotonic() - self._self_movement_checked_monotonic

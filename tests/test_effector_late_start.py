@@ -61,17 +61,6 @@ async def test_a_hold_whose_start_lands_late(tmp_path, monkeypatch, lands_after_
 
 
 @pytest.mark.asyncio
-async def test_a_stop_is_not_called_done_while_the_start_may_still_land(tmp_path, monkeypatch) -> None:
-    manager, _, link = await _linked(tmp_path, monkeypatch, _start_lands_after(0.8))
-    await _hold(manager)
-    await wait_until(lambda: link.sent)
-    result = await manager.stop_movement("cam-1")
-    assert result.status == "COMPLETED"
-    assert "Left" in link.obeyed and link.obeyed[-1] == "Stop"
-    await manager.stop()
-
-
-@pytest.mark.asyncio
 async def test_a_start_that_lands_after_its_request_ended_without_an_answer(tmp_path, monkeypatch) -> None:
     """Nobody can tell then, so Stops follow at growing distances."""
     manager, _, link = await _linked(tmp_path, monkeypatch, _start_lands_after(1.5), request_seconds=0.4)

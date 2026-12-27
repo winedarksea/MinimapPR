@@ -52,6 +52,8 @@ class ReolinkMovementConfig:
     late_stop_answer_limit_seconds: float = 0.4
     # From a person's Stop until it says that the camera did not confirm it.
     rest_confirmation_limit_seconds: float = 7.5
+    # Between two readings that show whether it rests. The slowest turn makes 2 to 3 counts in it.
+    rest_reading_interval_seconds: float = 0.2
     # At shutdown, unless the motor is known to rest. Below the manager's limit for closing.
     closing_stop_limit_seconds: float = 6.5
     closing_stop_pause_seconds: float = 0.2
@@ -110,7 +112,7 @@ class ReolinkMotorOrdersMixin:
         next_stop_monotonic = time.monotonic() + stop_distance_seconds
         previous: ReolinkPosition | None = None
         try:
-            while self._given_up_starts.may_land or self._is_stop_owed_after_a_refused_start:
+            while self._given_up_starts.may_land or self._is_stop_owed:
                 is_answered = await self._given_up_starts.wait_for_answer(pause_seconds)
                 if self._orders.is_start_in_force:
                     # Somebody moves it again, and that move ends with a Stop of its own.
@@ -134,9 +136,9 @@ class ReolinkMotorOrdersMixin:
             self._late_start_watch = None
 
     @property
-    def _is_stop_owed_after_a_refused_start(self) -> bool:
-        """The Stop before the refusal did not count as the last word, and no failed one is repeated either."""
-        return not (self._orders.is_rest_confirmed or self._orders.is_start_in_force or self._stop_is_due)
+    def _is_stop_owed(self) -> bool:
+        """The last one did not count as the end of the movement, and no failed one is repeated either."""
+        return self._motor_count.is_moving and not (self._orders.is_start_in_force or self._stop_is_due)
 
     async def _position_unless_late(self, limit_seconds: float) -> ReolinkPosition | None:
         with contextlib.suppress(ReolinkCameraError, TimeoutError):
@@ -182,22 +184,36 @@ class ReolinkMotorOrdersMixin:
             raise ReolinkCameraError("superseded")
         self._failed_stop_order = None
         self._given_up_starts.stop_confirmed(sent_monotonic, watch_seconds=self._movement.late_start_watch_seconds)
-        if can_be_overtaken or self._given_up_starts.may_land:
+        if can_be_overtaken:
             # The motor may turn once more, and another Stop follows.
             return
         self._orders.stop_confirmed(order)
+        if self._given_up_starts.may_land:
+            # At rest for now, but the watch goes on.
+            return
         self._motor_count.movement_stopped(time.monotonic())
         self._read_once_at_rest()
 
     async def wait_for_rest(self, *, since_monotonic: float) -> None:
-        """After a person's Stop, which may only be called done when no older start can turn the motor again."""
+        """After a person's Stop: until the camera confirmed the last one.
+
+        While an older start may still land, two equal readings must show the rest too. If it lands
+        after that, the watch stops it.
+        """
         deadline = since_monotonic + self._movement.rest_confirmation_limit_seconds
+        previous: ReolinkPosition | None = None
         while not self._is_at_rest:
             if self._orders.is_start_in_force:
                 raise ReolinkCameraError("superseded")
             if time.monotonic() >= deadline:
                 raise ReolinkCameraError("timeout")
-            await asyncio.sleep(self._movement.hold_check_seconds)
+            position = None
+            if self._orders.is_rest_confirmed:
+                position = await self._position_unless_late(deadline - time.monotonic())
+            if position is not None and position == previous and self._orders.is_rest_confirmed:
+                return
+            previous = position
+            await asyncio.sleep(self._movement.rest_reading_interval_seconds)
 
     @property
     def _is_at_rest(self) -> bool:
@@ -217,6 +233,8 @@ class ReolinkMotorOrdersMixin:
     def _read_once_at_rest(self) -> None:
         """What later readings are compared with. Without it a shift could hide behind the move."""
         self._cancel_resting_read()
+        if self._closing.is_set():
+            return
 
         async def _read() -> None:
             await asyncio.sleep(self._motor_count.seconds_until_rest(time.monotonic()))

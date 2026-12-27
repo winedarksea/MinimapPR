@@ -31,9 +31,12 @@ _JPEG_START_OF_IMAGE = b"\xff\xd8"
 
 
 class ReolinkCameraError(EffectorDriverError):
-    def __init__(self, reason: str, *, rsp_code: int | None = None) -> None:
+    """``may_be_obeyed_later``: the request may have been sent, and no answer to it came."""
+
+    def __init__(self, reason: str, *, rsp_code: int | None = None, may_be_obeyed_later: bool = False) -> None:
         super().__init__(reason if rsp_code is None else f"{reason} (rspCode {rsp_code})", reason=reason)
         self.rsp_code = rsp_code
+        self.may_be_obeyed_later = may_be_obeyed_later
 
 
 class PtzDirection(str, Enum):
@@ -111,6 +114,7 @@ class ReolinkHttpClient:
         self._token_expires_at_monotonic = 0.0
         self._login_paused_until_monotonic = float("-inf")
         self._login_lock = asyncio.Lock()
+        self._is_closing = False
         self._last_position: ReolinkPosition | None = None
         self._last_position_monotonic = 0.0
 
@@ -121,8 +125,11 @@ class ReolinkHttpClient:
 
     async def close(self) -> None:
         """Log out (the camera allows few sessions) and drop the connection."""
-        token, self._token = self._token, None
+        # Or a late read would open a session that nobody closes.
+        self._is_closing = True
         try:
+            async with self._login_lock:
+                token, self._token = self._token, None
             if token is not None:
                 with contextlib.suppress(ReolinkCameraError):
                     await self._post("Logout", {}, action=0, token=token)
@@ -154,6 +161,8 @@ class ReolinkHttpClient:
                 return still_valid
 
     async def _log_in(self) -> str:
+        if self._is_closing:
+            raise ReolinkCameraError("unreachable")
         if time.monotonic() < self._login_paused_until_monotonic:
             raise ReolinkCameraError("login_rejected")
         try:
@@ -189,8 +198,12 @@ class ReolinkHttpClient:
             kwargs["timeout"] = timeout_seconds
         try:
             response = await self._http.request(method, self._url, **kwargs)
-        except httpx.TimeoutException:
-            raise ReolinkCameraError("timeout") from None
+        except httpx.TimeoutException as exc:
+            was_sent = not isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout))
+            raise ReolinkCameraError("timeout", may_be_obeyed_later=was_sent) from None
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            was_sent = not isinstance(exc, httpx.ConnectError)
+            raise ReolinkCameraError("unreachable", may_be_obeyed_later=was_sent) from None
         except (httpx.HTTPError, httpx.InvalidURL, RuntimeError):
             # RuntimeError: the client was closed by a concurrent detach.
             raise ReolinkCameraError("unreachable") from None
