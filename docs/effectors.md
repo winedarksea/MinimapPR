@@ -337,10 +337,13 @@ in between and nobody knows how it went. Rows are deleted after `retention_alert
 **In the browser.** *Actions* on an alert card asks for the list when it is opened, not with each poll.
 While a camera request runs, or nobody knows how it ended, a strip over every page names the camera and
 has its *Stop*, whatever list or page is open. Stop is sent at once and repeated each second until it is
-confirmed and the request has ended. A Stop without an answer is given up after 1.8 s,
-the second after 3.6 s, later ones after 7 s; then the next is sent, and
-the strip says "Stop not confirmed" and why; one that the server already has still counts. A held move button
-ends the repeats only when the server has accepted the move.
+confirmed and the request has ended. After a Stop without an answer the
+next one follows after 1.8 s, then every 4 s; the oldest is listened to for 8 s, because the server says after
+7.5 s at the latest whether the camera has stopped, and at most two are open. Meanwhile the strip says "Stop not confirmed" and why; one that the server already has still counts. A held move button
+ends the repeats only when the server has accepted the move. It waits up to 2 s for the answer to an open
+Stop; after that the press is refused, so that the camera does not start by surprise.
+If the server answers `superseded`, someone's newer move began after this Stop: it is not repeated, and the
+strip says so for 5 s; a new press is a new Stop.
 Until then no other action can be started for
 that camera. An action that still runs cannot be started again from its alert. Stop in the camera panel works the same way. The result of a request stays on the card
 until the page is reloaded; after that it is in the list under "Asked before". No answer from the server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown". After

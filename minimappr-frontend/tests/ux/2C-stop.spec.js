@@ -8,6 +8,7 @@ const { startStaticServer } = require("./support/static-server");
 const STOP = "POST /api/v1/nodes/:id/effector/stop";
 const MOVE = "POST /api/v1/nodes/:id/effector/move";
 const COMPLETED = { json: { status: "COMPLETED" } };
+const UNANSWERED = { ...COMPLETED, delayMs: 120_000 };
 const REFUSED = { status: 500, json: { detail: "The camera did not answer" } };
 
 const strip = (page) => page.getByRole("region", { name: "Moving cameras" });
@@ -57,6 +58,19 @@ test("one press is one Stop, whatever makes it", async ({ page, open, api, scene
   }
 });
 
+test("a Stop that a newer move superseded is not repeated; a new press is a new Stop", async ({ page, open, api, scene }) => {
+  const superseded = { status: 409, json: { status: "REJECTED", failure_class: "superseded" } };
+  const server = await openCamera({ page, open, api, scene }, { stop: superseded });
+  for (const pressCount of [1, 2]) {
+    await panelStop(page).click();
+    await expect(strip(page)).toContainText("A newer request moves the camera now. Press Stop to end that too.");
+    await expect(page.getByText("Stop not confirmed")).toHaveCount(0);
+    await page.waitForTimeout(3_000);
+    expect(server.count("stop")).toBe(pressCount);
+  }
+  await expect(strip(page)).toHaveCount(0);
+});
+
 test("a refused move does not end an unconfirmed Stop", async ({ page, open, api, scene }) => {
   const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: REFUSED });
   await panelStop(page).click();
@@ -77,6 +91,9 @@ test("an accepted move ends the repeats, is not stopped by one, and letting go s
   await panelStop(page).click();
   await expect(strip(page)).toContainText("Stop not confirmed");
   await lookUp(page).hover();
+  // While one is open. Just before the next one is due the press would be refused.
+  const stopCount = server.count("stop");
+  await expect.poll(() => server.count("stop"), { intervals: [20] }).toBeGreaterThan(stopCount);
   await page.mouse.down();
   await expect.poll(() => server.count("move")).toBeGreaterThan(5);
   const firstMove = server.requests.findIndex((request) => request.kind === "move");
@@ -89,6 +106,46 @@ test("an accepted move ends the repeats, is not stopped by one, and letting go s
   await expect.poll(() => server.requests.at(-1).kind).toBe("stop");
   expect(server.requests.at(-1).holdId).toBe(holdId);
 });
+
+test("a move that has waited 2 s for a Stop without an answer is refused, not started later", async ({ page, open, api, scene }) => {
+  const server = await openCamera({ page, open, api, scene }, { stop: UNANSWERED });
+  await panelStop(page).click();
+  // The third one is waited for the longest.
+  await expect.poll(() => server.count("stop"), { timeout: 15_000 }).toBe(3);
+  await lookUp(page).hover();
+  await page.mouse.down();
+  await expect(page.getByText("Not moved: the last Stop has no answer yet. Press and hold again.")).toBeVisible({ timeout: 3_500 });
+  await page.waitForTimeout(4_000);
+  expect(server.count("move")).toBe(0);
+  await page.mouse.up();
+});
+
+// Without a Stop the pages show their data, so with one they must too.
+const SLOW_ANSWER_MS = 2_500;
+for (const [stopText, stop] of [["refused", REFUSED], ["not answered", UNANSWERED]]) {
+  for (const address of ["/cop", "/review", "/settings/nodes"]) {
+    test(`a slow server is heard on ${address} while Stop is ${stopText}`, async ({ page, open, api, scene }) => {
+      let isSlow = false;
+      await page.route("**/api/**", async (route) => {
+        if (route.request().method() === "GET" && isSlow) await new Promise((resolve) => setTimeout(resolve, SLOW_ANSWER_MS));
+        await route.fallback().catch(() => {});
+      });
+      await openCamera({ page, open, api, scene }, { stop });
+      await panelStop(page).click();
+      await expect(strip(page)).toContainText("Stop not confirmed", { timeout: 10_000 });
+      const isRead = (request) => request.method() === "GET" && request.url().includes("/api/");
+      let answeredCount = 0, putAsideCount = 0;
+      page.on("requestfinished", (request) => { if (isRead(request)) answeredCount += 1; });
+      page.on("requestfailed", (request) => { if (isRead(request)) putAsideCount += 1; });
+      isSlow = true;
+      await goTo(page, address);
+      await page.waitForTimeout(25_000);
+      expect(answeredCount).toBeGreaterThan(20);
+      expect(putAsideCount).toBeLessThan(answeredCount / 3);
+      await expect(page.getByText(/no answer within 10 s|No data from the server|Loading the queue/)).toHaveCount(0);
+    });
+  }
+}
 
 test("a move without an answer before the next Stop is stopped", async ({ page, open, api, scene }) => {
   const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: { ...COMPLETED, delayMs: 2_500 } });
@@ -134,19 +191,21 @@ for (const [name, focus] of [
   });
 }
 
-test("a slow server's answer to a Stop is waited for", async ({ page, open, api, scene }) => {
-  // The camera has stopped, but the answer takes longer than the first wait.
-  const server = await openCamera({ page, open, api, scene }, { stop: { ...COMPLETED, delayMs: 2_500 } });
-  await panelStop(page).click();
-  await expect(strip(page)).toContainText("Stop not confirmed: no answer within 1.8 s");
-  await expect(strip(page)).toHaveCount(0, { timeout: 10_000 });
-  expect(server.count("stop")).toBe(2);
-  // A new press starts with the short wait again.
-  await panelStop(page).click();
-  await expect.poll(() => server.count("stop")).toBe(4);
-  const [first, second] = server.requests.slice(-2);
-  expect(second.atMs - first.atMs).toBeLessThan(3_000);
-});
+// The server asks the camera again by itself, and answers after 7.5 s at the latest.
+for (const [answerMs, stopCount] of [[2_500, 2], [7_000, 3]]) {
+  test(`a Stop that the server confirms after ${answerMs / 1_000} s is shown as confirmed`, async ({ page, open, api, scene }) => {
+    const server = await openCamera({ page, open, api, scene }, { stop: { ...COMPLETED, delayMs: answerMs } });
+    await panelStop(page).click();
+    await expect(strip(page)).toContainText("Stop not confirmed: no answer within 1.8 s");
+    await expect(strip(page)).toHaveCount(0, { timeout: answerMs });
+    expect(server.count("stop")).toBe(stopCount);
+    // A new press is repeated as soon as the first one was.
+    await panelStop(page).click();
+    await expect.poll(() => server.count("stop")).toBe(stopCount + 2);
+    const [first, second] = server.requests.slice(-2);
+    expect(second.atMs - first.atMs).toBeLessThan(3_000);
+  });
+}
 
 for (const [address, shown] of [
   ["/cop", (page) => page.locator("#cop-alert-alert-open")],
@@ -228,15 +287,13 @@ test("with a server that does not answer, each Stop leaves the browser at once",
       // The first repeat of the last press follows soon; later ones wait longer for the answer.
       const last = times.findLastIndex((at) => pressedAtMs[id] <= at && at < pressedAtMs[id] + 1_000);
       expect(times[last + 1] - times[last]).toBeLessThan(2_200);
-      expect(Math.max(...times.slice(1).map((at, index) => at - times[index]))).toBeLessThan(7_500);
+      expect(Math.max(...times.slice(1).map((at, index) => at - times[index]))).toBeLessThan(4_500);
     }
-    // Each is given up before the next is sent. The server can see the new one first: they come
-    // over different connections.
-    const overlapsMs = stops.flatMap((stop, index) => {
-      const next = stops.slice(index + 1).find((other) => other.url === stop.url);
-      return next ? [stop.closedMs - next.atMs] : [];
-    });
-    expect(Math.max(...overlapsMs), `still open after the next Stop came: ${overlapsMs} ms`).toBeLessThan(CLOSING_TIME_MS);
+    // One is listened to while it is repeated, and no more. The server can see a new one before the
+    // end of the one that it replaces: they come over different connections.
+    const openCounts = stops.map((stop) =>
+      stops.filter((other) => other.url === stop.url && other.atMs <= stop.atMs && other.closedMs > stop.atMs + CLOSING_TIME_MS).length);
+    expect(Math.max(...openCounts), `open Stops of one camera: ${openCounts}`).toBeLessThanOrEqual(2);
   } finally {
     await page.close();
     await server.close();

@@ -1,6 +1,6 @@
 //! Effector actions of PTZ camera nodes.
 
-use super::limited_request::send_within;
+use super::limited_request::{send_within, Answer};
 use crate::ptz_messages::describe_ptz_failure;
 use gloo_net::http::Request;
 
@@ -31,10 +31,23 @@ pub async fn move_ptz_node(node_id: &str, direction: &str, speed: &str, hold_id:
     ptz_action_within(HELD_MOVE_TIMEOUT_MS, &effector_url(node_id, "move"), &body).await.map(|_| ())
 }
 
-/// One request. `camera_movements` repeats it until it is confirmed; use that in views.
-pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>, limit_ms: u32) -> Result<(), String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    Confirmed,
+    /// Someone's newer move began after this Stop, which must not be sent again: it would end that.
+    Superseded,
+}
+
+/// One request. `camera_movements` repeats it until it is over; use that in views.
+pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>, limit_ms: u32) -> Result<StopOutcome, String> {
     let body = serde_json::json!({ "hold_id": hold_id });
-    ptz_action_within(limit_ms, &effector_url(node_id, "stop"), &body).await.map(|_| ())
+    let answer = send_within(limit_ms, Request::post(&effector_url(node_id, "stop")), Some(body.to_string())).await?;
+    let is_superseded = serde_json::from_str::<serde_json::Value>(&answer.body)
+        .is_ok_and(|result| result.get("failure_class").and_then(|class| class.as_str()) == Some("superseded"));
+    if is_superseded {
+        return Ok(StopOutcome::Superseded);
+    }
+    completed_action(&answer).map(|_| StopOutcome::Confirmed)
 }
 
 /// Turn the camera so this point of its picture is in the middle.
@@ -103,7 +116,10 @@ async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<serde_json::V
 }
 
 async fn ptz_action_within(limit_ms: u32, url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let answer = send_within(limit_ms, Request::post(url), Some(body.to_string())).await?;
+    completed_action(&send_within(limit_ms, Request::post(url), Some(body.to_string())).await?)
+}
+
+fn completed_action(answer: &Answer) -> Result<serde_json::Value, String> {
     let result: serde_json::Value = serde_json::from_str(&answer.body).map_err(|_| answer.failure_text())?;
     if result.get("status").and_then(|v| v.as_str()) == Some("COMPLETED") {
         return Ok(result);

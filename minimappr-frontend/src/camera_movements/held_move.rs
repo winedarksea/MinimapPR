@@ -4,14 +4,17 @@
 //! the camera did before. So a held move starts between two Stops, and the Stop goes on until
 //! the server has accepted the move.
 
-use super::stopping::{CameraMovements, MAX_STOP_ATTEMPTS};
+use super::stopping::{monotonic_ms, CameraMovements, MAX_STOP_ATTEMPTS};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use std::future::Future;
 
 const OPEN_STOP_CHECK_MS: u32 = 20;
+/// Longer than the first Stop is waited for. After this nobody expects the camera to start.
+const MAX_WAIT_FOR_STOP_MS: f64 = 2_000.0;
 /// The server ends a held move by itself 0.9 s after the last renewal.
 const MAX_RELEASE_ATTEMPTS: u32 = 5;
+const STOP_WITHOUT_ANSWER: &str = "Not moved: the last Stop has no answer yet. Press and hold again.";
 const STOPPED_MEANWHILE: &str = "The camera was still being stopped. Press and hold again.";
 
 impl CameraMovements {
@@ -24,10 +27,15 @@ impl CameraMovements {
         is_held: impl Fn() -> bool,
         first_request: impl Future<Output = Result<(), String>>,
     ) -> Result<(), String> {
+        let pressed_ms = monotonic_ms();
         while is_held() && self.with_requests(camera_id, |requests| {
             requests.is_move_waiting = requests.is_open;
             requests.is_open
         }) {
+            if monotonic_ms() - pressed_ms > MAX_WAIT_FOR_STOP_MS {
+                self.with_requests(camera_id, |requests| requests.is_move_waiting = false);
+                return Err(STOP_WITHOUT_ANSWER.to_string());
+            }
             TimeoutFuture::new(OPEN_STOP_CHECK_MS).await;
         }
         let stops_before = self.with_requests(camera_id, |requests| {
