@@ -10,8 +10,10 @@ usage:
 Every item is verified (size, then sha256) before it is moved into the cache, so a partial or
 tampered download never looks valid to `require_field_bundle`. Sources: https:// (generic
 User-Agent, no personal data), ssh://user@host:port/abs/path (rsync over ssh — the Bluefin
-tunnel), file:///abs/path. Cache: --cache-dir, else $MINIMAPPR_FIELD_FIXTURE_CACHE, else
-~/.cache/minimappr/field_fixtures. tests/field_audio_fixtures.py imports this module, so the
+tunnel), file:///abs/path, and private:relative/path, which is looked up below the
+$MINIMAPPR_PRIVATE_DATASET_STORE source so that no private address is written into git. Cache: --cache-dir, else $MINIMAPPR_FIELD_FIXTURE_CACHE, else
+~/.cache/minimappr/field_fixtures. A bundle with ``dataset_dir`` lives in that dataset folder
+instead (below $MINIMAPPR_DATASET_ROOT, else the repo root), like drone_dataset/. tests/field_audio_fixtures.py imports this module, so the
 manifest validation and verification rules live only here.
 """
 
@@ -35,6 +37,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLES_MANIFEST_PATH = REPO_ROOT / "tests" / "fixtures" / "field_bundles.toml"
 CACHE_ENV = "MINIMAPPR_FIELD_FIXTURE_CACHE"
+DATASET_ROOT_ENV = "MINIMAPPR_DATASET_ROOT"
+PRIVATE_STORE_ENV = "MINIMAPPR_PRIVATE_DATASET_STORE"
+PRIVATE_SCHEME = "private"
 DEFAULT_CACHE = Path.home() / ".cache" / "minimappr" / "field_fixtures"
 USER_AGENT = "minimappr-fixture-fetch/0.1"
 REQUIRED_KEYS = ("name", "sha256", "size_bytes", "source", "cache_path", "description", "licence")
@@ -63,6 +68,29 @@ def resolve_cache_dir(cache_dir: Path | None = None) -> Path:
     return cache_dir or Path(os.environ.get(CACHE_ENV, DEFAULT_CACHE))
 
 
+def bundle_storage_dir(bundle: dict, cache_dir: Path) -> Path:
+    """The folder ``cache_path`` and ``extract_to`` are relative to."""
+    if "dataset_dir" not in bundle:
+        return cache_dir
+    return Path(os.environ.get(DATASET_ROOT_ENV, REPO_ROOT)) / bundle["dataset_dir"]
+
+
+def bundle_archive_path(bundle: dict, cache_dir: Path) -> Path:
+    return bundle_storage_dir(bundle, cache_dir) / bundle["cache_path"]
+
+
+def bundle_extracted_dir(bundle: dict, cache_dir: Path) -> Path:
+    if "extract_to" in bundle:
+        return bundle_storage_dir(bundle, cache_dir) / bundle["extract_to"]
+    return extracted_dir_for(bundle_archive_path(bundle, cache_dir))
+
+
+def private_store_address(source: str) -> str | None:
+    """The real address of a ``private:`` source; None where no store is configured."""
+    store = os.environ.get(PRIVATE_STORE_ENV)
+    return f"{store.rstrip('/')}/{source.partition(':')[2]}" if store else None
+
+
 def extracted_dir_for(archive: Path) -> Path:
     """Directory an ``extract = true`` archive unpacks into: the archive path minus .tar*."""
     for suffix in ARCHIVE_SUFFIXES:
@@ -83,13 +111,27 @@ def load_bundles(manifest_path: Path = BUNDLES_MANIFEST_PATH) -> list[dict]:
             raise ValueError(f"duplicate bundle name {bundle['name']!r}")
         if not SHA256_HEX_PATTERN.fullmatch(str(bundle["sha256"])):
             raise ValueError(f"bundle {label!r}: sha256 must be 64 lowercase hex chars")
-        cache_path = Path(bundle["cache_path"])
-        if cache_path.is_absolute() or ".." in cache_path.parts or not cache_path.parts:
-            raise ValueError(f"bundle {label!r}: cache_path must stay inside the cache")
+        for key in ("cache_path", "dataset_dir", "extract_to"):
+            relative_path = Path(bundle.get(key, bundle["cache_path"]))
+            if relative_path.is_absolute() or ".." in relative_path.parts or not relative_path.parts:
+                raise ValueError(f"bundle {label!r}: {key} must stay inside the cache")
         if bundle.get("extract"):
-            extracted_dir_for(cache_path)
+            extracted_dir_for(Path(bundle["cache_path"]))
+        _refuse_nested_extraction(label, bundle, bundles)
         names.add(bundle["name"])
     return bundles
+
+
+def _refuse_nested_extraction(label: str, bundle: dict, bundles: list[dict]) -> None:
+    """Unpacking replaces its whole target folder, so no target may hold another bundle's files."""
+    if "extract_to" not in bundle:
+        return
+    target = Path(bundle.get("dataset_dir", "")) / bundle["extract_to"]
+    for other in bundles:
+        others_paths = [other.get("cache_path"), other.get("extract_to") if other is not bundle else None]
+        for path in filter(None, others_paths):
+            if (Path(other.get("dataset_dir", "")) / path).is_relative_to(target):
+                raise ValueError(f"bundle {label!r}: extract_to would replace files of {other.get('name', '?')!r}")
 
 
 def rsync_remote_spec(source: str) -> tuple[str, int]:
@@ -103,6 +145,10 @@ def rsync_remote_spec(source: str) -> tuple[str, int]:
     if not SSH_REMOTE_PATH_PATTERN.fullmatch(path):
         raise ValueError(f"ssh source path {path!r} must be absolute with [A-Za-z0-9._/+-] only")
     return f"{user}@{host}:{path}", int(parsed.port or DEFAULT_SSH_PORT)
+
+
+# Holds the sha256 of the archive a folder was unpacked from.
+UNPACKED_MARKER = ".unpacked_from_sha256"
 
 
 class _LimitedReader:
@@ -152,17 +198,37 @@ def verify(path: Path, bundle: dict) -> str | None:
     return None
 
 
-def extract_archive(archive: Path) -> Path:
-    """Unpack a verified archive via a staging dir + rename, replacing any older copy, so an
-    interrupted extraction never leaves a half-populated directory that looks complete."""
-    target = extracted_dir_for(archive)
-    with tempfile.TemporaryDirectory(dir=archive.parent) as staging:
+def is_unpacked(target: Path, archive_sha256: str) -> bool:
+    marker = target / UNPACKED_MARKER
+    return marker.is_file() and marker.read_text(encoding="utf-8") == archive_sha256
+
+
+def set_aside(path: Path) -> None:
+    """Rename what is in the way instead of deleting it: a person may have made or changed it."""
+    if not path.exists():
+        return
+    number = 1
+    while (kept := path.with_name(f"{path.name}.previous-{number}")).exists():
+        number += 1
+    os.rename(path, kept)
+    print(f"        kept the old {path.name} as {kept}")
+
+
+def extract_archive(archive: Path, archive_sha256: str, target: Path | None = None) -> Path:
+    """Unpack a verified archive via a staging dir + renames, so an interrupted extraction never
+    leaves a half-populated directory that looks complete. A folder already unpacked from this
+    archive stays as it is, with whatever was added to it; any other is kept under a new name."""
+    target = target or extracted_dir_for(archive)
+    if is_unpacked(target, archive_sha256):
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         staged = Path(staging) / target.name
         staged.mkdir()
         with tarfile.open(archive) as tar:
             tar.extractall(staged, filter="data")
-        if target.exists():
-            shutil.rmtree(target)
+        (staged / UNPACKED_MARKER).write_text(archive_sha256, encoding="utf-8")
+        set_aside(target)
         os.replace(staged, target)
     return target
 
@@ -177,15 +243,23 @@ def fetch(bundles: list[dict], cache_dir: Path, only: list[str] | None) -> int:
     for bundle in bundles:
         if only and bundle["name"] not in only:
             continue
-        destination = cache_dir / bundle["cache_path"]
+        destination = bundle_archive_path(bundle, cache_dir)
+        source = bundle["source"]
         if destination.exists() and verify(destination, bundle) is None:
             print(f"ok      {bundle['name']} (cached)")
+        elif source.startswith(f"{PRIVATE_SCHEME}:") and private_store_address(source) is None:
+            print(f"SKIPPED {bundle['name']}: private, and ${PRIVATE_STORE_ENV} is not set", file=sys.stderr)
+            # Asked for by name, a skip is a failure; a plain fetch must work without the private store.
+            failures += bool(only)
+            continue
         else:
+            if source.startswith(f"{PRIVATE_SCHEME}:"):
+                source = private_store_address(source)
             destination.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
                 staged = Path(staging) / destination.name
                 try:
-                    download_to(bundle["source"], staged, int(bundle["size_bytes"]))
+                    download_to(source, staged, int(bundle["size_bytes"]))
                 except (OSError, subprocess.CalledProcessError, ValueError) as exc:
                     print(f"FAILED  {bundle['name']}: fetch error: {exc}", file=sys.stderr)
                     failures += 1
@@ -195,10 +269,11 @@ def fetch(bundles: list[dict], cache_dir: Path, only: list[str] | None) -> int:
                     print(f"FAILED  {bundle['name']}: {reason}", file=sys.stderr)
                     failures += 1
                     continue
+                set_aside(destination)
                 os.replace(staged, destination)
             print(f"fetched {bundle['name']} -> {destination}")
         if bundle.get("extract"):
-            print(f"        extracted to {extract_archive(destination)}")
+            print(f"        extracted to {extract_archive(destination, bundle['sha256'], bundle_extracted_dir(bundle, cache_dir))}")
     return 1 if failures else 0
 
 
@@ -255,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     bundles = load_bundles()
     if args.command == "list":
         for bundle in bundles:
-            local = cache_dir / bundle["cache_path"]
+            local = bundle_archive_path(bundle, cache_dir)
             state = "missing" if not local.exists() else (verify(local, bundle) or "ok")
             print(f"{bundle['name']:40s} {int(bundle['size_bytes']) / 1e6:9.2f} MB  {state}")
         if not bundles:

@@ -214,6 +214,7 @@ firmware/nodes/*/dependencies.lock
 firmware/nodes/*/managed_components/
 
 drone_dataset/*
+localization_dataset/*
 
 # BirdNET+ V3.0 model files (Apache 2.0, ~72-174 MB each): fetched by
 # scripts/fetch_birdnet_v3.py and quantized by scripts/quantize_birdnet_v3.py.
