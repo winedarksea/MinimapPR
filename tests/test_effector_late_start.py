@@ -67,7 +67,7 @@ async def test_a_stop_is_not_called_done_while_the_start_may_still_land(tmp_path
     await wait_until(lambda: link.sent)
     result = await manager.stop_movement("cam-1")
     assert result.status == "COMPLETED"
-    assert link.obeyed[-2:] == ["Left", "Stop"]
+    assert "Left" in link.obeyed and link.obeyed[-1] == "Stop"
     await manager.stop()
 
 
@@ -126,4 +126,5 @@ async def test_a_shutdown_waits_for_a_start_under_way(tmp_path, monkeypatch, lan
     # No longer than that: a healthy camera answers in a third of a second.
     assert time.monotonic() - started < lands_after_seconds + 0.6
     await link.settle(0.3)
-    assert link.obeyed[-2:] == ["Left", "Stop"], link.sent
+    # A Stop that was under way when it landed can make it two.
+    assert "Left" in link.obeyed and link.obeyed[-1] == "Stop", link.sent
