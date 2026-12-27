@@ -12,12 +12,14 @@ mod field_results;
 mod field_signals;
 mod group_coverage;
 mod join_code_state;
+mod joiner_key_exchange;
 mod peer_detection_check;
 mod relay_message_presenter;
 mod relay_message_receiver;
 mod results_feed;
 mod results_panel;
 mod session_phase;
+mod slow_model_load;
 mod stage1_capture_pipeline;
 
 // The relay's browser adapter exists only on wasm32. Everything above also
@@ -66,6 +68,7 @@ pub fn FieldApp() -> impl IntoView {
                 <session_panel::ConnectionBadge />
             </header>
             <field_panels::IdentificationProblemPanel />
+            <field_panels::SlowModelLoadNotice />
             <field_panels::ListeningPanel />
             <results_panel::ResultsPanel />
             <session_panel::SessionPanel />

@@ -40,6 +40,14 @@ pub fn IdentificationProblemPanel() -> impl IntoView {
 }
 
 #[component]
+pub fn SlowModelLoadNotice() -> impl IntoView {
+    let signals = field_signals();
+    move || {
+        signals.slow_model_load.get().map(|text| view! { <p class="field-card" role="status" data-testid="slow-model-load">{text}</p> })
+    }
+}
+
+#[component]
 pub fn ListeningPanel() -> impl IntoView {
     let signals = field_signals();
     let app_state = expect_context::<AppState>();

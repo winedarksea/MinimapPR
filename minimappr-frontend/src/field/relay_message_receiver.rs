@@ -1,12 +1,11 @@
 //! What happens to messages from peers: accepted detections go to the
 //! results, everything goes to the relay log, nothing else is acted on.
 
-use leptos::prelude::{GetUntracked, Update};
+use leptos::prelude::{GetUntracked, Update, WithUntracked};
 use minimappr_core::protocol::detection_messages::DetectionEvent;
 use minimappr_core::protocol::FieldMessage;
 use minimappr_transport::relay_client_events::RelayClientInboundStatistics;
 
-use super::field_configuration::HOST_RELAY_PEER_ID;
 use super::field_results::{FieldResult, ResultSource};
 use super::field_signals::FieldSignals;
 use super::peer_detection_check::check_peer_detection;
@@ -23,11 +22,12 @@ pub fn receive_peer_message(sender_peer_id: u32, message: &FieldMessage, signals
 }
 
 fn list_peer_detection(sender_peer_id: u32, detection: &DetectionEvent, signals: FieldSignals, app_state: &AppState) {
+    let is_host = signals.group_members.with_untracked(|members| members.is_host(sender_peer_id));
     match check_peer_detection(sender_peer_id, detection, signals.birdnet_label_count.get_untracked()) {
         Ok(call) => {
             let result = FieldResult {
                 listening_run: signals.listening_run.get_untracked(),
-                source: ResultSource::Peer { peer_id: sender_peer_id, is_host: sender_peer_id == HOST_RELAY_PEER_ID },
+                source: ResultSource::Peer { peer_id: sender_peer_id, is_host },
                 sequence: detection.local_sequence,
                 window_first_device_sample_index: detection.window_first_device_sample_index,
                 label_row: call.label_row,
