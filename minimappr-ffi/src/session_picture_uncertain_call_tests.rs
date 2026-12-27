@@ -12,7 +12,7 @@ const VAGRANT: u32 = 812;
 const NODE: NodeId = NodeId(1);
 
 fn labels() -> RegionallyUncertainLabels {
-    RegionallyUncertainLabels::new([VAGRANT], 0.7)
+    RegionallyUncertainLabels::new([VAGRANT], 0.7, None)
 }
 
 /// One call per (label, score), ids from 1, as the host logs them.

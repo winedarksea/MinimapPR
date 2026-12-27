@@ -102,7 +102,7 @@ pub(super) fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, sco
         stage1_active_band: None,
         anchor_onset_device_sample_index: Some(24_000),
         onset_device_sample_indices: Some(vec![24_000]),
-        regionally_unlikely: false,
+        regionally_unlikely_in: None,
     })
 }
 

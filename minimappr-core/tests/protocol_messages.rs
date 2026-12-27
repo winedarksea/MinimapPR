@@ -46,7 +46,7 @@ fn detection(local_sequence: u64) -> DetectionEvent {
         stage1_active_band: Some(band()),
         anchor_onset_device_sample_index: Some(9_876_567_210),
         onset_device_sample_indices: Some(vec![9_876_567_210, 9_876_590_000]),
-        regionally_unlikely: false,
+        regionally_unlikely_in: None,
     }
 }
 
@@ -620,7 +620,7 @@ fn readiness_query_stays_tiny() {
 }
 
 /// `DetectionEvent` and the upload as every minor 4 build before
-/// `regionally_unlikely` lays them out.
+/// `regionally_unlikely_in` lays them out.
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 struct DetectionWithoutMark {
     node_id: NodeId,
@@ -657,7 +657,8 @@ fn without_mark(event: DetectionEvent) -> DetectionWithoutMark {
 }
 
 fn marked(local_sequence: u64) -> DetectionEvent {
-    DetectionEvent { regionally_unlikely: true, ..detection(local_sequence) }
+    let region = SessionRegion { latitude_degrees: 45.0, longitude_degrees: -93.3, birdnet_week: 45 };
+    DetectionEvent { regionally_unlikely_in: Some(region), ..detection(local_sequence) }
 }
 
 fn upload_of_marked_and_unmarked() -> QueuedDetectionUpload {
@@ -703,4 +704,29 @@ fn a_detection_from_a_phone_that_does_not_know_the_mark_is_unmarked() {
     let upload = UploadWithoutMarks { node_id: NodeId(3), detections: vec![without_mark(detection(1)), without_mark(detection(2))] };
     let expected = QueuedDetectionUpload { node_id: NodeId(3), detections: vec![detection(1), detection(2)] };
     assert_eq!(decoded(&older_frame(21, postcard::to_allocvec(&upload).unwrap())), FieldMessage::QueuedDetectionUpload(expected));
+}
+
+/// Either kind keeps its detections when what follows them cannot be read.
+#[test]
+fn an_unreadable_tail_reads_as_unmarked_and_loses_no_detection() {
+    let body_length_without_tail = |message: &FieldMessage| match message {
+        FieldMessage::DetectionEvent(event) => postcard::to_allocvec(event).unwrap().len(),
+        FieldMessage::QueuedDetectionUpload(upload) => postcard::to_allocvec(upload).unwrap().len(),
+        other => panic!("{other:?}"),
+    };
+    let unmarked_upload = QueuedDetectionUpload { node_id: NodeId(3), detections: vec![detection(1), detection(2), detection(3)] };
+    for (sent, unmarked) in [
+        (FieldMessage::DetectionEvent(marked(5)), FieldMessage::DetectionEvent(detection(5))),
+        (FieldMessage::QueuedDetectionUpload(upload_of_marked_and_unmarked()), FieldMessage::QueuedDetectionUpload(unmarked_upload)),
+    ] {
+        let frame = sent.encode_frame().unwrap();
+        let (_, body) = postcard::take_from_bytes::<WireHeader>(&frame).unwrap();
+        let tail_start = frame.len() - body.len() + body_length_without_tail(&sent);
+        for unreadable_tail in [&[7u8][..], &[3, 7, 0, 0], &[3, 0, 7], &[0xFF; 12]] {
+            let garbled = [&frame[..tail_start], unreadable_tail].concat();
+            assert_eq!(decoded(&garbled), unmarked, "{unreadable_tail:?}");
+        }
+        // Behind a readable mark, a later version's fields are not looked at.
+        assert_eq!(decoded(&[&frame[..], &[0xFF, 7]].concat()), sent);
+    }
 }

@@ -327,7 +327,7 @@ impl ScenarioRun {
             }),
             anchor_onset_device_sample_index: Some(trigger_sample),
             onset_device_sample_indices,
-            regionally_unlikely: false,
+            regionally_unlikely_in: None,
         };
         self.metrics.detections_by_call.entry(call).or_default().push(device);
         self.deliver_node_input(device, NodeInput::ClassifierFired(classification));

@@ -23,7 +23,7 @@ fn calls_of(picture: &FieldSessionPicture, label_id: u32) -> Vec<&FieldPictureCa
 fn both_phones_list_an_uncertain_species_that_changes_no_likely_call_or_bird() {
     let mut world = world_with_classifiers([0; 16], true);
     for phone in &world.phones {
-        phone.device.set_regionally_unlikely_labels(vec![UNCERTAIN_VAGRANT.label_id], UNUSUAL_SPECIES_REPORT_SCORE);
+        phone.device.set_regionally_unlikely_labels(vec![UNCERTAIN_VAGRANT.label_id], UNUSUAL_SPECIES_REPORT_SCORE, None);
     }
     world.phones[0].fake_classification = Some(ROBIN);
     world.phones[1].fake_classification = Some(UNCERTAIN_VAGRANT);

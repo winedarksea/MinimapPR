@@ -327,7 +327,7 @@ mod tests {
             stage1_active_band: None,
             anchor_onset_device_sample_index: None,
             onset_device_sample_indices: None,
-            regionally_unlikely: false,
+            regionally_unlikely_in: None,
         };
         let span = CallClipSpan { call_onset_reference_s: None, centre_reference_s: 200.0, half_window_s: 0.8 };
         let messages = pipeline.open_localizable_call(8, 1, 1, span, 0, Vec::new(), &detection, &ctx, RECEIVED_MS);

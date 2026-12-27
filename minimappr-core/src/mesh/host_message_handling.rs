@@ -14,9 +14,10 @@ use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 impl FieldHostStateMachine {
     fn accept_detection(&mut self, detection: &DetectionEvent, now_ms: MeshMilliseconds) -> Vec<HostAction> {
         self.calls.observe_mark(detection);
-        // Logged with the host's own verdict as well, for phones without the model.
+        // Logged with what the host knows as well, for phones without the
+        // model, and without a mark for a region the session has left.
         let detection = &DetectionEvent {
-            regionally_unlikely: detection.regionally_unlikely || self.calls.regionally_uncertain_labels.is_led_by_unlikely_label(&detection.species_scores),
+            regionally_unlikely_in: self.calls.regionally_uncertain_labels.mark_for(&detection.species_scores),
             ..detection.clone()
         };
         if !self.event_log.append_detection_if_new(self.host_term, detection) {

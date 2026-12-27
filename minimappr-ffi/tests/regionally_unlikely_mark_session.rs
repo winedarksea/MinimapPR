@@ -15,15 +15,16 @@ const FAINT_ROBIN: FieldSpeciesScore = FieldSpeciesScore { label_id: 811, score:
 const VAGRANT: FieldSpeciesScore = FieldSpeciesScore { label_id: 812, score: 0.60 };
 const UNUSUAL_SPECIES_REPORT_SCORE: f32 = 0.7;
 const CALL_STARTS_S: [f64; 2] = [20.0, 27.0];
+const REGION: FieldSessionRegion = FieldSessionRegion { latitude_degrees: 44.987, longitude_degrees: -93.258, birdnet_week: 45 };
+const OTHER_REGION: FieldSessionRegion = FieldSessionRegion { latitude_degrees: 30.27, longitude_degrees: -97.74, birdnet_week: 45 };
 
 /// Runs a session in a shared region. `with_model` phones hold the list.
 fn run(with_model: &[usize], set_reports: impl Fn(&mut PairWorld)) -> [FieldSessionPicture; 2] {
     let mut world = world_with_classifiers([0; 16], true);
     world.run_until(8 * SECOND_NS, STEP_NS);
-    let region = FieldSessionRegion { latitude_degrees: 44.987, longitude_degrees: -93.258, birdnet_week: 45 };
-    world.phones[HOST].device.publish_session_region(Some(region)).expect("the host shares its region");
+    let region = world.phones[HOST].device.publish_session_region(Some(REGION)).expect("the host shares its region");
     for phone in with_model {
-        world.phones[*phone].device.set_regionally_unlikely_labels(vec![VAGRANT.label_id], UNUSUAL_SPECIES_REPORT_SCORE);
+        world.phones[*phone].device.set_regionally_unlikely_labels(vec![VAGRANT.label_id], UNUSUAL_SPECIES_REPORT_SCORE, region);
     }
     set_reports(&mut world);
     for true_start_s in CALL_STARTS_S {
@@ -101,5 +102,40 @@ fn two_phones_without_the_model_agree() {
     for picture in &pictures {
         assert_eq!(calls_of(picture, VAGRANT.label_id).len(), CALL_STARTS_S.len(), "{:#?}", picture.calls);
         assert!(picture.calls.iter().all(|call| call.localizable && !call.regionally_unlikely), "{:#?}", picture.calls);
+    }
+}
+
+/// A stored fix from elsewhere is shared before GPS arrives. Where the
+/// session really is, the species is an ordinary one, and the joiner goes on
+/// marking by its old list until it has worked out the new one.
+#[test]
+fn a_new_region_ends_the_marks_of_the_old_one() {
+    let mut world = world_with_classifiers([0; 16], true);
+    world.run_until(8 * SECOND_NS, STEP_NS);
+    let region = world.phones[HOST].device.publish_session_region(Some(REGION)).expect("shared");
+    world.phones[JOINER].device.set_regionally_unlikely_labels(vec![VAGRANT.label_id], UNUSUAL_SPECIES_REPORT_SCORE, region);
+    let vagrant_call_at = |world: &mut PairWorld, true_start_s: f64, score: f32| {
+        for phone in &mut world.phones {
+            phone.fake_classification = Some(FieldSpeciesScore { score, ..VAGRANT });
+        }
+        world.bird_calls.push(BirdCall { true_start_s, position_m: [7.0, 5.7], amplitude: 0.05 });
+        world.run_until((true_start_s as i64 + 6) * SECOND_NS, STEP_NS);
+    };
+    vagrant_call_at(&mut world, 20.0, VAGRANT.score);
+    let marked = world.phones[HOST].device.session_picture(world.phones[HOST].local_ns(world.true_now_ns));
+    assert!(marked.calls.len() == 1 && marked.calls[0].regionally_unlikely, "{:#?}", marked.calls);
+
+    let other_region = world.phones[HOST].device.publish_session_region(Some(OTHER_REGION)).expect("shared");
+    vagrant_call_at(&mut world, 27.0, VAGRANT.score);
+    world.phones[JOINER].device.set_regionally_unlikely_labels(Vec::new(), UNUSUAL_SPECIES_REPORT_SCORE, other_region);
+    vagrant_call_at(&mut world, 34.0, VAGRANT.score);
+    vagrant_call_at(&mut world, 41.0, 0.9);
+
+    let pictures = [HOST, JOINER].map(|phone| world.phones[phone].device.session_picture(world.phones[phone].local_ns(world.true_now_ns)));
+    assert_eq!(headlines(&pictures[HOST]), headlines(&pictures[JOINER]));
+    for picture in &pictures {
+        assert_eq!(picture.calls.len(), 4, "{:#?}", picture.calls);
+        assert!(picture.calls.iter().all(|call| !call.regionally_unlikely), "{:#?}", picture.calls);
+        assert!(picture.calls[1..].iter().all(|call| call.localizable), "{:#?}", picture.calls);
     }
 }

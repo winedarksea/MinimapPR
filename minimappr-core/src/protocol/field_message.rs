@@ -20,7 +20,8 @@
 //!   a decoder for the older layout possible if mixed builds ever matter.
 //! - A field both sides of one minor may lack goes behind the whole body
 //!   (`AppendedWireFields`): an older build skips the bytes, and a frame
-//!   without them reads as the field's absence.
+//!   without them, or with bytes that cannot be read, reads as the field's
+//!   absence.
 //! - An unknown `kind` decodes to `DecodedFrame::UnknownKind` with its raw
 //!   body, so hosts can log/relay it and peers keep running.
 //! - Kind ids are never reused or renumbered.
@@ -53,7 +54,7 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 ///    `JoinRequest.available_classifier_model_ids` and
 ///    `SessionMemberRecord.available_classifier_model_ids` appended;
 ///    `Heartbeat.available_classifier_model_ids` appended. Later, readable
-///    by every minor 4 build: `DetectionEvent.regionally_unlikely`.
+///    by every minor 4 build: `DetectionEvent.regionally_unlikely_in`.
 pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 4;
 /// Kind id of `JoinRequest` (the `field_messages!` table below), named so a
 /// receiver can refuse a join by its header alone.
@@ -111,7 +112,9 @@ pub enum DecodedFrame {
 /// go after the ones already there.
 pub(super) trait AppendedWireFields {
     fn append_wire_fields(&self, frame_body: &mut Vec<u8>) -> Result<(), postcard::Error>;
-    fn read_appended_wire_fields(&mut self, trailing: &[u8]) -> Result<(), postcard::Error>;
+    /// Bytes it cannot read leave the fields unset: a report is worth more
+    /// than what a sender added to it, so they never cost the frame.
+    fn read_appended_wire_fields(&mut self, trailing: &[u8]);
 }
 
 macro_rules! field_messages {
@@ -152,7 +155,7 @@ macro_rules! field_messages {
                     $( $kind_id => Some(
                         #[allow(unused_mut, unused_variables)]
                         postcard::take_from_bytes::<$payload>(body).and_then(|(mut decoded, trailing)| {
-                            $( $appended::read_appended_wire_fields(&mut decoded, trailing)?; )?
+                            $( $appended::read_appended_wire_fields(&mut decoded, trailing); )?
                             Ok(Self::$variant(decoded))
                         }),
                     ), )*

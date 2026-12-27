@@ -38,7 +38,7 @@ fn faint_detection(engine: &IslandSyncEngine, node_id: NodeId, local_sequence: u
         stage1_active_band: None,
         anchor_onset_device_sample_index: Some(anchor_sample),
         onset_device_sample_indices: Some(vec![anchor_sample]),
-        regionally_unlikely: false,
+        regionally_unlikely_in: None,
     }
 }
 
