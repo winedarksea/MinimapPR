@@ -380,3 +380,25 @@ Nothing here proves performance on our own nodes with real sources. One day woul
   supports a recommendation.
 - `docs/point_network_bakeoff.md` gives a median bearing jump of 6.9 degrees between neighbouring windows for these recordings. On
   quiet stretches we measured 65 degrees. The two probably used different windows; the original selection was not found.
+
+## 9. What was tried since (2026-12-27)
+
+Limits were written down before each score. Nothing below was relaxed afterwards. "A" and "B" are the two channel readings:
+as stored, and with channels 2 and 3 swapped. Only one is true.
+
+| Item | Result | Status |
+|---|---|---|
+| T1, real-noise injection | Passes all 10 conditions, 648 scenes per cell. The whitening with a switch: 0.23 [0.18, 0.28] in road noise, 0.85 [0.59, 1.15] (A) and 1.21 [0.83, 1.63] (B) in real noise | `scripts/measure_noise_realism.py` |
+| T2, matched noise model | Fails. Coherence at 3-6 kHz 0.09 against 0.21 on recordings not used for tuning (limit 0.1). In B, three method ratios miss their ranges, two of them narrowly | Not merged; not gate evidence |
+| T2, noise option in the Rust simulator | Fails the same coherence limit on two bands. Not refitted, because that would use up the check recordings | Not merged |
+| T3, gunshots | Fails as written: 49 % within 25 m, median 33.0 m; with the refit 55 % and 18.1 m | See below |
+| I1, longer target guard | Worst tenth +10.3 dB [8.6, 11.9] with a late onset and 18 of 22 limits met, but 81 lines of the separation scoreboard regress, 5-9 dB worse | Not merged; default stays 50 ms |
+| I4, runaway guard on every fix | Fails. Lost calls fall only to 0.53-0.64 of before (limit 0.5). 59 to 116 more bearings are over 20 degrees off, and false tracks rise from 22 to 160 | Not merged |
+
+- **T3 depends on rounding.** 19 tests have exactly as many sensors as the solve needs, with none left to check it. Those fixes
+  flip with rounding: moving the delays by 1 fs moves the score between 48 and 50 % and the median between 24 and 38 m. The
+  correlation peaks are the same on both machines. Whether to change the pass mark is undecided; until then T3 counts as failed.
+- **The limits for I4 pull against each other.** The guard recovers bearings for lost calls, but it also adds many poor ones.
+- **The recordings have gaps.** In at least two of them lost packets were filled with zeros (5.6 % and 2.1 % of the audio). T1 only
+  draws stretches without a gap.
+- **The weak channel** hears shared sound about 20 dB lower than the others, and its own noise is loud.

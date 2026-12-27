@@ -218,6 +218,8 @@ def extract_archive(archive: Path, archive_sha256: str, target: Path | None = No
             tar.extractall(staged, filter="data")
         (staged / UNPACKED_MARKER).write_text(archive_sha256, encoding="utf-8")
         if target.exists():
+            # First the marker: a removal cut short must not leave a folder that looks complete.
+            (target / UNPACKED_MARKER).unlink(missing_ok=True)
             shutil.rmtree(target)
         os.replace(staged, target)
     return target

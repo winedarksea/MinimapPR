@@ -10,9 +10,8 @@ so nearby microphones share part of it, as outdoors. Echoes are image sources
 at fixed points in space: every microphone hears each one from its true place.
 
 ``noise_history_seconds`` adds what the microphones heard just before the window, at the
-window's scale. The noise can also be a real outdoor recording (``recorded_outdoor_noise``)
-or a model of it (``matched_outdoor_noise``); then a call has the level of each real
-microphone. ``capsule_errors`` gives the simulated call the gain, phase and position errors
+window's scale. The noise can also be a real outdoor recording (``recorded_outdoor_noise``);
+then a call has the level of each real microphone. ``capsule_errors`` gives the simulated call the gain, phase and position errors
 of real capsules, which a recording already contains.
 
 With ``site_errors`` the solver's sound speed and node positions are wrong, and
@@ -33,7 +32,7 @@ from minimappr.core.localization_event_timing import CrossNodeGeometry, EventTim
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.sim.long_range_ladder_config import SyntheticSourceConfig
 from minimappr.sim.long_range_ladder_sources import synthetic_impulse
-from tests import matched_outdoor_noise, outdoor_scene_sounds, recorded_outdoor_noise
+from tests import outdoor_scene_sounds, recorded_outdoor_noise
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
 from tests.outlier_error_scenes import (
     NODE_POSITION_STD_M,
@@ -108,8 +107,8 @@ DIRECT_TO_ECHO_RATIO_DB = (0.0, 10.0)
 CAPSULE_GAIN_STD_DB = 1.0
 CAPSULE_PHASE_STD_DEG = 5.0
 CAPSULE_POSITION_STD_M = 0.001
-# Noise kinds with a real microphone's sensitivities and spectrum up to the recording's ceiling.
-FIELD_NOISE_KINDS = (*recorded_outdoor_noise.NOISE_SETS, matched_outdoor_noise.NOISE_KIND)
+# Noise kinds that are recordings of one node.
+FIELD_NOISE_KINDS = tuple(recorded_outdoor_noise.NOISE_SETS)
 
 
 @dataclass(frozen=True)
@@ -325,11 +324,7 @@ def _scene_noise(
         return noise, np.ones(len(positions)), None
     if LAYOUTS[spec.layout].tetra_channels is None:
         raise ValueError(f"{spec.noise_kind!r} noise is one tetra node's; {spec.layout!r} is not one")
-    if spec.noise_kind == matched_outdoor_noise.NOISE_KIND:
-        noise, sensitivity = matched_outdoor_noise.background(samples, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, spec.channel_reading, rng)
-        recording = None
-    else:
-        noise, sensitivity, recording = recorded_outdoor_noise.draw_stretch(spec.noise_kind, samples, spec.channel_reading, rng)
+    noise, sensitivity, recording = recorded_outdoor_noise.draw_stretch(spec.noise_kind, samples, spec.channel_reading, rng)
     heard = _heard_positions(spec)
     return noise[heard], sensitivity[heard], recording
 

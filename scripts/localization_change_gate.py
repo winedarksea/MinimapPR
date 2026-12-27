@@ -11,8 +11,9 @@ are paired by scene, and a scene whose audio or geometry differs between the two
 below R) or ``localized:D`` (the whole interval of the change in localized calls above D). It must
 hold for every path and with any one recording left out. Write it down before scoring held-out scenes.
 
-Only one of the two channel readings of recorded noise is the true one, so each is judged alone. One
-node alone measures no range to speak of, so there only its bearing counts.
+Only one of the two channel readings of recorded noise is the true one, so each is judged alone, and so
+is each kind of noise. With recorded noise in the files, the target must hold there; simulated noise
+then only has to show no harm. One node alone measures no range to speak of, so only its bearing counts.
 
 Not covered here: packet loss (``scripts/hot_path_release_gate.py``), time per solve
 (``scripts/compare_solve_times.py``) and the test suites.
@@ -45,10 +46,12 @@ NETWORK_ONLY_ERROR = "horizontal_m"
 SLICE_PERCENTILES = (50, 90)
 FAINT_LEVEL = "faint"
 
-SLICE_KEYS = ("source_kind", "layout", "snr_band", "range_band", "noise_kind")
+SLICE_KEYS = ("source_kind", "layout", "snr_band", "range_band")
 SCENE_KEYS = ("layout", "range_band", "snr_band", "seed", "source_kind", "noise_kind", "channel_reading", "setting")
 CLUSTER_KEYS = ("recording", "seed")
 MINIMUM_PAIRED_SCENES = 10
+# Not a limit: worth a person's look, because the interval alone would not show it.
+LOST_SHARE_TO_REPORT = 0.10
 
 
 @dataclass(frozen=True)
@@ -91,7 +94,7 @@ def cluster(row: dict) -> tuple:
 
 
 def paired_scenes(old_rows: list[dict], new_rows: list[dict]) -> dict[str, PairedScenes]:
-    """Per path and channel reading. Raises unless both files hold the same scenes with the same audio."""
+    """Per path, noise and channel reading. Raises unless both files hold the same scenes with the same audio."""
 
     def by_scene(rows: list[dict]) -> dict[tuple, dict]:
         scenes = {(row["path"], *(str(row.get(key)) for key in SCENE_KEYS)): row for row in rows}
@@ -107,7 +110,7 @@ def paired_scenes(old_rows: list[dict], new_rows: list[dict]) -> dict[str, Paire
             raise ValueError(f"different or unnamed audio in {scene}")
     groups: dict[str, list[tuple]] = {}
     for scene, row in old.items():
-        groups.setdefault(", ".join(filter(None, (row["path"], row.get("channel_reading")))), []).append(scene)
+        groups.setdefault(", ".join(filter(None, (row["path"], row.get("noise_kind"), row.get("channel_reading")))), []).append(scene)
     return {name: PairedScenes([old[scene] for scene in scenes], [new[scene] for scene in scenes]) for name, scenes in groups.items()}
 
 
@@ -137,6 +140,9 @@ def judge_target(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str,
     if not recordings:
         print(f"      {label}: simulated noise only, no recording to leave out")
         return
+    if len(recordings) == 1:
+        verdicts.add(False, f"{label}: one recording proves nothing about others")
+        return
     failing = [name for name in recordings if not meets_target(scenes.subset(lambda row: row.get("recording") != name), key, target)[0]]  # noqa: B023
     verdicts.add(not failing, f"{label}: the same with any one of {len(recordings)} recordings left out" + (f"; fails without {failing}" if failing else ""))
 
@@ -151,6 +157,15 @@ def judge_slice(old: np.ndarray, new: np.ndarray, clusters: list, key: str) -> l
         if ratio.value > ANY_SLICE_RATIO or (ratio.value > PROVEN_SLICE_RATIO and ratio.low > 1.0):
             reasons.append(f"p{percentile} {ratio}, {amount.value:+.1f}")
     return reasons
+
+
+def lost_shares(scenes: PairedScenes, key: str) -> dict:
+    """Per recording: calls that only the old build places. Resampling whole recordings cannot prove a loss in a few."""
+    shares: dict[str, list[bool]] = {}
+    for old, new in zip(scenes.old, scenes.new):
+        if old.get("recording") is not None:
+            shares.setdefault(old["recording"], []).append(key in old and key not in new)
+    return {name: float(np.mean(lost)) for name, lost in shares.items()}
 
 
 def judge_harm(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str) -> None:
@@ -179,18 +194,23 @@ def judge_harm(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str) -
             continue
         before, after = chosen.localized(key)
         change = mean_difference(before, after, cluster_bootstrap_picks([cluster(row) for row in chosen.old]))
+        lost = [name for name, share in lost_shares(chosen, key).items() if share > LOST_SHARE_TO_REPORT]
+        if lost:
+            print(f"      LOOK: {label}: over {LOST_SHARE_TO_REPORT:.0%} of {name} lost in {lost}")
         verdicts.add(change.high >= 0.0, f"{label}: {name} localized {before.mean():.3f} -> {after.mean():.3f}, change {change}")
 
 
 def judge(old_rows: list[dict], new_rows: list[dict], target: Target | None, target_error: str = "azimuth_deg") -> bool:
     verdicts, target_judged = Verdicts(), False
+    has_recordings = any(row.get("recording") is not None for row in old_rows)
     for name, scenes in paired_scenes(old_rows, new_rows).items():
+        is_target_noise = not has_recordings or scenes.old[0].get("recording") is not None
         for key in SLICE_AMOUNT:
             judged = scenes if key != NETWORK_ONLY_ERROR else scenes.subset(lambda row: LAYOUTS[row["layout"]].spread_m > 0.0)
             if not judged.old:
                 continue
             label = f"{name}, {key} ({len(judged.old)} scenes)"
-            if target is not None and key == target_error:
+            if target is not None and key == target_error and is_target_noise:
                 target_judged = True
                 judge_target(verdicts, label, judged, key, target)
             judge_harm(verdicts, label, judged, key)

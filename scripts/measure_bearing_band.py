@@ -28,6 +28,7 @@ import json
 import multiprocessing
 import subprocess
 import sys
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -241,6 +242,22 @@ def report(rows: list[dict], detail: list[Setting]) -> None:
                 per_source(chosen, setting, key)
 
 
+def scene_specs(seeds: Iterable[int], layouts: Sequence[str], range_bands: Sequence[str], noises: Sequence[str], *, with_history: bool) -> list[SceneSpec]:
+    return [
+        SceneSpec(
+            layout, range_band, snr_band, seed, kind, noise, channel_reading=reading, capsule_errors=noise in FIELD_NOISE_KINDS,
+            noise_history_seconds=HISTORY_SECONDS if with_history else 0.0,
+        )
+        for seed in seeds
+        for layout in layouts
+        for range_band in range_bands
+        for snr_band in SNR_BANDS_DB
+        for kind in SOURCE_KINDS
+        for noise in noises
+        for reading in (recorded_outdoor_noise.CHANNEL_READINGS if noise in FIELD_NOISE_KINDS else ("as stored",))
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step", choices=("solve", "report"))
@@ -263,22 +280,9 @@ def main() -> None:
     settings = [as_setting(text) for text in arguments.settings or ()] or ([] if arguments.today_only else list(itertools.product(FLOORS_HZ, BETAS)))
     if TODAY not in settings:
         settings.insert(0, TODAY)
-    tasks = [
-        (
-            SceneSpec(
-                layout, range_band, snr_band, seed, kind, noise, channel_reading=reading, capsule_errors=noise in FIELD_NOISE_KINDS,
-                noise_history_seconds=HISTORY_SECONDS if arguments.today_only else 0.0,
-            ),
-            settings,
-        )
-        for seed in range(arguments.first_seed, arguments.first_seed + arguments.seeds)
-        for layout in arguments.layouts
-        for range_band in arguments.range_bands
-        for snr_band in SNR_BANDS_DB
-        for kind in SOURCE_KINDS
-        for noise in arguments.noise
-        for reading in (recorded_outdoor_noise.CHANNEL_READINGS if noise in FIELD_NOISE_KINDS else ("as stored",))
-    ]
+    seeds = range(arguments.first_seed, arguments.first_seed + arguments.seeds)
+    specs = scene_specs(seeds, arguments.layouts, arguments.range_bands, arguments.noise, with_history=arguments.today_only)
+    tasks = [(spec, settings) for spec in specs]
     noise_sets = set(arguments.noise) & set(recorded_outdoor_noise.NOISE_SETS)
     for noise in noise_sets:
         recorded_outdoor_noise.load_captures(noise)
