@@ -120,6 +120,27 @@ def test_silence_changes_nothing(is_failing: bool) -> None:
     assert stage.watch.is_failing is is_failing
 
 
+@pytest.mark.parametrize("burst", [17, 30, 50, 200])
+@pytest.mark.parametrize("success_count", [1, 5, 12, 13])
+@pytest.mark.parametrize("silence_s", [40.0, 3600.0])
+def test_a_burst_that_was_never_reported_is_not_reported_after_the_repair(
+    burst: int, success_count: int, silence_s: float
+) -> None:
+    stage = _Stage(0.1)
+    assert stage.feed([True] * burst + [False] * success_count) == []
+    stage.second += silence_s
+    stage.period_s = 30.0
+    assert stage.feed([True] * 16) == []
+    assert stage.feed([True])[0][1] == "all", "but a new fault is"
+
+
+def test_a_burst_that_goes_on_is_reported_after_a_minute() -> None:
+    stage = _Stage(0.1)
+    assert stage.feed([True] * 50) == []
+    stage.second += 70
+    assert stage.feed([True]) == [(1, "all")]
+
+
 def test_a_few_failures_in_a_short_time_are_a_hiccup() -> None:
     assert _Stage(1.0).feed([True] * 40) == []
     assert _Stage(30.0).feed([False] * 9 + [True] * 6 + [False] * 9) == []

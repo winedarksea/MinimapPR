@@ -48,12 +48,15 @@ class StageFailureWatch:
         # What that many failures in a row amount to; other mixes must amount to as much.
         self._enough_evidence = limits.failures_in_a_row * math.log(1.0 / limits.working_share) - 1e-9
         self._fault_began_ns: int | None = None
+        self._last_failure_ns: int | None = None
         self._has_had_success_in_fault = False
         self.is_failing = False
 
     def item_finished(self, *, started_ns: int, finished_ns: int, has_failed: bool) -> None:
         self._last_results.append((started_ns, has_failed))
         if has_failed:
+            self._drop_repaired_suspicion(finished_ns)
+            self._last_failure_ns = finished_ns
             self._look_for_fault(finished_ns)
         elif self._fault_began_ns is not None:
             self._has_had_success_in_fault = True
@@ -62,6 +65,17 @@ class StageFailureWatch:
                 self._forget_results_before(first)
                 self._fault_began_ns = None
                 self.is_failing = False
+
+    def _drop_repaired_suspicion(self, now_ns: int) -> None:
+        """A burst that was over before it was reported must not be reported by its age, with the
+        first failure long after the successes that followed it."""
+        if self.is_failing or self._fault_began_ns is None or self._last_failure_ns is None:
+            return
+        had_success_since_last_failure = len(self._last_results) > 1 and not self._last_results[-2][1]
+        half_of_stall_ns = self.limits.stall_seconds * _NANOSECONDS_PER_SECOND / 2
+        if had_success_since_last_failure and now_ns - self._last_failure_ns > half_of_stall_ns:
+            self._forget_results_before(len(self._last_results) - 1)
+            self._fault_began_ns = None
 
     def _look_for_fault(self, now_ns: int) -> None:
         if self.is_failing:
