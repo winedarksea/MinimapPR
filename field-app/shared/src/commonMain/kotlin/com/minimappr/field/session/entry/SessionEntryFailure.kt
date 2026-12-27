@@ -70,11 +70,14 @@ sealed interface SessionEntryFailure {
         override val userFacingExplanation = "No session found on this $WI_FI. Make sure the host has started one on the same network."
     }
 
-    /** Join: nothing at the address accepted a connection in time. */
-    data class NoHostAtAddress(val hostAndPort: String) : SessionEntryFailure {
+    /** Join: nothing at the address accepted a connection in time. Somebody who picked a found session never saw its address. */
+    data class NoHostAtAddress(val hostAndPort: String, val addressWasTyped: Boolean) : SessionEntryFailure {
         override val wireName get() = "no_host_at_address"
-        override val userFacingExplanation get() =
+        override val userFacingExplanation get() = if (addressWasTyped) {
             "No host answers at $hostAndPort. Check the address, that the host is still hosting, and that both phones are on the same $WI_FI or hotspot."
+        } else {
+            "The host of this session doesn't answer. Check that it is still hosting, and that both phones are on the same $WI_FI or hotspot."
+        }
     }
 
     data class HostUnreachable(val detail: String?) : SessionEntryFailure {

@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 
 class LanHostFirstAnswerTest {
     private val timeoutMilliseconds = 2_500L
+    private val foundSessionIdHex = "00112233445566778899aabbccddeeff"
+    private val noAnswer = SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = true)
 
     @Test
     fun anAddressWhereNothingListensFailsInTimeAfterSeveralAttempts() = runBlocking {
@@ -40,8 +42,8 @@ class LanHostFirstAnswerTest {
             }
         }
         try {
-            val failure = assertFailsWith<SessionEntryFailedException> { requireFirstAnswerFromLanHost(status, "127.0.0.1:$unusedPort", timeoutMilliseconds) }
-            assertEquals(SessionEntryFailure.NoHostAtAddress("127.0.0.1:$unusedPort"), failure.failure)
+            val failure = assertFailsWith<SessionEntryFailedException> { requireFirstAnswerFromLanHost(status, noAnswer, timeoutMilliseconds) }
+            assertEquals(noAnswer, failure.failure)
             assertTrue(client.counters().reconnectAttempts > 1)
         } finally {
             client.close()
@@ -59,7 +61,32 @@ class LanHostFirstAnswerTest {
                 delay(50)
             }
         }
-        requireFirstAnswerFromLanHost(answeredThenLost, "192.0.2.7:47480", timeoutMilliseconds)
+        requireFirstAnswerFromLanHost(answeredThenLost, noAnswer, timeoutMilliseconds)
+    }
+
+    /** What a join of [hostAddress] says when nobody answers, from the opener the app uses. Nothing is sent: the client is never started. */
+    private suspend fun explanationWhenNobodyAnswers(hostAddress: String?, sessionIdHex: String?): String {
+        val configuration = FieldSessionConfiguration()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val opener = FieldSessionTransportOpener(
+            configuration, { createJvmWebSocketHttpClient(configuration) }, scope, discoverLanHost = { DiscoveredLanHostAddress("192.0.2.7:47480", foundSessionIdHex) },
+        )
+        val launch = SessionLaunchParameters(
+            role = SessionLaunchRole.JOIN, hostAddress = hostAddress, expectedSessionIdHex = sessionIdHex, airTemperatureC = 20.0, runId = "no-answer-test",
+        )
+        return try {
+            opener.open(launch).use { checkNotNull(it.noAnswerFromLanHost).userFacingExplanation }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun onlySomebodyWhoTypedTheAddressIsToldToCheckIt() = runBlocking {
+        val typed = explanationWhenNobodyAnswers("192.0.2.7:47480", sessionIdHex = null)
+        assertTrue("192.0.2.7:47480" in typed && "Check the address" in typed, typed)
+        val found = listOf(explanationWhenNobodyAnswers("192.0.2.7:47480", foundSessionIdHex), explanationWhenNobodyAnswers(null, sessionIdHex = null))
+        found.forEach { assertTrue("address" !in it && "192.0.2.7" !in it && "still hosting" in it, it) }
     }
 
     @Test
