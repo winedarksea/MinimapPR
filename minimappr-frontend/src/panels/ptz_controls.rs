@@ -186,7 +186,7 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
                     on_press=Callback::new(move |()| forget_hold())
                 />
             </div>
-            {move || stop_state.get().filter(|stop| matches!(stop, StopState::NotConfirmed { .. } | StopState::Superseded)).map(|stop| view! {
+            {move || stop_state.get().filter(|stop| matches!(stop, StopState::NotConfirmed { .. } | StopState::Superseded | StopState::Gone)).map(|stop| view! {
                 <span class="daily-error" role="alert">{stop.text()}</span>
             })}
             <label class="node-inline-field">

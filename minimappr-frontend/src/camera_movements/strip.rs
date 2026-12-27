@@ -74,8 +74,8 @@ pub fn CameraStrip() -> impl IntoView {
                                         {move || current.with(|line| line.movement_texts.clone()).into_iter().map(|text| view! {
                                             <span>{text}</span>
                                         }).collect_view()}
-                                        {move || current.with(|line| line.refusal.clone()).map(|text| view! {
-                                            <span class="camera-strip-stop-state">{text}</span>
+                                        {move || current.with(|line| line.refusal.clone()).map(|refusal| view! {
+                                            <span class="camera-strip-stop-state">{refusal.text}</span>
                                         })}
                                         {move || current.with(|line| line.stop.clone()).map(|stop| view! {
                                             <span class="camera-strip-stop-state">{stop.text()}</span>

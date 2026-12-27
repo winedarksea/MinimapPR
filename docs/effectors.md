@@ -451,6 +451,9 @@ where it was asked for; when that menu, row or page is gone, the strip says "Not
 A `REJECTED` answer ends the line. A `FAILED` one keeps it as "Outcome unknown", also for an alert's action,
 unless its `failure_class` shows that the camera rests (`FAILURES_WITH_CAMERA_AT_REST` in
 `minimappr-frontend/src/api/ptz.rs`): a fault such as `timeout` can come from the final Stop itself.
+A new code of the server has to be put into one of the two lists there
+(`tests/test_camera_failure_codes_known_to_page.py`). A Stop that is answered with `not_found` is not repeated:
+the strip says that the camera is no longer there.
 
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is

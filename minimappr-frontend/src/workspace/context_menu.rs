@@ -1,3 +1,4 @@
+use super::menu_place::lift_above_strips;
 use super::zones::draft::{StarterSquare, ZoneDraft};
 use super::zones::row::begin_zone_draft_on_map;
 use super::zones::starter_square::DEFAULT_HALF_WIDTH_M;
@@ -25,6 +26,8 @@ pub fn MapContextMenu() -> impl IntoView {
     let ptz_nodes = state.ptz_nodes;
     let config = state.config;
     let cameras = use_camera_movements();
+    let menu_element = NodeRef::new();
+    let lift_px = lift_above_strips(menu_element);
     // Of the point it was asked for: an answer takes seconds, and the menu may be open elsewhere by then.
     let action_status = RwSignal::new(None::<(MapPoint, String)>);
     let is_open_at = move |point: MapPoint| {
@@ -58,7 +61,12 @@ pub fn MapContextMenu() -> impl IntoView {
                 menu_state.screen_y.clamp(12.0, 9_999.0),
             );
             view! {
-                <div class="map-context-menu" style=position_style role="menu">
+                <div
+                    class="map-context-menu"
+                    node_ref=menu_element
+                    style=move || format!("{position_style} margin-top: -{:.0}px;", lift_px.get())
+                    role="menu"
+                >
                     <div class="map-context-menu-head">
                         <span class="tone-badge neutral">"Map point"</span>
                         <button class="map-context-close" type="button" on:click=close_menu aria-label="Close context menu">
