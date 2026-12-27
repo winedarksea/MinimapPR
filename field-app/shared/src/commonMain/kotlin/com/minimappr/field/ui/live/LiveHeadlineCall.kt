@@ -81,7 +81,7 @@ internal fun FieldSessionPicture.namedBirdCall(
         bearingText = bearing?.let { coupleBearingText(it, configuration) },
         bearingFitsEitherSide = bearing?.fitsEitherSideOfTheLine(configuration) == true,
         shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
-        regionalMark = regional.markFor(labelId, call.bestScore),
+        regionalMark = regional.markFor(labelId, call.bestScore, call.regionallyUnlikely),
     )
 }
 

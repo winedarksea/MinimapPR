@@ -1112,9 +1112,9 @@ class Settings:
     tcp_keepalive_idle_seconds: int = 30
     tcp_keepalive_probe_interval_seconds: int = 10
     tcp_keepalive_probe_count: int = 3
-    # At shutdown, open requests have this long to end before they are cancelled and the
-    # server's own shutdown begins. More than an ingest request may take.
-    shutdown_request_wait_seconds: int = 8
+    # At shutdown, an upload that has begun has this long to arrive completely.
+    # Requests that have arrived are finished, however long they take.
+    shutdown_upload_wait_seconds: int = 8
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -2536,8 +2536,8 @@ class Settings:
         ):
             if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
                 raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
-        if self.shutdown_request_wait_seconds < 1:
-            raise ValueError("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS must be >= 1")
+        if self.shutdown_upload_wait_seconds < 1:
+            raise ValueError("MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS must be >= 1")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -3363,7 +3363,7 @@ class Settings:
             tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
             tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
             tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
-            shutdown_request_wait_seconds=_env_int("MINIMAPPR_SHUTDOWN_REQUEST_WAIT_SECONDS", 8),
+            shutdown_upload_wait_seconds=_env_int("MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS", 8),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),

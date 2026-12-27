@@ -259,6 +259,7 @@ impl FieldMeshDevice {
         let mut scores: Vec<SpeciesScore> = species_scores.iter().map(|species| SpeciesScore { label_id: species.label_id, score: species.score }).collect();
         scores.sort_by(|a, b| b.score.total_cmp(&a.score));
         scores.truncate(state.classification.report_config.reported_species_count);
+        let regionally_unlikely_in = state.picture.regionally_uncertain_labels.mark_for(&scores);
         let classification = LocalClassification {
             window_first_device_sample_index: window.first_device_sample_index,
             window_sample_count: window.sample_count,
@@ -268,6 +269,7 @@ impl FieldMeshDevice {
             stage1_active_band: Some(FrequencyBandHz { low_hz: window.active_band_low_hz, high_hz: window.active_band_high_hz }),
             anchor_onset_device_sample_index: window.anchor_onset_device_sample_index,
             onset_device_sample_indices: window.onset_device_sample_indices,
+            regionally_unlikely_in,
         };
         state.classification.classifications_reported += 1;
         let node_actions = state.step_node(session_ms, NodeInput::ClassifierFired(classification));

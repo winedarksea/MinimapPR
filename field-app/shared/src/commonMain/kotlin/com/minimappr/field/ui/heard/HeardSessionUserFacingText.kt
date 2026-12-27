@@ -31,7 +31,9 @@ object HeardSessionUserFacingText {
     const val TEXT_ONLY = "This list is text only and goes away when you close it or listen again."
 
     fun callCount(session: HeardSession): String = when {
-        session.leftOutCallCount > 0 -> "Only the latest ${session.calls.size} of ${session.calls.size + session.leftOutCallCount} calls are listed: that is the most this list holds."
+        session.leftOutCallCount > 0 ->
+            "${session.calls.size} of ${session.calls.size + session.leftOutCallCount} calls are listed, the most this list holds. " +
+                "Uncertain calls are left out first, then the oldest."
         session.calls.size == 1 -> "1 call"
         else -> "${session.calls.size} calls"
     }

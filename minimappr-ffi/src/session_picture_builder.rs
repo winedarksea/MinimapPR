@@ -37,7 +37,7 @@ impl PictureNodeClock {
 #[derive(Debug, Default)]
 pub(crate) struct SessionPictureBuilder {
     pub(super) limits: SessionPictureLimits,
-    pub(super) regionally_uncertain_labels: RegionallyUncertainLabels,
+    pub(crate) regionally_uncertain_labels: RegionallyUncertainLabels,
     consumed_entries: usize,
     last_consumed: Option<(u64, u32)>,
     pub(super) members: BTreeMap<NodeId, SessionMemberRecord>,
@@ -83,10 +83,16 @@ impl SessionPictureBuilder {
     /// Folds the log again when the labels change: what was dropped before
     /// they were known comes back, so a phone that learned them late shows
     /// the same calls as the others.
-    pub fn set_regionally_uncertain_labels(&mut self, labels: RegionallyUncertainLabels) {
+    pub fn set_regionally_uncertain_labels(&mut self, own_labels: RegionallyUncertainLabels) {
+        let labels = self.regionally_uncertain_labels.with_own_labels_of(own_labels);
         if labels != self.regionally_uncertain_labels {
-            *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: labels, ..Self::default() };
+            self.regionally_uncertain_labels = labels;
+            self.forget_folded_entries();
         }
+    }
+
+    fn forget_folded_entries(&mut self) {
+        *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: self.regionally_uncertain_labels.clone(), ..Self::default() };
     }
 
     pub fn absorb(&mut self, entries: &[EventLogEntry]) {
@@ -95,10 +101,20 @@ impl SessionPictureBuilder {
                 entries.get(self.consumed_entries - 1).is_none_or(|entry| entry.sequence != sequence || entry.host_term != term)
             });
         if tail_rewritten {
-            *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: self.regionally_uncertain_labels.clone(), ..Self::default() };
+            self.forget_folded_entries();
         }
-        for entry in &entries[self.consumed_entries..] {
-            if let Some(message) = decode_entry(entry) {
+        // Marks first: a call reported before its species was marked is folded with the mark too.
+        let mut unfolded: Vec<_> = entries[self.consumed_entries..].iter().map(decode_entry).collect();
+        let mut marks_changed = false;
+        for message in unfolded.iter().flatten() {
+            marks_changed |= self.regionally_uncertain_labels.observe_logged_record(message);
+        }
+        if marks_changed && self.consumed_entries > 0 {
+            self.forget_folded_entries();
+            unfolded = entries.iter().map(decode_entry).collect();
+        }
+        for (entry, message) in entries[self.consumed_entries..].iter().zip(unfolded) {
+            if let Some(message) = message {
                 self.apply(entry.sequence, message);
             }
             self.last_consumed = Some((entry.sequence, entry.host_term));

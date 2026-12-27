@@ -2,6 +2,7 @@
 //! members carry their model lists, and a joiner's node applies the newest
 //! epoch it mirrors (and ignores stale or unknown-code records).
 
+use crate::protocol::detection_messages::DetectionEvent;
 use crate::protocol::mesh_messages::EventLogAppend;
 use crate::protocol::session_messages::JoinRequest;
 use crate::protocol::session_settings_messages::SessionSettings;
@@ -145,6 +146,33 @@ fn a_successor_host_schedules_the_session_chirp_not_its_own_config() {
     let mut changed: SessionSettings = host.session_settings.clone().unwrap();
     changed.chirp.periodic_round_interval_ms = 20_000;
     host.publish_session_settings(changed).unwrap();
+    // The successor's own config is the silent default schedule.
+    let successor = successor_of(&host);
+    assert_eq!(successor.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2));
+    assert_eq!(successor.config.scheduler, host.config.scheduler);
+}
+
+/// The model-less host's marks came with reports; its successor reads them
+/// back from the log, and the end of them with a new region.
+#[test]
+fn a_successor_host_knows_the_species_other_phones_marked() {
+    use super::regionally_uncertain_labels::tests::{report, OTHER_REGION, REGION, VAGRANT};
+    let mut host = host_with_periodic_schedule();
+    let mut knows_the_vagrant_as_its_successor_does = |region, local_sequence| {
+        host.publish_session_settings(SessionSettings { region: Some(region), ..host.session_settings.clone().unwrap() }).unwrap();
+        // After the change of region, this report is a late one.
+        let FieldMessage::DetectionEvent(detection) = report(VAGRANT, 0.4, Some(REGION)) else { unreachable!() };
+        let message = FieldMessage::DetectionEvent(DetectionEvent { local_sequence, ..detection });
+        host.handle(50, HostInput::MessageReceived { from: JOINER, message }, &UnusedLocalizer);
+        let known = host.calls.regionally_uncertain_labels.is_unlikely_label(VAGRANT);
+        assert_eq!(successor_of(&host).calls.regionally_uncertain_labels.is_unlikely_label(VAGRANT), known);
+        known
+    };
+    assert!(knows_the_vagrant_as_its_successor_does(REGION, 1));
+    assert!(!knows_the_vagrant_as_its_successor_does(OTHER_REGION, 2));
+}
+
+fn successor_of(host: &FieldHostStateMachine) -> FieldHostStateMachine {
     let mirror = host.event_log.entries().to_vec();
     let takeover = super::host_state_machine::HostTakeover {
         host_node_id: JOINER,
@@ -154,10 +182,7 @@ fn a_successor_host_schedules_the_session_chirp_not_its_own_config() {
         preference: SessionTransportPreference::LocalOnly,
         cell: CellLinkQuality::NoSignal,
     };
-    // The successor's own config is the silent default schedule.
-    let (successor, _) = FieldHostStateMachine::take_over(takeover, MeshConfig::default(), 100);
-    assert_eq!(successor.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2));
-    assert_eq!(successor.config.scheduler, host.config.scheduler);
+    FieldHostStateMachine::take_over(takeover, MeshConfig::default(), 100).0
 }
 
 #[test]

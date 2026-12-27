@@ -136,9 +136,11 @@ def _serve(settings: Settings, *, host: str, port: int) -> None:
         # code emits periodic summaries instead via IngestProcessor.
         access_log=False,
         log_config=None,  # core/logging_setup.py formats uvicorn's lines too
-        http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
-        # Without it one request that does not end keeps the lifespan shutdown from starting.
-        timeout_graceful_shutdown=settings.shutdown_request_wait_seconds,
+        http=uvicorn_http_protocol(
+            TcpKeepaliveOptions.from_settings(settings),
+            stalled_upload_wait_seconds=settings.shutdown_upload_wait_seconds,
+        ),
+        # No timeout_graceful_shutdown: it would cancel writes half way (core/server_stopping.py).
     )
 
 

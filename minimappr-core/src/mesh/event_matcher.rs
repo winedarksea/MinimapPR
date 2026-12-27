@@ -426,6 +426,14 @@ impl EventMatcher {
         self.next_call_id
     }
 
+    /// Turns remembered calls of nothing but such members into listed-only
+    /// ones. One already sent to localization stays localizable.
+    pub fn list_only_calls_where_every_member(&mut self, is_listed_only: impl Fn(&MatchedDetection) -> bool) {
+        for window in &mut self.remembered {
+            window.listed_only |= window.members.iter().all(&is_listed_only);
+        }
+    }
+
     /// The host had no clip budget for an agreed call: it goes back to
     /// listed-only, and a later agreeing member may promote it again.
     pub fn withdraw_agreement(&mut self, call_id: u64) {

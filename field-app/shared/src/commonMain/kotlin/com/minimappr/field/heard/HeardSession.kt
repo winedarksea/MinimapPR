@@ -22,7 +22,7 @@ data class HeardSession(
 )
 
 data class HeardSessionConfiguration(
-    /** Calls kept per run, the latest ones: several hours of a busy dawn chorus, about 200 kB of text. */
+    /** Calls kept per run, certain ones before uncertain, then the latest: several hours of a busy dawn chorus, about 200 kB of text. */
     val maximumCallCount: Int = 2_000,
     /**
      * A call that comes back with less detail is the same one when its capture

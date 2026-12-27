@@ -32,6 +32,8 @@ pub struct PhoneWorld {
     pub stage1_events: Vec<FieldStage1Event>,
     /// Fake classifier: on-duty windows are fetched and reported with this.
     pub fake_classification: Option<FieldSpeciesScore>,
+    /// A second detection for the same window, as the shell sends a species unlikely here.
+    pub fake_apart_classification: Option<FieldSpeciesScore>,
     pub classified_window_sample_counts: Vec<usize>,
     /// Every user notice the device raised, in order.
     pub notices: Vec<FieldDeviceNotice>,
@@ -227,7 +229,10 @@ impl PairWorld {
                 continue;
             }
             let world = &mut self.phones[phone];
-            let Some(score) = world.fake_classification.filter(|_| on_duty) else { continue };
+            let reports: Vec<FieldSpeciesScore> = [world.fake_classification, world.fake_apart_classification].into_iter().flatten().filter(|_| on_duty).collect();
+            if reports.is_empty() {
+                continue;
+            }
             let pcm = world.device.classification_window_pcm(first_device_sample_index, sample_count).expect("window buffered");
             world.classified_window_sample_counts.push(pcm.len());
             // The shell echoes the announced window back unchanged (v5 onsets included).
@@ -240,8 +245,10 @@ impl PairWorld {
                 anchor_onset_device_sample_index,
                 onset_device_sample_indices: onset_device_sample_indices.clone(),
             };
-            if let Ok(actions) = world.device.report_classification(local_now_ns, window, vec![score], 3) {
-                self.handle_actions(phone, actions);
+            for score in reports {
+                if let Ok(actions) = self.phones[phone].device.report_classification(local_now_ns, window.clone(), vec![score], 3) {
+                    self.handle_actions(phone, actions);
+                }
             }
         }
     }
