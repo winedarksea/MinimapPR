@@ -9,7 +9,7 @@ import pytest
 
 from minimappr.training.augment import MIX_SNR_BAND_HZ, fft_bandpass_filter, mix_into_background
 from minimappr.training.embedding_cache import EMBEDDING_DIM, EmbeddingCache, YamnetEmbedder
-from minimappr.training.site_mixes import embed_site_mixes
+from minimappr.training.site_mixes import _draw_signal, embed_site_mixes
 from minimappr.training.wav_dataset import WavExample
 
 RATE_HZ = 16_000
@@ -85,3 +85,12 @@ def test_embedding_many_clips_at_once_equals_one_at_a_time():
     for alone, together in zip((embedder.embed(clip) for clip in clips), embedder.embed_many(clips), strict=True):
         assert alone.shape == together.shape
         np.testing.assert_allclose(alone, together, atol=1e-4)
+
+
+def test_a_sparse_recording_never_gives_a_silent_cut():
+    sparse = np.full(120 * RATE_HZ, 1.0e-5, np.float32)
+    sparse[60 * RATE_HZ : 61 * RATE_HZ] = _tone(1.0, 900.0, 0.5)
+    recordings = {Path("sparse.wav"): sparse, Path("dense.wav"): _tone(20.0, 900.0, 0.05)}
+    for seed in range(50):
+        cut = _draw_signal(list(recordings), recordings.__getitem__, 4 * RATE_HZ, np.random.default_rng(seed))
+        assert np.sqrt(np.mean(cut**2)) > 0.01

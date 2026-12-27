@@ -75,6 +75,7 @@ python scripts/train_drone_head.py \
 that "sounds like our microphones" means ambient, and misses real targets in site wind. To use reviewed
 coyote-candidate clips as the promoted folder, export them with
 `scripts/coyote_review/export_training_crops.py --all-nights`. Keep them out of git: they are private audio.
+The clips reviewed so far are in `drone_dataset/reviewed_site_clips/` (gitignored); its README lists them.
 `scripts/coyote_review/select_model_round.py` picks the next clips worth labelling with the current head
 (answers: coyote, drone, neither, unsure); then run `build_media` and `serve_review` with `--round 2`.
 When judging a recipe, hold out whole nights, because clips from one night share their background.
