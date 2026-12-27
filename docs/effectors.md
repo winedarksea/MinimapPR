@@ -165,6 +165,8 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   - `core/effectors/motor_count_monitor.py` notices a change faster than the motor can turn,
     or one at rest. The move ends (`position_jumped`), aiming is refused
     (`calibration_outdated:motor_count`) and recorded tags are dropped.
+  - Slow answers are allowed for: during a turn answered seconds late, a shift can stay unseen; at rest it
+    is found however slow the camera is.
   - It cannot see a blocked head whose count runs on, or a shift while the server was not
     connected. **Run `/check` after a power cut or reconnect.** `checked_since_connect` says
     whether that happened. More than 4 degrees off fails the check (`calibration_shifted`).
@@ -315,7 +317,7 @@ stored).
 | `interlock:disarmed`, `interlock:no_go_zone`, `rate_limited`, `not_calibrated`, ... | As from the camera routes. GET leaves out `rate_limited`, which is over in seconds, and still reports a no-go zone during it. |
 | `stopped`, `disarmed`, `camera_replaced` | Stop, disarm or a new connection setting, before the camera turned or while it did. |
 | `manual_move`, `calibration`, `replaced_by_follow`, `superseded` | Somebody took the camera later than this was asked for. |
-| `already_running` | The same request is still being carried out, or the camera follows for this alert already. |
+| `already_running` | The same request is still being carried out, or the camera follows for this alert already. After a Stop, or once somebody else took the camera, the same request counts as a new one. |
 | `bridge_disabled`, `bridge_not_connected`, `bridge_events_off`, `bridge_purged`, `bridge_in_other_process`, `queue_full` | Home Assistant. |
 
 `detail` for a photo says which half failed: `not_aimed`, or `aimed_without_still`.
