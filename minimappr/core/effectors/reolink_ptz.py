@@ -280,9 +280,12 @@ class ReolinkPtzDriver:
             # The motor turns again or is about to; that move ends with a Stop of its own.
             return
         self._failed_stop_order = None
-        self._motor_count.movement_stopped(time.monotonic())
         self._cancel_repeated_stop()
-        if time.monotonic() < self._start_may_land_until_monotonic:
+        start_may_land = time.monotonic() < self._start_may_land_until_monotonic
+        if not start_may_land and not self._orders.is_start_unanswered:
+            # Otherwise the motor may turn once more, and another Stop follows.
+            self._motor_count.movement_stopped(time.monotonic())
+        if start_may_land:
             self._repeated_stop = asyncio.create_task(self._stop_again(), name=f"ptz-stop-again-{self._effector_id}")
 
     @property
@@ -339,8 +342,9 @@ class ReolinkPtzDriver:
             self._count_epoch_of_move = outer
 
     async def _read_position(self) -> tuple[ReolinkPosition, bool]:
+        asked = time.monotonic()
         position = await self._client.position()
-        jumped = self._motor_count.observe(position, time.monotonic())
+        jumped = self._motor_count.observe(position, asked=asked, answered=time.monotonic())
         if jumped:
             self.count_epoch = object()
             logger.error(

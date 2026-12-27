@@ -35,6 +35,10 @@ class MotorOrderSequence:
                 self._unanswered_start = None
             answered.set()
 
+    @property
+    def is_start_unanswered(self) -> bool:
+        return self._unanswered_start is not None
+
     def is_replaced(self, stop_order: int) -> bool:
         """The camera accepted a start that was ordered after this Stop."""
         return self._last_accepted_start > stop_order
