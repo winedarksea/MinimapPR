@@ -44,7 +44,7 @@ impl LiveMapPanel {
     pub fn title(self) -> &'static str {
         match self {
             Self::Map => "Map",
-            Self::BirdsAndCalls => "Birds & calls",
+            Self::BirdsAndCalls => "Sounds",
             Self::Alerts => "Alerts",
             Self::Nodes => "Nodes",
         }

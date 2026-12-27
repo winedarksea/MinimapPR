@@ -17,6 +17,7 @@ mod layers;
 mod live_status;
 mod map;
 mod mock;
+mod node_health;
 mod pages;
 mod panels;
 mod prefs;

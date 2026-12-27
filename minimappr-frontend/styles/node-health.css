@@ -1,0 +1,60 @@
+/* ═══ Health of a node ══════════════════════════════════════════
+   The one table of its colours, for the marker on the map, the legend and the chips.
+   The classes come from `src/node_health.rs`. */
+.node-health-online {
+  --node-health-color: var(--mmp-sys-color-map-node);
+  --node-health-container: var(--mmp-sys-color-info-container);
+  --node-health-on-container: var(--mmp-sys-color-on-info-container);
+}
+.node-health-degraded {
+  --node-health-color: var(--mmp-sys-color-warn);
+  --node-health-container: var(--mmp-sys-color-warn-container);
+  --node-health-on-container: var(--mmp-sys-color-on-warn-container);
+}
+.node-health-offline {
+  --node-health-color: var(--mmp-sys-color-danger);
+  --node-health-container: var(--mmp-sys-color-danger-container);
+  --node-health-on-container: var(--mmp-sys-color-on-danger-container);
+}
+.node-health-self-test-failed {
+  --node-health-color: var(--mmp-sys-color-map-omni);
+  --node-health-container: color-mix(in srgb, var(--mmp-sys-color-map-omni) 24%, var(--md-sys-color-surface-container));
+  --node-health-on-container: var(--md-sys-color-on-surface);
+}
+.node-health-unknown {
+  --node-health-color: var(--md-sys-color-on-surface-variant);
+  --node-health-container: var(--md-sys-color-surface-container-high);
+  --node-health-on-container: var(--md-sys-color-on-surface-variant);
+}
+
+.node-health-chip {
+  background: var(--node-health-container);
+  color: var(--node-health-on-container);
+}
+
+.mmpr-map-icon-node rect { stroke: var(--node-health-color); }
+.mmpr-map-icon-node circle { fill: var(--node-health-color); }
+
+/* As the marker: a rounded square with a dot in its center. */
+.legend-shape-node {
+  position: relative;
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--node-health-color);
+  border-radius: 3px;
+}
+.legend-shape-node::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3.5px;
+  height: 3.5px;
+  background: var(--node-health-color);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.legend-node-health { display: inline-block; }
+.legend-node-health::first-letter { text-transform: uppercase; }

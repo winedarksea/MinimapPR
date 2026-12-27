@@ -1,4 +1,5 @@
 use crate::map::bindings::{remove_node_marker, set_node_marker, set_theme};
+use crate::node_health::NodeHealth;
 use crate::state::AppState;
 use leptos::prelude::*;
 use std::collections::HashSet;
@@ -37,7 +38,7 @@ pub fn mount(state: &AppState) {
             if is_geo && visible {
                 for node in ns {
                     if let Some(geo) = &node.position_geo {
-                        set_node_marker(&node.node_id, geo.lat, geo.lon, &node.health);
+                        set_node_marker(&node.node_id, geo.lat, geo.lon, NodeHealth::of(node).style_class());
                     }
                 }
             }

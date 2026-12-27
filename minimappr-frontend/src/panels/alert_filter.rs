@@ -15,12 +15,15 @@ pub enum AlertFilter {
 }
 
 impl AlertFilter {
+    pub const ALL: [Self; 6] =
+        [Self::Open, Self::Sent, Self::ActionFailed, Self::Acked, Self::Dismissed, Self::All];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Open => "Open",
             Self::Sent => "Sent",
             Self::ActionFailed => "Action failed",
-            Self::Acked => "Acked",
+            Self::Acked => "Acknowledged",
             Self::Dismissed => "Dismissed",
             Self::All => "All",
         }

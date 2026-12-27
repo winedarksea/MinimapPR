@@ -3,7 +3,7 @@ const { expect } = require("@playwright/test");
 const { panelButton } = require("./live-map-panels");
 const { secondsAgoNs } = require("./scene");
 
-const PANELS = ["Map", "Birds & calls", "Alerts", "Nodes"];
+const PANELS = ["Map", "Sounds", "Alerts", "Nodes"];
 const LEAST_TARGET_PX = 44;
 const BUSY = { status: 503, json: { detail: "database busy" } };
 const PHONE = { width: 390, height: 844 };
@@ -73,7 +73,7 @@ const stopOf = (page, camera) =>
 
 /** Selects a call and plays its clip. */
 async function startPlayer(page) {
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const call = row(page, "detection", "call-0");
   await call.locator("summary").first().tap();
   const play = call.getByTitle("Play detection audio");

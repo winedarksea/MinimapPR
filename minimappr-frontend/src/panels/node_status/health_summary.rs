@@ -2,49 +2,16 @@
 
 use crate::event_text::age_text;
 use crate::map::bindings::pan_to;
+use crate::node_health::NodeHealth;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::{AppState, CopItemKind, NodeStatus};
-use crate::ui::{cop_sidebar_element_id, health_chip_class};
+use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{HeadingTone, SectionHeading};
 use leptos::prelude::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NodeHealth {
-    Offline,
-    Degraded,
-    /// Not reported, or a value this build does not know. Never counted as online.
-    Unknown,
-    Online,
-}
-
-/// Worst first, the order they are shown in.
-const HEALTH_BY_URGENCY: [NodeHealth; 4] =
-    [NodeHealth::Offline, NodeHealth::Degraded, NodeHealth::Unknown, NodeHealth::Online];
-
-impl NodeHealth {
-    pub fn of(node: &NodeStatus) -> Self {
-        match node.health.as_str() {
-            "online" => Self::Online,
-            "degraded" => Self::Degraded,
-            "offline" => Self::Offline,
-            _ => Self::Unknown,
-        }
-    }
-
-    /// Also the class of its chip.
-    fn word(self) -> &'static str {
-        match self {
-            Self::Online => "online",
-            Self::Degraded => "degraded",
-            Self::Offline => "offline",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
 /// Only the kinds of health that occur, worst first.
 pub fn nodes_by_health(nodes: &[NodeStatus]) -> Vec<(NodeHealth, Vec<&NodeStatus>)> {
-    HEALTH_BY_URGENCY
+    NodeHealth::BY_URGENCY
         .into_iter()
         .map(|health| (health, nodes.iter().filter(|node| NodeHealth::of(node) == health).collect::<Vec<_>>()))
         .filter(|(_, nodes)| !nodes.is_empty())
@@ -58,12 +25,19 @@ pub fn node_health_heading(nodes: &[NodeStatus]) -> SectionHeading {
     let problems: Vec<String> = groups
         .iter()
         .filter(|(health, _)| *health != NodeHealth::Online)
-        .map(|(health, nodes)| format!("{} {}", nodes.len(), health.word()))
+        .map(|(health, nodes)| format!("{} {}", nodes.len(), health.text()))
         .collect();
-    let (text, tone) = match (problems.is_empty(), has_offline) {
-        (true, _) => (format!("{} online", nodes.len()), HeadingTone::Neutral),
-        (false, true) => (problems.join(" · "), HeadingTone::Danger),
-        (false, false) => (problems.join(" · "), HeadingTone::Warning),
+    let online = nodes.iter().filter(|node| NodeHealth::of(node) == NodeHealth::Online).count();
+    let text = match problems.len() {
+        0 => format!("{online} online"),
+        1 | 2 => problems.join(" · "),
+        // More kinds do not fit beside the title; the list below names each.
+        _ => format!("{} of {} not online", nodes.len() - online, nodes.len()),
+    };
+    let tone = match (problems.is_empty(), has_offline) {
+        (true, _) => HeadingTone::Neutral,
+        (false, true) => HeadingTone::Danger,
+        (false, false) => HeadingTone::Warning,
     };
     SectionHeading { text, tone, starts_closed: false }
 }
@@ -89,7 +63,7 @@ pub fn NodeHealthSummary() -> impl IntoView {
                 .map(|(health, nodes)| {
                     let names = nodes.into_iter().map(|node| NodeName {
                         node_id: node.node_id.clone(),
-                        last_seen_ns: node.last_seen_ns.filter(|_| health != NodeHealth::Online),
+                        last_seen_ns: node.last_contact_ns().filter(|_| health != NodeHealth::Online),
                         map_anchor: node.position_geo.as_ref().map(|geo| (geo.lat, geo.lon)),
                     });
                     (health, names.collect::<Vec<_>>())
@@ -106,7 +80,7 @@ pub fn NodeHealthSummary() -> impl IntoView {
                 let is_online = health == NodeHealth::Online;
                 view! {
                     <div class="node-health-group">
-                        <span class=health_chip_class(health.word())>{health.word()}</span>
+                        <span class=health.chip_class()>{health.text()}</span>
                         <ul class="node-health-names" class:node-health-names-inline=is_online>
                             {names.into_iter().map(|name| view! {
                                 <li>
@@ -169,6 +143,7 @@ mod tests {
     fn the_heading_counts_the_problems_else_the_online_nodes() {
         let heading = |healths: &[&str]| node_health_heading(&nodes(healths));
         assert_eq!(heading(&["online", "offline", "degraded"]).text, "1 offline · 1 degraded");
+        assert_eq!(heading(&["online", "offline", "degraded", "bit_fail"]).text, "3 of 4 not online");
         assert_eq!(heading(&["online", "offline"]).tone, HeadingTone::Danger);
         assert_eq!(heading(&["online", "degraded"]).tone, HeadingTone::Warning);
         assert_eq!((heading(&["online"; 2]).text.as_str(), heading(&["online"]).tone), ("2 online", HeadingTone::Neutral));

@@ -2,24 +2,38 @@
   gap: var(--mmp-density-gap-sm);
 }
 
+/* One line: in a laptop's dock every line here is one call less below. */
 .alert-triage-toolbar {
-  display: grid;
-  gap: var(--mmp-density-gap-sm);
-  padding-bottom: var(--mmp-density-gap-sm);
-  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 72%, transparent);
-}
-
-.alert-triage-counters,
-.alert-filter-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  justify-content: space-between;
+  gap: var(--mmp-density-gap-xs) var(--mmp-density-gap-sm);
 }
 
-.alert-filter-row .btn-sm {
-  min-height: 24px;
-  padding: 0.15rem 0.45rem;
+.alert-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 600;
+}
+
+.alert-filter select {
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.alert-filter select:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
 }
 
 .alert-stack {
@@ -113,9 +127,7 @@
 }
 .alert-card-destination {
   color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--md-sys-typescale-mono);
   font-size: var(--md-sys-typescale-label-small-size);
-  text-transform: uppercase;
 }
 .alert-card-badges {
   flex: 0 0 auto;
@@ -209,6 +221,7 @@
   border-color: var(--mmp-sys-color-warn);
   color: var(--mmp-sys-color-on-warn-container);
 }
+.alert-card-actions > .btn-sm[aria-disabled="true"],
 .btn-ack:disabled {
   opacity: 0.55;
   cursor: progress;

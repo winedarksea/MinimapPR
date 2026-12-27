@@ -29,6 +29,30 @@
   bottom: var(--mmp-density-gap-lg);
 }
 
+/* Nothing may cover the zoom buttons and the notice of the map's source: the buttons lie below
+   the left dock, beside those for the layers, and the notice below the center. */
+@media (min-width: 1024px), (min-width: 820px) and (min-height: 500.02px), (min-width: 820px) and (pointer: fine) {
+  .cop-workspace .maplibregl-ctrl-bottom-right {
+    left: 8.5rem;
+    right: auto;
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    display: flex;
+    margin: 0 0 var(--mmp-density-gap-lg);
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-right button + button {
+    border-top: 0;
+    border-left: 1px solid var(--mmp-glass-border);
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-left {
+    left: calc(var(--left-dock-width) + 2 * var(--mmp-density-gap-md));
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-left .maplibregl-ctrl { margin: 0 0 2px; }
+  /* An open panel lies above its buttons, not over what is beside them. */
+  .map-overlay-stack > .map-floating-panel,
+  .workspace-map-controls-anchor > .workspace-map-controls { order: -1; }
+}
+
 .workspace-status-ribbon {
   position: absolute;
   z-index: var(--mmp-z-toolbar);
@@ -232,6 +256,9 @@
 .map-context-effector-list {
   display: grid;
   gap: 0.35rem;
+  /* Every camera is listed; half of the sixth shows that there are more. */
+  max-height: 13rem;
+  overflow-y: auto;
 }
 
 .map-context-effector-list button {

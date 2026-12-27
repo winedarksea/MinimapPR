@@ -211,6 +211,8 @@ a.btn-sm {
   font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
   vertical-align: -2px;
 }
+/* A router link takes no class of its own, so the button is inside it. */
+a:has(> .btn-sm) { text-decoration: none; }
 .btn-sm--danger {
   border-color: color-mix(in srgb, var(--mmp-sys-color-danger) 45%, var(--md-sys-color-outline));
   color: var(--mmp-sys-color-danger);

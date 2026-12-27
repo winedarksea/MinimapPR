@@ -39,7 +39,7 @@ fn feed_name(feed: PolledFeed) -> &'static str {
         PolledFeed::Zones => "zones",
         PolledFeed::Overlays => "map overlays",
         PolledFeed::ZoneOccupancy => "zone occupancy",
-        PolledFeed::BirdEntities => "birds",
+        PolledFeed::BirdEntities => "animals",
         PolledFeed::Transcripts => "speech",
     }
 }
@@ -134,12 +134,16 @@ fn sensor_warning(nodes: NodeCounts) -> Option<MapWarning> {
     if !nodes.hears_nothing() {
         return None;
     }
-    let count = nodes.offline + nodes.unknown;
+    let count = nodes.offline + nodes.self_test_failed + nodes.unknown;
     if count == 0 {
         let detail = "Nothing can be heard. Add a node under Settings > Nodes.".to_string();
         return Some(MapWarning { kind: WarningKind::NoSensorRegistered, detail });
     }
-    let states: Vec<String> = [(nodes.offline, "offline"), (nodes.unknown, "of unknown health")]
+    let states: Vec<String> = [
+        (nodes.offline, "offline"),
+        (nodes.self_test_failed, "with a failed self-test"),
+        (nodes.unknown, "of unknown health"),
+    ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, health)| format!("{count} {health}"))
@@ -311,7 +315,7 @@ mod tests {
         ]);
         let warnings = map_warnings(&some, None, one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionNotKnown, WarningKind::FeedsNotUpdating]);
-        assert_eq!(warnings[1].detail, "Failing: birds (40 s old), map overlays (not loaded). Trying again.");
+        assert_eq!(warnings[1].detail, "Failing: animals (40 s old), map overlays (not loaded). Trying again.");
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub fn DetectionAudioActions(
     /// What the player calls the clip when the call is not in the live list.
     #[prop(optional_no_strip)]
     name_elsewhere: Option<String>,
+    /// Not in an open row of a list: the selected item beside it has the link, and the row little room.
+    #[prop(default = true)] has_full_page_link: bool,
 ) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let drawer_open = state.audio_drawer_open;
@@ -68,9 +70,11 @@ pub fn DetectionAudioActions(
         }>
             "Analyze"
         </button>
-        <A href=analysis_href attr:title="Open the analysis page" attr:aria-label="Open the analysis page">
-            <span class="btn-sm" aria-hidden="true">"⤢"</span>
-        </A>
+        {has_full_page_link.then(|| view! {
+            <A href=analysis_href attr:title="Open the analysis page">
+                <span class="btn-sm">"Full page"</span>
+            </A>
+        })}
         {(!has_audio).then(|| view! { <span class="age-unknown">"Clip unavailable"</span> })}
     }
 }

@@ -9,6 +9,7 @@ use super::location_section::LocationSection;
 use super::node_detail_store::NodeDetailStore;
 use super::ptz_section::PtzSection;
 use super::safety_section::SafetySection;
+use crate::node_health::{is_camera_only, NodeHealth};
 use crate::url_encoding::decode_path_part;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -61,7 +62,13 @@ pub fn NodeDetailView() -> impl IntoView {
 
 #[component]
 fn DetailBody(node_id: String, store: NodeDetailStore) -> impl IntoView {
-    let health = store.part(|node| node.health.clone().unwrap_or_else(|| "unknown".to_string()));
+    let health = store.part(|node| {
+        NodeHealth::with_camera(
+            node.health.as_deref().unwrap_or_default(),
+            is_camera_only(&node.capabilities),
+            node.ptz_status.as_ref().map(|camera| camera.state.as_str()),
+        )
+    });
     let node_type = store.part(|node| node.node_type.clone().unwrap_or_else(|| "unknown".to_string()));
     let capabilities = store.part(|node| node.capabilities.clone());
     let firmware = store.part(|node| node.firmware_version.clone());
@@ -74,7 +81,7 @@ fn DetailBody(node_id: String, store: NodeDetailStore) -> impl IntoView {
     view! {
         <header class="node-detail-header">
             <h2>{node_id.clone()}</h2>
-            <span class=move || format!("health-chip {}", health.get())>{move || health.get()}</span>
+            <span class=move || health.get().chip_class()>{move || health.get().text()}</span>
             <span class="node-type-tag">{move || node_type.get()}</span>
         </header>
 
@@ -90,7 +97,7 @@ fn DetailBody(node_id: String, store: NodeDetailStore) -> impl IntoView {
                 <dl class="node-kv">
                     {move || firmware.get().map(|version| view! { <div><dt>"Firmware"</dt><dd>{version}</dd></div> })}
                     {move || Some(bit_codes.get()).filter(|codes| !codes.is_empty()).map(|codes| view! {
-                        <div><dt>"BIT failures"</dt><dd class="node-bit-fail">{codes}</dd></div>
+                        <div><dt>"Failed self-tests"</dt><dd class="node-bit-fail">{codes}</dd></div>
                     })}
                 </dl>
             </section>

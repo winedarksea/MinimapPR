@@ -11,7 +11,7 @@ const SPECIES = [
 
 const tray = (page) => page.getByLabel("Heard nearby");
 const birdLabel = (page, id) => page.locator(`.map-bird-label[data-entity-id="${id}"]`);
-const selectedBird = (page) => page.getByRole("region", { name: "Selected bird" });
+const selectedBird = (page) => page.getByRole("region", { name: "Selected animal" });
 const crowdChip = (page) => page.locator(".map-bird-crowd-chip");
 const trackMarkers = (page) => page.locator(".mmpr-map-icon-track");
 
@@ -430,14 +430,14 @@ test("Heard nearby says that its feed fails, and never that there are no birds",
   await open("/cop");
   await expect(tray(page)).toContainText("Could not be loaded");
   await expect(tray(page)).toContainText("Not loaded");
-  await expect(tray(page)).not.toContainText("No unlocalized birds");
+  await expect(tray(page)).not.toContainText("No animal of unknown place");
   live.send(entityEvent(bird("bird-live", "heard_nearby"), "created"));
   await expect(tray(page).getByRole("button", { name: /American Robin/ })).toBeVisible();
   await expect(tray(page)).toContainText("Only what arrived live is shown");
   restore();
-  await expect(tray(page)).toContainText("No unlocalized birds right now.", { timeout: 15_000 });
+  await expect(tray(page)).toContainText("No animal of unknown place right now.", { timeout: 15_000 });
   await expect(tray(page)).not.toContainText("loaded");
   api.override("GET /api/v1/entities", { status: 503, json: { detail: "busy" } });
   await expect(tray(page)).toContainText("Not updating. Last loaded", { timeout: 15_000 });
-  await expect(tray(page)).not.toContainText("No unlocalized birds");
+  await expect(tray(page)).not.toContainText("No animal of unknown place");
 });

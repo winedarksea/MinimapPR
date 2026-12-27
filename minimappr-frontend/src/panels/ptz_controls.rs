@@ -1,5 +1,6 @@
 //! Hold-to-move buttons, Stop and the live angle readout for a PTZ camera.
 
+use crate::node_health::camera_state_is_an_answer;
 use crate::api::move_ptz_node;
 use crate::audio::clip_name::local_time_text;
 use crate::camera_movements::{use_camera_movements, CameraMovements, StopCameraButton, StopState};
@@ -33,7 +34,7 @@ pub fn camera_is_answering(node_id: String) -> Memo<bool> {
                 .iter()
                 .find(|node| node.node_id == node_id)
                 .and_then(|node| node.ptz_status.as_ref())
-                .is_some_and(|status| !matches!(status.state.as_str(), "offline" | "error"))
+                .is_some_and(|status| camera_state_is_an_answer(&status.state))
         })
     })
 }

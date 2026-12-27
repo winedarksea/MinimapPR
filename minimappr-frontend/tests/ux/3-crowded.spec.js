@@ -167,7 +167,7 @@ test("a warning that comes while the list is scrolled has a mark on the switcher
   test.slow();
   await page.setViewportSize(ON_ITS_SIDE);
   await open("/cop");
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const workspace = page.locator(".cop-workspace");
   await expect(row(page, "detection", "call-0")).toBeVisible();
   await workspace.evaluate((element) => element.scrollTo(0, 200));
@@ -176,8 +176,8 @@ test("a warning that comes while the list is scrolled has a mark on the switcher
     return [x, y, width, height].map(Math.round);
   }));
   const before = await boxes();
-  const shown = panelButton(page, "Birds & calls");
-  await expect(shown).toHaveAccessibleName("Birds & calls");
+  const shown = panelButton(page, "Sounds");
+  await expect(shown).toHaveAccessibleName("Sounds");
   api.override("GET /api/v1/cop/status", BUSY);
   await expect(shown).toHaveAccessibleName(/warning above: Not everything here is up to date/, { timeout: 60_000 });
   await expect(page.locator(".panel-switcher-warning")).toBeInViewport({ ratio: 1 });
@@ -186,14 +186,14 @@ test("a warning that comes while the list is scrolled has a mark on the switcher
   await shown.tap();
   await expectReachable(page.getByRole("status", { name: "Warnings" }).getByText("Not everything here is up to date"));
   await expect(page.locator(".panel-switcher-warning")).toHaveCount(0);
-  await expect(shown).toHaveAccessibleName("Birds & calls");
+  await expect(shown).toHaveAccessibleName("Sounds");
 });
 
 for (const viewport of [WITH_KEYBOARD, PHONE]) {
   test(`a panel is where it was left after a visit to another page at ${inWords(viewport)}`, async ({ page, open }) => {
     await page.setViewportSize(viewport);
     await open("/cop");
-    await show(page, "Birds & calls");
+    await show(page, "Sounds");
     await expect(row(page, "detection", "call-0")).toBeVisible();
     const list = ".workspace-dock-right > .workspace-dock-sections";
     const last = page.locator(`${list} .workspace-drawer-header`).last();
@@ -273,7 +273,7 @@ test("a busy upright phone keeps a map of use, its source and the facts of the i
   }));
   expect(Math.max(...buttons.map(({ bottom }) => bottom)), "the map's source stays readable").toBeLessThanOrEqual(source.y);
   expect(Math.max(...buttons.map(({ bottom }) => bottom)) - Math.min(...buttons.map(({ top }) => top)), "buttons in one row").toBeLessThan(60);
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const fact = selectedItem(page).getByText("Estimated position").first();
   await fact.scrollIntoViewIfNeeded();
   await expectReachable(fact);
@@ -323,7 +323,7 @@ test.describe("with a mouse", () => {
 });
 
 const analyze = async (page) => {
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const call = row(page, "detection", "call-0");
   if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
   await call.getByRole("button", { name: "Analyze" }).tap();
@@ -339,7 +339,7 @@ test("Back closes the audio drawer and stays on the page", async ({ page, open }
   const drawer = await analyze(page);
   await page.goBack();
   await expect(drawer).toHaveCount(0);
-  await expect(panelButton(page, "Birds & calls")).toHaveAttribute("aria-current", "true");
+  await expect(panelButton(page, "Sounds")).toHaveAttribute("aria-current", "true");
   // Closed by its own button, it leaves nothing behind in the history.
   await analyze(page);
   await drawer.getByRole("button", { name: /close/i }).first().tap();
@@ -398,7 +398,7 @@ test("the name of a new zone is free at 640 × 360", async ({ page, open, api, s
   await page.setViewportSize(ON_ITS_SIDE);
   serveZones(api, scene);
   await open("/cop");
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await page.getByRole("heading", { name: /Zones/ }).getByRole("button").tap();
   await button(zonesSection(page), "Add zone").tap();
   const name = page.locator(".zone-editor").getByLabel("Name", { exact: true });

@@ -32,16 +32,6 @@
   overflow-y: auto;
 }
 
-/* The lists give way before the selected item, each down to a part that still can be used. */
-.workspace-dock > .workspace-drawer,
-.workspace-dock > .workspace-dock-sections {
-  flex-shrink: 1000;
-}
-
-.workspace-dock-right > .workspace-dock-sections {
-  min-height: min(6.5rem, 25%);
-}
-
 /* Between the docks: the status ribbon and what hangs below it. */
 .workspace-center {
   position: absolute;
@@ -129,16 +119,6 @@
   box-shadow: var(--md-sys-elevation-2);
   overflow: hidden;
   pointer-events: auto;
-}
-
-/* The name of the first alert is below the counts and filters. A low window (or one at
-   200% zoom) shows less of it, at the least the heading with the count. */
-.workspace-drawer:has(.alerts-triage-pane) {
-  min-height: clamp(2.5rem, 46vh - 10.4rem, 13.5rem);
-}
-
-.workspace-drawer:has(.alerts-triage-pane):has(> .feed-notice) {
-  min-height: clamp(5.5rem, 46vh - 10.4rem, 13.5rem);
 }
 
 .workspace-dock .workspace-drawer.workspace-drawer-collapsed {

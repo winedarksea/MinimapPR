@@ -15,6 +15,7 @@ mod wizard;
 
 pub use detail::NodeDetailView;
 
+use crate::node_health::NodeHealth;
 use crate::components::encoded_link::EncodedLink;
 use crate::panels::node_delete::NodeDeleteControl;
 use crate::state::{AppState, NodeStatus, PolledFeed};
@@ -161,7 +162,7 @@ fn NodeRow(node_id: String, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
         node.with(|node| node.as_ref().and_then(|node| node.node_type.clone()))
             .unwrap_or_else(|| "unknown".to_string())
     };
-    let health = move || node.with(|node| node.as_ref().map(|node| node.health.clone())).unwrap_or_default();
+    let health = move || node.with(|node| node.as_ref().map_or(NodeHealth::Unknown, NodeHealth::of));
     let pinned = move || node.with(|node| node.as_ref().is_some_and(is_pinned));
     let capabilities = move || node.with(|node| node.as_ref().map(capability_list)).unwrap_or_default();
 
@@ -180,7 +181,7 @@ fn NodeRow(node_id: String, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
                     }).collect_view()}
                 </div>
             </td>
-            <td><span class=move || format!("health-chip {}", health())>{health}</span></td>
+            <td><span class=move || health().chip_class()>{move || health().text()}</span></td>
             <td>
                 <EncodedLink class="btn-sm" href=detail_href>"Configure"</EncodedLink>
             </td>

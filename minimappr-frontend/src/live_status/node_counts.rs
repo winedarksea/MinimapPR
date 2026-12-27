@@ -1,14 +1,19 @@
 //! The one count of nodes by health for every view.
 
 use super::StatusTone;
-use crate::panels::node_status::health_summary::{nodes_by_health, NodeHealth};
+use crate::node_health::NodeHealth;
+use crate::panels::node_status::health_summary::nodes_by_health;
 use crate::state::NodeStatus;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NodeCounts {
     pub online: usize,
+    /// Of the online ones, those that are only a camera and hear nothing.
+    pub online_cameras: usize,
     pub degraded: usize,
     pub offline: usize,
+    /// The server then does not say whether they are in contact.
+    pub self_test_failed: usize,
     pub unknown: usize,
 }
 
@@ -20,22 +25,30 @@ impl NodeCounts {
                 NodeHealth::Online => &mut counts.online,
                 NodeHealth::Degraded => &mut counts.degraded,
                 NodeHealth::Offline => &mut counts.offline,
+                NodeHealth::SelfTestFailed => &mut counts.self_test_failed,
                 NodeHealth::Unknown => &mut counts.unknown,
             };
             *count = nodes.len();
+            if health == NodeHealth::Online {
+                counts.online_cameras = nodes.iter().filter(|node| node.is_camera_only()).count();
+            }
         }
         counts
     }
 
-    /// Degraded nodes still send audio.
-    pub fn hears_nothing(self) -> bool {
-        self.online + self.degraded == 0
+    fn online_listeners(self) -> usize {
+        self.online - self.online_cameras
     }
 
-    /// Without one node online nothing is heard.
+    /// Degraded nodes still send audio.
+    pub fn hears_nothing(self) -> bool {
+        self.online_listeners() + self.degraded == 0
+    }
+
+    /// Without one listening node online nothing is heard.
     pub fn online_tone(self) -> StatusTone {
-        let has_other_nodes = self.degraded + self.offline + self.unknown > 0;
-        match (self.online, has_other_nodes) {
+        let has_other_nodes = self.degraded + self.offline + self.self_test_failed + self.unknown > 0;
+        match (self.online_listeners(), has_other_nodes) {
             (0, false) => StatusTone::Warning,
             (0, true) if self.degraded == 0 => StatusTone::Danger,
             (0, true) => StatusTone::Warning,
@@ -58,8 +71,8 @@ mod tests {
 
     #[test]
     fn every_node_is_counted_once_and_an_unknown_health_is_not_online() {
-        let expected = NodeCounts { online: 2, degraded: 1, offline: 1, unknown: 1 };
-        assert_eq!(counts(&["online", "degraded", "offline", "asleep", "online"]), expected);
+        let expected = NodeCounts { online: 2, online_cameras: 0, degraded: 1, offline: 1, self_test_failed: 1, unknown: 1 };
+        assert_eq!(counts(&["online", "degraded", "offline", "bit_fail", "asleep", "online"]), expected);
     }
 
     #[test]
@@ -68,5 +81,18 @@ mod tests {
         assert_eq!(counts(&["offline", "offline"]).online_tone(), StatusTone::Danger);
         assert_eq!(counts(&["degraded", "offline"]).online_tone(), StatusTone::Warning);
         assert_eq!(counts(&[]).online_tone(), StatusTone::Warning);
+    }
+
+    #[test]
+    fn a_camera_that_answers_is_online_but_hears_nothing() {
+        let camera = serde_json::json!({
+            "id": "cam", "health_status": "offline", "capabilities": ["ptz_camera"], "ptz_status": {"state": "idle"},
+        });
+        let sensor = serde_json::json!({"id": "n", "health_status": "offline"});
+        let nodes = [camera, sensor].map(|node| serde_json::from_value(node).unwrap());
+        let counts = NodeCounts::of(&nodes);
+        assert_eq!((counts.online, counts.offline), (1, 1));
+        assert!(counts.hears_nothing());
+        assert_eq!(counts.online_tone(), StatusTone::Danger);
     }
 }

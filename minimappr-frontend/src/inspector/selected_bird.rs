@@ -69,7 +69,7 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
     let linked_call_id = Memo::new(move |_| bird.with(|bird| bird.canonical_detection_id.clone()));
 
     view! {
-        <section class="selected-bird" aria-label="Selected bird">
+        <section class="selected-bird" aria-label="Selected animal">
             <h3>{move || bird.with(|bird| bird.species_top_label.clone())}</h3>
             <p class="selected-bird-evidence">
                 {move || view! {
@@ -99,7 +99,7 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
                     label=Signal::derive(move || Some(bird.with(|bird| bird.species_top_label.clone())))
                     is_voice=Signal::derive(move || bird.with(|bird| is_voice(Some(&bird.species_top_label), None)))
                 />
-                <CenterOnMapButton map_anchor title="Center the map on where this bird was, or on what heard it" />
+                <CenterOnMapButton map_anchor title="Center the map on where this animal was, or on what heard it" />
             </ActionRow>
         </section>
     }

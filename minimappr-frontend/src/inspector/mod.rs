@@ -51,7 +51,7 @@ fn row_control(selection: &CopSelection) -> Option<web_sys::HtmlElement> {
 
 /// Where the focus goes when the selection is closed and its row is gone, filtered out or
 /// in a closed section.
-fn list_heading_selector(kind: CopItemKind) -> String {
+pub fn list_heading_selector(kind: CopItemKind) -> String {
     let section = match kind {
         CopItemKind::Track => DrawerId::Tracks,
         CopItemKind::Detection => DrawerId::Detections,

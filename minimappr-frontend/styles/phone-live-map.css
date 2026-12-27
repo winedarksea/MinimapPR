@@ -127,7 +127,10 @@
   }
   .workspace-drawer-header { min-height: 44px; }
   .compact-row > summary,
-  .alert-evidence-chip { min-height: 44px; }
+  .alert-evidence-chip,
+  .alert-filter select,
+  .alert-card-select { min-height: 44px; }
+  .alert-payload summary { line-height: 44px; }
   .node-health-name { min-height: 44px; }
 
   .selected-item {

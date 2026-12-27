@@ -70,7 +70,7 @@ test("one panel shows at a time, and the switcher tells which", async ({ page, o
   await open("/cop");
   const contents = {
     Map: page.locator("#mmp-map"),
-    "Birds & calls": page.getByRole("region", { name: "Detections", exact: true }),
+    "Sounds": page.getByRole("region", { name: "Detections", exact: true }),
     Alerts: page.getByRole("region", { name: "Alerts", exact: true }),
     Nodes: page.getByRole("region", { name: "Nodes", exact: true }),
   };
@@ -81,7 +81,7 @@ test("one panel shows at a time, and the switcher tells which", async ({ page, o
     await expect(switcher(page).locator("[aria-current]")).toHaveCount(1);
     for (const [other, content] of Object.entries(contents)) await expect(content).toBeVisible({ visible: other === name });
   }
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await expect(page.getByLabel("Heard nearby")).toBeVisible();
 });
 
@@ -92,12 +92,12 @@ test("a change of panel keeps the selection, the open row and the place of the m
     const map = globalThis.__uxMaps.at(-1);
     return { lat: map.getCenter().lat.toFixed(6), lon: map.getCenter().lng.toFixed(6), zoom: map.getZoom(), maps: globalThis.__uxMaps.length };
   });
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await row(page, "detection", "call-2").locator("summary").first().tap();
   await waitForStillMap(page);
   await page.evaluate(() => globalThis.__uxMaps.at(-1).jumpTo({ center: [-88.001, 40.001], zoom: 15.5 }));
   const before = await camera();
-  for (const name of [...PANELS, "Birds & calls"]) {
+  for (const name of [...PANELS, "Sounds"]) {
     await show(page, name);
     await expect(selectedItem(page)).toContainText("Song Sparrow");
   }
@@ -110,7 +110,7 @@ test("an unsent review draft survives a change of panel", async ({ page, open })
   await open("/cop");
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   const analyze = async () => {
-    await show(page, "Birds & calls");
+    await show(page, "Sounds");
     if ((await row(page, "detection", "call-0").getAttribute("open")) === null) {
       await row(page, "detection", "call-0").locator("summary").first().tap();
     }
@@ -140,7 +140,7 @@ test("the details of an item leave the switcher free, on the map and in a list",
   expect((await mapBox(page)).height, "a map that is still of use").toBeGreaterThan(200);
   await selectedItem(page).getByTitle("Close inspector").tap();
 
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await row(page, "detection", "call-0").locator("summary").first().tap();
   await expect(selectedItem(page)).toContainText("American Robin");
   for (const name of PANELS) await expectReachable(panelButton(page, name));
@@ -150,7 +150,7 @@ test("the details of an item leave the switcher free, on the map and in a list",
   await expect(page.locator("#mmp-map")).toBeVisible();
   // In the middle of what is left of the map, not behind the details.
   await expect.poll(() => distanceFromMapCenter(page, scene.detections.find((call) => call.id === "call-0"))).toBeLessThan(5);
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   await selectedItem(page).getByTitle("Close inspector").tap();
   await row(page, "detection", "call-2").locator("summary").first().tap();
   await show(page, "Map");
@@ -187,8 +187,8 @@ test("what is tapped to choose or decide is large enough for a finger", async ({
   expect(await smallTargets(page.getByRole("navigation", { name: "Primary" }).getByRole("link"))).toEqual([]);
   await show(page, "Alerts");
   await page.locator("#cop-alert-alert-open").getByRole("button", { name: "Actions" }).tap();
-  expect(await smallTargets(page.locator(".alert-card-actions button, .alert-filter-row button"))).toEqual([]);
-  await show(page, "Birds & calls");
+  expect(await smallTargets(page.locator(".alert-card-actions button, .alert-filter select, .alert-card-select, .alert-payload summary"))).toEqual([]);
+  await show(page, "Sounds");
   await row(page, "detection", "call-0").locator("summary").first().tap();
   expect(await smallTargets(page.locator(".selected-item-actions :is(a, button), .live-row-actions :is(a, button)"))).toEqual([]);
   await open("/review");
@@ -223,7 +223,7 @@ test("the menu of a place on the map opens without a right button", async ({ pag
 test("drawing a zone shows the map, and the list of zones afterwards", async ({ page, open, api, scene }) => {
   serveZones(api, scene);
   await open("/cop");
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
   await heading.tap();
   await button(zonesSection(page), "Add zone").tap();
@@ -239,7 +239,7 @@ test("drawing a zone shows the map, and the list of zones afterwards", async ({ 
   await show(page, "Map");
   await expect(points(page)).toHaveCount(1);
   await button(editor(page), "Cancel").tap();
-  await expect(panelButton(page, "Birds & calls")).toHaveAttribute("aria-current", "true");
+  await expect(panelButton(page, "Sounds")).toHaveAttribute("aria-current", "true");
   await expect(button(zonesSection(page), "Add zone")).toBeFocused();
 });
 
@@ -268,7 +268,7 @@ for (const viewport of [WITH_KEYBOARD, ON_ITS_SIDE, SMALL_PHONE]) {
     await open("/cop");
     const headline = page.getByRole("status", { name: "Warnings" }).getByText("Not everything here is up to date");
     await expect(headline).toBeVisible();
-    await show(page, "Birds & calls");
+    await show(page, "Sounds");
     await row(page, "detection", "call-0").locator("summary").first().tap();
     await expectReachable(selectedItem(page).getByText("American Robin"));
     for (const name of PANELS) {

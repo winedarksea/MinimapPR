@@ -32,10 +32,10 @@ pub fn local_position_text(position_m: Option<&Vec<f64>>) -> Option<String> {
 pub fn audio_status_label(node: &NodeStatus) -> Option<&'static str> {
     let status = node.audio_debug.as_ref()?.status.as_deref()?;
     Some(match status {
-        "recent" => "Audio ✓",
-        "stale" => "Audio stale",
-        "no_audio" => "Audio offline",
-        "external_ingest_process" => "Audio → ingest proc",
+        "recent" => "Audio arriving",
+        "stale" => "No new audio",
+        "no_audio" => "No audio received",
+        "external_ingest_process" => "Audio goes to another process",
         _ => "Audio unknown",
     })
 }
@@ -58,9 +58,9 @@ pub fn node_card_facts(node: &NodeStatus, now_ms: f64) -> Vec<String> {
     let humidity = environment.and_then(|environment| environment.humidity_fraction).or(node.humidity);
     let channels = channel_count(node);
     let active_channels = node.audio_debug.as_ref().and_then(|audio| audio.active_sensor_count).unwrap_or(0);
-    let last_seen = match (node.last_seen_seconds_ago, node.last_seen_ns) {
+    let last_seen = match (node.last_seen_seconds_ago, node.last_contact_ns()) {
         (Some(seconds), _) => Some(format!("seen {} ago", duration_text(seconds))),
-        (None, Some(_)) => Some(format!("seen {}", age_text(node.last_seen_ns, now_ms))),
+        (None, Some(_)) => Some(format!("seen {}", age_text(node.last_contact_ns(), now_ms))),
         (None, None) => None,
     };
     [
@@ -117,7 +117,7 @@ fn node_details(node: &NodeStatus) -> Vec<(&'static str, String)> {
         ("Type", or_not_reported(node.node_type.clone())),
         ("Mobility", or_not_reported(node.mobility.clone())),
         ("Capabilities", or_not_reported(node.capabilities.as_ref().map(|capabilities| capabilities.join(", ")))),
-        ("BIT failures", failed_self_tests.unwrap_or_else(|| "none reported".to_string())),
+        ("Failed self-tests", failed_self_tests.unwrap_or_else(|| "none reported".to_string())),
     ];
     details.extend(crystal_drift_text(node.latest_timing_diagnostics.as_ref()).map(|drift| ("Clock drift", drift)));
     details.extend(environment_details(node));

@@ -124,7 +124,7 @@ pub fn OverlaysView() -> impl IntoView {
                 <div>
                     <h2 style="margin:0">"Map Overlays"</h2>
                     <p class="muted" style="font-size:0.85rem">
-                        "Import floorplans, site rasters, SVGs, or GeoJSON for COP map context."
+                        "Import floorplans, site rasters, SVGs, or GeoJSON to show on the live map."
                     </p>
                 </div>
                 <button class="btn-sm" disabled=move || loading.get() on:click=move |_| reload()>
