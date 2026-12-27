@@ -11,13 +11,16 @@ mod field_message_builders;
 mod field_results;
 mod field_signals;
 mod group_coverage;
+mod heard_age;
 mod join_code_state;
 mod joiner_key_exchange;
 mod peer_detection_check;
+mod phone_names;
 mod relay_message_presenter;
 mod relay_message_receiver;
 mod results_feed;
 mod results_panel;
+mod session_notice;
 mod session_phase;
 mod slow_model_load;
 mod stage1_capture_pipeline;
@@ -67,6 +70,7 @@ pub fn FieldApp() -> impl IntoView {
                 <h1>"MinimapPR Field"</h1>
                 <session_panel::ConnectionBadge />
             </header>
+            <session_panel::SessionNotice />
             <field_panels::IdentificationProblemPanel />
             <field_panels::SlowModelLoadNotice />
             <field_panels::ListeningPanel />

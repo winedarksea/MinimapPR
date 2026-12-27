@@ -37,6 +37,7 @@ use super::host_join_code::HostJoinCode;
 use super::join_code_state::JoinCodeState;
 use super::joiner_key_exchange::{JoinerAction, JoinerKeyExchange};
 use super::relay_message_receiver::{receive_peer_message, UnreadableMessageLog};
+use super::session_notice::UnsentSounds;
 use super::session_phase::{SessionEntryFailure, SessionEntryStep, SessionPhase, SessionRole};
 use crate::mock::field_shim;
 use crate::state::AppState;
@@ -75,6 +76,7 @@ impl SessionAttempt {
         let attempt = Self { number: next_attempt_number(), role, signals, app_state };
         signals.group_members.set(GroupMembers::default());
         signals.join_code.set(JoinCodeState::None);
+        signals.unsent_sounds.set(UnsentSounds::default());
         attempt.set_step(SessionEntryStep::AskingRelay);
         let timed_attempt = attempt.clone();
         spawn_local(async move {
@@ -132,6 +134,7 @@ pub fn leave_session(signals: FieldSignals, app_state: &AppState) {
     close_active_relay();
     signals.join_code.set(JoinCodeState::None);
     signals.group_members.set(GroupMembers::default());
+    signals.unsent_sounds.set(UnsentSounds::default());
     set_session_phase(SessionPhase::Solo, signals, app_state);
 }
 
@@ -212,7 +215,12 @@ fn handle_common_event(event: &RelayClientEvent, attempt: &SessionAttempt) {
         RelayClientEvent::UnknownMessageKindReceived { sender, message_kind_id } => {
             signals.log_relay(format!("sealed from {}: unknown kind {message_kind_id}", sender.0));
         }
-        RelayClientEvent::FrameRejectedByRelay { reason, .. } => signals.log_relay(format!("relay rejected a frame: {reason:?}")),
+        RelayClientEvent::FrameRejectedByRelay { reason, .. } => {
+            signals.log_relay(format!("relay rejected a frame: {reason:?}"));
+            if signals.session_phase.get_untracked().session_key_installed() {
+                signals.unsent_sounds.update(|unsent| unsent.relay_dropped_a_message = true);
+            }
+        }
         RelayClientEvent::KeyExchangeFlightReceived { .. } => {}
         // Its content is for other phone apps; that it came says who sent it.
         RelayClientEvent::TunnelledEnvelopeReceived { sender, .. } => {
@@ -439,6 +447,17 @@ fn send_sealed_message_to(recipient: NodeId, message: &FieldMessage) -> Result<(
     driver
         .with_session(|session, _now| session.send_message(recipient, message))
         .map_err(|error| error.to_string())
+}
+
+/// Sends one identified sound. Whoever would miss it must be told so.
+pub fn share_detection(message: &FieldMessage, signals: FieldSignals) {
+    let host_is_missing = signals.session_phase.get_untracked().is_joined_to_a_host()
+        && !signals.group_members.with_untracked(GroupMembers::host_is_connected);
+    let sent = if host_is_missing { Err("the host is not connected".to_string()) } else { send_sealed_message(message) };
+    if let Err(error) = sent {
+        signals.log_relay(format!("detection not sent: {error}"));
+        signals.unsent_sounds.update(|unsent| unsent.not_sent += 1);
+    }
 }
 
 /// This phone's relay peer id, used as the sender `NodeId` in messages.

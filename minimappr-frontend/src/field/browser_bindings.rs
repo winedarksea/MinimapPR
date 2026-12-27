@@ -36,6 +36,7 @@ pub struct CaptureStartOptions {
     pub requested_sample_rate_hz: u32,
     pub chunk_sample_count: u32,
     pub worklet_url: String,
+    pub start_timeout_milliseconds: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

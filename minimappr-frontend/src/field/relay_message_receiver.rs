@@ -23,11 +23,13 @@ pub fn receive_peer_message(sender_peer_id: u32, message: &FieldMessage, signals
 
 fn list_peer_detection(sender_peer_id: u32, detection: &DetectionEvent, signals: FieldSignals, app_state: &AppState) {
     let is_host = signals.group_members.with_untracked(|members| members.is_host(sender_peer_id));
+    // Also for a detection that is refused: numbers only have to stay the same.
+    let phone_number = signals.phone_numbers.try_update(|numbers| numbers.number_of(sender_peer_id)).unwrap_or_default();
     match check_peer_detection(sender_peer_id, detection, signals.birdnet_label_count.get_untracked()) {
         Ok(call) => {
             let result = FieldResult {
                 listening_run: signals.listening_run.get_untracked(),
-                source: ResultSource::Peer { peer_id: sender_peer_id, is_host },
+                source: ResultSource::Peer { peer_id: sender_peer_id, is_host, phone_number },
                 sequence: detection.local_sequence,
                 window_first_device_sample_index: detection.window_first_device_sample_index,
                 label_row: call.label_row,

@@ -7,6 +7,10 @@ pub const CLIP_CODEC_REQUIRED_SAMPLE_RATE_HZ: u32 = 48_000;
 /// Worklet chunk: 20 ms at 48 kHz, one Stage-1 hop per message.
 pub const WORKLET_CHUNK_SAMPLE_COUNT: u32 = 960;
 
+/// Starting the microphone gives up after this, so the button works again.
+/// Leaves time to read and answer the browser's permission question.
+pub const MICROPHONE_START_TIMEOUT_MILLISECONDS: u32 = 30_000;
+
 /// Rolling capture buffer feeding classification windows and clips.
 pub const ROLLING_BUFFER_SECONDS: f64 = 12.0;
 // Window scheduling (pre-roll, 3 s window, hop) and the BirdNET resampler
