@@ -170,7 +170,7 @@ class KtorLoopbackSessionTest {
             val robinRow = picture.speciesRows(FieldSpeciesNameLookup.NONE, FieldLiveViewConfiguration()).single { it.labelId == robin.labelId.toUInt() }
             assertEquals(picture.calls.count { it.labelId == robin.labelId.toUInt() }, robinRow.callCount, "species row counts calls: $diagnostics")
             assertTrue(robinRow.callCount <= callStartTimesAfterRangingS.size, "more calls than were played: $diagnostics")
-            assertNotNull(robinRow.bearingText, "the row joins its call's bearing: $diagnostics")
+            assertNotNull(robinRow.direction, "the row joins its call's bearing: $diagnostics")
             assertNotNull(picture.sessionTimeNs)
             val joinerStatus = joinerController.status.value
             val timedByThePicture = assertNotNull(joinerStatus.picture).callCaptureTimesNs()

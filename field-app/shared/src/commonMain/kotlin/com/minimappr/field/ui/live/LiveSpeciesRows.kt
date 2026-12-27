@@ -34,10 +34,8 @@ data class SpeciesRow(
     val newestCallHeardByNodeIds: List<UInt>,
     /** Picture time minus the newest call's onset (or, anchorless, its first window start); null without session times. */
     val ageSeconds: Double?,
-    /** Couple-bearing text for the newest call that has one (within the match window), if any. */
-    val bearingText: String?,
-    /** The same bearing in a few words, for the notification. */
-    val shortBearingText: String?,
+    /** From the pair bearing of the newest call that has one (within the match window), if any. */
+    val direction: LiveDirectionText?,
     val newestCallSessionTimeNs: Long?,
     val category: FieldSoundCategory,
     val isHumanVoice: Boolean,
@@ -90,8 +88,7 @@ fun FieldSessionPicture.speciesRows(
                 newestCallId = newest.callId,
                 newestCallHeardByNodeIds = newest.heardByNodeIds.distinct().sorted(),
                 ageSeconds = ageSecondsOf(newestNs),
-                bearingText = bearing?.let { coupleBearingText(it, configuration) },
-                shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
+                direction = bearing?.let { coupleDirectionText(it, configuration) },
                 newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),

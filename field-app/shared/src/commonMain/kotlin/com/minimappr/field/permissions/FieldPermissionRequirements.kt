@@ -36,7 +36,7 @@ fun permissionsRequiredToEnter(transport: SessionTransportKind?, attended: Boole
 data class FieldPermissionFeatureUse(
     /** The microphone is running (not merely starting). */
     val listening: Boolean,
-    /** Hosting or joined: phones are placed on the map and their movement matters. */
+    /** Hosting or joined: the host uses where the phones are, and their movement matters. */
     val withOtherPhones: Boolean,
     val flagsUnusualBirds: Boolean,
 )

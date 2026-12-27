@@ -95,7 +95,7 @@ class LiveScreenUiTest {
         val uncertain = "Uncertain: low score, and rare here at this time of year"
         val harness = showLive(LiveScreenUiFixtures.uncertainWrenAfterARobin)
         assertTrue(spoken(LiveScreenTestTags.HEADLINE).startsWith("American Robin"), spoken(LiveScreenTestTags.HEADLINE))
-        assertEquals("House Wren, 5\u00A0s ago, heard near SM-A037F, $uncertain", spoken(wrenRow))
+        assertEquals("House Wren, 5\u00A0s ago, heard by SM-A037F, $uncertain", spoken(wrenRow))
         val mark = LiveScreenTestTags.regionalMark(LiveSoundKey.Species(wrenId))
         onNodeWithTag(mark, useUnmergedTree = true).assertTextEquals(uncertain)
         onNodeWithTag(wrenRow).performScrollTo().performClick()
@@ -105,7 +105,7 @@ class LiveScreenUiTest {
 
         harness.serviceStatus = LiveScreenUiFixtures.uncertainWrenOnly
         waitForIdle()
-        assertEquals("House Wren, 5\u00A0s ago, heard near SM-A037F, $uncertain", spoken(LiveScreenTestTags.HEADLINE))
+        assertEquals("House Wren, 5\u00A0s ago, heard by SM-A037F, $uncertain", spoken(LiveScreenTestTags.HEADLINE))
     }
 
     @Test
@@ -155,7 +155,7 @@ class LiveScreenUiTest {
     @Test
     fun aBearingThatFitsBothSidesSaysSoInWordsAndUnderTheMap() = runSmallPhoneUiTest {
         showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.pairBearing))
-        for (tag in listOf(LiveScreenTestTags.HEADLINE, robinRow)) assertTrue("either side" in spoken(tag), spoken(tag))
+        for (tag in listOf(LiveScreenTestTags.HEADLINE, robinRow)) assertTrue("left or right of the line" in spoken(tag), spoken(tag))
         onNodeWithTag(LiveScreenTestTags.SCENE_HINTS).assertTextContains(LiveUserFacingText.MIRRORED_DIRECTION_HINT, substring = true)
     }
 
@@ -165,7 +165,7 @@ class LiveScreenUiTest {
         val expectations = mapOf(
             LiveScreenTestTags.HEADLINE to listOf("American Robin", "2\u00A0s ago", "m from"),
             robinRow to listOf("American Robin", "2\u00A0s ago", "m from"),
-            wrenRow to listOf("House Wren", "5\u00A0s ago", "heard near SM-A037F"),
+            wrenRow to listOf("House Wren", "5\u00A0s ago", "heard by SM-A037F"),
         )
         expectations.forEach { (tag, parts) -> parts.forEach { part -> assertTrue(part in spoken(tag), "$tag says: ${spoken(tag)}") } }
 
@@ -178,10 +178,10 @@ class LiveScreenUiTest {
     @Test
     fun aBirdHeardAgainIsNotSpokenOrShownWhereItWas() = runSmallPhoneUiTest {
         showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.placedEarlier))
-        assertEquals("American Robin, 2\u00A0s ago, heard near SM-A037F, last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", spoken(LiveScreenTestTags.HEADLINE))
-        assertEquals("American Robin, 2\u00A0s ago, heard near SM-A037F", spoken(robinRow))
+        assertEquals("American Robin, 2\u00A0s ago, heard by SM-A037F, last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a, toward this phone", spoken(LiveScreenTestTags.HEADLINE))
+        assertEquals("American Robin, 2\u00A0s ago, heard by SM-A037F", spoken(robinRow))
         onNodeWithTag(robinRow).performScrollTo().performClick()
-        assertTrue("heard near SM-A037F · 2\u00A0s ago, last placed 1\u00A0min ago, about 4.5\u00A0m" in spoken(robinRow), spoken(robinRow))
+        assertTrue("heard by SM-A037F · 2\u00A0s ago, last placed 1\u00A0min ago, about 4.5\u00A0m" in spoken(robinRow), spoken(robinRow))
     }
 
     @Test

@@ -76,10 +76,10 @@ class LiveSceneIdentityTest {
             "newest first",
         )
         assertEquals(listOf(3.0, 10.0, 20.0), robinCard.locations.map { it.ageSeconds })
-        val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.text() }
-        assertEquals("heard near Pixel 3a · 3\u00A0s ago", unlocated)
+        val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.detailText() }
+        assertEquals("heard by Pixel 3a · 3\u00A0s ago", unlocated)
         assertTrue(pinnedLine.startsWith("about ") && pinnedLine.contains("(±0.8\u00A0m)") && pinnedLine.endsWith("· 10\u00A0s ago"), pinnedLine)
-        assertEquals("direction from this phone (±6°) · 20\u00A0s ago", fanLine)
+        assertEquals("in the direction drawn from this phone (±6°) · 20\u00A0s ago", fanLine)
     }
 
     @Test

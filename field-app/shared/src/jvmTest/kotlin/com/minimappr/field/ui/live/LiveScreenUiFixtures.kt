@@ -59,6 +59,7 @@ internal object LiveScreenUiFixtures {
         listOf(bearing(40 * PI / 180, partnerId, 97 * SECOND_NS, callId = 3u, birdEntityId = null)),
         emptyList(),
         listOf(wrenCall, call(3u, 97 * SECOND_NS, 0.88f, listOf(selfId, partnerId), bearingCallId = 3u)),
+        partnerDisplayName = "Sam's phone",
     )
 
     /** Three phones and a located robin, which is also the newest call. */

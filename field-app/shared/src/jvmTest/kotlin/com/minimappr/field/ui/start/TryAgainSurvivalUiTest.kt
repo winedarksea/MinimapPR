@@ -5,6 +5,7 @@ package com.minimappr.field.ui.start
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -15,6 +16,7 @@ import com.minimappr.field.session.entry.HostingChoice
 import com.minimappr.field.session.entry.JoinTarget
 import com.minimappr.field.session.entry.SessionCompatibility
 import com.minimappr.field.session.entry.SessionEntryFailure
+import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryRequest
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.SessionTransportKind
@@ -37,6 +39,30 @@ class TryAgainSurvivalUiTest {
         waitForIdle()
         assertEquals(listOf(request, request), coordinator.startedRequests)
         return harness
+    }
+
+    /** Every reason by name: a new one has to be sorted here. */
+    @Test
+    fun everyReasonThatCanPassIsRepeatableOnTheScreen() = runComposeUiTest {
+        StartFlowUiHarness(this, startFlowTestServices(coordinator, TEST_RELAY_ADDRESS))
+        tap(StartFlowTestTags.START_SOLO)
+        fun offersTryAgain(reason: SessionEntryFailure): Boolean {
+            coordinator.state.value = SessionEntryState.Failed(reason)
+            waitForIdle()
+            onNodeWithTag(StartFlowTestTags.FAILED_BACK).assertIsDisplayed()
+            return onAllNodesWithTag(StartFlowTestTags.FAILED_RETRY).fetchSemanticsNodes().isNotEmpty()
+        }
+        val canPass = listOf(
+            SessionEntryFailure.RelayUnreachable(null), SessionEntryFailure.NoInternetConnection, SessionEntryFailure.NoWifiNetwork,
+            SessionEntryFailure.NoHostFound, SessionEntryFailure.HostUnreachable(null), SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = true),
+            SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = false), SessionEntryFailure.AudioStartFailed(null), SessionEntryFailure.Unexpected("x"),
+        )
+        val needsAChange = listOf(
+            SessionEntryFailure.WrongJoinCode(null), SessionEntryFailure.JoinCodeMalformed, SessionEntryFailure.JoinCodeExpired, SessionEntryFailure.JoinCodeExhausted,
+            SessionEntryFailure.RelayNotConfigured, SessionEntryFailure.NeedsAppUpdate, SessionEntryFailure.HostEndedSession,
+        ) + SessionEntryPermission.entries.map(SessionEntryFailure::PermissionDenied)
+        assertEquals(emptyList(), canPass.filterNot(::offersTryAgain))
+        assertEquals(emptyList(), needsAChange.filter(::offersTryAgain))
     }
 
     private fun ComposeUiTest.tap(testTag: String) {

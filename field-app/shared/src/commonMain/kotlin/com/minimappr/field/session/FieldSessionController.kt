@@ -92,8 +92,9 @@ private const val PEER_RUNS_DIFFERENT_APP_BUILD_TEXT = "Other phone runs a diffe
  * Time: every device call takes [monotonicNanoTime] (System.nanoTime, the
  * clock family of AudioTimestamp TIMEBASE_MONOTONIC), never wall time.
  *
- * Threading: the Rust device serialises calls with its own mutex, so
- * capture, transport, tick and classifier threads call it directly. Action dispatch is
+ * Threading: the Rust device serialises what must be with its own mutex, so
+ * capture, transport, tick and classifier threads call it directly and at
+ * the same time ([FieldDeviceCallGate]). Action dispatch is
  * thread-safe: transport send enqueues; playback scheduling locks inside
  * the engine; status goes through a StateFlow.
  */
@@ -121,10 +122,10 @@ class FieldSessionController(
     private val classificationWindowsOnDuty = atomic(0L)
     private val classificationReportsSent = atomic(0L)
     private val classificationReportsRejected = atomic(0L)
-    private val closed = atomic(false)
-    /** Held by every device call and by close(): a check of `closed` and the
-     *  call after it cannot straddle the device's destruction. */
-    private val deviceLifecycleLock = SynchronizedObject()
+    private val deviceCallGate = FieldDeviceCallGate(releaseDevice = { device.close() })
+    private val newestUnlikelySpeciesRequest = atomic(0)
+    /** Only around handing over a finished species list; never while one is made. */
+    private val unlikelySpeciesHandoverLock = SynchronizedObject()
     private var lastLoggedRoundId: UInt? = null
     private val jobs = mutableListOf<Job>()
 
@@ -163,7 +164,7 @@ class FieldSessionController(
         }
         jobs += scope.launch {
             val captureTimeMemory = FieldCallCaptureTimeMemory()
-            while (isActive && !closed.value) {
+            while (isActive && !deviceCallGate.isClosed) {
                 val picture = sessionPictureNow() ?: break
                 val callCaptureTimesNs = captureTimeMemory.remember(picture)
                 mutableStatus.update { it.copy(picture = picture, callCaptureTimesNs = callCaptureTimesNs) }
@@ -183,14 +184,30 @@ class FieldSessionController(
         whileOpen { device.publishSessionRegion(hostFix) }
     }
 
-    /** Every phone: the species whose low-score calls are listed and counted apart; ignored once closed. */
+    /**
+     * Every phone: the species whose low-score calls are listed and counted
+     * apart; ignored once closed, or when a later request came in while this
+     * list was made.
+     */
     fun applyRegionallyUnlikelySpecies(regional: FieldRegionalPicture) {
-        whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore, regional.region) }
+        val request = newestUnlikelySpeciesRequest.incrementAndGet()
+        // Slow on a phone, so before any device call.
+        val unlikelySpeciesLabelIds = regional.unlikelySpeciesLabelIds()
+        synchronized(unlikelySpeciesHandoverLock) {
+            if (request != newestUnlikelySpeciesRequest.value) return
+            whileOpen { device.setRegionallyUnlikelyLabels(unlikelySpeciesLabelIds, regional.unusualSpeciesReportScore, regional.region) }
+        }
     }
 
-    /** `block` on the open device, or null once closed (never on a destroyed one). Reentrant. */
-    private inline fun <T> whileOpen(block: () -> T): T? =
-        synchronized(deviceLifecycleLock) { if (closed.value) null else block() }
+    /** `block` on the open device, or null once closed (never on a destroyed one). Calls may overlap: see [FieldDeviceCallGate]. */
+    private inline fun <T> whileOpen(block: () -> T): T? {
+        if (!deviceCallGate.tryEnter()) return null
+        return try {
+            block()
+        } finally {
+            deviceCallGate.leave()
+        }
+    }
 
     override fun onCaptureBlock(block: CaptureBlock) {
         val pcm = block.samples.toPcm16LittleEndianBytes()
@@ -388,7 +405,7 @@ class FieldSessionController(
     /** Exactly one outcome per EmitChirp, also without a speaker. */
     private fun emitChirp(action: FieldDeviceAction.EmitChirp) {
         val port = playback
-        if (port == null || closed.value) {
+        if (port == null || deviceCallGate.isClosed) {
             emissionsRejected.incrementAndGet()
             whileOpen { device.reportChirpEmissionOutcome(action.emissionId, false, action.emitAtLocalNs) }
             return
@@ -458,10 +475,9 @@ class FieldSessionController(
     }
 
     override fun close() {
-        // Under the lock: an in-flight loop call finishes first; later ones see closed.
-        if (!synchronized(deviceLifecycleLock) { closed.compareAndSet(expect = false, update = true) }) return
+        // A call in progress keeps the device until it ends; later ones see closed.
+        if (!deviceCallGate.close()) return
         jobs.forEach { it.cancel() }
         transport?.close()
-        device.close()
     }
 }
