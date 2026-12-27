@@ -12,6 +12,7 @@ with zeros, which look like very quiet, perfectly shared noise.
 
 ``--location-period`` and ``--firmware-build`` keep captures apart when a node was moved or
 reflashed between them: both change the noise and possibly the channel order.
+Write the archive below localization_dataset/, which git ignores: it holds private audio.
 The archive is byte-identical for the same input, so its hash identifies the content.
 """
 

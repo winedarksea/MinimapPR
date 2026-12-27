@@ -74,9 +74,10 @@ Setting = tuple[float, float]
 
 
 def scene_digest(scene: PairWeightScene) -> str:
-    """Names the exact audio and geometry, so that two builds are only compared on the same scenes."""
+    """Names everything the solvers are given, so that two builds are only compared on the same scenes."""
     digest = hashlib.blake2b(np.asarray(scene.source_m).tobytes(), digest_size=16)
-    for by_sensor in (scene.sensor_positions, scene.sensor_windows, scene.sensor_noise_history or {}):
+    digest.update(repr((SAMPLE_RATE_HZ, SOUND_SPEED_MPS, TEMPERATURE_C, HUMIDITY_FRACTION, sorted(scene.sensor_node_ids.items()))).encode())
+    for by_sensor in (scene.sensor_positions, scene.sensor_windows, scene.sensor_clock_std_s, scene.sensor_noise_history or {}):
         for sensor_id in sorted(by_sensor):
             digest.update(sensor_id.encode() + np.asarray(by_sensor[sensor_id]).tobytes())
     return digest.hexdigest()
@@ -186,9 +187,9 @@ def _errors(rows: list[dict], key: str) -> dict[tuple, float]:
 
 
 def compare(rows: list[dict], key: str) -> None:
+    """One line per setting; a source type counts as worse past ``LARGEST_ACCEPTED_LOSS``."""
     if any(row.get("recording") for row in rows):
         raise ValueError("scenes on one recording are not independent: use scripts/localization_change_gate.py")
-    """One line per setting; a source type counts as worse past ``LARGEST_ACCEPTED_LOSS``."""
     settings = sorted({tuple(row["setting"]) for row in rows})
     by_setting = {setting: _errors([row for row in rows if tuple(row["setting"]) == setting], key) for setting in settings}
     today = by_setting[TODAY]

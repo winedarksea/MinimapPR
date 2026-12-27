@@ -23,8 +23,8 @@
 #               paths or links out of the directory)
 #   dataset_dir optional; the bundle belongs to this dataset folder (localization_dataset/, laid
 #               out like drone_dataset/) instead of the cache, and its paths are relative to it
-#   extract_to  optional; folder to unpack into. Unpacking replaces that folder, so each
-#               archive needs its own
+#   extract_to  optional; folder to unpack into. An older folder there is
+#               renamed, so each archive needs its own
 #   private     optional bool; tests skip loudly without it, also in CI
 #   speech_checked optional bool; true once a person has listened for passers-by
 #

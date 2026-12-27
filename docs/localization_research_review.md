@@ -85,8 +85,8 @@ Each test names a variant that it must catch. A test that passes the broken vari
 
 - **Recipe.** Pick a random four-channel stretch: 1 s of history, a 50 ms gap, then the event window. Add a call from a known
   direction by exact delays. Give the call random capsule errors: gain 1 dB, phase 5 degrees, position 1 mm (standard
-  deviations). Copy each channel's real level onto the call. Set the level in the call's own band, -6 to 30 dB. Do not touch
-  the history.
+  deviations). Give the call each channel's real sensitivity for shared sound; the plain level misleads, because a weak
+  channel can have loud noise of its own. Set the level in the call's own band, -6 to 30 dB. Do not touch the history.
 - **Score.** Median and p90 by source type and by call level. Resample whole recordings for the intervals, not single calls.
 - **Must catch.** Noise whitening with the switch: 0.24 in simulated noise, about 1.0 here.
 - **Limits.** Valid for the site, weather and node that made the recordings. More sites matter more than more calls. Keep the
@@ -159,7 +159,7 @@ Each test names a variant that it must catch. A test that passes the broken vari
   four, today's render and the candidate. Report recall at the score threshold that gives the same wrong-label rate for each.
 - **Must catch.** The maximum over four microphones. It looks better at a fixed threshold, but wrong labels rise from 6 % to
   20 % of scenes, with no proven gain at an equal rate **[sim]**.
-- **Noise.** Use T1 or T2 noise. Independent noise gives delay-and-sum a false 6 dB at 300 Hz, where the true gain is 0.1 dB.
+- **Noise.** Use T1 noise (the T2 model failed, section 9). Independent noise gives delay-and-sum a false 6 dB at 300 Hz, where the true gain is 0.1 dB.
 
 ### T8. Smaller tests we do not have
 

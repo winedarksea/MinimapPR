@@ -149,6 +149,8 @@ def require_field_bundle(name: str) -> Path:
             result_path = _fetch_script.bundle_extracted_dir(entry, field_fixture_cache_dir())
             if not result_path.is_dir():
                 problem = f"is cached but not extracted to {result_path}"
+            elif (result_path / _fetch_script.UNPACKED_MARKER).is_file() and not _fetch_script.is_unpacked(result_path, entry["sha256"]):
+                problem = f"is cached, but {result_path} was unpacked from another version"
     if problem is None:
         return result_path
     message = (

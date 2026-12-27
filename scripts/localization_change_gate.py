@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tests.pair_weight_scenes import LAYOUTS  # noqa: E402
 from tests.paired_error_statistics import cluster_bootstrap_picks, mean_difference, percentile_changes, percentile_ratio  # noqa: E402
+from tests.recorded_outdoor_noise import CHANNEL_READINGS  # noqa: E402
 
 # ---- limits: the plan's gate, the same for every item --------------------------------------
 P90_RATIO_LIMIT = 1.05
@@ -114,6 +115,17 @@ def paired_scenes(old_rows: list[dict], new_rows: list[dict]) -> dict[str, Paire
     return {name: PairedScenes([old[scene] for scene in scenes], [new[scene] for scene in scenes]) for name, scenes in groups.items()}
 
 
+def coverage_problems(rows: list[dict]) -> list[str]:
+    """What a file lacks for a verdict; without this, a rule with nothing to judge would pass."""
+    problems = [] if any(row.get("snr_band") == FAINT_LEVEL for row in rows) else ["no faint calls"]
+    if len({str(row.get("setting")) for row in rows}) > 1:
+        problems.append("several solver settings in one file: score with --today-only")
+    readings = {row.get("channel_reading") for row in rows if row.get("recording") is not None}
+    if readings and readings != set(CHANNEL_READINGS):
+        problems.append(f"recorded noise needs both channel readings, not {sorted(map(str, readings))}")
+    return problems
+
+
 class Verdicts:
     def __init__(self) -> None:
         self.all_pass = True
@@ -160,11 +172,12 @@ def judge_slice(old: np.ndarray, new: np.ndarray, clusters: list, key: str) -> l
 
 
 def lost_shares(scenes: PairedScenes, key: str) -> dict:
-    """Per recording: calls that only the old build places. Resampling whole recordings cannot prove a loss in a few."""
+    """Per recording and source: calls that only the old build places. The interval cannot prove a loss in a few recordings."""
     shares: dict[str, list[bool]] = {}
     for old, new in zip(scenes.old, scenes.new):
-        if old.get("recording") is not None:
-            shares.setdefault(old["recording"], []).append(key in old and key not in new)
+        for name in ("recording", "source_kind"):
+            if old.get(name) is not None:
+                shares.setdefault(f"{name} {old[name]}", []).append(key in old and key not in new)
     return {name: float(np.mean(lost)) for name, lost in shares.items()}
 
 
@@ -180,12 +193,15 @@ def judge_harm(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str) -
         for value in dict.fromkeys(row.get(name) for row in scenes.old):
             if value is None:
                 continue
-            chosen = scenes.subset(lambda row: row.get(name) == value).errors(key)  # noqa: B023
-            if chosen[0].size < MINIMUM_PAIRED_SCENES:
+            members = scenes.subset(lambda row: row.get(name) == value)  # noqa: B023
+            chosen, placed_before = members.errors(key), int(members.localized(key)[0].sum())
+            if chosen[0].size < MINIMUM_PAIRED_SCENES <= placed_before:
+                worse.append(f"{name} {value}: only {chosen[0].size} of {placed_before} calls are still placed")
+            elif chosen[0].size < MINIMUM_PAIRED_SCENES:
                 thin.append(f"{value} ({chosen[0].size})")
-                continue
-            worse += [f"{name} {value}: {reason}" for reason in judge_slice(*chosen, key)]
-    verdicts.add(not worse, f"{label}: no source, layout, level, range or noise made worse" + "".join(f"\n        {line}" for line in worse))
+            else:
+                worse += [f"{name} {value}: {reason}" for reason in judge_slice(*chosen, key)]
+    verdicts.add(not worse, f"{label}: no source, layout, level or range made worse" + "".join(f"\n        {line}" for line in worse))
     if thin:
         print(f"      too few scenes to judge: {', '.join(thin)}")
     for name, chosen in (("all calls", scenes), ("faint calls", scenes.subset(lambda row: row.get("snr_band") == FAINT_LEVEL))):
@@ -229,7 +245,10 @@ def main() -> int:
     parser.add_argument("--target-error", choices=SLICE_AMOUNT, default="azimuth_deg")
     arguments = parser.parse_args()
     old_rows, new_rows = (json.loads(path.read_text(encoding="utf-8")) for path in (arguments.old, arguments.new))
-    passes = judge(old_rows, new_rows, arguments.target, arguments.target_error)
+    problems = coverage_problems(old_rows)
+    for problem in problems:
+        print(f"FAIL  {problem}")
+    passes = judge(old_rows, new_rows, arguments.target, arguments.target_error) and not problems
     print("GATE PASSED" if passes else "GATE FAILED")
     return 0 if passes else 1
 

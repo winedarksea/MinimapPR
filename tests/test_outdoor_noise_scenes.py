@@ -10,7 +10,7 @@ import pytest
 from scipy.io import wavfile
 
 from scripts import measure_bearing_band, measure_noise_realism
-from tests import recorded_outdoor_noise
+from tests import pair_weight_scenes, recorded_outdoor_noise
 from tests.noise_covariance_bearings import NoiseCovarianceBearings
 from tests.paired_error_statistics import Estimate, cluster_bootstrap_picks, mean_difference, percentile_changes
 from tests.pair_weight_scenes import LAYOUTS, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, SceneSpec, draw_scene
@@ -191,15 +191,34 @@ def test_the_bearing_scorer_gives_every_build_the_same_full_scenes() -> None:
     assert len(specs) == len(set(specs)) == 2 * 9 * 3 * 3
 
 
-def test_the_scene_digest_covers_audio_history_and_geometry() -> None:
+def test_the_scene_digest_covers_all_that_the_solvers_get() -> None:
     digests = set()
-    for change in ("none", "sensor_windows", "sensor_noise_history", "sensor_positions"):
+    changes = ("none", "source_m", "sensor_windows", "sensor_noise_history", "sensor_positions", "sensor_clock_std_s", "sensor_node_ids")
+    for change in changes:
         scene = draw_scene(SceneSpec("tetra", "mid", "faint", 3, "coyote", noise_history_seconds=0.1))
-        if change != "none":
+        if change == "source_m":
+            scene.source_m[0] += 1.0e-3
+        elif change == "sensor_node_ids":
+            scene.sensor_node_ids["node-0:1"] = "node-9"
+        elif change != "none":
             by_sensor = getattr(scene, change)
             by_sensor["node-0:1"] = by_sensor["node-0:1"] + 1.0e-3
         digests.add(measure_bearing_band.scene_digest(scene))
-    assert len(digests) == 4
+    assert len(digests) == len(changes)
+
+
+def test_capsule_errors_change_the_call_by_gain_and_by_position(monkeypatch) -> None:
+    drawn_errors, windows = pair_weight_scenes._capsule_errors, []
+    for keeps_gain, keeps_position in ((False, False), (True, False), (False, True)):
+        def some_errors(spec, count, keeps_gain=keeps_gain, keeps_position=keeps_position):
+            gains, shifts_m = drawn_errors(spec, count)
+            return gains if keeps_gain else np.ones_like(gains), shifts_m * keeps_position
+
+        monkeypatch.setattr(pair_weight_scenes, "_capsule_errors", some_errors)
+        scene = draw_scene(SceneSpec("tetra", "mid", "strong", 3, "coyote", capsule_errors=True))
+        windows.append(np.array([scene.sensor_windows[sensor_id] for sensor_id in sorted(scene.sensor_windows)]))
+    for changed in windows[1:]:
+        assert not np.allclose(changed, windows[0], atol=1e-3 * np.abs(windows[0]).max())
 
 
 def test_the_open_bearing_report_refuses_recorded_noise() -> None:

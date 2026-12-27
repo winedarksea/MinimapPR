@@ -10,7 +10,8 @@ import pytest
 
 from scripts import localization_change_gate
 from scripts.compare_solve_times import alternating_ratios, within_limits
-from scripts.localization_change_gate import PairedScenes, Target, Verdicts, judge, judge_slice, judge_target, paired_scenes
+from scripts.localization_change_gate import PairedScenes, Target, Verdicts, coverage_problems, judge, judge_slice, judge_target, paired_scenes
+from tests.recorded_outdoor_noise import CHANNEL_READINGS
 from tests.paired_error_statistics import cluster_bootstrap_picks, percentile_ratio
 
 RECORDINGS = [f"capture-{index}" for index in range(8)]
@@ -84,10 +85,52 @@ def test_both_slice_rules_count() -> None:
     steady, proven = old * 1.05, old * 1.15
     assert not judge_slice(old, steady, clusters, "azimuth_deg")
     assert judge_slice(old, proven, clusters, "azimuth_deg")
-    # Half the recordings twice as bad, half as good: nothing is proven, but it is far too much.
-    spread = np.where(np.arange(160) % 8 < 5, 60.0, 20.0)
-    assert percentile_ratio(old, spread, 50, cluster_bootstrap_picks(clusters)).low < 1.0
-    assert judge_slice(old, spread, clusters, "azimuth_deg")
+    # Five of eight recordings worse, the others better: nothing is proven about the median.
+    unproven = lambda error: np.where(np.arange(160) % 8 < 5, error, 20.0)  # noqa: E731
+    assert percentile_ratio(old, unproven(60.0), 50, cluster_bootstrap_picks(clusters)).low < 1.0
+    median_reasons = lambda new: [reason for reason in judge_slice(old, new, clusters, "azimuth_deg") if reason.startswith("p50")]  # noqa: E731
+    assert not median_reasons(unproven(48.0))
+    assert median_reasons(unproven(60.0))
+    # Half as bad again, but by less than two degrees.
+    assert not judge_slice(np.full(160, 3.0), np.full(160, 4.5), clusters, "azimuth_deg")
+
+
+@pytest.mark.parametrize("name", localization_change_gate.SLICE_KEYS)
+def test_every_kind_of_slice_is_judged(name: str, capsys) -> None:
+    rows = scene_rows()
+    for index, row in enumerate(rows):
+        if index % 2:
+            row |= {name: "tetra, 3 mics" if name == "layout" else "damaged", "seed": 10_000 + index}
+    damaged = rows[1][name]
+    judge(rows, changed(rows, 1.4, lambda row: row[name] == damaged), None)
+    assert f"\n        {name} {damaged}: p50" in capsys.readouterr().out
+
+
+def test_the_tail_limit_is_five_percent() -> None:
+    rows = scene_rows()
+    assert judge(rows, changed(rows, 1.045), None)
+    assert not judge(rows, changed(rows, 1.055), None)
+
+
+def test_too_few_scenes_or_too_little_coverage_fail(capsys) -> None:
+    rows = scene_rows()
+    assert not judge(rows[:9], rows[:9], None)
+    both = [{**row, "channel_reading": reading, "setting": [50.0, 0.85]} for reading in CHANNEL_READINGS for row in rows]
+    assert not coverage_problems(both)
+    assert coverage_problems([])
+    assert coverage_problems([row for row in both if row["snr_band"] != "faint"])
+    assert coverage_problems(both[: len(rows)])
+    assert coverage_problems([*both, {**both[0], "setting": [100.0, 0.85]}])
+
+
+def test_a_source_that_is_no_longer_placed_fails(capsys) -> None:
+    """Its errors are gone, and calls gained elsewhere hide the loss in the total."""
+    rows, traded = scene_rows(), scene_rows()
+    for old, new in zip(rows, traded):
+        if old["source_kind"] != "impulse":
+            del (new if old["source_kind"] == "coyote" else old)["azimuth_deg"]
+    assert not judge(rows, traded, None)
+    assert "source_kind coyote: only 0 of 96 calls are still placed" in capsys.readouterr().out
 
 
 def test_a_recording_that_loses_its_calls_is_named(capsys) -> None:
@@ -96,7 +139,9 @@ def test_a_recording_that_loses_its_calls_is_named(capsys) -> None:
         if row["recording"] == RECORDINGS[3]:
             del row["azimuth_deg"]
     judge(rows, fewer, None)
-    assert f"LOOK: rust, recorded, azimuth_deg (288 scenes): over 10% of all calls lost in ['{RECORDINGS[3]}']" in capsys.readouterr().out
+    looks = [line for line in capsys.readouterr().out.splitlines() if "LOOK" in line]
+    assert len(looks) == 2  # all calls, faint calls
+    assert all(f"recording {RECORDINGS[3]}" in line and RECORDINGS[0] not in line for line in looks)
 
 
 def test_each_channel_reading_must_pass_alone() -> None:
@@ -133,12 +178,28 @@ def test_a_longer_tail_fails() -> None:
     assert not judge(rows, changed(rows, 1.09, lambda row: row["azimuth_deg"] > limit), None)
 
 
-def test_losing_faint_calls_fails_even_when_others_are_gained() -> None:
+def failed_rules(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.startswith("FAIL")]
+
+
+def test_losing_faint_calls_fails_even_when_as_many_others_are_gained(capsys) -> None:
     rows, traded = scene_rows(), scene_rows()
-    for index, (old, new) in enumerate(zip(rows, traded)):
-        if index % 4 == 0:
+    for old, new in zip(rows, traded):
+        if old["seed"] % 100 == 0:
             del (new if old["snr_band"] == "faint" else old)["azimuth_deg"]
     assert not judge(rows, traded, None)
+    (failed,) = failed_rules(capsys.readouterr().out)
+    assert "faint calls localized" in failed
+
+
+def test_losing_calls_that_are_not_faint_fails(capsys) -> None:
+    rows, fewer = scene_rows(), scene_rows()
+    for row in fewer:
+        if row["seed"] % 100 == 0 and row["snr_band"] == "strong":
+            del row["azimuth_deg"]
+    assert not judge(rows, fewer, None)
+    (failed,) = failed_rules(capsys.readouterr().out)
+    assert "all calls localized" in failed
 
 
 def test_different_audio_or_missing_scenes_stop_the_comparison() -> None:

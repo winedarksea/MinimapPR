@@ -163,15 +163,32 @@ def test_fetch_extracts_archive_and_require_returns_extracted_dir(tmp_path, fetc
     extracted = faf.require_field_bundle("tiny")
     assert extracted == cache / "set"
     assert (extracted / "set" / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
-    # Fetching again keeps what a user added, but another archive replaces the old copy.
+    # Fetching again keeps what a user added. Another archive takes the folder's place, and the old one is kept.
     (extracted / "my_labels.csv").write_text("a", encoding="utf-8")
     assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
     assert (extracted / "my_labels.csv").exists()
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(payload_file, arcname="set/newer.bin")
     _write_bundle_manifest(manifest, archive, fetch_script.sha256_of_file(archive), cache_path="set.tar.gz", extract=True)
+    new_archive = cache / "set.tar.gz"
+    new_archive.write_bytes(archive.read_bytes())  # as after an update stopped before unpacking
+    with pytest.raises(pytest.skip.Exception, match="another version"):
+        faf.require_field_bundle("tiny")
     assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
-    assert sorted(path.name for path in (extracted / "set").iterdir()) == ["newer.bin"]
+    assert sorted(path.name for path in (faf.require_field_bundle("tiny") / "set").iterdir()) == ["newer.bin"]
+    assert (cache / "set.previous-1" / "my_labels.csv").read_text(encoding="utf-8") == "a"
+
+
+def test_unpacking_and_fetching_never_delete_what_is_in_the_way(fetch_script, dataset_bundle):
+    manifest, cache, root = dataset_bundle
+    folder, archive = root / "dataset" / "noise" / "first", root / "dataset" / "archives" / "set.tar"
+    for path in (folder / "notes.txt", archive):
+        path.parent.mkdir(parents=True)
+        path.write_text("mine", encoding="utf-8")
+    assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert (faf.require_field_bundle("tiny") / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
+    assert (folder.with_name("first.previous-1") / "notes.txt").read_text(encoding="utf-8") == "mine"
+    assert archive.with_name("set.tar.previous-1").read_text(encoding="utf-8") == "mine"
 
 
 def test_fetch_rejects_hash_mismatch(fetch_script, payload_file, bundle_env):
@@ -283,7 +300,7 @@ def test_dataset_bundle_unpacks_beside_the_other_dataset_files(fetch_script, dat
     neighbour.parent.mkdir(parents=True)
     neighbour.write_bytes(b"keep")
 
-    for _ in range(2):  # the second run replaces the unpacked copy
+    for _ in range(2):  # the second run changes nothing
         assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
     extracted = faf.require_field_bundle("tiny")
     assert extracted == root / "dataset" / "noise" / "first"

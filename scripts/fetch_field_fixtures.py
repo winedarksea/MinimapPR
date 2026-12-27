@@ -203,10 +203,21 @@ def is_unpacked(target: Path, archive_sha256: str) -> bool:
     return marker.is_file() and marker.read_text(encoding="utf-8") == archive_sha256
 
 
+def set_aside(path: Path) -> None:
+    """Rename what is in the way instead of deleting it: a person may have made or changed it."""
+    if not path.exists():
+        return
+    number = 1
+    while (kept := path.with_name(f"{path.name}.previous-{number}")).exists():
+        number += 1
+    os.rename(path, kept)
+    print(f"        kept the old {path.name} as {kept}")
+
+
 def extract_archive(archive: Path, archive_sha256: str, target: Path | None = None) -> Path:
-    """Unpack a verified archive via a staging dir + rename, replacing any older copy, so an
-    interrupted extraction never leaves a half-populated directory that looks complete.
-    A folder already unpacked from this archive stays as it is, with whatever was added to it."""
+    """Unpack a verified archive via a staging dir + renames, so an interrupted extraction never
+    leaves a half-populated directory that looks complete. A folder already unpacked from this
+    archive stays as it is, with whatever was added to it; any other is kept under a new name."""
     target = target or extracted_dir_for(archive)
     if is_unpacked(target, archive_sha256):
         return target
@@ -217,10 +228,7 @@ def extract_archive(archive: Path, archive_sha256: str, target: Path | None = No
         with tarfile.open(archive) as tar:
             tar.extractall(staged, filter="data")
         (staged / UNPACKED_MARKER).write_text(archive_sha256, encoding="utf-8")
-        if target.exists():
-            # First the marker: a removal cut short must not leave a folder that looks complete.
-            (target / UNPACKED_MARKER).unlink(missing_ok=True)
-            shutil.rmtree(target)
+        set_aside(target)
         os.replace(staged, target)
     return target
 
@@ -261,6 +269,7 @@ def fetch(bundles: list[dict], cache_dir: Path, only: list[str] | None) -> int:
                     print(f"FAILED  {bundle['name']}: {reason}", file=sys.stderr)
                     failures += 1
                     continue
+                set_aside(destination)
                 os.replace(staged, destination)
             print(f"fetched {bundle['name']} -> {destination}")
         if bundle.get("extract"):
