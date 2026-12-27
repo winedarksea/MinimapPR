@@ -43,6 +43,16 @@ outage only the new part is scanned, in a clip of at least
 `MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`, capped at half the scan
 interval and half the window). `t3t4_alarm` needs 12-15 s, so it still gets the whole
 window, and reports an alarm only if new audio is part of it.
+
+`t3t4_alarm` follows the clearest steady tone between 2.8 and 3.5 kHz
+(`MINIMAPPR_T3T4_TONE_BAND_LOW_HZ` / `_HIGH_HZ`) and needs three cadence cycles in the
+window. Its on/off threshold is a share of the pulse energy, never below the noise floor
+bound (`MINIMAPPR_T3T4_PULSE_LEVEL_RATIO`, default `0.4`; a half and a quarter of it are
+tried too), so an echo or a background that gets louder does not hide the pauses.
+It does not hear 520 Hz sounders, or tones above about 3.55 kHz. Its T4 template has
+0.5 s pulses and a 5 s cycle. CO alarms built to UL 2034 give four 0.1 s pulses, then a
+5 s pause: these are **not detected**.
+
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
   this is how the drone head rides YAMNet for free in every context where
