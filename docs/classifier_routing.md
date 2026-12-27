@@ -58,9 +58,12 @@ For the 0.5 s patterns the on/off threshold is a share of the pulse energy, neve
 noise floor bound (`MINIMAPPR_T3T4_PULSE_LEVEL_RATIO`, default `0.4`; a half and a quarter
 of it are tried too), so an echo or a background that gets louder does not hide the pauses.
 Three carbon monoxide groups span 12.3 s, so they always fit the 21 s window.
+The four clearest pulsing tones in the band are checked, so up to three other intermittent
+sounds, such as birds, do not hide an alarm at another pitch. The band's high edge must be
+below three times its low edge, because a frequency below the band serves as reference.
 
 Not detected: 520 Hz sounders; a carbon monoxide alarm after its first four minutes, when
-the pause may grow to 60 s; a smoke alarm that sounds only three cycles and stops.
+the pause may grow to 60 s; an alarm of fewer than three full cycles within one window.
 
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
