@@ -56,7 +56,8 @@ The phones chirp to measure their distances and keep their clocks in step, so th
   (`FieldSessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds`) and offers "Try again". A connection lost later is
   retried until you stop. Cancel returns to Join with what you typed.
 - **Relay.** The app has no relay built in. "Set up relay" on Host and Join, or Settings, takes the address of a
-  [field-relay-worker](../field-relay-worker/). For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
+  [field-relay-worker](../field-relay-worker/). Going back saves what you typed, or says why it cannot.
+  For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
 
 ## Permissions
 

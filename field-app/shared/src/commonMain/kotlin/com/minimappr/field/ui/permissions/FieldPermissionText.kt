@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.permissions
 
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.permissions.FieldPermissionStanding
 import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.ui.WI_FI
@@ -24,17 +25,24 @@ object FieldPermissionText {
         FieldRuntimePermission.MOTION -> "Physical activity"
     }
 
-    fun purpose(permission: FieldRuntimePermission): String = when (permission) {
+    /** [reportedSounds]: what the run, or the next one, reports; only some kinds raise an alert. */
+    fun purpose(permission: FieldRuntimePermission, reportedSounds: Set<FieldReportableSoundCategory> = emptySet()): String = when (permission) {
         FieldRuntimePermission.MICROPHONE ->
             "Field listens through the microphone to name the sounds around you. When you listen solo, the sound stays on this phone."
         FieldRuntimePermission.NOTIFICATIONS ->
-            "Shows the latest sound, alerts for drones and gunshots, and a Stop button while the screen is off. Listening works without it."
+            "Shows the latest sound${alertsText(reportedSounds)} and a Stop button while the screen is off. Listening works without it."
         FieldRuntimePermission.LOCATION ->
             "Marks birds that are unusual where you are. In a session, the host also gets this phone's position and works out where the group is. " +
                 "Approximate is enough to mark birds. Listening works without it."
         FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a $WI_FI session."
         FieldRuntimePermission.MOTION ->
             "Lets a session tell walking from handling the phone, so it knows when a phone has moved. The session works without it."
+    }
+
+    private fun alertsText(reportedSounds: Set<FieldReportableSoundCategory>): String {
+        val alerting = listOf(FieldReportableSoundCategory.DRONE to "drones", FieldReportableSoundCategory.GUNSHOT_EXPLOSION to "gunshots")
+            .filter { (category, _) -> category in reportedSounds }.map { (_, name) -> name }
+        return if (alerting.isEmpty()) "" else ", alerts for ${alerting.joinToString(" and ")},"
     }
 
     /** Title of the screen a waiting start shows. */
