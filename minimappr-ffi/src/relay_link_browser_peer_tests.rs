@@ -24,7 +24,7 @@ const LIMITS: SessionRelayLimits = SessionRelayLimits {
 fn welcome(peer_id: u32, role: RelayRole, connected_peer_ids: Vec<u32>) -> String {
     let usage = SessionUsageCounters::default();
     let resume_token = "resume".into();
-    RelayControlNotice::Welcome { peer_id, role, resume_token, host_peer_id: Some(HOST), usage, limits: LIMITS, connected_peer_ids }.to_json()
+    RelayControlNotice::Welcome { peer_id, role, resume_token, host_peer_id: Some(HOST), usage, limits: LIMITS, connected_peer_ids: Some(connected_peer_ids) }.to_json()
 }
 
 fn host_with_a_page() -> (FieldRelayLink, RelayClientSession) {
@@ -96,4 +96,30 @@ fn a_phone_next_to_a_page_still_gets_everything() {
         assert!(send(&host, None).is_some() && send(&host, Some(PHONE)).is_some());
     }
     assert_eq!(host.status().envelopes_withheld_from_browsers, 0);
+}
+
+/// Seen on a phone: the host's socket dropped while nobody had joined yet.
+#[test]
+fn a_host_that_was_alone_when_it_reconnected_still_withholds_from_a_page() {
+    let (host, mut page) = host_with_a_page();
+    host.on_socket_closed(0);
+    host.on_socket_opened();
+    host.on_text_frame(welcome(HOST, RelayRole::Host, Vec::new()));
+    host.on_text_frame(RelayControlNotice::PeerJoined { peer_id: PAGE, role: RelayRole::Node }.to_json());
+    page_says_something(&mut page, &host);
+    assert!(send(&host, None).is_some(), "the answer to the page");
+    assert_eq!(send(&host, None), None);
+}
+
+/// An older relay leaves the list out: a phone may have stayed connected.
+#[test]
+fn a_host_that_reconnected_through_an_older_relay_withholds_nothing() {
+    let (host, mut page) = host_with_a_page();
+    host.on_socket_closed(0);
+    host.on_socket_opened();
+    let mut older: serde_json::Value = serde_json::from_str(&welcome(HOST, RelayRole::Host, Vec::new())).unwrap();
+    older.as_object_mut().unwrap().remove("connected_peer_ids").expect("this relay lists them");
+    host.on_text_frame(older.to_string());
+    page_says_something(&mut page, &host);
+    assert!((0..3).all(|_| send(&host, None).is_some()));
 }

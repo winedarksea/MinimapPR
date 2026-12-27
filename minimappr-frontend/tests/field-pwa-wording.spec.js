@@ -30,7 +30,9 @@ const ONE_HOUR_MILLISECONDS = 3_600_000;
 const MICROPHONE_GIVES_UP_MILLISECONDS = 45_000;
 // Above RELAY_REFUSES_A_SOUND_WITHIN_MILLISECONDS.
 const SOUND_PASSED_TIMEOUT_MILLISECONDS = 20_000;
-const CODE_RUNS_OUT_AFTER_MILLISECONDS = 6_000;
+const ONE_MINUTE_MILLISECONDS = 60_000;
+// Time for the page to look at its clocks again.
+const CLOCK_SETTLE_MILLISECONDS = 2_000;
 // `minimappr_relay_wire::relay_frame`: version, then kind.
 const RELAY_FRAME_KIND_OFFSET = 1;
 const RELAY_FRAME_KIND_SEALED = 1;
@@ -252,24 +254,50 @@ test("a dropped heartbeat raises no alarm, a dropped sound does until later soun
   await context.close();
 });
 
-test("a join code that has run out says so, and a new one takes its place", async ({ browser }) => {
+// Tests move the page's two clocks; a phone's time of day may be wrong from
+// the start, and `performance.now` may stand still while it sleeps.
+async function pageWithMovableClocks(browser, timeOfDayErrorMilliseconds) {
   const context = await browser.newContext({ serviceWorkers: "block" });
+  await context.addInitScript((error) => {
+    window.clockShift = { timeOfDay: error, pageClock: 0 };
+    const timeOfDay = Date.now.bind(Date);
+    const pageClock = performance.now.bind(performance);
+    Date.now = () => timeOfDay() + window.clockShift.timeOfDay;
+    performance.now = () => pageClock() + window.clockShift.pageClock;
+  }, timeOfDayErrorMilliseconds);
   const page = await context.newPage();
-  await page.route("**/v1/sessions", async (route) => {
-    const response = await route.fetch();
-    const created = await response.json();
-    created.join_code.expires_at_unix_ms = Date.now() + CODE_RUNS_OUT_AFTER_MILLISECONDS;
-    await route.fulfill({ response, json: created });
-  });
   await page.goto(`${stack.pageOrigin}/`);
-  const firstCode = await hostSession(page);
-  const notice = page.getByTestId("session-notice");
-  await expect(notice).toContainText("join code has run out", soon);
-  await expect(page.getByTestId("join-code")).toHaveText("");
-  await expect(page.getByTestId("connection-badge")).toHaveText("Relay online");
-  await page.getByTestId("new-join-code").click();
-  await expect(page.getByTestId("join-code")).toHaveText(/^[A-Z0-9]{4}-\d{6}$/, soon);
-  await expect(page.getByTestId("join-code")).not.toHaveText(firstCode);
-  await expect(notice).toHaveCount(0);
-  await context.close();
-});
+  const pass = (minutes, { asleep }) =>
+    page.evaluate(
+      ([milliseconds, isAsleep]) => {
+        window.clockShift.timeOfDay += milliseconds;
+        if (!isAsleep) window.clockShift.pageClock += milliseconds;
+      },
+      [minutes * ONE_MINUTE_MILLISECONDS, asleep],
+    );
+  return { context, page, pass };
+}
+
+for (const [clock, minutesOff] of [["right", 0], ["14 minutes ahead", 14], ["an hour behind", -60]]) {
+  test(`a join code runs out after its 15 minutes on a phone whose clock is ${clock}, and a new one takes its place`, async ({ browser }) => {
+    const { context, page, pass } = await pageWithMovableClocks(browser, minutesOff * ONE_MINUTE_MILLISECONDS);
+    const firstCode = await hostSession(page);
+    const notice = page.getByTestId("session-notice");
+    await pass(4, { asleep: false });
+    await pass(9, { asleep: true });
+    await page.waitForTimeout(CLOCK_SETTLE_MILLISECONDS);
+    await expect(page.getByTestId("join-code")).toHaveText(firstCode);
+    await expect(notice).toHaveCount(0);
+
+    await pass(3, { asleep: true });
+    await expect(notice).toContainText("join code has run out", soon);
+    await expect(page.getByTestId("join-code")).toHaveText("");
+    await expect(page.getByTestId("connection-badge")).toHaveText("Relay online");
+    await page.getByTestId("new-join-code").click();
+    await expect(page.getByTestId("join-code")).toHaveText(/^[A-Z0-9]{4}-\d{6}$/, soon);
+    await expect(page.getByTestId("join-code")).not.toHaveText(firstCode);
+    await page.waitForTimeout(CLOCK_SETTLE_MILLISECONDS);
+    await expect(notice).toHaveCount(0);
+    await context.close();
+  });
+}

@@ -120,7 +120,8 @@ impl RelayLinkState {
         match event {
             RelayClientEvent::Connected { host_peer_id, resumed, connected_peer_ids, .. } => {
                 self.host_present = is_host || host_peer_id.is_some();
-                self.browser_peers.on_connected(&connected_peer_ids);
+                self.browser_peers.on_connected(connected_peer_ids.as_deref());
+                let connected_peer_ids = connected_peer_ids.unwrap_or_default();
                 events.push(FieldRelayLinkEvent::Connected { resumed, host_present: self.host_present, connected_peer_ids });
                 events.extend(self.maybe_start_joiner_exchange(true));
             }

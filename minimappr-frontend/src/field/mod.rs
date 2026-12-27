@@ -12,6 +12,7 @@ mod field_results;
 mod field_signals;
 mod group_coverage;
 mod heard_age;
+mod join_code_life;
 mod join_code_state;
 mod joiner_key_exchange;
 mod page_announcement;
