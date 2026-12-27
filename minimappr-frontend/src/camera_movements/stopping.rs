@@ -10,8 +10,13 @@ use std::collections::HashMap;
 
 /// A Stop can reach the server before the movement it is meant for, or get lost.
 const STOP_REPEAT_MS: u32 = 1_000;
+/// The server gives the camera 1.5 s. The first Stop may be lost, so the second follows soon; after
+/// each one without an answer the page waits longer, or it would never hear from a slow server.
+const STOP_ANSWER_LIMITS_MS: [u32; 3] = [1_800, 3_600, 7_000];
 /// With `STOP_REPEAT_MS`, longer than an action can take (`ACTION_TIMEOUT_MS` in `api/alert_actions.rs`).
 pub(super) const MAX_STOP_ATTEMPTS: u32 = 180;
+/// Browsers may end a wait a little early.
+const TIMER_TOLERANCE_MS: u32 = 20;
 /// Between the answer to a Stop and the next Stop, for the server to accept a held move.
 const TIME_FOR_WAITING_MOVE_MS: u32 = 600;
 /// A line does not vanish at once, or a further press on Stop would hit what lies below it.
@@ -147,12 +152,19 @@ impl CameraMovements {
     /// An unanswered one is given up, but if the server has it, it stops the camera all the same.
     async fn send_until_stopped(self, camera_id: String, number: u32, hold_id: Option<String>, max_attempts: u32) {
         let needs_another = || self.board.with_untracked(|board| board.needs_another_stop(&camera_id, number));
+        let mut unanswered_count = 0;
         for attempt in 1..=max_attempts {
             if attempt > 1 {
                 self.with_requests(&camera_id, StopRequests::begin);
             }
             let sent_ms = monotonic_ms();
-            let answer = stop_ptz_node(&camera_id, hold_id.as_deref()).await;
+            let limit_ms = STOP_ANSWER_LIMITS_MS[unanswered_count.min(STOP_ANSWER_LIMITS_MS.len() - 1)];
+            let answer = stop_ptz_node(&camera_id, hold_id.as_deref(), limit_ms).await;
+            let answered_after_ms = (monotonic_ms() - sent_ms) as u32;
+            // Not for an error or a refused connection: those come at once.
+            if answered_after_ms + TIMER_TOLERANCE_MS >= limit_ms {
+                unanswered_count += 1;
+            }
             let is_move_waiting = self.with_requests(&camera_id, |requests| {
                 requests.is_open = false;
                 requests.is_move_waiting
@@ -163,7 +175,7 @@ impl CameraMovements {
             if !needs_another() {
                 break;
             }
-            let until_repeat_ms = STOP_REPEAT_MS.saturating_sub((monotonic_ms() - sent_ms) as u32);
+            let until_repeat_ms = STOP_REPEAT_MS.saturating_sub(answered_after_ms);
             let least_ms = if is_move_waiting { TIME_FOR_WAITING_MOVE_MS } else { 0 };
             TimeoutFuture::new(until_repeat_ms.max(least_ms)).await;
             if !needs_another() {

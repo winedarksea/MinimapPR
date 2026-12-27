@@ -626,7 +626,7 @@ Owns: `src/panels/alerts.rs`, `src/panels/alert_audio.rs`, `src/audio/detection_
 - For a Stop elsewhere (camera panel) use `<StopCameraButton camera_id camera_name text on_press?>` and `stop_state(camera_id)`: the same path, with "Stop not confirmed: …" after 1.8 s without an answer.
 - A held move button: `start_held_move` and `release_held_move` (`held_move.rs`). The move is sent between two Stops; the Stop gives way only when the server has accepted the move, and wins when a further Stop was due before that.
 
-**Requests during a Stop.** All requests of the page go through `request-guard.js` (it wraps `fetch`). Each has a limit. While a camera is being stopped, reads (GET) give up their connections and go on one at a time, because a browser has about six connections to the server; Stop goes first. Writes are not cut off.
+**Requests during a Stop.** All requests of the page go through `request-guard.js` (it wraps `fetch`). Each has a limit. While a camera is being stopped, reads (GET) give up their connections and go on up to three at a time, less one for each open write, because a browser has about six connections to the server; a read without an answer after 2 s makes room for one that waits. Stop goes first. Writes are not cut off.
 
 `PATCH /api/v1/alerts/{id}` refuses `action_failed` (422): only the server knows what became of a rule's action.
 

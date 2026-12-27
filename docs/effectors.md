@@ -317,7 +317,8 @@ in between and nobody knows how it went. Rows are deleted after `retention_alert
 **In the browser.** *Actions* on an alert card asks for the list when it is opened, not with each poll.
 While a camera request runs, or nobody knows how it ended, a strip over every page names the camera and
 has its *Stop*, whatever list or page is open. Stop is sent at once and repeated each second until it is
-confirmed and the request has ended. A Stop without an answer is given up after 1.8 s, the next is sent, and
+confirmed and the request has ended. A Stop without an answer is given up after 1.8 s,
+the second after 3.6 s, later ones after 7 s; then the next is sent, and
 the strip says "Stop not confirmed" and why; one that the server already has still counts. A held move button
 ends the repeats only when the server has accepted the move.
 Until then no other action can be started for

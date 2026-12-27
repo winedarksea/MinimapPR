@@ -218,7 +218,7 @@ test("a Stop without an answer is given up, repeated, and called not confirmed",
   await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
   await stopButton(page).click();
   await expect(strip(page)).toContainText("Stop not confirmed: no answer within 1.8 s. Sending it again.", { timeout: 6_000 });
-  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(4);
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(2);
   undo();
   api.override(STOP, { json: { status: "COMPLETED" } });
   await expect(strip(page)).toContainText("Stop confirmed.");
@@ -300,7 +300,7 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   await stop.click();
   await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer within 1.8 s", { timeout: 6_000 });
   await expect(stopButton(page, camera.id)).toBeVisible();
-  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(4);
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(2);
   // The other half: letting go of a move button.
   const releases = () => api.requestsTo(STOP).filter((request) => request.body.hold_id);
   const up = page.locator(".ptz-pad").getByRole("button", { name: "Look up" });
@@ -308,7 +308,7 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   await page.mouse.down();
   await expect.poll(() => api.requestsTo("POST /api/v1/nodes/:id/effector/move").length).toBeGreaterThan(0);
   await page.mouse.up();
-  await expect.poll(() => releases().length, { timeout: 12_000 }).toBeGreaterThan(2);
+  await expect.poll(() => releases().length, { timeout: 15_000 }).toBeGreaterThan(2);
   await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer");
 });
 

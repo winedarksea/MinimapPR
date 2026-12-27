@@ -8,10 +8,6 @@ use gloo_net::http::Request;
 const ACTION_TIMEOUT_MS: u32 = 150_000;
 /// While a button is held the next renewal waits for the answer to the last one.
 const HELD_MOVE_TIMEOUT_MS: u32 = 10_000;
-/// The server gives the camera 1.5 s. After this the next Stop is sent (`camera_movements`), so
-/// that no more than 2 s pass between two.
-const STOP_TIMEOUT_MS: u32 = 1_800;
-
 /// Slew a registered camera at a track's current position.
 pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), String> {
     let encoded = js_sys::encode_uri_component(node_id)
@@ -36,9 +32,9 @@ pub async fn move_ptz_node(node_id: &str, direction: &str, speed: &str, hold_id:
 }
 
 /// One request. `camera_movements` repeats it until it is confirmed; use that in views.
-pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>) -> Result<(), String> {
+pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>, limit_ms: u32) -> Result<(), String> {
     let body = serde_json::json!({ "hold_id": hold_id });
-    ptz_action_within(STOP_TIMEOUT_MS, &effector_url(node_id, "stop"), &body).await.map(|_| ())
+    ptz_action_within(limit_ms, &effector_url(node_id, "stop"), &body).await.map(|_| ())
 }
 
 /// Turn the camera so this point of its picture is in the middle.

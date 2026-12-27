@@ -134,12 +134,51 @@ for (const [name, focus] of [
   });
 }
 
+test("a slow server's answer to a Stop is waited for", async ({ page, open, api, scene }) => {
+  // The camera has stopped, but the answer takes longer than the first wait.
+  const server = await openCamera({ page, open, api, scene }, { stop: { ...COMPLETED, delayMs: 2_500 } });
+  await panelStop(page).click();
+  await expect(strip(page)).toContainText("Stop not confirmed: no answer within 1.8 s");
+  await expect(strip(page)).toHaveCount(0, { timeout: 10_000 });
+  expect(server.count("stop")).toBe(2);
+  // A new press starts with the short wait again.
+  await panelStop(page).click();
+  await expect.poll(() => server.count("stop")).toBe(4);
+  const [first, second] = server.requests.slice(-2);
+  expect(second.atMs - first.atMs).toBeLessThan(3_000);
+});
+
+for (const [address, shown] of [
+  ["/cop", (page) => page.locator("#cop-alert-alert-open")],
+  ["/review", (page) => page.getByText("Loading the queue…")],
+  ["/settings/nodes", (page) => page.getByText("orchard").first()],
+  ["/audio", (page) => page.getByRole("heading").first()],
+]) {
+  test(`a read that hangs while a Stop is unconfirmed does not hold up ${address}`, async ({ page, open, api, scene }) => {
+    await openCamera({ page, open, api, scene }, { stop: REFUSED });
+    let hungCount = 0;
+    api.override("GET /api/v1/slow-read", () => { hungCount += 1; return new Promise(() => {}); });
+    await panelStop(page).click();
+    await expect(strip(page)).toContainText("Stop not confirmed");
+    await page.evaluate(() => { fetch("/api/v1/slow-read").catch(() => {}); });
+    await expect.poll(() => hungCount).toBeGreaterThan(0);
+    await goTo(page, address);
+    // Longer than the limit of a poll.
+    await page.waitForTimeout(13_000);
+    await expect(page.getByText(/no answer within 10 s|No data from the server/)).toHaveCount(0);
+    if (address === "/review") await expect(shown(page)).toHaveCount(0);
+    else await expect(shown(page)).toBeVisible();
+    await expect(strip(page)).toContainText("Stop not confirmed: The camera did not answer. Sending it again.");
+  });
+}
+
 /** Not intercepted: only then does the browser share its connections between the requests. */
 test("with a server that does not answer, each Stop leaves the browser at once", async ({ browser }) => {
   test.setTimeout(120_000);
   const api = new ApiDouble(loadScene());
   const offer = (id, name) => ({ action: "point_camera", destination: "camera", label: "Point camera", target_id: id, target_name: name, available: true });
   const stops = [];
+  const pressedAtMs = {};
   let isHung = false;
   const server = await startStaticServer({
     bundleDirectory: path.resolve(process.env.UX_BUNDLE_DIR || path.join(__dirname, "..", "..", "dist-check")),
@@ -175,6 +214,7 @@ test("with a server that does not answer, each Stop leaves the browser at once",
     await page.waitForTimeout(8_000);
     for (const [id, camera] of [["cam-1", "Barn camera"], ["cam-2", "Gate camera"], ["cam-1", "Barn camera"], ["cam-2", "Gate camera"]]) {
       const pressedMs = Date.now();
+      pressedAtMs[id] = pressedMs;
       await page.getByRole("button", { name: `Stop ${camera}`, exact: true }).click();
       await expect.poll(() => stops.some((stop) => stop.atMs >= pressedMs && stop.url.includes(id)), { timeout: 15_000 }).toBe(true);
       expect(stops.find((stop) => stop.atMs >= pressedMs && stop.url.includes(id)).atMs - pressedMs).toBeLessThan(1_000);
@@ -182,7 +222,10 @@ test("with a server that does not answer, each Stop leaves the browser at once",
     await page.waitForTimeout(10_000);
     for (const id of ["cam-1", "cam-2"]) {
       const times = stops.filter((stop) => stop.url.includes(id)).map((stop) => stop.atMs);
-      expect(Math.max(...times.slice(1).map((at, index) => at - times[index]))).toBeLessThan(2_200);
+      // The first repeat of the last press follows soon; later ones wait longer for the answer.
+      const last = times.findLastIndex((at) => pressedAtMs[id] <= at && at < pressedAtMs[id] + 1_000);
+      expect(times[last + 1] - times[last]).toBeLessThan(2_200);
+      expect(Math.max(...times.slice(1).map((at, index) => at - times[index]))).toBeLessThan(7_500);
     }
     expect(Math.max(...stops.map((stop) => stop.openForCamera))).toBeLessThanOrEqual(1);
   } finally {
