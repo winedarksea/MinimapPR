@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from minimappr.core.effectors.base import ExecutionResult
@@ -11,6 +12,7 @@ from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.ptz_runtime import PtzRuntime, ptz_spec_from_node_row
 from minimappr.core.effectors.reolink_http import PtzDirection
+from minimappr.core.effectors.requesting_page import requesting_page
 from minimappr.models import Vec3
 
 MANUAL_SPEEDS: dict[str, int] = {"slow": 2, "normal": 10, "fast": 24}
@@ -52,10 +54,14 @@ class PtzManualControlMixin:
             return "camera_height_unknown"
         return (east_m, north_m, runtime.spec.position_m[2] - runtime.spec.height_above_ground_m)
 
-    async def stop_movement(self, node_id: str, *, hold_id: str | None = None) -> ExecutionResult:
+    async def stop_movement(
+        self, node_id: str, *, hold_id: str | None = None, press_id: str | None = None
+    ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
+        if press_id is not None and self._is_repeat_after_newer_move(runtime, press_id):
+            return _rejected("superseded")
         runtime.cancel_home_return()
         driver = runtime.driver
         result = await self._movements.stop(
@@ -66,6 +72,15 @@ class PtzManualControlMixin:
         )
         self._refresh_status_in_background(runtime)
         return result
+
+    def _is_repeat_after_newer_move(self, runtime: PtzRuntime, press_id: str) -> bool:
+        """The first copy of a press always stops, also when the ones before it got lost."""
+        first_arrival = self._stop_presses.earlier_arrival(
+            (runtime.spec.id, press_id), arrival=self.next_arrival(), now=time.monotonic()
+        )
+        return first_arrival is not None and runtime.movement.is_moved_for_another_page(
+            since_arrival=first_arrival, page=requesting_page.get()
+        )
 
     async def hold_to_move(
         self, node_id: str, direction: PtzDirection, *, speed: str, hold_id: str, permit: MovementPermit | None = None

@@ -8,17 +8,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from minimappr.api.request_state import require_state
+from minimappr.api.requesting_page import remember_requesting_page
 from minimappr.core.alert_actions.camera_handler import CameraAlertActions
 from minimappr.core.alert_actions.follow_handler import CameraFollowAction
 from minimappr.core.alert_actions.home_assistant_handler import HomeAssistantAlertActions
 from minimappr.core.alert_actions.service import AlertActionService
 
-alert_action_router = APIRouter()
+alert_action_router = APIRouter(dependencies=[Depends(remember_requesting_page)])
 
 _SERVICE_STATE_ATTRIBUTE = "alert_action_service"
 

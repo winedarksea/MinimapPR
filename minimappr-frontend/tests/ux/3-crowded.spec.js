@@ -163,6 +163,70 @@ for (const [viewport, cameras] of [[WITH_KEYBOARD, 3], [ON_ITS_SIDE, 3], [SHORTE
   });
 }
 
+test("a warning that comes while the list is scrolled has a mark on the switcher", async ({ page, open, api }) => {
+  test.slow();
+  await page.setViewportSize(ON_ITS_SIDE);
+  await open("/cop");
+  await show(page, "Birds & calls");
+  const workspace = page.locator(".cop-workspace");
+  await expect(row(page, "detection", "call-0")).toBeVisible();
+  await workspace.evaluate((element) => element.scrollTo(0, 200));
+  const boxes = () => switcher(page).getByRole("button").evaluateAll((buttons) => buttons.map((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [x, y, width, height].map(Math.round);
+  }));
+  const before = await boxes();
+  const shown = panelButton(page, "Birds & calls");
+  await expect(shown).toHaveAccessibleName("Birds & calls");
+  api.override("GET /api/v1/cop/status", BUSY);
+  await expect(shown).toHaveAccessibleName(/warning above: Not everything here is up to date/, { timeout: 60_000 });
+  await expect(page.locator(".panel-switcher-warning")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".panel-switcher-warning")).toHaveCount(1);
+  expect(await boxes()).toEqual(before);
+  await shown.tap();
+  await expectReachable(page.getByRole("status", { name: "Warnings" }).getByText("Not everything here is up to date"));
+  await expect(page.locator(".panel-switcher-warning")).toHaveCount(0);
+  await expect(shown).toHaveAccessibleName("Birds & calls");
+});
+
+for (const viewport of [WITH_KEYBOARD, PHONE]) {
+  test(`a panel is where it was left after a visit to another page at ${inWords(viewport)}`, async ({ page, open }) => {
+    await page.setViewportSize(viewport);
+    await open("/cop");
+    await show(page, "Birds & calls");
+    await expect(row(page, "detection", "call-0")).toBeVisible();
+    const list = ".workspace-dock-right > .workspace-dock-sections";
+    const last = page.locator(`${list} .workspace-drawer-header`).last();
+    await last.scrollIntoViewIfNeeded();
+    const scrolled = await page.locator(`.cop-workspace, ${list}`).evaluateAll((elements) => elements.map((element) => element.scrollTop));
+    expect(Math.max(...scrolled)).toBeGreaterThan(50);
+    const place = async () => Math.round((await last.boundingBox()).y);
+    const before = await place();
+    const primary = page.getByRole("navigation", { name: "Primary" });
+    await primary.getByRole("link", { name: /Review/ }).tap();
+    await expect(page.locator(".detection-review-actions")).toBeVisible();
+    await primary.getByRole("link", { name: /Live/ }).tap();
+    await expect(last).toBeInViewport({ ratio: 0.95 });
+    await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThan(3);
+  });
+}
+
+test("a finger can scroll the Stop buttons without stopping a camera", async ({ page, open, api, scene, context }) => {
+  serveFollowingCameras(api, scene, 12);
+  await open("/cop");
+  const lines = page.locator(".camera-strip-lines");
+  await expect(lines).toBeVisible();
+  const box = await lines.boundingBox();
+  const finger = await context.newCDPSession(page);
+  const x = box.x + box.width - 14;
+  const touch = (type, y) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x, y }] });
+  await touch("touchStart", box.y + box.height - 10);
+  for (const part of [0.75, 0.5, 0.25, 0.1]) await touch("touchMove", box.y + box.height * part);
+  await touch("touchEnd");
+  await expect.poll(() => lines.evaluate((element) => element.scrollTop)).toBeGreaterThan(20);
+  expect(stoppedCameras(api)).toEqual([]);
+});
+
 test("the menu of a place opens on a phone on its side with three cameras", async ({ page, open, api, scene }) => {
   test.slow();
   await page.setViewportSize(ON_ITS_SIDE);
@@ -231,6 +295,25 @@ for (const viewport of [{ width: 844, height: 390 }, PIXEL_ON_ITS_SIDE, { width:
 
 test.describe("with a mouse", () => {
   test.use({ hasTouch: false, isMobile: false });
+  for (const count of [2, 4]) {
+    test(`${count} unconfirmed Stops at 844 × 390: each Stop, or one for all, is in view`, async ({ page, open, api, scene }) => {
+      test.slow();
+      await page.setViewportSize({ width: 844, height: 390 });
+      serveFollowingCameras(api, scene, count);
+      api.override("POST /api/v1/nodes/:id/effector/stop", BUSY);
+      await open("/cop");
+      const stopAll = page.getByRole("button", { name: `Stop all ${count} cameras` });
+      await expectReachable(stopAll);
+      await stopAll.click();
+      await expect(strips(page).getByText(/Stop not confirmed/)).toHaveCount(count);
+      await expectReachable(stopAll);
+      expect([...new Set(stoppedCameras(api))].sort()).toEqual(followingCameras(count));
+      const last = stopOf(page, `cam-${count}`);
+      await last.scrollIntoViewIfNeeded();
+      await expectReachable(last);
+    });
+  }
+
   test("a low window of 844 × 390 keeps its docks", async ({ page, open }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await open("/cop");
