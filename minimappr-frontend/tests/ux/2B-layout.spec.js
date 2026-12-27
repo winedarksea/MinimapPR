@@ -245,7 +245,7 @@ test("a failing cleanup step is said beside the retention times", async ({ page,
 
 for (const [name, problem] of [
   ["a broken retention policy", "data/retention_policy.json is not a valid retention policy: line 1"],
-  ["an unknown key in it", "data/retention_policy.json has unknown keys, which are ignored: 'lable' in the match of rule 'k'"],
+  ["an unknown key in the retention policy", "data/retention_policy.json has unknown keys, which are ignored: 'lable' in the match of rule 'k'"],
 ]) test(`${name} says what is kept back`, async ({ page, open, api }) => {
   api.override(DIAGNOSTICS, { json: { housekeeping: { steps: {
     "retention policy file": step({ is_failing: true, last_error: `CleanupPolicyError: ${problem}` }),
