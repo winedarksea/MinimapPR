@@ -11,6 +11,9 @@
   let _parkedContainer = null;
   let _parkedContainerOriginalId = null;
   let _parkedReattachObserver = null;
+  // Set while the heatmap page has the map (`map-heatmap-page.js`).
+  let _heatmapPage = null;
+  let _liveMapHasNoCamera = false;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
   let _copHighlightData = { type: "FeatureCollection", features: [] };
@@ -403,6 +406,8 @@
 
   function tryReattachParkedMap() {
     const container = mapContainer();
+    // The heatmap page takes the map itself, without the live map's markers.
+    if (container?.dataset?.mapPage === "heatmap") return false;
     if (!canReattachParkedMap(_map, container, _containerId, _parkedContainer, _parkedContainerOriginalId)) {
       return false;
     }
@@ -456,10 +461,35 @@
     parkExistingMap(true);
   }
 
+  // Either page may be built before the other is taken down, so both ways lead through here.
+  function closeHeatmapPage() {
+    if (!_heatmapPage) return;
+    clearHeatmap();
+    _liveMapHasNoCamera = !_heatmapPage.end();
+    _heatmapPage = null;
+    parkExistingMap(false);
+  }
+
+  function initHeatmapPage(lat, lon, zoom) {
+    const map = ensureMap();
+    const camera = map && !_liveMapHasNoCamera ? { center: map.getCenter(), zoom: map.getZoom() } : null;
+    placeMap(lat, lon, zoom);
+    if (ensureMap()) _heatmapPage = globalThis.mapHeatmapPage.show(_map, camera);
+  }
+
   function init(lat, lon, zoom) {
+    closeHeatmapPage();
+    placeMap(lat, lon, zoom);
+    if (_liveMapHasNoCamera && ensureMap()) _map.jumpTo({ center: [lon, lat], zoom });
+    _liveMapHasNoCamera = false;
+  }
+
+  function placeMap(lat, lon, zoom) {
     installProtocol();
-    const container = mapContainer();
     if (!globalThis.maplibregl) return;
+    // The page that had the map took it along when it went: from the parking lot it comes back.
+    if (ensureMap() && !elementIsLiveInDocument(_map.getContainer())) parkExistingMap(false);
+    const container = mapContainer();
     if (!container) {
       if (!ensureMap()) startMapInParkingLot(lat, lon, zoom);
       return;
@@ -1576,7 +1606,7 @@
   }
 
   globalThis.mapInterop = {
-    init, disposeCopMap, resize, invalidateMapSize: resize, panTo, flyTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, panTo, flyTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,
