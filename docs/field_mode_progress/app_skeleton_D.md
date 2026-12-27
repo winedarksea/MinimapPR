@@ -99,10 +99,10 @@ SESSION_PICTURE {"self_node_id":N,"session_time_ns":T|null,"host_node_id":N,"eve
 
 1. Install with `adb install -r -g` (this keeps the pushed model; run `field-app/scripts/push_birdnet_model.sh <serial>` after any uninstall), then wake both screens.
 2. Host phone: open the app. On Home, check that the readiness card is all OK and note "Type on the other phone: ip:47480". Tap **Host a session**.
-3. Other phone: tap its NSD entry under "Hosts on this network", or type the ip:port and tap **Join by address**. The scripted route is unchanged: `--es mode session --es session_role host|join [--es host_address ip:port]`.
+3. Other phone: tap its NSD entry under "Hosts on this network", or type the ip:port and tap **Join by address**. Scripted (debug build): `adb shell am start -n com.minimappr.field/.android.debug.ScriptLaunchActivity --es mode session --es session_role host|join [--es host_address ip:port]`.
 4. Both phones switch to Live. Wait for "Clock: aligned" and a baseline. Play calls (`scripts/field_app/play_test_calls.py`) and pull with `score_session.py`, which reads the SESSION_PICTURE line.
 5. While it runs, watch the dumpsys `seam` block: if `windows_on_duty` stays 0, the rota or mic-only latch is wrong; if `detections_reported` > 0 but there are no bearings, the clips or the couple step are the problem.
-6. Solo: **Listen solo** on Home, or `--es mode capture`.
+6. Solo: **Listen solo** on Home, or the same `am start` with `--es mode capture`.
 
 ## Open items
 

@@ -5,16 +5,11 @@ use super::classifier_scores::{ClassifierScore, ClassifierScoreEvidence};
 use super::detection_record::{AudioQuality, Detection, DetectionRecordLoad};
 use super::review_request::person_decision_text;
 use crate::event_text::{id_score_text, percent_text};
+use crate::shown_time::ShownTime;
 use crate::state::AppState;
 use leptos::prelude::*;
 
 const NOT_RECORDED_TEXT: &str = "Not recorded";
-
-fn fmt_ts_ns(ns: i64) -> String {
-    let ms = (ns as f64) / 1e6;
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
-    d.to_iso_string().as_string().unwrap_or_default()
-}
 
 #[component]
 pub(super) fn DetectionMetaPanel(
@@ -48,7 +43,7 @@ fn detection_facts(detection: Detection, decision: Memo<String>) -> impl IntoVie
         <h3>"Metadata"</h3>
         <dl class="audio-meta-dl">
             <dt>"Event"</dt><dd><code>{detection.event_id}</code></dd>
-            <dt>"Timestamp"</dt><dd>{fmt_ts_ns(detection.timestamp_ns)}</dd>
+            <dt>"Heard"</dt><dd><ShownTime time_ns=Some(detection.timestamp_ns) /></dd>
             <dt>"Node"</dt><dd>{or_not_recorded(detection.source_node_id)}</dd>
             <dt>"Model label"</dt>
             <dd>

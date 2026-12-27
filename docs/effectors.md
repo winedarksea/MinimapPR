@@ -86,7 +86,8 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   It answers `superseded` when a newer move began before the camera confirmed the Stop.
 - **A page repeats its Stop** until it is answered. All copies of one press have the same `press_id`, and each page
   names itself in the header `X-Minimappr-Page`. If another page or program moves the camera since the first copy
-  arrived, a repeat answers `superseded` and the camera gets nothing. The first copy always stops, and so does a Stop
+  arrived, a repeat answers `superseded` and the camera gets nothing. While the camera has not accepted a start
+  for it yet, the repeat waits for up to 6 s; if it comes to nothing, the repeat stops the camera. The first copy always stops, and so does a Stop
   without a `press_id`. A press is remembered until 60 s after its last copy (256 at most).
 - **At shutdown**, on a reconnect and when a camera is removed, everything that ends a camera's use has 8 s in total:
   its movement, Follow, the last Stops (6.5 s) and the logout. All cameras are closed at the same time. A camera known to

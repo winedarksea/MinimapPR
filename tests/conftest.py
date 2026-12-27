@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# Sets library defaults (ONNX Runtime telemetry off) before a test module loads the library.
+import minimappr  # noqa: E402, F401
+
 
 # A test that fails before `storage.close()` leaves its connection's thread waiting, and the
 # interpreter joins such threads at exit: the run printed its summary and then never ended.

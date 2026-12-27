@@ -268,15 +268,12 @@ class FieldSettingsControllerTest {
     @Test
     fun leavingWithAValueThatCannotBeSavedSaysWhyAndASecondBackGivesItUp() = runTest(UnconfinedTestDispatcher()) {
         val harness = harness()
-        validator.rule = { settings ->
-            if (settings.device.relayUrl == "relay") listOf(FieldSettingViolation(FieldSettingField.RELAY_URL, "relay address must start with https://")) else emptyList()
-        }
         var left = 0
         harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay"))
         harness.controller.leave { left++ }
         advanceUntilIdle()
         assertEquals(0, left)
-        assertTrue("must start with https://" in harness.state.notSavedOnLeaving.orEmpty(), harness.state.notSavedOnLeaving)
+        assertTrue("Relay address: The address starts with https:// (or http:// for a relay on your own network). Correct it" in harness.state.notSavedOnLeaving.orEmpty(), harness.state.notSavedOnLeaving)
         assertEquals("relay", harness.state.connection.relayAddressText)
         harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay2"))
         assertNull(harness.state.notSavedOnLeaving, "being corrected")

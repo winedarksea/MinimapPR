@@ -209,9 +209,9 @@ test("the camera panel shows whom it follows, with Stop, and afterwards why it e
   api.override("GET /api/v1/nodes/:id/safety", { status: 503, json: { detail: "Not part of this test" } });
   await open("/settings/nodes/cam-1");
   const state = page.locator(".ptz-follow-state");
-  await expect(state).toContainText(/Following Coyote, until \d+:\d\d:\d\d [AP]M at the latest\./);
+  await expect(state).toContainText(/Following Coyote, until 10:04:30 −05:00 at the latest\./);
   await state.getByRole("button", { name: "Stop following" }).click();
-  await expect(state).toContainText(/Follow of Coyote ended at \d+:\d\d:\d\d [AP]M\. The camera was stopped\./);
+  await expect(state).toContainText(/Follow of Coyote ended at \d\d:\d\d:\d\d −05:00\. The camera was stopped\./);
   await expect(state.getByRole("button")).toHaveCount(0);
   expect(api.requestsTo(STOP)[0].params.id).toBe("cam-1");
 
@@ -361,9 +361,9 @@ test("after a lost answer the history of the alert says that it runs and how it 
   await expect(strip(page).getByText("Running: Follow", { exact: true })).toHaveCount(1);
   await expect(strip(page)).not.toContainText("Outcome unknown");
   await menuButton(page).click();
-  server.history = [ended("manual_move", "Someone took the camera for another move."), ...server.history.slice(1)];
+  server.history = [ended("manual_move", "Someone asked the camera for another move."), ...server.history.slice(1)];
   server.camera.ptz_status = status(following({ active: false, ended_ns: SCENE_NOW_NS, ended_reason: "manual_move" }));
-  await expect(card(page)).toContainText("Ended: Follow for up to 5 min: cam-1. Someone took the camera for another move.");
+  await expect(card(page)).toContainText("Ended: Follow for up to 5 min: cam-1. Someone asked the camera for another move.");
   await expect(card(page)).not.toContainText("Outcome unknown");
   await expect(strip(page)).toHaveCount(0);
 });

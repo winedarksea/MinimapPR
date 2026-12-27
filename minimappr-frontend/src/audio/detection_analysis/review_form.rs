@@ -277,7 +277,7 @@ pub fn DetectionReviewForm(
                         {format!("Notes can have at most {NOTES_MAX_CHARACTERS} characters; anything longer is cut off.")}
                     </p>
                 })}
-                <label class="review-training-toggle">
+                <label>
                     <span>"Training dataset"</span>
                     <select
                         disabled=move || !is_loaded()
@@ -341,74 +341,109 @@ pub fn DetectionReviewForm(
                     </div>
                 })
             }}
-            // `aria-disabled` while saving, or while the stored decision is locked: a disabled
-            // button would lose the keyboard focus. `submit` and the store do nothing then.
-            <div
-                class="detection-review-actions"
-                class:is-locked=is_decision_locked
-                role="group"
-                aria-label="Decision"
-                tabindex="-1"
-                node_ref=decision_buttons
-            >
-                <button
-                    type="button"
-                    class="btn-sm btn-primary"
-                    title="The call is what the label above says"
-                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Confirm.letter())
-                    disabled=move || cannot_send(ReviewDecision::Confirm)
-                    aria-disabled=looks_disabled
-                    on:click=move |_| submit(ReviewDecision::Confirm)
+            {move || {
+                let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
+                changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
+                    .map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
+            }}
+            <div class="detection-review-decision">
+                // `aria-disabled` while saving, or while the stored decision is locked: a disabled
+                // button would lose the keyboard focus. `submit` and the store do nothing then.
+                <div
+                    class="detection-review-actions"
+                    class:is-locked=is_decision_locked
+                    role="group"
+                    aria-label="Decision"
+                    tabindex="-1"
+                    node_ref=decision_buttons
                 >
-                    "Confirm"
-                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Confirm />
-                </button>
-                <button
-                    type="button"
-                    class="btn-sm"
-                    title="Save the changed label as confirmed; goes to the label first when it is still the model's"
-                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Correct.letter())
-                    disabled=cannot_correct
-                    aria-disabled=looks_disabled
-                    on:click=move |_| correct()
-                >
-                    "Correct"
-                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Correct />
-                </button>
-                <button
-                    type="button"
-                    class="btn-sm btn-danger"
-                    title="The model was wrong; stores no label"
-                    aria-keyshortcuts=is_hosted.then(|| DecisionKey::Reject.letter())
-                    disabled=move || cannot_send(ReviewDecision::Reject)
-                    aria-disabled=looks_disabled
-                    on:click=move |_| submit(ReviewDecision::Reject)
-                >
-                    "Reject"
-                    <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Reject />
-                </button>
-                {queue_host.map(|host| view! {
+                    <button
+                        type="button"
+                        class="btn-sm btn-primary"
+                        title="The call is what the label above says"
+                        aria-keyshortcuts=is_hosted.then(|| DecisionKey::Confirm.letter())
+                        disabled=move || cannot_send(ReviewDecision::Confirm)
+                        aria-disabled=looks_disabled
+                        on:click=move |_| submit(ReviewDecision::Confirm)
+                    >
+                        "Confirm"
+                        <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Confirm />
+                    </button>
                     <button
                         type="button"
                         class="btn-sm"
-                        title="Go on without a decision; nothing is sent"
-                        aria-keyshortcuts=DecisionKey::Skip.letter()
-                        on:click=move |_| host.on_skip.run(())
+                        title="Save the changed label as confirmed; goes to the label first when it is still the model's"
+                        aria-keyshortcuts=is_hosted.then(|| DecisionKey::Correct.letter())
+                        disabled=cannot_correct
+                        aria-disabled=looks_disabled
+                        on:click=move |_| correct()
                     >
-                        "Skip"
-                        <DecisionKeyHint is_shown=true key=DecisionKey::Skip />
+                        "Correct"
+                        <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Correct />
                     </button>
-                })}
-                <button
-                    type="button"
-                    class="btn-sm"
-                    title="Keep label and notes, decide later"
-                    disabled=move || cannot_send(ReviewDecision::LeaveUnreviewed)
-                    aria-disabled=looks_disabled
-                    on:click=move |_| submit(ReviewDecision::LeaveUnreviewed)
-                >
-                    "Save unconfirmed"
-                </button>
+                    <button
+                        type="button"
+                        class="btn-sm btn-danger"
+                        title="The model was wrong; stores no label"
+                        aria-keyshortcuts=is_hosted.then(|| DecisionKey::Reject.letter())
+                        disabled=move || cannot_send(ReviewDecision::Reject)
+                        aria-disabled=looks_disabled
+                        on:click=move |_| submit(ReviewDecision::Reject)
+                    >
+                        "Reject"
+                        <DecisionKeyHint is_shown=is_hosted key=DecisionKey::Reject />
+                    </button>
+                    {queue_host.map(|host| view! {
+                        <button
+                            type="button"
+                            class="btn-sm"
+                            title="Go on without a decision; nothing is sent"
+                            aria-keyshortcuts=DecisionKey::Skip.letter()
+                            on:click=move |_| host.on_skip.run(())
+                        >
+                            "Skip"
+                            <DecisionKeyHint is_shown=true key=DecisionKey::Skip />
+                        </button>
+                    })}
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        title="Keep label and notes, decide later"
+                        disabled=move || cannot_send(ReviewDecision::LeaveUnreviewed)
+                        aria-disabled=looks_disabled
+                        on:click=move |_| submit(ReviewDecision::LeaveUnreviewed)
+                    >
+                        "Save unconfirmed"
+                    </button>
+                </div>
+                // In the bar: on a phone the bar stays in view and what lies below it does not.
+                <div class="detection-review-outcome">
+                    {move || match status.get() {
+                        ReviewDraftStatus::SaveRefused => Some(view! {
+                            <div class="daily-error" role="alert">
+                                {move || refused_save_text(unsaved_fields.with(|fields| !fields.is_empty()))}
+                            </div>
+                        }.into_any()),
+                        ReviewDraftStatus::SaveFailed { reason } => Some(view! {
+                            <div class="daily-error" role="alert">
+                                {format!("Not saved: {reason}. What you entered is kept; try again.")}
+                            </div>
+                        }.into_any()),
+                        ReviewDraftStatus::SaveUnanswered { reason } => Some(view! {
+                            <div class="daily-error" role="alert">
+                                {format!(
+                                    "Not known if saved: {reason}. What you entered is kept. Check what the server has, or \
+                                     send it again; it is not stored twice."
+                                )}
+                                " "
+                                <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
+                                    "Check"
+                                </button>
+                            </div>
+                        }.into_any()),
+                        _ => None,
+                    }}
+                </div>
             </div>
             <div role="status" class="detection-review-explanation">
                 {move || was_just_saved.get().then_some("Review saved. ")}
@@ -425,36 +460,6 @@ pub fn DetectionReviewForm(
                     ),
                 }}
             </div>
-            {move || {
-                let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
-                changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
-                    .map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
-            }}
-            {move || match status.get() {
-                ReviewDraftStatus::SaveRefused => Some(view! {
-                    <div class="daily-error" role="alert">
-                        {move || refused_save_text(unsaved_fields.with(|fields| !fields.is_empty()))}
-                    </div>
-                }.into_any()),
-                ReviewDraftStatus::SaveFailed { reason } => Some(view! {
-                    <div class="daily-error" role="alert">
-                        {format!("Not saved: {reason}. What you entered is kept; try again.")}
-                    </div>
-                }.into_any()),
-                ReviewDraftStatus::SaveUnanswered { reason } => Some(view! {
-                    <div class="daily-error" role="alert">
-                        {format!(
-                            "Not known if saved: {reason}. What you entered is kept. Check what the server has, or \
-                             send it again; it is not stored twice."
-                        )}
-                        " "
-                        <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
-                            "Check"
-                        </button>
-                    </div>
-                }.into_any()),
-                _ => None,
-            }}
         </aside>
     }
 }

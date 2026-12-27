@@ -59,6 +59,7 @@ from typing import Iterable
 import numpy as np
 from scipy.signal import resample_poly
 
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
 from minimappr.classifiers.yamnet import (
     YAMNET_MAX_INPUT_GAIN,
     YAMNET_PREPROCESS_VERSION,
@@ -660,6 +661,8 @@ def empty_quantized_model_quality_metrics() -> dict[str, float]:
 def export_onnx(model, float_path: Path) -> None:
     import onnx
     import tensorflow as tf
+
+    import_onnxruntime()  # tf2onnx loads it too
     import tf2onnx
 
     @tf.function(input_signature=[tf.TensorSpec((None, EMBEDDING_DIM), tf.float32, name="embedding")])
@@ -717,6 +720,8 @@ def quantize_int8(
     the artifact metadata.
     """
     import onnx
+
+    import_onnxruntime()
     from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
     from onnxruntime.quantization.shape_inference import quant_pre_process
 
@@ -794,9 +799,7 @@ def _validate_fully_integer_tflite(tf, model_bytes: bytes) -> None:
 
 
 def onnx_predict(model_path: Path, x: np.ndarray) -> np.ndarray:
-    import onnxruntime as ort
-
-    sess = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    sess = import_onnxruntime().InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     name = sess.get_inputs()[0].name
     return sess.run(None, {name: x.astype(np.float32)})[0]
 

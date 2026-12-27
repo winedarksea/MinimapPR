@@ -10,7 +10,8 @@ classified (bird species, speech, drones, gunshots, machinery), associated
 into tracks over time, and pushed to a browser-based common operating picture with alerting rules you write.
 
 Everything runs **locally on your own hardware**. One command starts the server, one browser tab is the
-whole UI. No cloud service, no account, no telemetry.
+whole UI. No cloud service, no account, no telemetry. (ONNX Runtime, the library that runs some of the models, has telemetry of its own:
+MinimapPR turns it off, with a small exception on Windows. See `ORT_DISABLE_TELEMETRY` under [Configuration](#configuration).)
 
 ```
 mic array(s) ──▶ ingest ──▶ localize (TDOA/SRP-PHAT) ──▶ classify ──▶ track ──▶ rules ──▶ COP / alerts / integrations
@@ -244,6 +245,12 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_HOST` (default `0.0.0.0`)
 - `MINIMAPPR_PORT` (default `8080`)
 - `MINIMAPPR_CONFIG_PATH` (default `data/config.yml`)
+- `ORT_DISABLE_TELEMETRY` (default `1`, also when empty; `0` allows the reports): Microsoft's official ONNX Runtime builds report device,
+  model and performance data.
+  - Linux and macOS: newer versions (1.29 and later) send it to Microsoft themselves. The default stops that completely. Older versions send nothing.
+  - Windows: the builds write Windows trace events, which Windows may pass on to Microsoft, depending on its diagnostic data settings.
+    The server turns them off right after loading the library. An event at start may come before that, and a trace session that
+    starts later can turn them on again until the next model loads.
 - `MINIMAPPR_DB_PATH` (default `data/minimappr.db`)
 - `MINIMAPPR_SNIPPET_DIR` (default `data/snippets`)
 - `MINIMAPPR_SNIPPET_RETENTION_SECONDS` (default `3600`)

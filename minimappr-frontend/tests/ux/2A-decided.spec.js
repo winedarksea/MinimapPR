@@ -12,7 +12,7 @@ const panelOf = (page) => page.getByRole("region", { name: "Call under review" }
 const rows = (page) => queueOf(page).getByRole("listitem");
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const notesField = (page) => panelOf(page).getByLabel("Notes");
-const openCall = (page) => panelOf(page).locator(".audio-header code");
+const openCall = (page) => panelOf(page).locator(".audio-meta code");
 const goTo = (page, name) => page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name }).click();
 
 async function openReview(page, open, address = "/review") {
@@ -89,7 +89,7 @@ test("the same rule holds for a call opened by its address, on its own page and 
   await open("/audio/d/call-0");
   await expectLocked(page, page.locator(".detection-review-card"), api);
   await open("/analysis/labels/American%20Robin");
-  await page.getByRole("button", { name: "Analyze" }).first().click();
+  await page.getByRole("button", { name: "Open clip" }).first().click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expectLocked(page, drawer, api);
   expect(api.requestsTo(REVIEW)).toEqual([]);

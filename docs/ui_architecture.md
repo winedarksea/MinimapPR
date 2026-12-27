@@ -52,7 +52,8 @@ Windows under 820 px, and low touch screens, show one panel of the live map at a
 | "None", "not loaded" and "old" are different states. | `state/feed_health.rs`, `api/polling.rs` |
 | Nothing is called located that a camera would refuse to aim at. | `state/location_evidence.rs`, mirrors `minimappr/core/effector_aim_target.py` |
 | Filters, period, time zone and count basis stand in the address, so reload, Back and a shared link show the same. | `analysis_filters.rs`, `address_bar.rs` |
-| Hours and days are those of the time zone shown on the page. | `browser_time_zone.rs`, `pages/analysis/zoned_time.rs` |
+| Hours and days are those of the time zone shown on the page. Times are local with their offset; UTC is in the tooltip. | `browser_time_zone.rs`, `shown_time.rs` (`ShownTime`) |
+| Buttons are of one family: font, height, shape, focus ring. A fill takes its text from its `on-` colour. | `styles/buttons.css` |
 | Hover never changes the selection. | `state/selection.rs` |
 | Every request goes through the request guard, so that a camera Stop always finds a free connection. | `request-guard.js`, `api/request_guard.rs` |
 

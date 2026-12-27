@@ -15,7 +15,7 @@ const rows = (page) => queueOf(page).getByRole("listitem");
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const notesField = (page) => panelOf(page).getByLabel("Notes");
 const trainingField = (page) => panelOf(page).getByLabel("Training dataset");
-const openCall = (page) => panelOf(page).locator(".audio-header code");
+const openCall = (page) => panelOf(page).locator(".audio-meta code");
 
 async function openReview(page, open, address = "/review") {
   await open(address);
@@ -159,7 +159,8 @@ test("a slow record is waited for before a call decided elsewhere could be confi
   api.override(DETAIL, ({ params }) =>
     params.id === "call-1" && { status: 200, json: findDetection(scene, "call-1")[0], delayMs: 1500 });
   await button(panelOf(page), "Confirm").click();
-  await expect(openCall(page)).toHaveText("call-1");
+  // The panel names the call only when its record is there; the list marks it at once.
+  await expect(rows(page).nth(1).locator('[aria-current="true"]')).toHaveCount(1);
   await page.waitForTimeout(700);
   await expect(button(panelOf(page), "Confirm")).toBeDisabled();
   await page.keyboard.press("c");

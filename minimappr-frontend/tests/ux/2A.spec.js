@@ -18,7 +18,7 @@ const notesField = (page) => panelOf(page).getByLabel("Notes");
 const decisions = ["Confirm", "Correct", "Reject", "Skip"];
 
 /** The call that is open, by the id its header shows. */
-const openCall = (page) => panelOf(page).locator(".audio-header code");
+const openCall = (page) => panelOf(page).locator(".audio-meta code");
 
 async function openReview(page, open, address = "/review") {
   await open(address);

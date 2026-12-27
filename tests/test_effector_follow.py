@@ -200,6 +200,16 @@ def test_an_aim_that_is_refused_ends_it_too(server: TestClient, camera) -> None:
     assert_ended(server, camera, "manual_move")
 
 
+def test_a_map_point_that_the_camera_cannot_know_leaves_it_running(server: TestClient, camera) -> None:
+    """The scene sets no height above ground. That is known before anything is asked of the camera."""
+    start_following(server, camera)
+    aim = server.post(f"{EFFECTOR}/aim", json={"ground_target": [5.0, 5.0]})
+    assert (aim.status_code, aim.json()["failure_class"]) == (409, "camera_height_unknown")
+    put_track(server, 60.0)
+    wait_until(lambda: effector_status(server)["bearing_deg"] == pytest.approx(60.0, abs=1.5))
+    assert newest_row(server)["running"] is True
+
+
 def test_an_aim_at_a_track_that_does_not_exist_ends_it_too(server: TestClient, camera) -> None:
     """It ends when the request arrives, not when the lookups are done."""
     start_following(server, camera)

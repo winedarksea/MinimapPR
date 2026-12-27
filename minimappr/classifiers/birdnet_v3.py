@@ -42,6 +42,7 @@ from minimappr.classifiers.birdnet_v3_labels import (
     resolve_allowed_label_indices,
 )
 from minimappr.classifiers.coyote_score import COYOTE_SCIENTIFIC_NAME, coyote_score_features
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
 from minimappr.models import ClassificationResult
 
 logger = logging.getLogger(__name__)
@@ -57,8 +58,7 @@ SessionFactory = Callable[[str, int], Any]
 
 
 def create_onnxruntime_session(model_path: str, num_threads: int) -> Any:
-    import onnxruntime as ort  # noqa: PLC0415 - heavy import, only when V3 is selected
-
+    ort = import_onnxruntime()
     options = ort.SessionOptions()
     options.intra_op_num_threads = max(1, int(num_threads))
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL

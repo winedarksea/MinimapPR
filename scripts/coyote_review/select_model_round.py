@@ -25,6 +25,7 @@ from typing import Callable, Iterable
 
 import numpy as np
 
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
 from minimappr.classifiers.yamnet import YAMNET_FRAME_HOP_SECONDS
 from scripts.coyote_review.common import DEFAULT_DATA_DIRECTORY, EXCERPT_SECONDS, load_detection_rows, write_json_atomically
 from scripts.coyote_review.evidence import ClipEvidence
@@ -52,9 +53,7 @@ FrameScorer = Callable[[np.ndarray], np.ndarray]
 
 
 def load_head(model_path: Path) -> tuple[FrameScorer, list[str]]:
-    import onnxruntime  # noqa: PLC0415 - only this step needs it
-
-    session = onnxruntime.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    session = import_onnxruntime().InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     input_name = session.get_inputs()[0].name
     labels = json.loads(model_path.with_suffix(".metadata.json").read_text(encoding="utf-8"))["labels"]
     return lambda frames: session.run(None, {input_name: frames.astype(np.float32)})[0], labels

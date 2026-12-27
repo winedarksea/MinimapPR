@@ -18,12 +18,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from scipy import signal as scipy_signal
+
+# As minimappr/__init__.py does: ONNX Runtime, which tf2onnx loads too, reads it on import.
+os.environ["ORT_DISABLE_TELEMETRY"] = os.environ.get("ORT_DISABLE_TELEMETRY", "").strip() or "1"
 
 
 @dataclass(frozen=True)

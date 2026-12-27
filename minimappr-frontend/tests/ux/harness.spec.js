@@ -64,7 +64,7 @@ test("a review is recorded and kept", async ({ page, open, api, scene }) => {
   await open("/cop");
   const row = detectionRow(page, "call-2");
   await row.locator("summary").click();
-  await row.getByRole("button", { name: "Analyze" }).click();
+  await row.getByRole("button", { name: "Open clip" }).click();
   await expect(page.getByLabel("Label", { exact: true })).toHaveValue("Song Sparrow");
   await page.getByLabel("Label", { exact: true }).fill("Swamp Sparrow");
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
