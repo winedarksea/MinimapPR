@@ -51,6 +51,22 @@ class ExportedComponentsTest {
         assertEquals(if (BuildConfig.DEBUG) everyBuild + debugOnly else everyBuild, exportedComponents())
     }
 
+    /**
+     * In one task with the launcher screen, Android gives a script's request to whichever is on top.
+     * The empty affinity also keeps other apps' screens out of the script screen's task.
+     */
+    @Test
+    fun theScriptScreenHasATaskOfItsOwn() {
+        val scriptScreen = components().filter { it.getAttributeNS(ANDROID_NAMESPACE, "name").endsWith(".ScriptLaunchActivity") }
+        assertEquals(if (BuildConfig.DEBUG) 1 else 0, scriptScreen.size)
+        for (screen in scriptScreen) {
+            // Merged manifests keep the names; compiled ones would have the value 2.
+            assertEquals("singleTask", screen.getAttributeNS(ANDROID_NAMESPACE, "launchMode"))
+            assertEquals(true, screen.hasAttributeNS(ANDROID_NAMESPACE, "taskAffinity"))
+            assertEquals("", screen.getAttributeNS(ANDROID_NAMESPACE, "taskAffinity"))
+        }
+    }
+
     /** ONNX Runtime's only component starts its usage reports to Microsoft; inference needs none. */
     @Test
     fun onnxRuntimeCannotStartItsTelemetry() {

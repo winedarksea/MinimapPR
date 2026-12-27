@@ -41,12 +41,40 @@ NANOSECONDS = 1e9
 
 # --- devices.json roles -----------------------------------------------------
 
-def test_scripts_start_runs_through_the_debug_only_screen(monkeypatch):
+AM_START_REPLY = """Starting: Intent {{ cmp=com.minimappr.field/.android.debug.ScriptLaunchActivity (has extras) }}
+Status: {status}
+LaunchState: WARM
+Activity: com.minimappr.field/{activity}
+Complete
+"""
+
+
+def _start_with_reply(monkeypatch, reply):
     commands = []
-    monkeypatch.setattr(chirp_lab_devices, "shell", lambda config, device, command, check=True: commands.append(command) or "")
+    monkeypatch.setattr(chirp_lab_devices, "shell", lambda config, device, command, check=True: commands.append(command) or reply)
     config = load_lab_config()
     start_activity(config, config.session_device("host"), {"mode": "capture"})
-    assert commands == ["am start -n com.minimappr.field/com.minimappr.field.android.debug.ScriptLaunchActivity --es mode capture"]
+    return commands
+
+
+@pytest.mark.parametrize(
+    ("status", "activity"),
+    [("ok", ".android.FieldMainActivity"), ("timeout", ".android.debug.ScriptLaunchActivity"), ("ok", "com.other.app.Screen")],
+)
+def test_a_start_that_missed_the_script_screen_fails_loudly(monkeypatch, status, activity):
+    with pytest.raises(RuntimeError, match="did not reach"):
+        _start_with_reply(monkeypatch, AM_START_REPLY.format(status=status, activity=activity))
+
+
+def test_a_start_without_a_report_fails_loudly(monkeypatch):
+    with pytest.raises(RuntimeError, match="did not reach"):
+        _start_with_reply(monkeypatch, "Error: Activity class does not exist.")
+
+
+@pytest.mark.parametrize("activity", [".android.debug.ScriptLaunchActivity", "com.minimappr.field.android.debug.ScriptLaunchActivity"])
+def test_scripts_start_runs_through_the_debug_only_screen(monkeypatch, activity):
+    commands = _start_with_reply(monkeypatch, AM_START_REPLY.format(status="ok", activity=activity))
+    assert commands == ["am start -W -n com.minimappr.field/com.minimappr.field.android.debug.ScriptLaunchActivity --es mode capture"]
     debug_manifest = (chirp_lab_devices.REPO_ROOT / "field-app/androidApp/src/debug/AndroidManifest.xml").read_text(encoding="utf-8")
     assert 'android:name=".debug.ScriptLaunchActivity"' in debug_manifest
 

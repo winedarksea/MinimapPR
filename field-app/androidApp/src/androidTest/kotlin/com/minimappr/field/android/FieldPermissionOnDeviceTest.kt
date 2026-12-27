@@ -53,10 +53,11 @@ class FieldPermissionOnDeviceTest {
 
     private fun capturedSamples() = FieldServiceStatusBoard.status.value.session?.capturedSampleCount ?: 0
 
-    private fun launchSoloAsAScriptDoes(): ActivityScenario<ScriptLaunchActivity> = ActivityScenario.launch(
-        // The same app, so the system does not ask this test for DUMP.
-        Intent(context, ScriptLaunchActivity::class.java).putExtra(FieldLaunchExtras.MODE, FieldServiceMode.CAPTURE.wireName),
-    )
+    /** From the same app, so the system does not ask this test for DUMP. */
+    private fun scriptStart() =
+        Intent(context, ScriptLaunchActivity::class.java).putExtra(FieldLaunchExtras.MODE, FieldServiceMode.CAPTURE.wireName)
+
+    private fun launchSoloAsAScriptDoes(): ActivityScenario<ScriptLaunchActivity> = ActivityScenario.launch(scriptStart())
 
     private fun awaitRunning() = await("the run") {
         FieldServiceStatusBoard.status.value.serviceState == FieldCaptureServiceState.RUNNING && capturedSamples() > 0
@@ -90,6 +91,23 @@ class FieldPermissionOnDeviceTest {
 
             notification.actions.single().actionIntent.send()
             await("the service to stop") { FieldCaptureForegroundService.activeInstance == null }
+            instrumentation.runOnMainSync(opened::finish)
+        }
+    }
+
+    /** Android would otherwise hand the request to the launcher screen on top, which ignores it. */
+    @Test
+    fun aScriptStartReachesTheScriptScreenBehindTheLauncherScreen() {
+        launchSoloAsAScriptDoes().use {
+            awaitRunning()
+            stopService()
+            val launcherScreen = instrumentation.addMonitor(FieldMainActivity::class.java.name, null, false)
+            context.startActivity(Intent(context, FieldMainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val opened = checkNotNull(launcherScreen.waitForActivityWithTimeout(waitTimeoutMilliseconds)) { "the launcher screen did not open" }
+
+            context.startActivity(scriptStart().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            await("the second run") { FieldCaptureForegroundService.activeInstance != null }
+            awaitRunning()
             instrumentation.runOnMainSync(opened::finish)
         }
     }
