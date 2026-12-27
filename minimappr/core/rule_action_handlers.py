@@ -83,4 +83,23 @@ class WebsocketRuleActionHandler(RuleActionHandler):
         return {"delivered": True, "handler": "websocket"}
 
 
-__all__ = ["LoggingRuleActionHandler", "WebsocketRuleActionHandler"]
+class NoSenderRuleActionHandler(RuleActionHandler):
+    """For a destination that nobody serves, such as ``webhook`` or a misspelled one."""
+
+    async def handle(self, descriptor: ActionDescriptor, *, rule_id: str | None = None, **_event: Any) -> dict[str, Any]:
+        reason = f"no {descriptor.destination} sender is set up"
+        if descriptor.destination == "mqtt":
+            # The only MQTT here is the bridge to Home Assistant.
+            reason += "; the destination for Home Assistant is hass"
+        logger.warning("rule %s: %s, so its action did nothing", rule_id, reason)
+        return {"delivered": False, "failure_class": "no_sender", "error": reason}
+
+
+NO_RULE_ACTION_SENDER = NoSenderRuleActionHandler()
+
+__all__ = [
+    "NO_RULE_ACTION_SENDER",
+    "LoggingRuleActionHandler",
+    "NoSenderRuleActionHandler",
+    "WebsocketRuleActionHandler",
+]

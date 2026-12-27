@@ -191,6 +191,7 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
     migrate_taxonomy_for_birdnet_v3,
 )
 # --- end Field Mode W3-birdnet-cutover ---
+from minimappr.core.rule_action_handlers import NO_RULE_ACTION_SENDER
 from minimappr.core.rules import ConfigRuleEngine, LoggingRuleActionHandler, WebsocketRuleActionHandler
 from minimappr.core.taxonomy import RuntimeTaxonomyProvider
 from minimappr.core.tracking import TrackManager
@@ -3662,11 +3663,7 @@ class FusionNode:
         )
         if raised_alert_ids is not None:
             raised_alert_ids.append(alert_id)
-        handler = self._action_handlers.get(descriptor.destination)
-        if handler is None:
-            handler = self._action_handlers.get("log")
-        if handler is None:
-            return
+        handler = self._action_handlers.get(descriptor.destination, NO_RULE_ACTION_SENDER)
         status = AlertStatus.SENT.value
         patch: dict[str, Any] = {}
         try:
