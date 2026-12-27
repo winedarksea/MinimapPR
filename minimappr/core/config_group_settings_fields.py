@@ -210,6 +210,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "t3t4_tolerance",
         "t3t4_hysteresis_hi_ratio",
         "t3t4_hysteresis_lo_ratio",
+        "t3t4_pulse_level_ratio",
     ),
     "tracking": (
         "kalman_initial_position_variance",

@@ -1,11 +1,12 @@
 """Classic-DSP T3/T4 temporal alarm cadence detector.
 
 Detects ISO 8201-1 "temporal-three" (T3, 3 pulses/cycle — fire evacuation
-signal) and "temporal-four" (T4, 4 pulses/cycle — commonly CO alarms) audible
-alarm cadences. Unlike the neural classifiers in this package, this is pure
-vectorized DSP: narrowband tone-energy extraction (Goertzel-as-matmul) feeds a
-hysteresis on/off envelope, which is segmented into pulse runs and matched
-against the two cadence templates.
+signal) and "temporal-four" (T4, 4 pulses/cycle — carbon monoxide) audible alarm
+cadences. The T4 of the standards has 0.1 s pulses and is found by
+``temporal_alarm_pulse_groups``; what follows here is about 0.5 s pulses. Unlike
+the neural classifiers in this package, this is pure vectorized DSP:
+``temporal_alarm_tone_gate`` follows one steady tone and says when it is on;
+that is segmented into pulse runs and matched against the two cadence templates.
 
 The primary discriminant is cadence, not tone — most piezo sounders share the
 same ~3 kHz tone for both patterns. The tone-band gate exists only to reject
@@ -28,6 +29,15 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, NewAudioClip
+from minimappr.classifiers.temporal_alarm_pulse_groups import PulseGroupConfig, find_pulse_group_alarm
+from minimappr.classifiers.temporal_alarm_tone_gate import (
+    BandEnergy,
+    FollowedTone,
+    ToneGateConfig,
+    band_energy,
+    follow_steady_tone,
+    gate_states,
+)
 from minimappr.models import ClassificationResult
 
 # (state, nominal_duration_seconds) runs for one full cadence cycle.
@@ -37,6 +47,8 @@ T3_TEMPLATE: tuple[tuple[int, float], ...] = (
     (1, 0.5), (0, 0.5),
     (1, 0.5), (0, 1.5),
 )
+# Not the CO signal of NFPA 72 / UL 2034 (see temporal_alarm_pulse_groups). Only
+# a patent (US 9,087,447) describes this slow T4; no product with it is known.
 T4_TEMPLATE: tuple[tuple[int, float], ...] = (
     (1, 0.5), (0, 0.5),
     (1, 0.5), (0, 0.5),
@@ -45,107 +57,6 @@ T4_TEMPLATE: tuple[tuple[int, float], ...] = (
 )
 
 _EPSILON = 1e-9
-
-
-def _control_freqs_hz(band_low_hz: float, band_high_hz: float, sample_rate_hz: int, count: int) -> np.ndarray:
-    """Reference frequencies spread across the spectrum, avoiding the target band.
-
-    Used as a noise-floor estimate: a single DFT/Goertzel bin's energy for
-    white noise is the *same order* as the signal's total time-domain energy
-    (it does not shrink with more bins), so comparing target-band energy
-    against total broadband frame energy does not discriminate a tone from
-    noise. Comparing against *other individual bins* does — a pure tone
-    concentrates energy in its own bin while noise spreads it evenly across
-    all bins.
-    """
-    nyquist = 0.45 * sample_rate_hz
-    candidates = np.linspace(150.0, nyquist, count + 2)
-    band_margin = (band_high_hz - band_low_hz)
-    mask = (candidates < band_low_hz - band_margin) | (candidates > band_high_hz + band_margin)
-    filtered = candidates[mask]
-    return filtered[:count] if filtered.size >= count else candidates[:count]
-
-
-def _tone_envelope(
-    samples: np.ndarray,
-    sample_rate_hz: int,
-    *,
-    band_low_hz: float,
-    band_high_hz: float,
-    frame_seconds: float,
-    num_tone_bins: int,
-    num_control_bins: int = 4,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Per-frame narrowband tone energy, control-bin energy, dominant bin, hop seconds.
-
-    Frames the signal and projects each (Hann-windowed) frame onto a small
-    cos/sin basis spanning ``num_tone_bins`` target frequencies plus
-    ``num_control_bins`` reference frequencies elsewhere in the spectrum — one
-    matrix multiply for the whole window, no per-frame Python loop (a
-    Goertzel-as-matmul: cheaper than an FFT since only a few bins are needed).
-    """
-    frame_len = max(8, int(round(frame_seconds * sample_rate_hz)))
-    hop_len = max(1, frame_len // 2)
-    if samples.size < frame_len:
-        return (
-            np.zeros(0, dtype=np.float64),
-            np.zeros(0, dtype=np.float64),
-            np.zeros(0, dtype=np.int64),
-            hop_len / sample_rate_hz,
-        )
-
-    frames = np.lib.stride_tricks.sliding_window_view(samples, frame_len)[::hop_len]
-    window = np.hanning(frame_len).astype(np.float64)
-    windowed = frames.astype(np.float64) * window
-
-    target_freqs = np.linspace(band_low_hz, band_high_hz, num_tone_bins)
-    control_freqs = _control_freqs_hz(band_low_hz, band_high_hz, sample_rate_hz, num_control_bins)
-    freqs = np.concatenate([target_freqs, control_freqs])
-    n = np.arange(frame_len, dtype=np.float64)
-    angles = 2.0 * np.pi * freqs[:, None] * n[None, :] / sample_rate_hz  # (K, frame_len)
-    basis = np.concatenate([np.cos(angles), np.sin(angles)], axis=0).T  # (frame_len, 2K)
-
-    proj = windowed @ basis  # (num_frames, 2K)
-    total_bins = freqs.size
-    energy_per_bin = proj[:, :total_bins] ** 2 + proj[:, total_bins:] ** 2  # (num_frames, K)
-    target_energy = energy_per_bin[:, :num_tone_bins]
-    control_energy = energy_per_bin[:, num_tone_bins:]
-
-    dominant_bin = np.argmax(target_energy, axis=1)
-    tone_energy = np.take_along_axis(target_energy, dominant_bin[:, None], axis=1)[:, 0]
-    # Compare the target band's *max* bin against the control band's *max*
-    # bin (not the mean) so both sides carry the same max-of-N order-statistic
-    # bias; otherwise white noise would look artificially "tone-like" just
-    # because picking the best of several target bins beats a plain average.
-    control_floor = np.max(control_energy, axis=1)
-
-    return tone_energy, control_floor, dominant_bin, hop_len / sample_rate_hz
-
-
-def _binarize_hysteresis(
-    envelope: np.ndarray, *, hi_ratio: float = 5.0, lo_ratio: float = 2.5
-) -> np.ndarray:
-    """Hysteresis on/off gate relative to a noise-floor estimate.
-
-    The floor is the envelope's 20th percentile (robust to the pulses
-    themselves, which occupy roughly half the window at most). ``hi_ratio``
-    must exceed a pulse to turn on; ``lo_ratio`` (< hi_ratio) must be crossed
-    downward to turn back off, avoiding chatter at the pulse edges.
-    """
-    if envelope.size == 0:
-        return np.zeros(0, dtype=bool)
-    floor = float(np.percentile(envelope, 20.0)) + _EPSILON
-    hi = floor * hi_ratio
-    lo = floor * lo_ratio
-    state = np.zeros(envelope.size, dtype=bool)
-    on = False
-    for i, value in enumerate(envelope):
-        if on:
-            on = value >= lo
-        else:
-            on = value >= hi
-        state[i] = on
-    return state
 
 
 def _despeckle_runs(
@@ -161,23 +72,30 @@ def _despeckle_runs(
     the dominant true-positive loss on real, noisy audio. Removing the shortest
     sub-threshold run merges its two same-state neighbours back together;
     repeating until none remain restores the clean on/off run structure. Total
-    signal duration is preserved. ``runs`` is small (tens of entries), so the
-    naive shortest-first loop is inexpensive.
+    signal duration is preserved.
     """
-    runs = list(runs)
-    while len(runs) > 1:
-        idx = min(range(len(runs)), key=lambda i: runs[i][1])
-        if runs[idx][1] >= min_event_seconds:
+    if not runs:
+        return []
+    # Runs alternate, so durations and the first state describe them. Noise can
+    # give hundreds of specks: a plain list keeps each search cheap.
+    first_state = runs[0][0]
+    durations = [duration for _, duration in runs]
+    while len(durations) > 1:
+        shortest = min(durations)
+        if shortest >= min_event_seconds:
             break
-        dur = runs[idx][1]
+        idx = durations.index(shortest)
         if idx == 0:
-            runs = [(runs[1][0], runs[1][1] + dur), *runs[2:]]
-        elif idx == len(runs) - 1:
-            runs = [*runs[:-2], (runs[-2][0], runs[-2][1] + dur)]
+            durations[1] += shortest
+            del durations[0]
+            first_state = 1 - first_state
+        elif idx == len(durations) - 1:
+            durations.pop()
+            durations[-1] += shortest
         else:
-            merged = (runs[idx - 1][0], runs[idx - 1][1] + dur + runs[idx + 1][1])
-            runs = [*runs[: idx - 1], merged, *runs[idx + 2 :]]
-    return runs
+            durations[idx - 1] = durations[idx - 1] + shortest + durations[idx + 1]
+            del durations[idx : idx + 2]
+    return [((first_state + i) % 2, duration) for i, duration in enumerate(durations)]
 
 
 def _segment_runs(state: np.ndarray, hop_seconds: float) -> list[tuple[int, float]]:
@@ -201,28 +119,35 @@ def _segment_runs(state: np.ndarray, hop_seconds: float) -> list[tuple[int, floa
 def _match_from(
     runs: list[tuple[int, float]], start: int, template: tuple[tuple[int, float], ...], tolerance: float
 ) -> tuple[int, float]:
+    """(cycles matched in a row from ``start``, mean relative timing error).
+
+    The closing pause of the last cycle may be longer than the template's: an
+    alarm that stops leaves silence, and its cycles were complete all the same.
+    """
     count = 0
     errors: list[float] = []
+    closing_pause = len(template) - 1
     idx = start
     while idx + len(template) <= len(runs):
         cycle_errors: list[float] = []
-        ok = True
-        for (t_state, t_dur), (r_state, r_dur) in zip(template, runs[idx : idx + len(template)]):
+        alarm_stopped = False
+        for position, (t_state, t_dur) in enumerate(template):
+            r_state, r_dur = runs[idx + position]
             if r_state != t_state:
-                ok = False
-                break
+                return count, float(np.mean(errors)) if errors else 1.0
             rel_err = abs(r_dur - t_dur) / t_dur
-            if rel_err > tolerance:
-                ok = False
-                break
-            cycle_errors.append(rel_err)
-        if not ok:
-            break
+            if rel_err <= tolerance:
+                cycle_errors.append(rel_err)
+            elif position == closing_pause and r_dur > t_dur:
+                alarm_stopped = True
+            else:
+                return count, float(np.mean(errors)) if errors else 1.0
         count += 1
         errors.extend(cycle_errors)
+        if alarm_stopped:
+            break
         idx += len(template)
-    mean_err = float(np.mean(errors)) if errors else 1.0
-    return count, mean_err
+    return count, float(np.mean(errors)) if errors else 1.0
 
 
 def _best_match(
@@ -311,20 +236,22 @@ class TemporalAlarmClassifier(AudioClassifier):
         *,
         min_repeats: int = 3,
         min_confidence: float = 0.5,
-        tone_band_low_hz: float = 2800.0,
-        tone_band_high_hz: float = 3500.0,
-        num_tone_bins: int = 5,
+        tone_band_low_hz: float = 2700.0,
+        tone_band_high_hz: float = 4000.0,
         frame_seconds: float = 0.02,
         tolerance: float = 0.18,
         hysteresis_hi_ratio: float = 5.0,
         hysteresis_lo_ratio: float = 2.5,
+        pulse_level_ratio: float = 0.4,
+        gate_level_count: int = 3,
+        min_tone_to_reference_ratio: float = 1.0,
         min_event_seconds: float = 0.12,
+        pulse_groups: PulseGroupConfig = PulseGroupConfig(),
     ) -> None:
         self.min_repeats = max(2, int(min_repeats))
         self.min_confidence = float(np.clip(min_confidence, 0.0, 1.0))
         self.tone_band_low_hz = float(tone_band_low_hz)
         self.tone_band_high_hz = float(tone_band_high_hz)
-        self.num_tone_bins = max(1, int(num_tone_bins))
         self.frame_seconds = float(frame_seconds)
         self.tolerance = float(tolerance)
         # Hysteresis gate: ``hi_ratio`` (turn-on) must exceed ``lo_ratio``
@@ -333,7 +260,11 @@ class TemporalAlarmClassifier(AudioClassifier):
         self.hysteresis_lo_ratio = float(
             np.clip(hysteresis_lo_ratio, 1.0, self.hysteresis_hi_ratio)
         )
+        self.pulse_level_ratio = float(np.clip(pulse_level_ratio, 0.0, 1.0))
+        self.gate_level_count = max(1, int(gate_level_count))
+        self.min_tone_to_reference_ratio = max(0.0, float(min_tone_to_reference_ratio))
         self.min_event_seconds = max(0.0, float(min_event_seconds))
+        self.pulse_groups = pulse_groups
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         return self._classify(samples, sample_rate_hz)
@@ -354,23 +285,67 @@ class TemporalAlarmClassifier(AudioClassifier):
         if samples.size == 0:
             return ClassificationResult(label="unknown", confidence=0.0, scores={}, features=empty_features)
 
-        tone_energy, control_floor, dominant_bin, hop_seconds = _tone_envelope(
-            samples,
-            sample_rate_hz,
+        gate_config = ToneGateConfig(
             band_low_hz=self.tone_band_low_hz,
             band_high_hz=self.tone_band_high_hz,
             frame_seconds=self.frame_seconds,
-            num_tone_bins=self.num_tone_bins,
+            hysteresis_hi_ratio=self.hysteresis_hi_ratio,
+            hysteresis_lo_ratio=self.hysteresis_lo_ratio,
+            pulse_level_ratio=self.pulse_level_ratio,
+            level_count=self.gate_level_count,
         )
-        if tone_energy.size == 0:
+        band = band_energy(samples, sample_rate_hz, gate_config)
+        if band is None:
             return ClassificationResult(label="unknown", confidence=0.0, scores={}, features=empty_features)
+        tone = follow_steady_tone(band)
+        # A cadence found at any gate level counts; the clearest one is reported.
+        results = [
+            self._classify_gated_tone(tone, is_on, sample_rate_hz, sample_is_new)
+            for is_on in gate_states(tone, gate_config)
+        ]
+        carbon_monoxide_result = self._classify_pulse_groups(band, sample_rate_hz, sample_is_new)
+        if carbon_monoxide_result is not None:
+            results.append(carbon_monoxide_result)
+        return max(results, key=lambda result: (result.confidence, result.features["cycle_count"]))
 
-        state = _binarize_hysteresis(
-            tone_energy,
-            hi_ratio=self.hysteresis_hi_ratio,
-            lo_ratio=self.hysteresis_lo_ratio,
+    def _classify_pulse_groups(
+        self, band: BandEnergy, sample_rate_hz: int, sample_is_new: np.ndarray | None
+    ) -> ClassificationResult | None:
+        def holds_a_new_pulse(group_spans_seconds: list[tuple[float, float]]) -> bool:
+            min_new_samples = 0.5 * self.pulse_groups.pulse_seconds * sample_rate_hz
+            return any(
+                np.count_nonzero(sample_is_new[round(start * sample_rate_hz) : round(end * sample_rate_hz)])
+                >= min_new_samples
+                for start, end in group_spans_seconds
+            )
+
+        alarm = find_pulse_group_alarm(
+            band, self.min_repeats, self.pulse_groups, None if sample_is_new is None else holds_a_new_pulse
         )
-        runs = _despeckle_runs(_segment_runs(state, hop_seconds), self.min_event_seconds)
+        if alarm is None:
+            return None
+        # From 0.5 at the weakest accepted match, so the alert rule sees them all.
+        lowest_match = self.pulse_groups.min_group_match
+        confidence = float(np.clip(0.5 + 0.5 * (alarm.group_match - lowest_match) / (1.0 - lowest_match), 0.0, 0.98))
+        if confidence < self.min_confidence:
+            return None
+        return ClassificationResult(
+            label="alarm_t4",
+            confidence=confidence,
+            scores={"alarm_t3": 0.0, "alarm_t4": confidence, "unknown": 1.0 - confidence},
+            features={
+                "cycle_count": float(self.min_repeats),
+                "tone_hz": alarm.tone_hz,
+                "pattern_error": 1.0 - alarm.group_match,
+                "tone_snr": alarm.tone_to_reference_ratio,
+                "cycle_seconds": alarm.period_seconds,
+            },
+        )
+
+    def _classify_gated_tone(
+        self, tone: FollowedTone, is_on: np.ndarray, sample_rate_hz: int, sample_is_new: np.ndarray | None
+    ) -> ClassificationResult:
+        runs = _despeckle_runs(_segment_runs(is_on, tone.hop_seconds), self.min_event_seconds)
 
         def best_match(template: tuple[tuple[int, float], ...]) -> tuple[int, float]:
             if sample_is_new is None:
@@ -402,7 +377,6 @@ class TemporalAlarmClassifier(AudioClassifier):
             "alarm_t4": 0.0,
             "unknown": 1.0,
         }
-        freqs = np.linspace(self.tone_band_low_hz, self.tone_band_high_hz, self.num_tone_bins)
 
         if count < self.min_repeats:
             features = {
@@ -412,33 +386,30 @@ class TemporalAlarmClassifier(AudioClassifier):
             }
             return ClassificationResult(label="unknown", confidence=0.0, scores=scores, features=features)
 
-        # SNR over "on" frames only: how far the target band's strongest bin
-        # stands above the control bands' strongest bin. A pure tone
-        # concentrates energy in one bin (high ratio); broadband/rhythmic
-        # noise (e.g. footsteps) spreads energy evenly, so target and control
-        # bins score similarly (ratio near 1) even if the cadence matches.
-        on_mask = state
-        snr = float(
-            np.mean(tone_energy[on_mask] / (control_floor[on_mask] + _EPSILON))
-        ) if np.any(on_mask) else 0.0
+        # How far the followed tone stands above the strongest reference bin
+        # while on. A tone fills one bin; broadband rhythmic noise (e.g.
+        # footsteps) fills all of them and measures about 0.5. The median,
+        # because a mean of ratios is set by a few frames with a weak reference.
+        # Matched cycles imply "on" frames.
+        snr = float(np.median(tone.tone_energy[is_on] / (tone.reference_energy[is_on] + _EPSILON)))
         snr_score = float(np.clip((snr - 1.0) / 4.0, 0.0, 1.0))
         repeat_score = float(np.clip((count - self.min_repeats + 1) / 3.0, 0.0, 1.0))
         timing_score = float(np.clip(1.0 - err / max(self.tolerance, _EPSILON), 0.0, 1.0))
         confidence = float(np.clip(0.15 + 0.2 * repeat_score + 0.2 * timing_score + 0.45 * snr_score, 0.0, 0.98))
-
-        tone_hz = float(freqs[int(np.median(dominant_bin[on_mask]))]) if np.any(on_mask) else 0.0
 
         scores[label] = confidence
         scores["unknown"] = 1.0 - confidence
 
         features = {
             "cycle_count": float(count),
-            "tone_hz": tone_hz,
+            "tone_hz": tone.tone_hz,
             "pattern_error": float(err),
             "tone_snr": snr,
         }
 
-        if confidence < self.min_confidence:
+        # Repeats and timing alone can reach the confidence bar, so noise bursts
+        # in an exact cadence need a bar of their own.
+        if snr < self.min_tone_to_reference_ratio or confidence < self.min_confidence:
             return ClassificationResult(label="unknown", confidence=0.0, scores=scores, features=features)
 
         return ClassificationResult(label=label, confidence=confidence, scores=scores, features=features)

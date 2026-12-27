@@ -408,6 +408,7 @@ def _build_backend(
             tolerance=settings.t3t4_tolerance,
             hysteresis_hi_ratio=settings.t3t4_hysteresis_hi_ratio,
             hysteresis_lo_ratio=settings.t3t4_hysteresis_lo_ratio,
+            pulse_level_ratio=settings.t3t4_pulse_level_ratio,
         )
     if backend == "heuristic":
         return _create_heuristic(settings)

@@ -1450,11 +1450,16 @@ class Settings:
     t3t4_enabled: bool = True
     t3t4_min_confidence: float = 0.5
     t3t4_min_repeats: int = 3
-    t3t4_tone_band_low_hz: float = 2800.0
-    t3t4_tone_band_high_hz: float = 3500.0
+    # Alarm makers state 3.4 +-0.5 kHz sounders; most are near 3.1-3.2 kHz.
+    t3t4_tone_band_low_hz: float = 2700.0
+    t3t4_tone_band_high_hz: float = 4000.0
     t3t4_tolerance: float = 0.18
     t3t4_hysteresis_hi_ratio: float = 5.0
     t3t4_hysteresis_lo_ratio: float = 2.5
+    # The alarm gate first turns on at no less than this share of the pulse energy,
+    # so background swings and echoes do not fill the pauses; then it also tries a
+    # half and a quarter of it. 0 = noise floor only.
+    t3t4_pulse_level_ratio: float = 0.4
     yamnet_min_confidence: float = 0.25
     yamnet_input_target_rms: float = 0.10
     yamnet_max_input_gain: float = 64.0
@@ -2866,6 +2871,8 @@ class Settings:
             raise ValueError(
                 "MINIMAPPR_T3T4_HYSTERESIS_LO_RATIO must be in [1, MINIMAPPR_T3T4_HYSTERESIS_HI_RATIO]"
             )
+        if not 0.0 <= self.t3t4_pulse_level_ratio <= 1.0:
+            raise ValueError("MINIMAPPR_T3T4_PULSE_LEVEL_RATIO must be in [0, 1]")
         for field_name in (
             "fusion_event_queue_size",
             "fusion_localization_queue_size",
@@ -3785,11 +3792,12 @@ class Settings:
             t3t4_enabled=_env_bool("MINIMAPPR_T3T4_ENABLED", True),
             t3t4_min_confidence=_env_float("MINIMAPPR_T3T4_MIN_CONFIDENCE", 0.5),
             t3t4_min_repeats=_env_int("MINIMAPPR_T3T4_MIN_REPEATS", 3),
-            t3t4_tone_band_low_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_LOW_HZ", 2800.0),
-            t3t4_tone_band_high_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ", 3500.0),
+            t3t4_tone_band_low_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_LOW_HZ", 2700.0),
+            t3t4_tone_band_high_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ", 4000.0),
             t3t4_tolerance=_env_float("MINIMAPPR_T3T4_TOLERANCE", 0.18),
             t3t4_hysteresis_hi_ratio=_env_float("MINIMAPPR_T3T4_HYSTERESIS_HI_RATIO", 5.0),
             t3t4_hysteresis_lo_ratio=_env_float("MINIMAPPR_T3T4_HYSTERESIS_LO_RATIO", 2.5),
+            t3t4_pulse_level_ratio=_env_float("MINIMAPPR_T3T4_PULSE_LEVEL_RATIO", 0.4),
             yamnet_min_confidence=_env_float("MINIMAPPR_YAMNET_MIN_CONFIDENCE", 0.25),
             yamnet_input_target_rms=_env_float("MINIMAPPR_YAMNET_INPUT_TARGET_RMS", 0.10),
             yamnet_max_input_gain=_env_float("MINIMAPPR_YAMNET_MAX_INPUT_GAIN", 64.0),

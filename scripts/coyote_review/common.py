@@ -43,6 +43,19 @@ LISTENING_PEAK = 0.95
 EXCERPT_SECONDS = 6.0
 
 
+def load_page_items(round_directory: Path) -> list[dict[str, Any]]:
+    """The clips the page plays. Item names repeat when a round is chosen again, so media built for an
+    earlier selection would credit each answer to another clip: refuse it."""
+    items = json.loads((round_directory / "page_items.json").read_text(encoding="utf-8"))
+    selection = json.loads((round_directory / "selection.json").read_text(encoding="utf-8"))["items"]
+    detection_by_item = {entry["item"]: entry["detection_id"] for entry in selection}
+    for entry in items:
+        # Rounds built before the id was recorded have none to compare.
+        if "detection_id" in entry and detection_by_item.get(entry["item"]) != entry["detection_id"]:
+            raise RuntimeError(f"{round_directory}: the media was built for another selection; run build_media again")
+    return items
+
+
 def read_clip(path: Path) -> tuple[np.ndarray, int]:
     samples, sample_rate_hz = soundfile.read(str(path), dtype="float32", always_2d=True)
     return samples.mean(axis=1), int(sample_rate_hz)
