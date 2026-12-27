@@ -1,6 +1,6 @@
 //! One line per camera that turns, or may turn, with its Stop.
 
-use super::board::StopState;
+use super::board::CameraLine;
 use super::follow::show_running_follows;
 use super::known_cameras::missing_list_reason;
 use super::stopping::use_camera_movements;
@@ -58,7 +58,7 @@ pub fn CameraStrip() -> impl IntoView {
                         // Only the texts change below, so that Stop keeps the focus.
                         children=move |line| {
                             let camera_id = line.camera_id.clone();
-                            let current = Memo::new(move |previous: Option<&super::board::CameraLine>| {
+                            let current = Memo::new(move |previous: Option<&CameraLine>| {
                                 lines
                                     .with(|lines| lines.iter().find(|shown| shown.camera_id == camera_id).cloned())
                                     .or_else(|| previous.cloned())
@@ -73,6 +73,9 @@ pub fn CameraStrip() -> impl IntoView {
                                         {move || current.with(|line| line.movement_texts.clone()).into_iter().map(|text| view! {
                                             <span>{text}</span>
                                         }).collect_view()}
+                                        {move || current.with(|line| line.refusal.clone()).map(|text| view! {
+                                            <span class="camera-strip-stop-state">{text}</span>
+                                        })}
                                         {move || current.with(|line| line.stop.clone()).map(|stop| view! {
                                             <span class="camera-strip-stop-state">{stop.text()}</span>
                                         })}
@@ -80,7 +83,7 @@ pub fn CameraStrip() -> impl IntoView {
                                     <StopCameraButton camera_id text=format!("Stop {camera_name}") camera_name />
                                     // Where only the button shows. Screen readers have the whole text above.
                                     <span class="camera-strip-short-state" aria-hidden="true">
-                                        {move || current.with(|line| line.stop.as_ref().map(StopState::short_text))}
+                                        {move || current.with(CameraLine::short_text)}
                                     </span>
                                 </div>
                             }

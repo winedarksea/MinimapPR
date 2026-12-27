@@ -73,7 +73,7 @@ pub(super) fn with_known_cameras(lines: Vec<CameraLine>, known: BTreeMap<String,
         .into_iter()
         .map(|(camera_id, camera_name)| {
             let movement_texts = vec![STATE_NOT_KNOWN.to_string()];
-            (camera_id.clone(), CameraLine { camera_id, camera_name, movement_texts, stop: None })
+            (camera_id.clone(), CameraLine { camera_id, camera_name, movement_texts, ..Default::default() })
         })
         .collect();
     by_id.extend(lines.into_iter().map(|line| (line.camera_id.clone(), line)));
@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn a_camera_that_moves_keeps_its_own_line_and_the_order_stays() {
         let moving = CameraLine {
-            camera_id: "b".into(), camera_name: "Barn".into(), movement_texts: vec!["Running: x".into()], stop: None,
+            camera_id: "b".into(), camera_name: "Barn".into(), movement_texts: vec!["Running: x".into()], ..Default::default()
         };
         let known = ["a", "b", "c"].map(|id| (id.to_string(), id.to_uppercase())).into();
         let lines = with_known_cameras(vec![moving.clone()], known);
