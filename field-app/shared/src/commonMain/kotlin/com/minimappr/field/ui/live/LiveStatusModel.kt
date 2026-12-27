@@ -15,7 +15,7 @@ data class LiveHeaderPhone(val nodeId: UInt, val displayName: String, val isSelf
     val syncDescription: String get() = if (isSynced) LiveUserFacingText.phoneSynced(displayName) else LiveUserFacingText.phoneNotSynced(displayName)
 }
 
-enum class LiveProblemKind { PHONE_WARM, MODEL_MISSING, MODEL_FAILED, SPEAKER_MUTED, PARTNER_SPEAKER_MUTED, CONNECTION_LOST, SESSION_STOPPED }
+enum class LiveProblemKind { PHONE_WARM, MODEL_MISSING, MODEL_FAILED, SPEAKER_MUTED, PARTNER_SPEAKER_MUTED, CONNECTION_LOST, BROWSER_CONNECTED, SESSION_STOPPED }
 
 /**
  * A problem chip under the status line: short label, tone, and a kind for
@@ -127,5 +127,7 @@ private fun MutableList<LiveProblemChip>.addSessionProblems(session: FieldSessio
     // A partner in the picture, or envelopes once received, means we had one.
     val hadPartner = picture?.nodes?.any { !it.isSelf } == true || session.transport.envelopesReceived > 0
     if (hadPartner && session.transport.connectedPeerCount == 0) add(LiveProblemChip(LiveProblemKind.CONNECTION_LOST, LiveUserFacingText.CONNECTION_LOST, FieldStatusTone.PROBLEM))
+    val browserCount = session.transport.connectedBrowserCount
+    if (browserCount > 0) add(LiveProblemChip(LiveProblemKind.BROWSER_CONNECTED, LiveUserFacingText.noSoundsSharedWithBrowsers(browserCount), FieldStatusTone.WARNING))
     session.failure?.let { add(LiveProblemChip(LiveProblemKind.SESSION_STOPPED, LiveUserFacingText.sessionStopped(it), FieldStatusTone.PROBLEM)) }
 }
