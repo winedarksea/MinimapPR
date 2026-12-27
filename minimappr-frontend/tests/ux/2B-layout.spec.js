@@ -190,3 +190,88 @@ test.describe("node table on a phone", () => {
     }
   });
 });
+
+test.describe("a low window with a mouse", () => {
+  test.use({ viewport: { width: 844, height: 390 } });
+
+  test("the hours of the daily page can be reached and read", async ({ page, open }) => {
+    await open("/analysis/daily");
+    const cell = page.locator(".daily-cell:not(.zero)").first();
+    await expect(cell).toBeAttached();
+    expect((await box(page.locator(".daily-grid-wrap"))).bottom - (await box(page.locator(".daily-grid-wrap"))).top)
+      .toBeGreaterThan(150);
+    await cell.scrollIntoViewIfNeeded();
+    expect(await cell.evaluate((element) => {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    })).toBe(true);
+  });
+});
+
+test("the text of a camera's buttons stays inside them on a phone", async ({ page, open, scene }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  Object.assign(scene.nodes[0], { capabilities: ["ptz_camera"], node_type: "point" });
+  await open("/settings/nodes/creek");
+  await expect(page.getByRole("button", { name: "Save height" })).toBeVisible();
+  expect(await page.locator(".page-content button:visible").evaluateAll((buttons) => buttons.filter((button) => {
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    const [inner, outer] = [text.getBoundingClientRect(), button.getBoundingClientRect()];
+    return inner.left < outer.left - 1 || inner.right > outer.right + 1 || outer.right > innerWidth;
+  }).map((button) => button.textContent))).toEqual([]);
+});
+
+const DIAGNOSTICS = "GET /api/v1/system/diagnostics";
+const step = (changes = {}) => ({ is_failing: false, last_error: null, last_error_ns: null, last_success_ns: 1, ...changes });
+const cleanup = (page) => page.locator(".cleanup-state");
+
+test("a failing cleanup step is said beside the retention times", async ({ page, open, api }) => {
+  api.override(DIAGNOSTICS, { json: { housekeeping: { steps: {
+    "row retention": step({ is_failing: true, last_error: "alerts: OSError: disk full" }),
+    "transcript retention": step({ last_error: "OSError: long ago" }),
+  } } } });
+  await open("/settings/config");
+  await expect(cleanup(page)).toHaveAttribute("role", "alert");
+  await expect(cleanup(page)).toContainText("Some old data is not being deleted");
+  await expect(cleanup(page)).toContainText("row retention (alerts: OSError: disk full)");
+  await expect(cleanup(page)).not.toContainText("transcript");
+});
+
+test("a broken retention policy says what is kept back", async ({ page, open, api }) => {
+  api.override(DIAGNOSTICS, { json: { housekeeping: { steps: {
+    "retention policy file": step({ is_failing: true, last_error: "CleanupPolicyError: data/retention_policy.json is not valid" }),
+  } } } });
+  await open("/settings/config");
+  await expect(cleanup(page)).toContainText("retention policy file cannot be used");
+  await expect(cleanup(page)).toContainText("data/retention_policy.json is not valid");
+  await expect(cleanup(page)).toContainText("no detections, audio or alerts are deleted");
+  await expect(cleanup(page)).toContainText("no new alert recordings are saved");
+});
+
+test("a cleanup that cannot be checked does not look like a healthy one", async ({ page, open, api }) => {
+  await open("/settings/config");
+  await expect(page.locator(".retention-settings")).toBeVisible();
+  await expect.poll(() => api.requestsTo(DIAGNOSTICS).length).toBeGreaterThan(0);
+  await expect(cleanup(page)).toHaveCount(0);
+  api.override(DIAGNOSTICS, { status: 503, json: { detail: "busy" } });
+  await page.reload();
+  await expect(cleanup(page)).toContainText("Could not check whether old data is being deleted: HTTP 503: busy");
+  api.override(DIAGNOSTICS, { json: { housekeeping: null } });
+  await page.reload();
+  await expect(cleanup(page)).toContainText("Another server process deletes old data");
+});
+
+test("the settings say how long recordings are really kept, and all that a setting does", async ({ page, open, scene }) => {
+  Object.assign(scene.config, { object_recording_rendered_retention_days: 60, object_recording_raw_retention_days: 7 });
+  await open("/settings/config");
+  const note = page.locator(".retention-protection-note");
+  await expect(note).toContainText("Recordings are deleted 60 days after they end, and their raw audio after 7 days.");
+  await expect(note).toContainText("Calibration recordings are kept until you delete them.");
+  await expect(note).not.toContainText("Always kept");
+  const label = (key) => page.locator(".config-field", { hasText: key }).locator("label");
+  await expect(label("detection_min_confidence")).toContainText(/live lists.*second names.*review queue/);
+  await expect(label("trigger_cooldown_seconds")).toContainText(/same kind of detector.*count as one/);
+  scene.config.calibration_bundle_retention_days = 1;
+  await page.reload();
+  await expect(note).toContainText("Calibration recordings are deleted 1 day after they end.");
+});

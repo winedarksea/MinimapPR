@@ -17,15 +17,6 @@
   .decision-key { display: none; }
 
   .subnav a { min-height: 44px; }
-  /* The filters scroll away with the page; kept in place they would leave a small phone no room. */
-  .app-page:has(> .classifier-filter-row) { overflow: hidden auto; }
-  .app-page:has(> .classifier-filter-row) > * { flex: none; }
-  .app-page:has(> .classifier-filter-row) > .page-content { overflow: visible; }
-  .heatmap-map-wrap {
-    flex: none;
-    height: max(400px, 60dvh);
-  }
-  .daily-card { max-height: 80dvh; }
   .page-content { padding: 8px; }
   .page-content :is(.btn-sm, .btn-primary, .btn-save),
   .classifier-filter-row .btn-sm {

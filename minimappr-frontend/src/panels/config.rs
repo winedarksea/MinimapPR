@@ -1,8 +1,11 @@
 //! The server configuration, in groups that are saved separately.
 
+use super::cleanup_state::CleanupStateLine;
 use super::config_fields::{ConfigDays, ConfigFlag, ConfigNumber, ConfigSelect, RetentionField};
 use super::config_form::{ConfigForm, ConfigFormFooter, WhenConfigLoaded};
+use super::recording_retention_text::recording_retention_text;
 use crate::components::number_rules::NumberRules;
+use crate::state::AppState;
 use leptos::prelude::*;
 
 const NOT_NEGATIVE: NumberRules = NumberRules::required().at_least(0.0);
@@ -53,7 +56,7 @@ fn AudioTriggerGroup() -> impl IntoView {
             <ConfigNumber form setting="trigger_rms" rules=POSITIVE read=|c| c.trigger_rms
                 label="Quietest sound that starts a detection (RMS)" />
             <ConfigNumber form setting="trigger_cooldown_seconds" rules=NOT_NEGATIVE read=|c| c.trigger_cooldown_seconds
-                label="Shortest time between two detections (s)" />
+                label="Within this time, sounds found by the same kind of detector count as one (s)" />
             <ConfigFlag form setting="preprocess_enabled" read=|c| c.preprocess_enabled
                 label="Filter the audio before detection" />
             <ConfigNumber form setting="audio_highpass_hz" rules=NOT_NEGATIVE read=|c| c.audio_highpass_hz
@@ -86,6 +89,7 @@ fn LocalizationGroup() -> impl IntoView {
 #[component]
 fn ClassificationGroup() -> impl IntoView {
     let form = ConfigForm::new();
+    let config = use_context::<AppState>().expect("AppState").config;
     view! {
         <ConfigGroup title="Classifier Services" form>
             <div class="config-routing-note">
@@ -106,6 +110,7 @@ fn ClassificationGroup() -> impl IntoView {
             <ConfigDays form setting="transcript_retention_seconds" read_seconds=|c| c.transcript_retention_seconds
                 label="Keep transcripts for (days)" />
             <div class="config-subsection">"How long to keep recordings"</div>
+            <CleanupStateLine />
             <div class="retention-settings" aria-label="Audio and detection retention">
                 <RetentionField form setting="retention_yamnet_audio_seconds" read_seconds=|c| c.retention_yamnet_audio_seconds
                     label="General sounds (YAMNet)" description="Audio only" />
@@ -120,8 +125,9 @@ fn ClassificationGroup() -> impl IntoView {
                     label="List of detections" description="What, where and when, without audio" />
             </div>
             <div class="retention-protection-note">
-                <strong>"Always kept: "</strong>
-                "IAMF and calibration recordings remain until explicitly deleted or included in a full purge. Label-specific overrides are managed in the retention policy."
+                <strong>"Recordings you start: "</strong>
+                {move || config.with(|config| config.as_ref().map(recording_retention_text))}
+                " For single labels, the rules in the retention policy file are used instead of the times above."
             </div>
             <div class="config-subsection">"Continuous listening"</div>
             <ConfigFlag form setting="omni_scan_enabled" read=|c| c.omni_scan_enabled label="Listen continuously" />
@@ -145,7 +151,7 @@ fn ClassificationGroup() -> impl IntoView {
             <ConfigNumber form setting="yamnet_min_confidence" rules=FRACTION read=|c| c.yamnet_min_confidence
                 label="Lowest YAMNet score (0 to 1)" />
             <ConfigNumber form setting="detection_min_confidence" rules=FRACTION read=|c| c.detection_min_confidence
-                label="Lowest score shown in the live lists (0 to 1)" />
+                label="Lowest score for the live lists, for second names of a sound and for the review queue (0 to 1)" />
             <ConfigSelect form setting="beamformer_type" read=|c| c.beamformer_type.clone()
                 label="Beamformer"
                 options=&["delay_and_sum", "freq_domain_das", "band_split_das", "superdirective", "gevd"] />
