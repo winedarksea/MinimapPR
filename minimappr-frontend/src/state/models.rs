@@ -306,7 +306,10 @@ pub struct FusionHealth {
     #[serde(default)]
     pub seconds_since_last_examined_sound: Option<f64>,
     #[serde(default)]
-    pub failed_sounds_since_last_examined: u32,
+    pub failed_sounds_since_one_got_through: u32,
+    /// Through the stage that failed, if one did. `None`: never.
+    #[serde(default)]
+    pub seconds_since_a_sound_got_through: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
