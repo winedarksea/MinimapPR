@@ -10,7 +10,7 @@ classified (bird species, speech, drones, gunshots, machinery), associated
 into tracks over time, and pushed to a browser-based common operating picture with alerting rules you write.
 
 Everything runs **locally on your own hardware**. One command starts the server, one browser tab is the
-whole UI. No cloud service, no account, no telemetry. (ONNX Runtime, the library that runs most models, has telemetry of its own:
+whole UI. No cloud service, no account, no telemetry. (ONNX Runtime, the library that runs some of the models, has telemetry of its own:
 MinimapPR turns it off, with a small exception on Windows. See `ORT_DISABLE_TELEMETRY` under [Configuration](#configuration).)
 
 ```

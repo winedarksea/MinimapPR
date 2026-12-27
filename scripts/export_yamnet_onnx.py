@@ -44,11 +44,13 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import minimappr  # noqa: F401 - turns ONNX Runtime telemetry off, also for the tf2onnx child process
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY_ROOT))
+
+import minimappr  # noqa: E402, F401 - turns ONNX Runtime telemetry off, also for the tf2onnx child process
 
 logger = logging.getLogger("export_yamnet_onnx")
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 YAMNET_SAVED_MODEL_DIRECTORY = REPOSITORY_ROOT / "minimappr" / "assets" / "yamnet"
 DRONE_HEAD_MODEL_PATH = REPOSITORY_ROOT / "data" / "models" / "drone_head.onnx"
 DRONE_HEAD_METADATA_PATH = REPOSITORY_ROOT / "data" / "models" / "drone_head.metadata.json"
@@ -383,5 +385,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(REPOSITORY_ROOT))
     raise SystemExit(main())
