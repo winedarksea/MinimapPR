@@ -10,6 +10,10 @@ use crate::state::{AppState, Detection, ReviewState};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+/// How often a call outside the live list is looked up again while its bird stays
+/// selected: only so does a review by somebody else, or its deletion, show.
+const LOOKUP_REFRESH_MS: f64 = 30_000.0;
+
 /// What the buttons and the line above them need.
 #[derive(Clone, Debug, PartialEq)]
 struct KnownCall {
@@ -70,6 +74,7 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
     };
     let is_in_live_list = Memo::new(move |_| in_live_list.with(Option::is_some));
     let lookup = RwSignal::new(Lookup::NotStarted);
+    let last_lookup_ms = StoredValue::new(0.0);
 
     let requested_id = call_id.clone();
     Effect::new(move |_| {
@@ -84,6 +89,7 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
             return;
         }
         lookup.set(Lookup::Loading);
+        last_lookup_ms.set_value(now_ms.get_untracked());
         let call_id = requested_id.clone();
         spawn_local(async move {
             let answer = get_linked_call(&call_id).await;
@@ -101,6 +107,14 @@ fn LoadedLinkedCall(call_id: String, now_ms: ReadSignal<f64>) -> impl IntoView {
                 Err(reason) => Lookup::Failed(reason),
             });
         });
+    });
+
+    Effect::new(move |_| {
+        let is_old = now_ms.get() - last_lookup_ms.get_value() >= LOOKUP_REFRESH_MS;
+        // After a failure there is a button to try again; it must not vanish under the finger.
+        if is_old && lookup.with_untracked(|lookup| matches!(lookup, Lookup::Found(_))) {
+            lookup.set(Lookup::NotStarted);
+        }
     });
 
     let known_call = Memo::new(move |known_before: Option<&Option<KnownCall>>| {
