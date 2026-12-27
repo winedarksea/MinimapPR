@@ -458,6 +458,8 @@ def _build_snippet_max_age_resolver(settings):
     except (OSError, ValueError) as exc:  # pragma: no cover - defensive
         logger.warning("retention policy load failed, using classifier defaults: %s", exc)
         return None
+    if policy.ignored_keys:
+        logger.warning("retention policy: unknown keys are ignored: %s", ", ".join(policy.ignored_keys))
 
     def _resolve(context: dict) -> int | None:
         return policy.resolve_for_context(context).snippet_max_age_seconds

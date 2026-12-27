@@ -186,8 +186,34 @@ async def test_a_retention_rule_that_keeps_no_audio_of_a_label_covers_evidence_w
         policy_path.write_text(json.dumps({"rules": []}), encoding="utf-8")
         await scene.hear(10, confidence=0.97, position_m=DEN_M)
         assert (await scene.alerts("second"))[0]["audio_source"] == AUDIO_SOURCE_EVIDENCE
-        policy_path.write_text("{", encoding="utf-8")
-        assert await scene.fusion.alert_evidence._withheld_by_retention_policy({}) == "retention_policy_unreadable"
+    finally:
+        await scene.close()
+
+
+@pytest.mark.parametrize("trouble", ["{", '{"owner": "me", "rules": []}', '{"rules": [{"match": {"lable": "x"}, "actions": {"snippet_max_age_seconds": 0}}]}'])
+@pytest.mark.parametrize("from_the_start", [True, False])
+async def test_trouble_with_the_policy_file_stops_no_new_recording(tmp_path: Path, trouble: str, from_the_start: bool) -> None:
+    """The limits against a full disk still count: past the daily number the best stay, and some space stays free."""
+    policy_path = tmp_path / "retention.json"
+    policy_path.write_text(trouble if from_the_start else '{"rules": []}', encoding="utf-8")
+    rules = [modality_rule(name, [], min_confidence=least) for name, least in (("a", 0.5), ("b", 0.7), ("c", 0.9))]
+    scene = await entity_alert_scene(
+        tmp_path, rules=rules, retention_policy_path=policy_path, alert_evidence_clips_per_day=1, **AUDIO_KEPT
+    )
+    try:
+        policy_path.write_text(trouble, encoding="utf-8")
+        await scene.hear(0, confidence=0.6, position_m=DEN_M, audio=tone(QUIET_CALL_HZ))
+        (first,) = await scene.alerts("a")
+        assert first["audio_source"] == AUDIO_SOURCE_EVIDENCE
+        await scene.hear(10, confidence=0.8, position_m=DEN_M, audio=tone(ALERTING_CALL_HZ))
+        (stronger,) = await scene.alerts("b")
+        assert await evidence_frequency_hz(scene, stronger) == pytest.approx(ALERTING_CALL_HZ, abs=2.0)
+        assert len(clip_files(scene)) == 1
+        assert (await scene.alerts("a"))[0]["audio_unavailable_reason"] == "expired_or_replaced"
+        scene.fusion.settings.evidence_clip_min_free_megabytes = 1e12
+        await scene.hear(20, confidence=0.95, position_m=DEN_M)
+        assert (await scene.alerts("c"))[0]["audio_unavailable_reason"] == "disk_space_low"
+        assert len(clip_files(scene)) == 1
     finally:
         await scene.close()
 
