@@ -7,5 +7,8 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 
-# None: another program, or a page from before pages had an id.
+# A request without a page id: another program, or a page from before pages had one.
+UNNAMED_PROGRAM = ""
+
+# None: no request at all, so a rule or the server itself.
 requesting_page: ContextVar[str | None] = ContextVar("requesting_page", default=None)

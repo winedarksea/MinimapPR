@@ -69,7 +69,9 @@ impl CameraMovements {
         let number = self.next_press_number();
         let was_stopping = self.change(|board| board.press_release(number, camera_id, camera_id));
         let max_attempts = if was_stopping { MAX_STOP_ATTEMPTS } else { MAX_RELEASE_ATTEMPTS };
-        let reason = StopReason { hold_id: Some(hold_id.to_string()), ..Default::default() };
+        // Goes on with a press on Stop, so its repeats must not end somebody's newer move either.
+        let press_id = self.with_requests(camera_id, |requests| requests.press_id.take()).filter(|_| was_stopping);
+        let reason = StopReason { hold_id: Some(hold_id.to_string()), press_id };
         self.repeat_stop(camera_id, number, reason, max_attempts);
     }
 }

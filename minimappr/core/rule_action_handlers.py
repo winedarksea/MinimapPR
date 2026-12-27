@@ -83,4 +83,34 @@ class WebsocketRuleActionHandler(RuleActionHandler):
         return {"delivered": True, "handler": "websocket"}
 
 
-__all__ = ["LoggingRuleActionHandler", "WebsocketRuleActionHandler"]
+class NoSenderRuleActionHandler(RuleActionHandler):
+    """For a destination that nobody serves, such as ``webhook`` or a misspelled one."""
+
+    def __init__(self, *, repeat_warning_after_seconds: float = 3600.0) -> None:
+        self._repeat_warning_after_seconds = repeat_warning_after_seconds
+        # Each alert keeps the reason, so the log needs it only now and then.
+        self._warned_monotonic: dict[tuple[str | None, str], float] = {}
+
+    async def handle(self, descriptor: ActionDescriptor, *, rule_id: str | None = None, **_event: Any) -> dict[str, Any]:
+        reason = f"no {descriptor.destination} sender is set up"
+        if descriptor.destination == "mqtt":
+            # The only MQTT here is the bridge to Home Assistant.
+            reason += "; the destination for Home Assistant is hass"
+        self._warn_now_and_then(rule_id, reason)
+        return {"delivered": False, "failure_class": "no_sender", "error": reason}
+
+    def _warn_now_and_then(self, rule_id: str | None, reason: str) -> None:
+        now = time.monotonic()
+        self._warned_monotonic = {
+            key: warned for key, warned in self._warned_monotonic.items() if now - warned < self._repeat_warning_after_seconds
+        }
+        if (rule_id, reason) not in self._warned_monotonic:
+            self._warned_monotonic[(rule_id, reason)] = now
+            logger.warning("rule %s: %s, so its action did nothing", rule_id, reason)
+
+
+__all__ = [
+    "LoggingRuleActionHandler",
+    "NoSenderRuleActionHandler",
+    "WebsocketRuleActionHandler",
+]
