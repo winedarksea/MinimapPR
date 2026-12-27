@@ -85,6 +85,26 @@ test("two Stops of each of two cameras and two writes get all six connections", 
   }
 });
 
+test("a repeated Stop puts no read aside while the server answers others", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { guard, sent, open } = hungServer();
+  const stop = () => guard.fetch(STOP, { method: "POST" });
+  guard.setStopping(true);
+  stop();
+  for (let i = 0; i < 7; i += 1) guard.fetch(`/api/v1/read-${i}`);
+  await settle();
+  open().find(isRead).answer("data");
+  await settle();
+  stop();
+  await settle();
+  assert.equal(open().filter(isRead).length, 5);
+  assert.equal(sent.filter((request) => request.init.signal?.aborted).length, 0);
+  open().find((request) => request.url === STOP).isOpen = false;
+  stop();
+  await settle();
+  assert.ok(open().filter(isRead).length < 5, "nothing was answered since the last Stop");
+});
+
 test("a Stop frees the spare connection too, unless the last one was answered", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { guard, sent, open } = hungServer();

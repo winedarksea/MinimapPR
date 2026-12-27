@@ -26,18 +26,22 @@
 
   function createRequestGuard(sendRequest, pageAddress, countLoadingPictures = () => 0) {
     let isStopping = false;
-    /**
-     * By the address of their Stop: how many are open, how many connections are kept for them, and
-     * whether the last one was answered, if only with an error.
-     */
+    /** By the address of their Stop: how many are open, and whether the last was answered, if only with an error. */
     const stoppedCameras = new Map();
     /** The oldest first. */
     const openReads = new Set();
     const waitingReads = [];
     let openWriteCount = 0;
+    /**
+     * Whether nothing was answered between two Stops. If something was, connections come free all
+     * the time, and a repeated Stop gets the next one; else one must be kept for it.
+     */
+    let isServerSilent = false;
+    let wasAnyAnswered = false;
 
     function freeConnections() {
-      const forStops = [...stoppedCameras.values()].reduce((sum, { keptCount }) => sum + keptCount, 0);
+      const kept = [...stoppedCameras.values()].map(({ openCount }) => (isServerSilent ? Math.max(1, openCount) : 1));
+      const forStops = kept.reduce((sum, count) => sum + count, 0);
       return CONNECTIONS - Math.max(1, forStops) - openWriteCount - countLoadingPictures();
     }
     const placesForReads = () => (isStopping ? Math.max(1, freeConnections()) : Infinity);
@@ -57,6 +61,11 @@
         if (next < 0) return;
         waitingReads.splice(next, 1)[0].begin();
       }
+    }
+
+    function noteAnswer() {
+      wasAnyAnswered = true;
+      isServerSilent = false;
     }
 
     /** The place of a read that is put aside is free once its request has ended. */
@@ -109,7 +118,9 @@
         read.isPutAside = false;
         await waitForTurn(read, callerSignal);
         try {
-          return await sendWithin(READ_LIMIT_MS, input, init, callerSignal, read.controller);
+          const answer = await sendWithin(READ_LIMIT_MS, input, init, callerSignal, read.controller);
+          noteAnswer();
+          return answer;
         } catch (error) {
           if (!read.isPutAside || callerSignal?.aborted) throw error;
         } finally {
@@ -131,20 +142,20 @@
     }
 
     async function sendStop(address, input, init) {
-      const camera = stoppedCameras.get(address) ?? { openCount: 0, keptCount: 1, isLastAnswered: false };
+      const camera = stoppedCameras.get(address) ?? { openCount: 0, isLastAnswered: false };
       stoppedCameras.set(address, camera);
       // One that is still open has its connection.
       const isSpareNeeded = !camera.isLastAnswered && camera.openCount === 0;
       camera.openCount += 1;
-      // Kept until there is an answer, or each repeat would put another read aside.
-      camera.keptCount = Math.max(camera.keptCount, camera.openCount);
+      isServerSilent = camera.openCount > 1 && !wasAnyAnswered;
+      wasAnyAnswered = false;
       camera.isLastAnswered = false;
       // Not even the last read stays if Stop has no other connection.
       keepReads(Math.max(0, Math.min(freeConnections(), isSpareNeeded ? placesBesidesSpare() : Infinity)));
       try {
         const answer = await sendRequest(input, { ...init, priority: "high" });
         camera.isLastAnswered = true;
-        camera.keptCount = 1;
+        noteAnswer();
         return answer;
       } finally {
         camera.openCount -= 1;
