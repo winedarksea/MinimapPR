@@ -4,12 +4,15 @@
 The rows come from ``scripts/measure_bearing_band.py solve --today-only``, run once per build. Rows
 are paired by scene, and a scene whose audio or geometry differs between the two files stops the run.
 
-    python scripts/localization_change_gate.py old.json new.json --target median:0.9
+    python scripts/localization_change_gate.py old.json new.json --target median:0.9 --target-error azimuth_deg
     python scripts/localization_change_gate.py old.json new.json --no-target     # only "nothing got worse"
 
 ``--target`` is the item's own clear value: ``median:R`` or ``p90:R`` (the whole interval of new/old
 below R) or ``localized:D`` (the whole interval of the change in localized calls above D). It must
 hold for every path and with any one recording left out. Write it down before scoring held-out scenes.
+
+Only one of the two channel readings of recorded noise is the true one, so each is judged alone. One
+node alone measures no range to speak of, so there only its bearing counts.
 
 Not covered here: packet loss (``scripts/hot_path_release_gate.py``), time per solve
 (``scripts/compare_solve_times.py``) and the test suites.
@@ -28,6 +31,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tests.pair_weight_scenes import LAYOUTS  # noqa: E402
 from tests.paired_error_statistics import cluster_bootstrap_picks, mean_difference, percentile_changes, percentile_ratio  # noqa: E402
 
 # ---- limits: the plan's gate, the same for every item --------------------------------------
@@ -37,6 +41,7 @@ PROVEN_SLICE_RATIO = 1.10
 # or by this ratio and the same amount whatever the interval.
 ANY_SLICE_RATIO = 1.25
 SLICE_AMOUNT = {"azimuth_deg": 2.0, "horizontal_m": 2.0}
+NETWORK_ONLY_ERROR = "horizontal_m"
 SLICE_PERCENTILES = (50, 90)
 FAINT_LEVEL = "faint"
 
@@ -86,7 +91,7 @@ def cluster(row: dict) -> tuple:
 
 
 def paired_scenes(old_rows: list[dict], new_rows: list[dict]) -> dict[str, PairedScenes]:
-    """Per path. Raises unless both files hold the same scenes with the same audio."""
+    """Per path and channel reading. Raises unless both files hold the same scenes with the same audio."""
 
     def by_scene(rows: list[dict]) -> dict[tuple, dict]:
         scenes = {(row["path"], *(str(row.get(key)) for key in SCENE_KEYS)): row for row in rows}
@@ -100,8 +105,10 @@ def paired_scenes(old_rows: list[dict], new_rows: list[dict]) -> dict[str, Paire
     for scene, row in old.items():
         if row.get("scene_digest") is None or row["scene_digest"] != new[scene].get("scene_digest"):
             raise ValueError(f"different or unnamed audio in {scene}")
-    paths = dict.fromkeys(scene[0] for scene in old)
-    return {path: PairedScenes([old[s] for s in old if s[0] == path], [new[s] for s in old if s[0] == path]) for path in paths}
+    groups: dict[str, list[tuple]] = {}
+    for scene, row in old.items():
+        groups.setdefault(", ".join(filter(None, (row["path"], row.get("channel_reading")))), []).append(scene)
+    return {name: PairedScenes([old[scene] for scene in scenes], [new[scene] for scene in scenes]) for name, scenes in groups.items()}
 
 
 class Verdicts:
@@ -126,12 +133,12 @@ def meets_target(scenes: PairedScenes, key: str, target: Target) -> tuple[bool, 
 def judge_target(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str, target: Target) -> None:
     passes, text = meets_target(scenes, key, target)
     verdicts.add(passes, f"{label}: {text}")
-    names = list(dict.fromkeys(cluster(row) for row in scenes.old))
-    # A seed is not a recording; leaving one out says nothing.
-    if names[0][0] == "seed":
+    recordings = dict.fromkeys(row["recording"] for row in scenes.old if row.get("recording") is not None)
+    if not recordings:
+        print(f"      {label}: simulated noise only, no recording to leave out")
         return
-    failing = [name for name in names if not meets_target(scenes.subset(lambda row: cluster(row) != name), key, target)[0]]  # noqa: B023
-    verdicts.add(not failing, f"{label}: the same with any one of {len(names)} {names[0][0]}s left out" + (f"; fails without {failing}" if failing else ""))
+    failing = [name for name in recordings if not meets_target(scenes.subset(lambda row: row.get("recording") != name), key, target)[0]]  # noqa: B023
+    verdicts.add(not failing, f"{label}: the same with any one of {len(recordings)} recordings left out" + (f"; fails without {failing}" if failing else ""))
 
 
 def judge_slice(old: np.ndarray, new: np.ndarray, clusters: list, key: str) -> list[str]:
@@ -175,17 +182,20 @@ def judge_harm(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str) -
         verdicts.add(change.high >= 0.0, f"{label}: {name} localized {before.mean():.3f} -> {after.mean():.3f}, change {change}")
 
 
-def judge(old_rows: list[dict], new_rows: list[dict], target: Target | None) -> bool:
-    verdicts = Verdicts()
-    for path, scenes in paired_scenes(old_rows, new_rows).items():
-        keys = [key for key in SLICE_AMOUNT if any(key in row for row in scenes.old)]
-        if not keys:
-            verdicts.add(False, f"{path}: the old build placed nothing")
-        for key in keys:
-            label = f"{path}, {key} ({len(scenes.old)} scenes)"
-            if target is not None:
-                judge_target(verdicts, label, scenes, key, target)
-            judge_harm(verdicts, label, scenes, key)
+def judge(old_rows: list[dict], new_rows: list[dict], target: Target | None, target_error: str = "azimuth_deg") -> bool:
+    verdicts, target_judged = Verdicts(), False
+    for name, scenes in paired_scenes(old_rows, new_rows).items():
+        for key in SLICE_AMOUNT:
+            judged = scenes if key != NETWORK_ONLY_ERROR else scenes.subset(lambda row: LAYOUTS[row["layout"]].spread_m > 0.0)
+            if not judged.old:
+                continue
+            label = f"{name}, {key} ({len(judged.old)} scenes)"
+            if target is not None and key == target_error:
+                target_judged = True
+                judge_target(verdicts, label, judged, key, target)
+            judge_harm(verdicts, label, judged, key)
+    if target is not None and not target_judged:
+        verdicts.add(False, f"no scene measures the target's {target_error}")
     return verdicts.all_pass
 
 
@@ -196,9 +206,10 @@ def main() -> int:
     goal = parser.add_mutually_exclusive_group(required=True)
     goal.add_argument("--target", type=Target.parse)
     goal.add_argument("--no-target", action="store_true")
+    parser.add_argument("--target-error", choices=SLICE_AMOUNT, default="azimuth_deg")
     arguments = parser.parse_args()
     old_rows, new_rows = (json.loads(path.read_text(encoding="utf-8")) for path in (arguments.old, arguments.new))
-    passes = judge(old_rows, new_rows, arguments.target)
+    passes = judge(old_rows, new_rows, arguments.target, arguments.target_error)
     print("GATE PASSED" if passes else "GATE FAILED")
     return 0 if passes else 1
 

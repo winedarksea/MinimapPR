@@ -95,6 +95,10 @@ def test_a_scene_gets_history_and_window_from_one_unbroken_stretch(monkeypatch, 
     scale = float(heard @ centred[0] / (centred[0] @ centred[0]))
     assert scale > 0.0
     np.testing.assert_allclose(history - history.mean(axis=1, keepdims=True), scale * centred, atol=1e-3 * np.abs(history).max())
+    # The window goes on where the history ends, at the same scale: channel 2 hardly hears the call.
+    window = scene.sensor_windows[sensor_ids[2]].astype(np.float64)
+    behind = capture.samples[2, first + heard.size : first + heard.size + window.size]
+    assert float(window @ behind / (behind @ behind)) == pytest.approx(scale, rel=0.1)
     # Channel 2 hears the call as weakly as it hears any shared sound.
     snr_db = np.array([scene.sensor_snr_db[sensor_id] for sensor_id in sensor_ids])
     assert snr_db[2] < snr_db[[0, 1, 3]].min() - 10.0
@@ -109,6 +113,16 @@ def test_the_other_channel_reading_moves_the_weak_microphone(monkeypatch, captur
         scene = draw_scene(SceneSpec("tetra", "mid", "faint", 3, "coyote", "recorded", channel_reading=reading))
         weakest[reading] = min(scene.sensor_snr_db, key=scene.sensor_snr_db.get)
     assert weakest == {"as stored": "node-0:2", "2 and 3 swapped": "node-0:3"}
+
+
+@pytest.mark.parametrize("reading", recorded_outdoor_noise.CHANNEL_READINGS)
+def test_the_layout_without_the_weak_channel_lacks_it_in_both_readings(reading: str) -> None:
+    noise_kind = matched_outdoor_noise.NOISE_KIND
+    scene = draw_scene(SceneSpec("tetra, 3 mics", "mid", "medium", 3, "coyote", noise_kind, channel_reading=reading))
+    assert min(scene.sensor_snr_db.values()) > max(scene.sensor_snr_db.values()) - 5.0
+    heights_m = [position[2] for position in scene.sensor_positions.values()]
+    # As stored the lost microphone is one of the level base; read the other way it is the top one.
+    assert (np.ptp(heights_m) < 1e-9) == (reading != "as stored")
 
 
 @pytest.mark.parametrize("noise_kind", ["recorded", matched_outdoor_noise.NOISE_KIND])

@@ -1,6 +1,6 @@
 """Real four-channel outdoor background for ``tests/pair_weight_scenes.py`` (noise kinds in ``NOISE_SETS``).
 
-The captures come from one tetra node (localization_dataset/README.md). A scene gets one unbroken stretch: the
+The captures come from one tetra node (tests/fixtures/field_bundles.toml). A scene gets one unbroken stretch: the
 history before its window and the window itself. A stretch is used only if no audio is missing in
 it (lost packets are zeros, which look like silence shared by all microphones) and if it is no
 louder than its capture usually is, so that the history is background and not another event.
@@ -112,7 +112,7 @@ def read_capture(wav_path: Path) -> RecordedCapture:
     quiet = power < np.median(power[present]) * 10.0 ** (LOUD_BLOCK_DB / 10.0)
     present_samples = np.append(np.repeat(present, block), np.zeros(samples.shape[1] - block_count * block, dtype=bool))
     sensitivity = shared_sound_sensitivity(samples, present_samples)
-    return RecordedCapture(wav_path.stem[:8], samples, present_samples, present & quiet, sensitivity)
+    return RecordedCapture(wav_path.stem, samples, present_samples, present & quiet, sensitivity)
 
 
 @functools.lru_cache(maxsize=None)

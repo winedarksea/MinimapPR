@@ -317,7 +317,7 @@ adds almost nothing for quiet sounds. Whether to leave it out depends on which m
 - **Top microphone:** leaving it out changes little (14.3 to 15.8 degrees).
 
 Tap each microphone to find out, and replace the bad one if you can. The "tetra, 3 mics" layout in `tests/pair_weight_scenes.py`
-says it drops the top microphone, but by the current channel order it drops a base one.
+drops channel 2 in either reading: a base microphone by the current channel order, the top one by the old.
 
 ## 6. Baselines and claims
 

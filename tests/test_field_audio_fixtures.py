@@ -163,8 +163,15 @@ def test_fetch_extracts_archive_and_require_returns_extracted_dir(tmp_path, fetc
     extracted = faf.require_field_bundle("tiny")
     assert extracted == cache / "set"
     assert (extracted / "set" / "clip.bin").read_bytes() == BUNDLE_PAYLOAD
-    # Re-running replaces the extracted copy instead of failing on the existing directory.
+    # Fetching again keeps what a user added, but another archive replaces the old copy.
+    (extracted / "my_labels.csv").write_text("a", encoding="utf-8")
     assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert (extracted / "my_labels.csv").exists()
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(payload_file, arcname="set/newer.bin")
+    _write_bundle_manifest(manifest, archive, fetch_script.sha256_of_file(archive), cache_path="set.tar.gz", extract=True)
+    assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
+    assert sorted(path.name for path in (extracted / "set").iterdir()) == ["newer.bin"]
 
 
 def test_fetch_rejects_hash_mismatch(fetch_script, payload_file, bundle_env):

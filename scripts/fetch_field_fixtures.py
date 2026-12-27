@@ -147,6 +147,10 @@ def rsync_remote_spec(source: str) -> tuple[str, int]:
     return f"{user}@{host}:{path}", int(parsed.port or DEFAULT_SSH_PORT)
 
 
+# Holds the sha256 of the archive a folder was unpacked from.
+UNPACKED_MARKER = ".unpacked_from_sha256"
+
+
 class _LimitedReader:
     """Caps how many bytes ``shutil.copyfileobj`` can pull from an HTTP response."""
 
@@ -194,16 +198,25 @@ def verify(path: Path, bundle: dict) -> str | None:
     return None
 
 
-def extract_archive(archive: Path, target: Path | None = None) -> Path:
+def is_unpacked(target: Path, archive_sha256: str) -> bool:
+    marker = target / UNPACKED_MARKER
+    return marker.is_file() and marker.read_text(encoding="utf-8") == archive_sha256
+
+
+def extract_archive(archive: Path, archive_sha256: str, target: Path | None = None) -> Path:
     """Unpack a verified archive via a staging dir + rename, replacing any older copy, so an
-    interrupted extraction never leaves a half-populated directory that looks complete."""
+    interrupted extraction never leaves a half-populated directory that looks complete.
+    A folder already unpacked from this archive stays as it is, with whatever was added to it."""
     target = target or extracted_dir_for(archive)
+    if is_unpacked(target, archive_sha256):
+        return target
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         staged = Path(staging) / target.name
         staged.mkdir()
         with tarfile.open(archive) as tar:
             tar.extractall(staged, filter="data")
+        (staged / UNPACKED_MARKER).write_text(archive_sha256, encoding="utf-8")
         if target.exists():
             shutil.rmtree(target)
         os.replace(staged, target)
@@ -249,7 +262,7 @@ def fetch(bundles: list[dict], cache_dir: Path, only: list[str] | None) -> int:
                 os.replace(staged, destination)
             print(f"fetched {bundle['name']} -> {destination}")
         if bundle.get("extract"):
-            print(f"        extracted to {extract_archive(destination, bundle_extracted_dir(bundle, cache_dir))}")
+            print(f"        extracted to {extract_archive(destination, bundle['sha256'], bundle_extracted_dir(bundle, cache_dir))}")
     return 1 if failures else 0
 
 

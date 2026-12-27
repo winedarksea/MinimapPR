@@ -48,7 +48,7 @@ description = "20 BirdNET-labelled detection snippets (one per species, highest 
 licence = "private: own site recordings, do not redistribute"
 speech_checked = false
 
-# Localization test data (localization_dataset/README.md there describes the folders).
+# Localization test data. The folder's own README.md is private like the data and not in git.
 
 [[bundle]]
 name = "outdoor_noise_4ch_first8"
@@ -101,7 +101,7 @@ dataset_dir = "localization_dataset"
 cache_path = "archives/gunshots_shotspotter_b0dc284.tar.gz"
 extract = true
 extract_to = "gunshots_shotspotter"
-description = "ShotSpotter Sample Live Fire Test Data, commit b0dc2840cf61: 162 live-fire tests, for scripts/measure_gunshot_localization.py"
+description = "ShotSpotter Sample Live Fire Test Data, commit b0dc2840cf61: 162 live-fire tests, for checking position solves on a real network"
 licence = "CC BY 4.0, ShotSpotter, Inc. (Tech Note 098, Precision and accuracy of acoustic gunshot location in an urban environment)"
 
 [[bundle]]

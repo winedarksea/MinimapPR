@@ -60,7 +60,7 @@ class Layout:
     # Site diameter; 0 = one node.
     spread_m: float
     range_bands_m: dict[str, tuple[float, float]]
-    # Which tetra microphones a one-node layout has; None: no recorded noise fits it.
+    # Which recorded channels a one-node layout has; None: no recorded noise fits it.
     tetra_channels: tuple[int, ...] | None = None
 
 
@@ -323,15 +323,28 @@ def _scene_noise(
             spec.noise_kind, positions, node_index, samples, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, rng
         )
         return noise, np.ones(len(positions)), None
-    channels = LAYOUTS[spec.layout].tetra_channels
-    if channels is None:
+    if LAYOUTS[spec.layout].tetra_channels is None:
         raise ValueError(f"{spec.noise_kind!r} noise is one tetra node's; {spec.layout!r} is not one")
     if spec.noise_kind == matched_outdoor_noise.NOISE_KIND:
         noise, sensitivity = matched_outdoor_noise.background(samples, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, spec.channel_reading, rng)
         recording = None
     else:
         noise, sensitivity, recording = recorded_outdoor_noise.draw_stretch(spec.noise_kind, samples, spec.channel_reading, rng)
-    return noise[list(channels)], sensitivity[list(channels)], recording
+    heard = _heard_positions(spec)
+    return noise[heard], sensitivity[heard], recording
+
+
+def _node_offsets_m(spec: SceneSpec) -> tuple[tuple, ...]:
+    """A layout without some recorded channel lacks the microphone that channel belongs to in the scene's reading."""
+    layout = LAYOUTS[spec.layout]
+    if spec.noise_kind not in FIELD_NOISE_KINDS or layout.tetra_channels is None:
+        return layout.node_offsets_m
+    return (tuple(_TETRA[position] for position in _heard_positions(spec)),)
+
+
+def _heard_positions(spec: SceneSpec) -> list[int]:
+    reading = recorded_outdoor_noise.CHANNEL_READINGS[spec.channel_reading]
+    return [position for position, channel in enumerate(reading) if channel in LAYOUTS[spec.layout].tetra_channels]
 
 
 def draw_scene(spec: SceneSpec) -> PairWeightScene:
@@ -347,7 +360,7 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     node_clock_error_s = [std_s * rng.standard_normal() for std_s in node_clock_std_s]
 
     sensor_ids, positions, node_index = [], [], []
-    for node, offsets in enumerate(layout.node_offsets_m):
+    for node, offsets in enumerate(_node_offsets_m(spec)):
         for channel, offset in enumerate(offsets):
             sensor_ids.append(f"node-{node}:{channel}")
             positions.append(nodes_m[node] + np.asarray(offset))

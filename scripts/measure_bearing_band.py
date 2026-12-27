@@ -64,6 +64,9 @@ FLOORS_HZ = (50.0, 100.0, 150.0, 200.0, 300.0, 400.0)
 BETAS = (0.5, 0.6, 0.7, 0.85, 1.0)
 TODAY = (Settings().localization_band_min_hz, Settings().localization_intra_array_phat_beta)
 LARGEST_ACCEPTED_LOSS = 1.10
+# Noise heard before the window, for methods that learn from it. In every ``--today-only`` scene, because a
+# scene with a history is another scene, and two builds are only compared on the same ones.
+HISTORY_SECONDS = 1.05
 BOOTSTRAP_DRAWS = 1000
 
 Setting = tuple[float, float]
@@ -178,10 +181,12 @@ def _paired_ratio(today: np.ndarray, other: np.ndarray, percentile: float) -> tu
 
 def _errors(rows: list[dict], key: str) -> dict[tuple, float]:
     identity = ("layout", "range_band", "snr_band", "seed", "source_kind", "noise_kind", "channel_reading")
-    return {tuple(row[name] for name in identity): row[key] for row in rows if key in row}
+    return {tuple(row.get(name) for name in identity): row[key] for row in rows if key in row}
 
 
 def compare(rows: list[dict], key: str) -> None:
+    if any(row.get("recording") for row in rows):
+        raise ValueError("scenes on one recording are not independent: use scripts/localization_change_gate.py")
     """One line per setting; a source type counts as worse past ``LARGEST_ACCEPTED_LOSS``."""
     settings = sorted({tuple(row["setting"]) for row in rows})
     by_setting = {setting: _errors([row for row in rows if tuple(row["setting"]) == setting], key) for setting in settings}
@@ -259,7 +264,13 @@ def main() -> None:
     if TODAY not in settings:
         settings.insert(0, TODAY)
     tasks = [
-        (SceneSpec(layout, range_band, snr_band, seed, kind, noise, channel_reading=reading, capsule_errors=noise in FIELD_NOISE_KINDS), settings)
+        (
+            SceneSpec(
+                layout, range_band, snr_band, seed, kind, noise, channel_reading=reading, capsule_errors=noise in FIELD_NOISE_KINDS,
+                noise_history_seconds=HISTORY_SECONDS if arguments.today_only else 0.0,
+            ),
+            settings,
+        )
         for seed in range(arguments.first_seed, arguments.first_seed + arguments.seeds)
         for layout in arguments.layouts
         for range_band in arguments.range_bands
@@ -268,10 +279,12 @@ def main() -> None:
         for noise in arguments.noise
         for reading in (recorded_outdoor_noise.CHANNEL_READINGS if noise in FIELD_NOISE_KINDS else ("as stored",))
     ]
-    for noise in set(arguments.noise) & set(recorded_outdoor_noise.NOISE_SETS):
+    noise_sets = set(arguments.noise) & set(recorded_outdoor_noise.NOISE_SETS)
+    for noise in noise_sets:
         recorded_outdoor_noise.load_captures(noise)
     # "fork" hands the loaded captures to the workers, which must not read them again.
-    with ProcessPoolExecutor(arguments.workers, mp_context=multiprocessing.get_context("fork")) as pool:
+    workers_context = multiprocessing.get_context("fork") if noise_sets else None
+    with ProcessPoolExecutor(arguments.workers, mp_context=workers_context) as pool:
         rows = [row for batch in pool.map(solve_scene, tasks, chunksize=2) for row in batch]
     arguments.json.write_text(json.dumps(rows))
 

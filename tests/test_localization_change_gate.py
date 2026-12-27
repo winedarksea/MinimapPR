@@ -48,12 +48,39 @@ def test_the_same_build_meets_no_target_but_does_no_harm() -> None:
     assert judge(rows, rows, None)
 
 
-def test_a_gain_that_needs_one_recording_fails(capsys) -> None:
+def only_judged_without(recording: str):
+    """Stands in for a target that is met only while ``recording`` is there."""
+    return mock.patch.object(
+        localization_change_gate, "meets_target", lambda scenes, *_: (any(row["recording"] == recording for row in scenes.old), "")
+    )
+
+
+@pytest.mark.parametrize("simulated_first", [False, True])
+def test_a_gain_that_needs_one_recording_fails(capsys, simulated_first: bool) -> None:
     rows, verdicts = scene_rows(), Verdicts()
-    with mock.patch.object(localization_change_gate, "meets_target", lambda scenes, *_: (any(row["recording"] == RECORDINGS[0] for row in scenes.old), "")):
+    simulated = [{**row, "recording": None, "noise_kind": "road", "seed": 10_000 + index} for index, row in enumerate(rows[:20])]
+    rows = simulated + rows if simulated_first else rows
+    with only_judged_without(RECORDINGS[0]):
         judge_target(verdicts, "x", PairedScenes(rows, rows), "azimuth_deg", MEDIAN_TARGET)
     assert not verdicts.all_pass
-    assert f"fails without [('recording', '{RECORDINGS[0]}')]" in capsys.readouterr().out
+    assert f"fails without ['{RECORDINGS[0]}']" in capsys.readouterr().out
+
+
+def test_each_channel_reading_must_pass_alone() -> None:
+    """Only one reading is true, so a gain in the other must not hide a loss."""
+    first, second = ([{**row, "channel_reading": reading, "scene_digest": reading + row["scene_digest"]} for row in scene_rows()]
+                     for reading in ("as stored", "2 and 3 swapped"))
+    assert judge(first + second, changed(first, 0.5) + changed(second, 0.8), None)
+    assert not judge(first + second, changed(first, 0.4) + changed(second, 1.2), None)
+
+
+def test_range_counts_only_for_networks() -> None:
+    rows = [{**row, "horizontal_m": 100.0 + row["azimuth_deg"]} for row in scene_rows()]
+    range_ruined = [{**row, "horizontal_m": 9.0 * row["horizontal_m"]} for row in changed(rows, 0.6)]
+    assert judge(rows, range_ruined, MEDIAN_TARGET)
+    network = lambda chosen: [{**row, "layout": "5 points, 200 m"} for row in chosen]  # noqa: E731
+    assert not judge(network(rows), network(range_ruined), MEDIAN_TARGET)
+    assert not judge(rows, changed(rows, 0.6), MEDIAN_TARGET, "horizontal_m")
 
 
 @pytest.mark.parametrize("damage", [
