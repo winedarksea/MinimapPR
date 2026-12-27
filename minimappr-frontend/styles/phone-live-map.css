@@ -69,6 +69,8 @@
   .cop-workspace-map {
     order: 4;
     position: relative;
+    /* Its buttons have high layers of their own; the warnings stay above them all. */
+    isolation: isolate;
     flex: 1 0 160px;
   }
   /* Not `display: none`: without a size the map would lose its place. */
@@ -173,6 +175,11 @@
   .cop-workspace:has(.selected-item) .heard-nearby-tray:not(:has(.cop-row-selected)) { display: none; }
   /* Three rows of buttons would hide all facts above them. */
   .selected-item-body > .selected-item-actions { position: static; }
+  /* Beside each other: a column would reach over the notice of the map's source. */
+  .map-overlay-stack.map-overlay-bottom-left:not(:has(.map-floating-panel, .workspace-map-controls)) {
+    flex-flow: row wrap;
+    align-items: end;
+  }
 }
 
 /* A phone on its side, or with the keyboard open. */

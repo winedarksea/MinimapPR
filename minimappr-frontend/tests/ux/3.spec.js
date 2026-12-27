@@ -13,6 +13,7 @@ const DOUBLE_TAP_MS = 600;
 const BUSY = { status: 503, json: { detail: "database busy" } };
 const PHONE = { width: 390, height: 844 };
 const WITH_KEYBOARD = { width: 390, height: 420 };
+const ON_ITS_SIDE = { width: 640, height: 360 };
 
 const selectedItem = (page) => page.getByLabel("Selected entity inspector");
 const row = (page, kind, id) => page.locator(`#cop-${kind}-${id}`);
@@ -206,7 +207,7 @@ test("the details of an item leave the switcher free, on the map and in a list",
   await expect.poll(() => distanceFromMapCenter(page, scene.detections.find((call) => call.id === "call-2"))).toBeLessThan(5);
 });
 
-for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD]) {
+for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD, ON_ITS_SIDE]) {
   test(`Stop of the player and of three cameras stays in reach at ${viewport.width} × ${viewport.height}`, async ({
     page, open, api, scene,
   }) => {
@@ -230,7 +231,7 @@ for (const viewport of [PHONE, { width: 320, height: 640 }, WITH_KEYBOARD]) {
     }
     expect(await smallTargets(strips(page).getByRole("button"))).toEqual([]);
     const area = await page.locator(".cop-workspace").boundingBox();
-    expect(area.height, "room for the page itself").toBeGreaterThan(viewport.height * 0.2);
+    expect(area.height, "room for the page itself").toBeGreaterThan(viewport.height * (viewport === ON_ITS_SIDE ? 0.3 : 0.2));
   });
 }
 
@@ -328,6 +329,12 @@ for (const viewport of [WITH_KEYBOARD, { width: 640, height: 360 }, { width: 320
       await show(page, name);
       await expectReachable(headline);
     }
+    await show(page, "Map");
+    const legend = page.getByRole("button", { name: "Overlay legend" });
+    await legend.scrollIntoViewIfNeeded();
+    await expect(legend).toBeInViewport({ ratio: 0.98 });
+    const [buttonBox, noticeBox] = [await legend.boundingBox(), await page.locator(".maplibregl-ctrl-attrib").boundingBox()];
+    expect(buttonBox.y + buttonBox.height, "the map's source stays readable").toBeLessThanOrEqual(noticeBox.y);
     await selectedItem(page).getByRole("button", { name: "Show on map" }).scrollIntoViewIfNeeded();
     await expectReachable(headline);
     await open("/analysis/daily");
