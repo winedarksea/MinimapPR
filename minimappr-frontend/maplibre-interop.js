@@ -550,9 +550,15 @@
     _map.on("resize", aimAgainAtPanGoal);
     // Only a person's movement has an event of the page behind it.
     _map.on("movestart", function (event) {
-      if (event.originalEvent && !_heatmapPage) _liveMapHasItsPlace = true;
+      if (event.originalEvent) keepPlaceOfLiveMap();
     });
+    // MapLibre does not pass the event of a wheel on to "movestart".
+    _map.on("wheel", keepPlaceOfLiveMap);
     showMapPointPicking();
+  }
+
+  function keepPlaceOfLiveMap() {
+    if (!_heatmapPage) _liveMapHasItsPlace = true;
   }
 
   function openMapPointMenu(event) {

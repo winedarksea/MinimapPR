@@ -18,15 +18,17 @@ fn center_on_call_from_another_page() {
     let shown_panel = use_shown_live_map_panel();
     Effect::new(move |_| {
         let Some(call) = state.call_to_show_on_map.get() else { return };
-        // The map centers itself once, when the first list arrives; then this must win again.
+        // A place in a node's position may still be on its way with the first list.
         let has_a_list = state.nodes.with(|nodes| !nodes.is_empty())
             || state.tracks.with(|tracks| !tracks.is_empty())
             || state.detections.with(|calls| !calls.is_empty());
         shown_panel.show(LiveMapPanel::Map);
-        if let Some((lat, lon)) = state.nodes.with(|nodes| detection_map_anchor(&call, nodes)) {
-            pan_to(lat, lon);
+        let place = state.nodes.with(|nodes| detection_map_anchor(&call, nodes));
+        if let Some((lat, lon)) = place {
+            pan_to(lat, lon); // From then on the map does not center itself either.
         }
-        if has_a_list {
+        // Only once: each empty list would take the map back from whoever has moved it.
+        if place.is_some() || has_a_list {
             // The selection keeps the record from here on, once it has read it.
             state.selected_item.with_untracked(|_| ());
             state.call_to_show_on_map.set(None);

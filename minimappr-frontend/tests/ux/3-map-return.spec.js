@@ -123,30 +123,95 @@ for (const [size, viewport] of [["phone", VIEWPORTS.phone], ["laptop", VIEWPORTS
   });
 }
 
-test("a map that somebody has moved never centres itself, also when the first record comes later", async ({ page, open, scene }) => {
+const center = (page) => page.evaluate(() => {
+  const { lng, lat } = globalThis.__uxMaps.at(-1).getCenter();
+  return [lng.toFixed(5), lat.toFixed(5)];
+});
+const zoom = (page) => page.evaluate(() => globalThis.__uxMaps.at(-1).getZoom());
+
+/** Until the server's lists have something in them; returns what puts it there. */
+function emptyLists(scene) {
   const { nodes, detections, tracks } = scene;
   Object.assign(scene, { nodes: [], detections: [], tracks: [] });
-  await open("/cop");
-  await waitForStillMap(page);
-  const center = () => page.evaluate(() => {
-    const { lng, lat } = globalThis.__uxMaps.at(-1).getCenter();
-    return [lng.toFixed(5), lat.toFixed(5)];
-  });
-  const box = await page.locator("#mmp-map").boundingBox();
-  const middle = [box.x + box.width / 2, box.y + box.height / 2];
-  const atFirst = await center();
-  await page.mouse.move(...middle);
+  return () => Object.assign(scene, { nodes, detections, tracks });
+}
+
+async function drag(page, [x, y]) {
+  await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(middle[0] + 60, middle[1] + 40, { steps: 6 });
+  await page.mouse.move(x + 60, y + 40, { steps: 6 });
   await page.mouse.up();
+}
+
+const waysToMove = {
+  "a drag": drag,
+  "a notch of the wheel": async (page, middle) => {
+    await page.mouse.move(...middle);
+    await page.mouse.wheel(0, -100);
+  },
+  "ctrl and the wheel": async (page, middle) => {
+    await page.mouse.move(...middle);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up("Control");
+  },
+  // With the keyboard: in the window of this test a dock lies over one of them.
+  "the + button": (page) => page.getByRole("button", { name: "Zoom in" }).press("Enter"),
+  "the - button": (page) => page.getByRole("button", { name: "Zoom out" }).press("Enter"),
+};
+for (const [way, move] of Object.entries(waysToMove)) {
+  for (const visit of ["the same visit", "a later visit"]) {
+    test(`after ${way} the map does not centre itself when the first record comes in ${visit}`, async ({ page, open, scene }) => {
+      const fillLists = emptyLists(scene);
+      await open("/cop");
+      await waitForStillMap(page);
+      const box = await page.locator("#mmp-map").boundingBox();
+      const atFirst = [await center(page), await zoom(page)];
+      await move(page, [box.x + box.width / 2, box.y + box.height / 2]);
+      await expect.poll(async () => [await center(page), await zoom(page)]).not.toEqual(atFirst);
+      await waitForStillMap(page);
+      const moved = await center(page);
+      if (visit === "a later visit") {
+        await linkTo(page, /Review/).click();
+        await expect(page.locator("#mmp-map")).toHaveCount(0);
+      }
+      fillLists();
+      if (visit === "a later visit") await linkTo(page, /Live/).click();
+      await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+      await waitForStillMap(page);
+      expect(await center(page)).toEqual(moved);
+    });
+  }
+}
+
+test("a wheel on the heatmap page leaves the live map its first centring", async ({ page, open, map }) => {
+  await open("/analysis/heatmap");
+  await expect(page.locator("#mmp-map canvas.maplibregl-canvas")).toBeVisible();
   await waitForStillMap(page);
-  const moved = await center();
-  expect(moved).not.toEqual(atFirst);
-  await linkTo(page, /Review/).click();
-  await expect(page.locator("#mmp-map")).toHaveCount(0);
-  Object.assign(scene, { nodes, detections, tracks });
+  const box = await page.locator("#mmp-map").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -100);
+  await waitForStillMap(page);
   await linkTo(page, /Live/).click();
-  await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+  await expectWholeMap(page, map, page.viewportSize());
+});
+
+test("after “Show on map” the map stays where it is moved to while the lists are empty", async ({ page, open, api, scene }) => {
+  await open("/review?call=call-2");
+  emptyLists(scene);
+  // Whatever arrived before is gone with the reload.
+  await page.reload();
+  await page.getByRole("link", { name: "Show on map" }).click();
+  await expect(page.getByLabel("Selected entity inspector")).toContainText("Song Sparrow");
   await waitForStillMap(page);
-  expect(await center()).toEqual(moved);
+  const box = await page.locator("#mmp-map").boundingBox();
+  const atFirst = await center(page);
+  await drag(page, [box.x + box.width / 2, box.y + box.height / 2]);
+  await expect.poll(() => center(page), { intervals: [50] }).not.toEqual(atFirst);
+  for (const list of ["nodes", "tracks", "detections"]) {
+    const before = api.requestsTo(`GET /api/v1/${list}`).length;
+    await expect.poll(() => api.requestsTo(`GET /api/v1/${list}`).length).toBeGreaterThan(before + 1);
+  }
+  await waitForStillMap(page);
+  expect(await center(page), "not back at the call").not.toEqual(atFirst);
 });
