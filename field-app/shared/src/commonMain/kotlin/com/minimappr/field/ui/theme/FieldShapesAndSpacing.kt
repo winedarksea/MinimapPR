@@ -2,7 +2,11 @@ package com.minimappr.field.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Corner radii. Cards use medium/large; chips use small. */
 object FieldCornerRadius {
@@ -37,8 +41,9 @@ object FieldSpacing {
     val screenGutter = 16.dp
     /** Vertical gap between stacked cards / sections on a screen. */
     val sectionGap = 16.dp
-    /** Between a heading or label and the text that explains it. */
-    val headingToDescription = 4.dp
+    /** Between a heading or label and the text that explains it. Grows with the text, or it would look closed at large sizes. */
+    val headingToDescription: Dp
+        @Composable get() = with(LocalDensity.current) { 6.sp.toDp() }
     /** Padding inside a card. */
     val cardContentPadding = 16.dp
     /** Accessibility floor for anything tappable (Material / Android guidance). */
