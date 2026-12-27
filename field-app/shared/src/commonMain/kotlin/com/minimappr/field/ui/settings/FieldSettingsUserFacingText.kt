@@ -20,7 +20,7 @@ object FieldSettingsUserFacingText {
 
     // This phone
     const val PHONE_SECTION = "This phone"
-    fun notSavedOnLeaving(reasons: List<String>) = "Not saved: ${reasons.joinToString("; ")}. Correct it, or go back again to leave it as it was."
+    fun notSavedOnLeaving(reasons: List<String>) = "Not saved: ${reasons.joinToString("; ") { it.trimEnd('.') }}. Correct it, or go back again to leave it as it was."
 
     const val PHONE_NAME_LABEL = "Phone name"
     fun phoneNameSupporting(length: Int, maximum: Int) = "Shown to other phones. $length/$maximum"
