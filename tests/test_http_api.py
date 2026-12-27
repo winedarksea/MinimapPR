@@ -2853,10 +2853,13 @@ async def test_cleanup_loop_survives_housekeeping_exception() -> None:
     from minimappr.main import _cleanup_loop
 
     calls = {"cleanup": 0, "tick": 0}
+    ticks_before_second_cleanup: list[int] = []
 
     class _FlakyCleanup:
         async def run_housekeeping_cycle(self, *, now_ns: int):
             calls["cleanup"] += 1
+            if calls["cleanup"] == 2:
+                ticks_before_second_cleanup.append(calls["tick"])
             if calls["cleanup"] == 1:
                 raise RuntimeError("planned failure")
             return {"partial_cleanup": {}, "retention_cleanup": {}}
@@ -2884,9 +2887,10 @@ async def test_cleanup_loop_survives_housekeeping_exception() -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    # The first cycle raised; the loop kept going and later cycles completed.
+    # The first cycle raised; the loop kept going, and tracks aged in every cycle.
     assert calls["cleanup"] >= 2
-    assert calls["tick"] >= 1
+    assert calls["tick"] >= calls["cleanup"] - 1
+    assert ticks_before_second_cleanup == [1]
 
 
 def test_list_detections_serialises_infinite_gdop(monkeypatch, tmp_path: Path) -> None:

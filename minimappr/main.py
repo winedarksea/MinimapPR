@@ -460,17 +460,19 @@ async def _cleanup_loop(app: FastAPI) -> None:
         # (housekeeping_tick → tracker.snapshot → upsert_track). One uncaught
         # exception used to kill it silently for the life of the process, after
         # which no track was ever aged into storage again.
+        now_ns = time.time_ns()
         try:
-            now_ns = time.time_ns()
             cleanup_summary = await state.cleanup_service.run_housekeeping_cycle(now_ns=now_ns)
             removed_data = describe_removed_data(cleanup_summary)
             if removed_data is not None:
                 logger.info("Housekeeping removed %s", removed_data)
-            await state.fusion_node.housekeeping_tick(now_ns=now_ns)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("Cleanup cycle failed; continuing")
+        # On its own: tracks have to age also while the cleanup fails.
+        try:
+            await state.fusion_node.housekeeping_tick(now_ns=now_ns)
+        except Exception:
+            logger.exception("Track aging failed; continuing")
         await asyncio.sleep(settings.cleanup_interval_seconds)
 
 
