@@ -2,7 +2,7 @@
 
 use super::board::{CameraLine, CameraMovement, MovementBoard, StopState};
 use super::known_cameras::{with_known_cameras, KnownCameras};
-use crate::api::{hold_back_other_requests, stop_ptz_node};
+use crate::api::{hold_back_other_requests, stop_ptz_node, StopOutcome};
 use futures::future::{select, select_all, AbortHandle, Abortable, Either, LocalBoxFuture};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -25,18 +25,18 @@ pub(super) const MAX_STOP_ATTEMPTS: u32 = 180;
 const TIME_FOR_WAITING_MOVE_MS: u32 = 600;
 /// A line does not vanish at once, or a further press on Stop would hit what lies below it.
 const LINGER_MS: u32 = 1_500;
-/// Long enough to read "Stop confirmed" where no movement ends to show that Stop worked.
-const CONFIRMED_SHOWN_MS: u32 = 5_000;
+/// Long enough to read how a Stop ended where nothing else shows it.
+const OUTCOME_SHOWN_MS: u32 = 5_000;
 
 /// A Stop whose answer is still waited for. Dropping it gives it up; if the server has it, it stops
 /// the camera all the same.
 struct OpenStop {
     sent_ms: f64,
-    answer: LocalBoxFuture<'static, Result<(), String>>,
+    answer: LocalBoxFuture<'static, Result<StopOutcome, String>>,
 }
 
 /// None: there was no answer until then.
-async fn next_answer_until(due_ms: f64, open_stops: &mut Vec<OpenStop>) -> Option<Result<(), String>> {
+async fn next_answer_until(due_ms: f64, open_stops: &mut Vec<OpenStop>) -> Option<Result<StopOutcome, String>> {
     let is_due = TimeoutFuture::new((due_ms - monotonic_ms()).max(0.0) as u32);
     if open_stops.is_empty() {
         is_due.await;
@@ -194,7 +194,8 @@ impl CameraMovements {
         });
     }
 
-    /// Sends Stop again until it is confirmed and nothing is left to stop; see the rule above.
+    /// Sends Stop again until it is confirmed and nothing is left to stop, or a newer move began;
+    /// see the rule above.
     async fn send_until_stopped(self, camera_id: String, number: u32, hold_id: Option<String>, max_attempts: u32) {
         let needs_another = || self.board.with_untracked(|board| board.needs_another_stop(&camera_id, number));
         let mut open_stops: Vec<OpenStop> = Vec::new();
@@ -241,8 +242,8 @@ impl CameraMovements {
         self.let_other_requests_go_on();
         // On its own: this repeat is aborted by the next press.
         spawn_local(async move {
-            TimeoutFuture::new(CONFIRMED_SHOWN_MS).await;
-            self.change(|board| board.forget_confirmed_press(&camera_id, number));
+            TimeoutFuture::new(OUTCOME_SHOWN_MS).await;
+            self.change(|board| board.forget_outcome(&camera_id, number));
         });
     }
 

@@ -58,6 +58,19 @@ test("one press is one Stop, whatever makes it", async ({ page, open, api, scene
   }
 });
 
+test("a Stop that a newer move superseded is not repeated; a new press is a new Stop", async ({ page, open, api, scene }) => {
+  const superseded = { status: 409, json: { status: "REJECTED", failure_class: "superseded" } };
+  const server = await openCamera({ page, open, api, scene }, { stop: superseded });
+  for (const pressCount of [1, 2]) {
+    await panelStop(page).click();
+    await expect(strip(page)).toContainText("A newer request moves the camera now. Press Stop to end that too.");
+    await expect(page.getByText("Stop not confirmed")).toHaveCount(0);
+    await page.waitForTimeout(3_000);
+    expect(server.count("stop")).toBe(pressCount);
+  }
+  await expect(strip(page)).toHaveCount(0);
+});
+
 test("a refused move does not end an unconfirmed Stop", async ({ page, open, api, scene }) => {
   const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: REFUSED });
   await panelStop(page).click();
