@@ -22,8 +22,9 @@
  "health": {
   "active_drought": false,
   "detection_stop_reason": null,
-  "failed_sounds_since_last_examined": 0,
+  "failed_sounds_since_one_got_through": 0,
   "has_examined_a_sound": false,
+  "seconds_since_a_sound_got_through": null,
   "seconds_since_last_emission": null,
   "seconds_since_last_examined_sound": null,
   "seconds_since_last_trigger": null,

@@ -65,6 +65,9 @@ class _StageProgress:
     failures: StageFailureWatch
     started_ns_by_item_id: dict[str, int] = field(default_factory=dict)
     noted_outcome_by_item_id: dict[str, _Outcome] = field(default_factory=dict)
+    # Since a sound last went through this stage and to a result, here or in a later stage.
+    failed_since_one_got_through: int = 0
+    last_got_through_ns: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +88,6 @@ class DetectionProgressTracker:
         self._last_detection_ns: int | None = None
         # The last sound that went through to a result, a detection or not.
         self._last_examined_ns: int | None = None
-        self._failed_sounds_since_last_examined = 0
 
     def detection_emitted(self, *, now_ns: int) -> None:
         """Also for detections that did not pass the stage workers."""
@@ -123,14 +125,33 @@ class DetectionProgressTracker:
         if outcome is _Outcome.SKIPPED:
             return
         if outcome is _Outcome.REJECTED or (outcome is None and stage_name == self._last_stage_name):
-            self._last_examined_ns = now_ns
-            self._failed_sounds_since_last_examined = 0
+            self._sound_got_through(stage_name, now_ns)
         elif outcome is _Outcome.FAILED:
             # A sound that failed goes to no later stage, so none is counted twice.
-            self._failed_sounds_since_last_examined += 1
+            stage.failed_since_one_got_through += 1
         stage.failures.item_finished(
             started_ns=started_ns, finished_ns=now_ns, has_failed=outcome is _Outcome.FAILED
         )
+
+    def _sound_got_through(self, last_stage_name: str, now_ns: int) -> None:
+        """Says nothing about the stages behind: wind that is rejected early does not try the classifier."""
+        self._last_examined_ns = now_ns
+        for stage_name, stage in self._stages.items():
+            stage.failed_since_one_got_through = 0
+            stage.last_got_through_ns = now_ns
+            if stage_name == last_stage_name:
+                return
+
+    def _failed_sounds(self, now_ns: int) -> dict[str, Any]:
+        """A fact, not a judgement: too few failures for a stop may still be all there was for hours."""
+        failed_stages = [stage for stage in self._stages.values() if stage.failed_since_one_got_through]
+        return {
+            "failed_sounds_since_one_got_through": sum(stage.failed_since_one_got_through for stage in failed_stages),
+            # Through the last stage that failed; None also when no sound ever did.
+            "seconds_since_a_sound_got_through": _seconds_since(failed_stages[-1].last_got_through_ns, now_ns)
+            if failed_stages
+            else _seconds_since(self._last_examined_ns, now_ns),
+        }
 
     def health(self, *, now_ns: int, running_worker_count_by_stage: Mapping[str, int]) -> dict[str, Any]:
         """``active_drought``: detection has stopped, for ``detection_stop_reason``.
@@ -142,8 +163,7 @@ class DetectionProgressTracker:
             "detection_stop_reason": stop.reason.value if stop is not None else None,
             "seconds_since_stop_began": _seconds_since(stop.began_ns, now_ns) if stop is not None else None,
             "seconds_since_last_examined_sound": _seconds_since(self._last_examined_ns, now_ns),
-            # A fact, not a judgement: too few failures for a stop may still be all there was for hours.
-            "failed_sounds_since_last_examined": self._failed_sounds_since_last_examined,
+            **self._failed_sounds(now_ns),
             "sounds_heard_none_recognised": stop is None and self._only_rejects_sounds(),
         }
 

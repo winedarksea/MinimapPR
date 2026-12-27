@@ -113,7 +113,7 @@ def test_a_fault_stays_in_silence_with_its_age() -> None:
     assert health["seconds_since_stop_began"] == 100_000
 
 
-def test_it_tells_how_many_sounds_failed_since_one_was_examined() -> None:
+def test_it_tells_how_many_sounds_failed_since_one_got_through() -> None:
     progress = DetectionProgressTracker(STAGES)
     for hour in range(4):
         _work(progress, hour * 3600, stage="localization", drop="no_window" if hour % 2 else None)
@@ -121,9 +121,34 @@ def test_it_tells_how_many_sounds_failed_since_one_was_examined() -> None:
             _work(progress, hour * 3600 + 1, drop="backend_failure")
             _work(progress, hour * 3600 + 2, drop="chunk_suppressed")
     health = _health(progress, now_s=4 * 3600)
-    assert (health["failed_sounds_since_last_examined"], health["detection_stop_reason"]) == (4, None)
+    assert (health["failed_sounds_since_one_got_through"], health["detection_stop_reason"]) == (4, None)
+    assert health["seconds_since_a_sound_got_through"] is None
     _work(progress, 5 * 3600, drop="empty_classification")
-    assert _health(progress, now_s=5 * 3600)["failed_sounds_since_last_examined"] == 0
+    health = _health(progress, now_s=6 * 3600)
+    assert health["failed_sounds_since_one_got_through"] == 0
+
+
+def test_sounds_that_are_rejected_before_the_failing_stage_say_nothing_about_it() -> None:
+    progress = DetectionProgressTracker(STAGES)
+    _work(progress, 0, drop="empty_classification")
+    for half_hour in range(1, 11):
+        if half_hour % 2:
+            _work(progress, half_hour * 1800, stage="localization")
+            _work(progress, half_hour * 1800 + 1, drop="backend_failure")
+        else:
+            _work(progress, half_hour * 1800, stage="localization", drop="low_energy")
+        health = _health(progress, now_s=half_hour * 1800 + 2)
+        assert health["failed_sounds_since_one_got_through"] == (half_hour + 1) // 2
+        assert health["seconds_since_a_sound_got_through"] == half_hour * 1800 + 2
+    _work(progress, 20_000, stage="rules")
+    assert _health(progress, now_s=20_001)["failed_sounds_since_one_got_through"] == 0
+
+
+def test_a_rejection_after_the_failing_stage_proves_that_it_works_again() -> None:
+    progress = DetectionProgressTracker(STAGES)
+    _work(progress, 0, stage="localization", drop="no_window")
+    _work(progress, 10, drop="empty_classification")
+    assert _health(progress, now_s=11)["failed_sounds_since_one_got_through"] == 0
 
 
 def test_a_burst_of_failures_and_then_silence_is_not_a_stop() -> None:
