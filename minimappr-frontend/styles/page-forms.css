@@ -153,6 +153,11 @@
   width: 100%;
   font-family: inherit;
 }
+/* Firefox gives a select no line height of the page: as high as the inputs, unless another rule says more. */
+:where(.config-field, .settings-field-row, .detection-review-grid) :where(select),
+:where(select.settings-field-input) {
+  min-height: calc(1.4em + 14px);
+}
 .config-field input[type="number"]:focus,
 .config-field input[type="text"]:focus,
 .config-field select:focus,

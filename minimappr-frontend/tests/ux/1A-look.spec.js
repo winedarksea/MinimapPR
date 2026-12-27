@@ -102,6 +102,7 @@ for (const theme of THEMES) {
       await open(address);
       await expect(page.locator(ready).first()).toBeVisible();
       const family = page.locator(":is(.btn-sm, .btn-primary, .btn-save, .btn-record):visible:not(:disabled)");
+      await expect(family.first()).toBeVisible();
       const contrasts = await family.evaluateAll(
         (found, source) => {
           const measure = new Function(`return (${source})`)();

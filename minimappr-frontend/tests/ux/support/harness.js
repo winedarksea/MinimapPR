@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { test: base, expect } = require("@playwright/test");
 const { ApiDouble, answerBody } = require("./api-double");
+const { actLikeAPersonsFirefox, hasSoundDevice } = require("./firefox");
 const { LiveSocketDouble } = require("./live-socket");
 const { MapProbe, installMapProbe } = require("./map-probe");
 const { SCENE_NOW_MS, loadScene } = require("./scene");
@@ -16,6 +17,11 @@ const VIEWPORTS = {
   tablet: { width: 768, height: 1024 },
   laptop: { width: 1440, height: 900 },
   desktop: { width: 1920, height: 1080 },
+};
+// Both draw WebGL in software: there is no graphics card behind them.
+const LAUNCH_OPTIONS = {
+  chromium: { args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
+  firefox: { firefoxUserPrefs: { "webgl.force-enabled": true } },
 };
 // The interop asks for these by design and draws a plain background without them.
 const TILE_HOST = /(^|\.)tile\.openstreetmap\.org$/;
@@ -33,7 +39,28 @@ const test = base.extend({
   viewport: VIEWPORTS.laptop,
   timezoneId: "America/Chicago",
   locale: "en-US",
-  launchOptions: { args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },
+  launchOptions: [
+    async ({ browserName }, use) => use(LAUNCH_OPTIONS[browserName]),
+    { scope: "worker" },
+  ],
+  page: async ({ page, browserName, isMobile }, use) => {
+    if (browserName === "firefox") actLikeAPersonsFirefox(page, { isMobile });
+    await use(page);
+  },
+  soundDevice: [
+    async ({ browser, browserName }, use) => use(browserName !== "firefox" || (await hasSoundDevice(browser))),
+    { scope: "worker" },
+  ],
+  /** Raw touch events (a drag, a wide fingertip): `finger.send("Input.dispatchTouchEvent", …)`. */
+  finger: async ({ page, context, browserName }, use, testInfo) => {
+    testInfo.skip(browserName !== "chromium", "Playwright can send raw touch events only to Chromium");
+    await use(await context.newCDPSession(page));
+  },
+  /** Ask for it in a test that needs a clip to sound. */
+  sound: async ({ soundDevice }, use, testInfo) => {
+    testInfo.skip(!soundDevice, "Firefox has no sound device here; run it through with_null_sound");
+    await use();
+  },
 
   scene: async ({}, use) => use(loadScene()),
   live: async ({}, use) => use(new LiveSocketDouble()),
