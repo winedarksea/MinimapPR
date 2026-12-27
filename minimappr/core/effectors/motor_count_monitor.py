@@ -73,11 +73,16 @@ class MotorCountMonitor:
         fastest_speed, _ = PAN_AXIS.measured_rates[-1]
         self.movement_started(fastest_speed)
 
+    def stop_answered(self, *, sent: float) -> None:
+        """Also for a Stop that a start may have overtaken."""
+        for turn in self._turns:
+            turn.stop_sent = min(turn.stop_sent, max(sent, turn.began))
+
     def movement_stopped(self, now: float) -> None:
         for turn in self._turns:
             if turn.ended == math.inf:
                 halt_seconds = max(axis.halt_delay_seconds(turn.speed) for axis in (PAN_AXIS, TILT_AXIS))
-                turn.ended, turn.stop_answered = now + halt_seconds, now
+                turn.ended = now + halt_seconds
 
     def seconds_until_rest(self, now: float) -> float:
         """After ``movement_stopped``."""

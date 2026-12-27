@@ -17,7 +17,9 @@ class MotorTurn:
     began: float
     # When it rested: a moment after the Stop was answered.
     ended: float = math.inf
-    stop_answered: float = math.inf
+    # When the first answered Stop after it left. The start may have overtaken it; ``ended`` waits for one
+    # that is beyond doubt.
+    stop_sent: float = math.inf
     # Without this nobody knows whether the camera obeyed.
     is_accepted: bool = False
 

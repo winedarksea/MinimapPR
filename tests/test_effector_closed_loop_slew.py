@@ -10,6 +10,7 @@ import pytest
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewConfig, SlewError
 from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
 from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkCameraError, ReolinkPosition
+from minimappr.core.effectors.upward_reach import UpwardReach
 
 _TOP = 460
 _BOTTOM = 25
@@ -80,9 +81,10 @@ class _Motor:
         self.velocity = (0.0, 0.0)
         self.moving = False
 
-
     async def wait_until_up_is_safe(self, speed: int) -> None:
-        """The limit itself is tested with the driver."""
+        """As the driver does when it knows where the camera is."""
+        if self.tilt > UpwardReach(TILT_AXIS).start_counts(speed):
+            raise SlewError("near_the_top")
 
     was_stopped_below_top = False
 
@@ -96,7 +98,7 @@ def _slew(**motor) -> tuple[ClosedLoopSlew, _Motor]:
 @pytest.mark.asyncio
 async def test_reaches_targets_quickly_and_accurately() -> None:
     seconds = []
-    targets = [(825, 417), (1590, 25), (30, 118), (400, 300), (1200, 60), (24, 115)]
+    targets = [(825, 420), (1590, 25), (30, 118), (400, 300), (1200, 60), (24, 115)]
     for seed in range(40):
         slew, motor = _slew(seed=seed)
         for pan, tilt in targets:
@@ -127,13 +129,22 @@ async def test_a_target_below_the_lower_end_is_refused_without_moving() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tilt", [418, 440, 470])
+@pytest.mark.parametrize("tilt", [421, 440, 470])
 async def test_a_target_above_the_safe_top_goes_as_far_as_is_safe_and_says_so(tilt: int) -> None:
     slew, motor = _slew()
     with pytest.raises(SlewError) as refused:
         await slew.slew_to(tilt_counts=tilt)
     assert refused.value.reason == "target_above_safe_top"
     assert 406 <= motor.tilt <= 425
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tilt", range(396, 412))
+async def test_the_last_steps_to_the_safe_top_are_never_refused(tilt: int) -> None:
+    slew, motor = _slew(tilt=tilt)
+    with pytest.raises(SlewError) as refused:
+        await slew.slew_to(tilt_counts=440)
+    assert refused.value.reason == "target_above_safe_top"
 
 
 @pytest.mark.asyncio

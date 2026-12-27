@@ -108,11 +108,11 @@ PAN_AXIS = PtzAxis(
     counts_per_turn=1600,
 )
 # The motor reaches 460. Holding "up" there flips the camera over (pan jumps half a
-# turn), so no upward move may pass 440.
+# turn). No target is above 440; ``UpwardReach`` says how high a move may go.
 TILT_AXIS = PtzAxis(
     PtzDirection.UP,
     PtzDirection.DOWN,
-    measured_rates=((1, 13.0), (2, 16.5), (6, 30.0), (20, 87.0), (32, 138.0), (64, 266.0)),
+    measured_rates=((1, 13.0), (2, 18.5), (3, 20.0), (6, 30.0), (10, 49.5), (20, 87.0), (32, 138.0), (64, 266.0)),
     halt_seconds=0.12,
     halt_seconds_per_rate=0.0005,
     speed_steps=((100, 32), (35, 20), (0, 6)),
@@ -170,8 +170,8 @@ class ClosedLoopSlew:
         """Move until both axes are within tolerance.
 
         Raises ``SlewError`` with reason ``target_out_of_range``, ``stalled``,
-        ``not_settled`` or ``did_not_converge``, and ``target_above_safe_top`` after it went as high as is safe. The camera is told to stop in
-        every case, including cancellation.
+        ``not_settled`` or ``did_not_converge``, and ``target_above_safe_top`` after it went as high
+        as is safe. The camera is told to stop in every case, including cancellation.
         """
         is_above_top = tilt_counts is not None and tilt_counts > self.reach.highest_aim_counts
         if is_above_top:
@@ -210,7 +210,7 @@ class ClosedLoopSlew:
                 # Both axes in one pass: neither needs the other's resting position.
                 for error, axis, name, target in sorted(remaining, key=lambda entry: -abs(entry[0])):
                     if abs(error) < self.config.pulse_below_counts:
-                        await self._pulse(axis, error)
+                        await self._pulse(axis, target, error)
                     else:
                         await self._travel(axis, name, target, error)
                 await self.clock.sleep(self.config.rest_seconds)
@@ -226,10 +226,14 @@ class ClosedLoopSlew:
             return error <= self.config.safe_top_tolerance_counts
         return abs(error) <= self.config.tolerance_counts
 
-    async def _pulse(self, axis: PtzAxis, error: int) -> None:
+    async def _pulse(self, axis: PtzAxis, target: int, error: int) -> None:
         travel = max(0.0, abs(error) - self.config.shortest_pulse_counts)
+        goes_up = axis is self.config.tilt and error > 0
         speed = self.config.quicker_pulse_speed if abs(error) >= self.config.quicker_pulse_from_counts else 1
-        if axis is self.config.tilt and error > 0:
+        if goes_up and target - error > self.reach.start_counts(speed):
+            # Too near the top for the quicker one.
+            speed = 1
+        if goes_up:
             await self.motor.wait_until_up_is_safe(speed)
         try:
             await self.motor.start_moving(axis.increase if error > 0 else axis.decrease, speed=speed)

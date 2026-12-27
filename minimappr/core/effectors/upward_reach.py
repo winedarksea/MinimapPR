@@ -10,25 +10,38 @@ MOTOR_SPEED_MARGIN = 1.15
 
 @dataclass(frozen=True, slots=True)
 class UpwardReachConfig:
-    # From the decision to stop until the motor rests. The slowest Stop took 1.1 s to its answer.
-    stop_seconds: float = 1.0
-    # A start needs this until it is answered (measured 0.37 to 0.77 s) and is not worth less.
+    """Together the longest way from the last moment for a Stop until the motor rests. Each one is at least
+    the longest seen on an RLC-823S1 (2026-12-27, 356 Stops), because they can all come at once."""
+
+    # Below the flip at 460: where the camera rests at the very highest.
+    highest_rest_counts: int = 450
+    # The height is checked every 0.05 s; a busy server is later.
+    longest_check_seconds: float = 0.1
+    # Until a Stop is answered. The camera obeys it at the latest then. Longest: 1.11 s.
+    slowest_stop_seconds: float = 1.15
+    # It turns on after that answer. Longest: 0.16 s (at slow speed one count is 0.05 s, so 0.1 to 0.2).
+    coasting_seconds: float = 0.2
+    # Going up may begin so long before the start is answered (seen: 0.1 s), and no move is worth less.
     shortest_start_seconds: float = 0.5
     speed_margin: float = MOTOR_SPEED_MARGIN
     slowest_speed: int = 1
 
+    @property
+    def stop_seconds(self) -> float:
+        return self.longest_check_seconds + self.slowest_stop_seconds + self.coasting_seconds
+
 
 class UpwardReach:
     def __init__(self, axis, config: UpwardReachConfig | None = None) -> None:
-        """``axis``: a ``PtzAxis`` with ``highest_counts``."""
+        """``axis``: the ``PtzAxis`` for tilt."""
         self._axis, self.config = axis, config or UpwardReachConfig()
 
     def seconds_left(self, highest_counts: float, speed: int) -> float:
-        return (self._axis.highest_counts - highest_counts) / self._fastest_rate(speed) - self.config.stop_seconds
+        return (self.end_counts(speed) - highest_counts) / self._fastest_rate(speed)
 
     def end_counts(self, speed: int) -> float:
-        """Where a move at this speed must be told to stop at the latest."""
-        return self._axis.highest_counts - self.config.stop_seconds * self._fastest_rate(speed)
+        """Where a move at this speed is told to stop at the latest. It rests higher, typically by 0.4 s of travel."""
+        return self.config.highest_rest_counts - self.config.stop_seconds * self._fastest_rate(speed)
 
     def start_counts(self, speed: int) -> float:
         """From above this, no move starts at this speed."""

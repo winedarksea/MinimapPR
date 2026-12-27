@@ -21,7 +21,7 @@ from tests.turning_reolink_camera import TurningReolinkCamera
 _UP, _DOWN = PtzDirection.UP, PtzDirection.DOWN
 _SPEEDS = ("slow", "normal", "fast")
 # Counts per second, about as measured.
-_RATES = {"slow": 17, "normal": 46, "fast": 104}
+_RATES = {"slow": 18.5, "normal": 49.5, "fast": 104}
 _NEVER = (3600.0, 3600.0)
 # These tell where it was so long ago.
 _LAG_SECONDS = {"lagging": 0.8, "lagging_long": 4.0}

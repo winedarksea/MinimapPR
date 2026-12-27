@@ -30,6 +30,8 @@ class _ToldPosition:
     asked: float
     # Since when each answer told this same tilt. Pan may work while tilt does not.
     unchanged_since: float
+    # When the first of those answers came.
+    first_answered: float
 
 
 class HighestPossibleTilt:
@@ -61,7 +63,8 @@ class HighestPossibleTilt:
         """Call with the answers in the order of their questions."""
         previous = self._last
         is_same_tilt = previous is not None and previous.position.tilt_counts == position.tilt_counts
-        told = _ToldPosition(position, asked, previous.unchanged_since if is_same_tilt else asked)
+        first = (previous.unchanged_since, previous.first_answered) if is_same_tilt else (asked, answered)
+        told = _ToldPosition(position, asked, *first)
         if previous is None or previous.position != position:
             self._learn_lag(told, turns)
         known = [earlier for earlier in (self._best, self._last) if earlier is not None]
@@ -94,8 +97,8 @@ class HighestPossibleTilt:
                 turn
                 for turn in ordered
                 if (turn.is_accepted or now - turn.ended < self._config.unanswered_start_seconds)
-                # Or it was already coming to rest when this position was told first.
-                and turn.stop_answered > told.unchanged_since
+                # It can be the place where that turn ended: it was told after the Stop left.
+                and not (turn.began < told.unchanged_since and turn.stop_sent < told.first_answered)
             ]
             counts += most_counts_turned(TILT_AXIS, 1, unseen, told.unchanged_since, includes_all_before)
         # Somebody else's, only until the next answer: nobody knows its direction.

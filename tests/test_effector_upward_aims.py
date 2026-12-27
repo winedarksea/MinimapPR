@@ -13,7 +13,7 @@ from minimappr.core.effectors.reolink_http import PtzDirection
 from tests.test_effector_held_up import _hold, _LateCamera, _manager, _rest, _tap
 
 _UP, _DOWN, _LEFT = PtzDirection.UP, PtzDirection.DOWN, PtzDirection.LEFT
-_HIGHEST_AIM = 417
+_HIGHEST_AIM = 420
 
 
 def _driver(manager):
@@ -91,7 +91,7 @@ async def test_down_at_the_lower_end_does_not_block_up(tmp_path, monkeypatch) ->
 
 @pytest.mark.asyncio
 async def test_a_start_from_anywhere_in_the_driver_is_watched(tmp_path, monkeypatch) -> None:
-    camera = _LateCamera(tilt=250)
+    camera = _LateCamera(tilt=180)
     manager = await _manager(tmp_path, monkeypatch, camera)
     driver = _driver(manager)
     await driver.position()

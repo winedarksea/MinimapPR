@@ -243,6 +243,7 @@ class ReolinkMotorOrdersMixin:
             raise ReolinkCameraError("superseded")
         self._failed_stop_order = None
         self._given_up_starts.stop_confirmed(sent_monotonic, watch_seconds=self._movement.late_start_watch_seconds)
+        self._motor_count.stop_answered(sent=sent_monotonic)
         if can_be_overtaken:
             # The motor may turn once more, and another Stop follows.
             return
