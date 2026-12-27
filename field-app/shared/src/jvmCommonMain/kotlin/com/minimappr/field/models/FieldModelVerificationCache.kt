@@ -92,9 +92,12 @@ class FieldModelVerificationCache(
 }
 
 /** Write-then-rename so a crash mid-write never leaves a truncated bookkeeping file. */
+/** Where [writeFileAtomically] prepares [target]; a process killed in between leaves it behind. */
+internal fun temporaryFileFor(target: File) = File(target.parentFile, target.name + ".tmp")
+
 internal fun writeFileAtomically(target: File, text: String) {
     target.parentFile?.mkdirs()
-    val temporary = File(target.parentFile, target.name + ".tmp")
+    val temporary = temporaryFileFor(target)
     temporary.writeText(text)
     if (!temporary.renameTo(target)) {
         target.delete()

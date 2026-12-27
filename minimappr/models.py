@@ -792,6 +792,9 @@ class DetectionReviewUpdateRequest(BaseModel):
     review_notes: str | None = Field(default=None, max_length=4000)
     promote_to_training: bool | None = None
     training_example_kind: TrainingExampleKind | None = None
+    # ``review_updated_ns`` of the review the client edited (null: never reviewed). Optional: see
+    # ``minimappr/api/detection_review_conflict.py``.
+    expected_review_updated_ns: int | None = None
 
     @model_validator(mode="after")
     def _normalize(self) -> "DetectionReviewUpdateRequest":
@@ -983,6 +986,8 @@ class FederationAck(BaseModel):
 
 
 class FusionStatusResponse(BaseModel):
+    """``FusionNode.status()``. FastAPI drops every key that is not declared here."""
+
     started: bool
     queue: dict[str, int]
     workers: dict[str, int]
@@ -994,6 +999,15 @@ class FusionStatusResponse(BaseModel):
     offline_replay_mode: bool
     drop_on_backpressure: bool
     backpressure_drop_policy: str = "oldest"
+    # Required: a missing block must be an error, not "no drought".
+    health: dict[str, Any]
+    trigger_funnel: dict[str, Any]
+    buffer_state: list[dict[str, Any]]
+    omni_scanner: dict[str, Any]
+    alert_evidence: dict[str, Any]
+    coyote_candidates: dict[str, Any]
+    ingest_metadata_writer: dict[str, Any]
+    audio_outage_recorder: dict[str, Any]
 
 
 class FederationStatusResponse(BaseModel):
@@ -1046,6 +1060,9 @@ class CopStatusResponse(BaseModel):
     degraded_nodes: int
     offline_nodes: int
     active_tracks: int
+    # Alerts of any age that still need someone (``OPEN_ALERT_STATUSES``).
+    open_alerts: int
+    # Alerts raised in the last five minutes, whatever became of them.
     recent_alert_count: int
 
 
@@ -1196,6 +1213,21 @@ class ContextSnapshot(BaseModel):
     system_health: str = "ok"
 
 
+class PtzFollowStatus(BaseModel):
+    """The camera follows this track, or did and says why it ended."""
+
+    active: bool
+    track_id: str
+    label: str | None = None
+    alert_id: str | None = None
+    started_ns: int
+    # It ends then at the latest.
+    until_ns: int
+    ended_ns: int | None = None
+    ended_reason: str | None = None
+    ended_reason_text: str | None = None
+
+
 class PtzStatus(BaseModel):
     node_id: str
     state: Literal["idle", "slewing", "streaming", "error", "offline"] = "offline"
@@ -1208,6 +1240,7 @@ class PtzStatus(BaseModel):
     armed: bool = False
     last_seen_ns: int | None = None
     active_track_id: str | None = None
+    follow: PtzFollowStatus | None = None
     # Short code for why the camera is offline or in error; never exception text.
     failure_reason: str | None = None
 
@@ -1216,7 +1249,12 @@ class AlertStatus(str, Enum):
     SENT = "sent"
     ACKNOWLEDGED = "acknowledged"
     DISMISSED = "dismissed"
-    ESCALATED = "escalated"
+    # The rule's action did not work; ``payload`` says why.
+    ACTION_FAILED = "action_failed"
+
+
+# Nobody has dealt with these yet. The Open list and the open count both use this.
+OPEN_ALERT_STATUSES = (AlertStatus.SENT, AlertStatus.ACTION_FAILED)
 
 
 # ---------------------------------------------------------------------------

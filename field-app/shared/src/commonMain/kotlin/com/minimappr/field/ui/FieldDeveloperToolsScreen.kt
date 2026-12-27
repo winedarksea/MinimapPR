@@ -1,9 +1,8 @@
 package com.minimappr.field.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -12,6 +11,8 @@ import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.DiscoveredFieldHost
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 
 /**
  * The pre-skeleton debug tabs (Capture, Chirp lab, Session sync panel),
@@ -47,16 +48,13 @@ private fun FieldServiceMode?.toScreen(): FieldScreen = when (this) {
     FieldServiceMode.CAPTURE, null -> FieldScreen.CAPTURE
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CaptureScreen(serviceStatus: FieldServiceStatus, actions: FieldAppActions) {
     val running = serviceStatus.serviceState == FieldCaptureServiceState.RUNNING
-    Row(horizontalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
-        Button(
-            onClick = actions.onStartCapture,
-            enabled = !running,
-            modifier = Modifier.testTag(FieldAppTestTags.START_CAPTURE),
-        ) { Text("Start capture") }
-        OutlinedButton(onClick = actions.onStopService, modifier = Modifier.testTag(FieldAppTestTags.STOP_CAPTURE)) { Text("Stop") }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ROW_SPACING), verticalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
+        FieldButton("Start capture", FieldButtonRole.MAIN, actions.onStartCapture, Modifier.testTag(FieldAppTestTags.START_CAPTURE), enabled = !running)
+        FieldButton("Stop", FieldButtonRole.STOP, actions.onStopService, Modifier.testTag(FieldAppTestTags.STOP_CAPTURE))
     }
     Text("Source: ${serviceStatus.captureSourceName ?: "-"}")
     serviceStatus.session?.takeIf { serviceStatus.mode == FieldServiceMode.CAPTURE }?.let { session ->

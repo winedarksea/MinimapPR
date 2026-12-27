@@ -109,7 +109,7 @@ test('happy path: return value contains fields read by Rust', async () => {
     const r = await renderWaveformAndSpectrogram('w-ok', 's-ok', '/audio/x.wav', 512);
 
     assert.equal(r.ok, true);
-    // These two fields are extracted by js_sys::Reflect::get in detection_analysis.rs.
+    // These two fields are extracted by js_sys::Reflect::get in detection_analysis/waveform_player.rs.
     assert.equal(r.duration_s, MOCK_AUDIO_BUFFER.duration);
     assert.equal(r.sample_rate, MOCK_AUDIO_BUFFER.sampleRate);
 

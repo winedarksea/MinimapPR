@@ -164,9 +164,7 @@ class AndroidDeviceConditionMonitor(
             val periodMicroseconds = (configuration.motionFrameIntervalMilliseconds * MICROSECONDS_PER_MILLISECOND).toInt()
             sensorManager.registerListener(motionListener, sensor, periodMicroseconds, mainHandler)
         }
-        sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { sensor ->
-            sensorManager.registerListener(motionListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
-        }
+        startStepDetector()
         mainHandler.postDelayed(motionFlush, configuration.motionReportIntervalMilliseconds)
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -187,6 +185,18 @@ class AndroidDeviceConditionMonitor(
                 logVolumeIfChanged()
                 delay(configuration.attitudeSampleIntervalMilliseconds)
             }
+        }
+    }
+
+    /**
+     * At start, and again once ACTIVITY_RECOGNITION is granted during a run.
+     * Android may keep hiding the sensor until the process restarts; steps
+     * then count from the next app start. Registering twice is refused by
+     * the platform and harmless.
+     */
+    fun startStepDetector() {
+        sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { sensor ->
+            sensorManager.registerListener(motionListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
         }
     }
 

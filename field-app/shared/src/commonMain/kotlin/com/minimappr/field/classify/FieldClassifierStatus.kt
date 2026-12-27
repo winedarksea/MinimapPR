@@ -21,6 +21,11 @@ data class FieldWindowClassificationReport(
     val rankedSpecies: List<ScoredSpecies>,
     /** The subset of [rankedSpecies] that passed the member's gate: what counts as a detection. */
     val reportedSpecies: List<ScoredSpecies>,
+    /**
+     * Species unlikely here that scored low but past the member's gate, when
+     * one of them outscores every [reportedSpecies]: a detection of its own.
+     */
+    val uncertainSpecies: List<ScoredSpecies>,
     val inferenceMilliseconds: Double,
     /** Offer → this member's inference start (thread handoff, lazy loads and earlier members). */
     val queueWaitMilliseconds: Double,

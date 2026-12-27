@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +43,7 @@ fun FieldSectionHeader(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
@@ -55,7 +55,7 @@ fun FieldSectionHeader(
             }
         }
         action?.let {
-            TextButton(onClick = it.onClick, modifier = Modifier.testTag(it.testTag)) { Text(it.label) }
+            FieldButton(it.label, FieldButtonRole.MINOR, it.onClick, Modifier.testTag(it.testTag))
         }
     }
 }

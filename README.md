@@ -253,6 +253,18 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_RETENTION_DROPPED_TRACKS_SECONDS` (default `604800`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS` (default `7776000`, `-1` disables cleanup): lost-audio records and daily
   totals, served by `GET /api/v1/audio-outages`
+- `MINIMAPPR_RETENTION_DETECTION_LIST_CHANGES_SECONDS` (default `86400`, `-1` disables cleanup): how long a list of calls that is read page by page can be
+  continued
+- `MINIMAPPR_DETECTION_LIST_CHANGES_KEPT` (default `50000`): most stored or moved calls remembered for such lists; beyond it they are begun again
+- `MINIMAPPR_CALLS_NAMED_IN_A_PAGE_CURSOR` (default `100`; 1 to 500): moved calls a page address may name before the list is begun again
+- `MINIMAPPR_ANALYTICS_READ_CONNECTIONS` (default `3`; at least 2): Analysis and Review requests that read at the same time. Requests over many
+  calls never use the last one
+- `MINIMAPPR_ANALYTICS_LIGHT_REQUEST_CALLS` (default `20000`): a period with no more calls than this counts as a quick request
+- `MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS` (default `120`): how far ahead of the server's clock a call may be stamped and
+  still be listed for review
+- `MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES` (default `67108864`, `-1` never cuts it): what the database's write-ahead log is cut back to after it grew
+- `MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS` (default `8`): at shutdown, how long an upload that has begun may take to arrive. Requests
+  that have arrived are finished; reads of the Analysis and Review pages end at once
 
 **Site geometry**
 - `MINIMAPPR_SITE_ORIGIN_SOURCE` (`auto` default; uses the midpoint of active nodes with GPS `position_geo` when available, otherwise the configured fallback coordinates)
@@ -282,7 +294,7 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_BIRDNET_ENABLED` / `MINIMAPPR_DRONE_HEAD_ENABLED` / `MINIMAPPR_STT_ENABLED` / `MINIMAPPR_OMNI_SCAN_ENABLED` (all `true` by default)
 - `MINIMAPPR_BIRDNET_TRIGGER_MIN_CONFIDENCE` (default `0.40`; minimum confidence before BirdNET detections are emitted or BirdNET chain stages fire)
 - `MINIMAPPR_BIRDNET_GEO_MIN_CONFIDENCE` (default `0.01`; BirdNET geo-model occurrence threshold used to build the site-specific species allow-list from `MINIMAPPR_SITE_ORIGIN_LAT/LON`)
-- `MINIMAPPR_DETECTION_MIN_CONFIDENCE` (default `0.4`; hides lower-confidence detections from detection APIs/UI and soundscape rendering)
+- `MINIMAPPR_DETECTION_MIN_CONFIDENCE` (default `0.4`; hides lower-confidence detections from the live lists and soundscape rendering; the Analysis pages count them)
 - `MINIMAPPR_OMNI_SCAN_INTERVAL_SECONDS` (default `30.0`)
 - `MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`): around an outage, a scan reads only the audio not scanned before, in a clip of at least this length
 - `MINIMAPPR_STT_MODEL_ID` (default `onnx-community/moonshine-base-ONNX`)
@@ -304,6 +316,11 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_FUSION_EVENT_QUEUE_SIZE` (default `512`)
 - `MINIMAPPR_NODE_DEGRADED_AFTER_SECONDS` (default `15.0`)
 - `MINIMAPPR_NODE_OFFLINE_AFTER_SECONDS` (default `45.0`)
+
+**Detection health** (what the status calls stopped or failing; never what is detected; read at start)
+- `MINIMAPPR_DETECTION_HEALTH_QUIET_SECONDS` (default `60.0`; rejected sounds this long after the last detection read "Sounds heard, none recognised")
+- `MINIMAPPR_DETECTION_HEALTH_STALL_SECONDS` (default `0`: twice `MINIMAPPR_CLASSIFIER_STAGE_TIMEOUT_SECONDS`, at least 60 s; detection is reported as stopped when all workers of a stage are stuck this long, and failures must have lasted this long)
+- `MINIMAPPR_DETECTION_HEALTH_FAILURE_RUN_ITEMS` (default `17`, 5 to 30; failures in a row, or an equally clear mix, before a stage is reported as failing; lower reports sooner but may report a stage that mostly works)
 
 **Rules & ingest**
 - `MINIMAPPR_RULES_CONFIG_PATH` (default `data/rules.json`)
@@ -470,6 +487,7 @@ unzip -l dist/minimappr-*.whl | grep frontend
 | [minimappr/sim/run_demo.py](minimappr/sim/run_demo.py) | realtime two-node simulator |
 | [minimappr-frontend/](minimappr-frontend/) | Leptos/WASM operator UI |
 | [minimappr-ingest-sidecar/](minimappr-ingest-sidecar/) | Rust firmware-facing ingest + DSP fast path |
+| [field-app/](field-app/) | Android app: names and locates sounds with phones alone |
 | [firmware/](firmware/) | shared embedded node runtime + Sirith/point firmware targets |
 | [tests/](tests/) | pipeline, localization, classifier, and integration tests |
 
@@ -481,6 +499,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - [docs/ui_architecture.md](docs/ui_architecture.md) — frontend structure
 - [docs/classifier_routing.md](docs/classifier_routing.md) — how audio reaches which classifier
 - [docs/home_assistant_integration.md](docs/home_assistant_integration.md) — MQTT entity contract
+- [field-app/README.md](field-app/README.md) — the Field app for phones: use, sessions, permissions, building
 - [docs/tracking.md](docs/tracking.md) — track lifecycle, coast guard, class-aware association, dormant reacquisition
 - [docs/effectors.md](docs/effectors.md) — PTZ driver behavior, dwell/return, safety interlocks
 - [docs/distributed_localization_verification.md](docs/distributed_localization_verification.md) — multi-node accuracy
@@ -567,7 +586,8 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - `GET /api/v1/tracks?limit=200&include_standby=false`
 - `GET /api/v1/zones/occupancy`
 - `GET /api/v1/cop/status`
-- `GET /api/v1/alerts?limit=100`
+- `GET /api/v1/alerts?limit=100` (`&status=sent&status=action_failed` lists the open ones; the filter comes before the limit)
+- `PATCH /api/v1/alerts/{alert_id}?status=acknowledged|dismissed|sent` (`action_failed` is set by the server only)
 - `GET /api/v1/environment?limit=500&node_id=...`
 - `GET /api/v1/environment/current?x=...&y=...&z=...`
 - `GET /api/v1/exports/ebird?format=json|csv&limit=500&since_hours=24`

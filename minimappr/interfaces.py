@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, AsyncContextManager, Mapping, Protocol, runtime_checkable
 
@@ -10,6 +10,7 @@ import numpy as np
 
 from minimappr.cleanup_policy import CleanupPolicy
 from minimappr.models import (
+    AlertStatus,
     ClassificationResult,
     DetectionEvent,
     EnvironmentSampleIn,
@@ -420,7 +421,12 @@ class StorageBackend(Protocol):
         *,
         detection_id: str | None = None,
         track_id: str | None = None,
+        statuses: Sequence[AlertStatus] | None = None,
     ) -> list[dict[str, Any]]:
+        """Newest first. ``statuses`` is applied before ``limit``; None means every status."""
+        ...
+
+    async def count_alerts(self, *, statuses: Sequence[AlertStatus]) -> int:
         ...
 
     async def cleanup_policy_managed_files(

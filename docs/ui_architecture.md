@@ -32,26 +32,35 @@ Color budget rules:
 
 ## Information Architecture
 
-`/cop` is the live workspace. The map is the persistent canvas; side information is docked, collapsible, and spatially stable. Analysis, audio recording/library, and settings stay as routed full pages because they are slower, task-specific workflows.
+Navigation: Live map (`/cop`) · Review (`/review`) · Analysis (`/analysis/*`) · Recordings (`/audio/*`) · Settings (`/settings/*`). `/` leads to `/cop`.
 
-Workspace surfaces:
+`/cop` is the live workspace: the map is the persistent canvas, side information is docked and spatially stable. The other areas are routed pages because they are slower, task-specific workflows.
 
-- Map canvas: live nodes, tracks, detections, uncertainty, zones, effectors, and overlays.
-- Left dock: node health and device registration/status.
-- Right dock: tracks, detections, alerts, and modality drawers.
-- Bottom dock: audio pipeline/review and timeline-adjacent live summaries when present.
-- Inspector: pinned entity detail for node, track, detection, alert, effector, or zone.
-- Toolbar: layers, draw/edit spatial tools, follow-live, density/layout controls.
+- Map canvas: nodes, tracks, detections, birds, uncertainty, zones, effectors, overlays.
+- Left dock: node health and zones. Right dock: tracks, detections, alerts, future modalities, and at its foot the selected item (`inspector/`).
+- Status ribbon and warnings (`live_status/`): connection, sensor coverage and detection are separate states, each in words. Data that failed to load or is old is never shown as "none".
+- On every page: the camera strip with Stop (`camera_movements/`) and the one audio player (`audio/shared_player.rs`).
 
-## Drawer Registry
+Windows under 820 px, and low touch screens, show one panel of the live map at a time (`workspace/live_map_panels.rs`, `styles/phone*.css`). Every panel stays in the page, so switching or turning the phone loses nothing.
 
-The workspace uses a single drawer registry:
+## Rules every view follows
 
-`DrawerId` covers `Nodes`, `Tracks`, `Detections`, `Alerts`, `Audio`, `Rf`, `Seismic`, and `Speech`. Each drawer definition owns title, icon, default dock, badge count, availability signal, and render function.
+| Rule | Where |
+|---|---|
+| What a person typed is kept apart from the stored value; polls never erase it. | `components/draft.rs`, `state/review_drafts.rs`, `workspace/zones/draft.rs` |
+| A save sends exactly what is on the screen. A save without an answer is said to be unknown, not failed. | `state/review_drafts.rs`, `api/unanswered_saves.rs` |
+| "None", "not loaded" and "old" are different states. | `state/feed_health.rs`, `api/polling.rs` |
+| Nothing is called located that a camera would refuse to aim at. | `state/location_evidence.rs`, mirrors `minimappr/core/effector_aim_target.py` |
+| Filters, period, time zone and count basis stand in the address, so reload, Back and a shared link show the same. | `analysis_filters.rs`, `address_bar.rs` |
+| Hours and days are those of the time zone shown on the page. | `browser_time_zone.rs`, `pages/analysis/zoned_time.rs` |
+| Hover never changes the selection. | `state/selection.rs` |
+| Every request goes through the request guard, so that a camera Stop always finds a free connection. | `request-guard.js`, `api/request_guard.rs` |
 
-Availability gates future modality UI. With no registered RF, seismic, radar, or speech device, those drawers are absent. When devices are registered locally or later arrive from backend registries, the same signals make drawers visible.
+Selection, drafts, camera movements and the player belong to the whole app, not to a page.
 
-Layout is persisted as `mmp.workspace.v1` with open/collapsed state, dock sizes, and drawer dock assignment. Missing or corrupt preferences fall back to a COP-compatible default: nodes left; tracks, detections, alerts right; audio hidden.
+## Dock sections
+
+`workspace/registry.rs` defines each section: title, icon, dock, badge and availability. Without a registered RF, seismic or speech device those sections are absent. Layout is persisted as `mmp.workspace.v1`; missing or corrupt preferences fall back to the default. A section with something new may open itself, but never closes what a person opened.
 
 ## Map Layer Registry
 
@@ -89,7 +98,8 @@ Generic layer functions:
 
 - `ensureLayer(layerId, specJson)`, `setLayerData(layerId, dataJson)`, `setLayerVisible(layerId, visible)`, `removeLayer(layerId)`.
 - `setImageOverlay(id, url, corners, opacity)`.
-- `startZoneDraw(callback)`, `startZoneEdit(zoneId, latlngs, callback)`, `cancelZoneDraw()`.
+- `beginZoneDraft(callback)`, `showZoneDraft(draftJson)`, `endZoneDraft()`: the outline being drawn. The callback gets what was done (`add`, `insert`, `move`, `select`, `remove`); `workspace/zones/draft.rs` keeps the points.
+- `fitMapToZoneDraft()`, `freeMapCenter()`: the part of the map that no panel covers.
 
 ## Extension Contracts
 
@@ -118,6 +128,10 @@ New device type:
 ## Mock Data Seam
 
 Mocks are explicit operator-facing placeholders. Every mock-fed panel or map artifact carries a persistent `MOCK - awaiting backend` badge. Feed structs live with state/schema types rather than inside mock modules so real backends can swap in without rewriting presentation components.
+
+## Browser tests
+
+`minimappr-frontend/tests/ux/` runs the built app in Chromium against recorded server answers, with a test file per area. How to run it and what each fixture does: "UX harness" in `docs/ux_review_progress.md`.
 
 ## Size Audit
 
@@ -160,7 +174,7 @@ The UI must keep audio pipeline usability central:
 - Phase 5 slice: Added typed frontend overlay helpers and `/settings/overlays` for multipart floorplan/SVG/GeoJSON upload, bounds/opacity editing, enable toggles, direct content links, delete controls, and bounds parser unit tests.
 - Phase 5 slice: Added live COP overlay rendering: global overlay state polling, `overlay_updated` websocket refresh, MapLibre image/SVG georeferenced overlays, GeoJSON fill/line/point rendering, and cleanup when overlays are disabled or deleted.
 - Phase 5 slice: Added a COP heatmap layer control backed by `/api/v1/analytics/heatmap`, with 5m/1h/24h/7d windows, live refresh on the app poll cadence, bin-count/error feedback, and MapLibre heatmap cleanup when disabled.
-- Phase 6 slice: Reworked the COP alert drawer into a SOC-style triage queue with open/status filters, critical counters, severity-first cards, detection/track evidence pivots when alert references are present, payload disclosure, and Ack/Dismiss/Escalate actions using the existing alert status API.
+- Phase 6 slice: Reworked the COP alert drawer into a SOC-style triage queue with open/status filters, critical counters, severity-first cards, detection/track evidence pivots when alert references are present, payload disclosure, and Ack/Dismiss actions using the existing alert status API. (Escalate was removed: it notified nobody. A rule action that fails now marks its alert `action_failed`.)
 - Phase 7 slice: Added detection review directly into the audio analysis workflow: review state chips, label/category correction with analytics label suggestions, notes, training/export promotion, Confirm/Correct/Reject actions via `PATCH /api/v1/detections/{id}/review`, and optimistic metadata refresh alongside playback, waveform, and spectrogram.
 - Phase 8 slice: Added a local future-modality device registry persisted at `mmp.devices.v1`, Settings -> Devices registration/import/export for 24G radar, SDR/RF, seismic, and speech nodes, validation for radar position/orientation, and hidden-until-enabled RF/seismic/speech COP drawers stamped as mock backend-pending surfaces.
 - Phase 8 slice: Added typed client-side modality feeds plus deterministic mock generators for registered RF/radar, seismic, and speech devices, then replaced generic placeholder drawer cards with RF spectrum/emitter, seismic strip-chart/meter, and speech transcript ticker panels that preserve the mock-to-real backend swap seam.
@@ -181,3 +195,4 @@ The UI must keep audio pipeline usability central:
 - Verification hardening slice: Added a Playwright COP smoke test (`npm run test:smoke`) that loads `/cop` through Trunk, verifies the full-bleed workspace, MapLibre canvas, docks, ribbon, registry-backed layer toggles including Acoustic, and absence of the old global status strip. The smoke uses SwiftShader for stable headless MapLibre WebGL.
 - Dev-server hardening slice: Changed the Trunk `/ws` proxy backend from `ws://127.0.0.1:8000/ws` to `http://127.0.0.1:8000/ws`, allowing Trunk to proxy websocket upgrades instead of rejecting the backend URL scheme before it reaches the server.
 - Verification hardening slice: Ran the COP smoke against a real API-only backend on `127.0.0.1:8000` with temporary storage plus Trunk on `127.0.0.1:18080`; the UI rendered and the backend accepted `/ws/live` websocket connections through the Trunk proxy.
+- UX review of December 2026 (`docs/ux_review/`, results in `docs/ux_review_progress.md`): one review draft per call and a Review page; detections, tracks and birds that stay in place and stay selected; honest status and location wording; Analysis in local time with corrected counts; alert actions with camera Follow and a Stop on every page; zone editing without lost work; settings that keep what was typed; a phone layout.

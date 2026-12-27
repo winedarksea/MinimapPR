@@ -1,0 +1,34 @@
+{
+ "labels": [
+  {
+   "category": "wildlife",
+   "name": "American Robin",
+   "source": "birdnet"
+  },
+  {
+   "category": "wildlife",
+   "name": "Black-capped Chickadee",
+   "source": "birdnet"
+  },
+  {
+   "category": "wildlife",
+   "name": "Black-crowned Night Heron",
+   "source": "birdnet"
+  },
+  {
+   "category": "wildlife",
+   "name": "Blue Jay",
+   "source": "birdnet"
+  },
+  {
+   "category": "wildlife",
+   "name": "Northern Cardinal",
+   "source": "birdnet"
+  },
+  {
+   "category": "wildlife",
+   "name": "Song Sparrow",
+   "source": "birdnet"
+  }
+ ]
+}

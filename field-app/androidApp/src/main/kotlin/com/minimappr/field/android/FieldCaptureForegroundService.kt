@@ -14,27 +14,35 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabController
+import com.minimappr.field.classify.sessionSpeciesNames
+import com.minimappr.field.heard.HeardSessionCollector
 import com.minimappr.field.location.FieldLocationPermission
 import com.minimappr.field.location.fieldLocationPermission
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
+import com.minimappr.field.permissions.FieldForegroundServiceType
+import com.minimappr.field.permissions.foregroundServiceTypesFor
+import com.minimappr.field.permissions.foregroundServiceTypesToAdopt
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.toSessionEntryDumpsysLine
-import com.minimappr.field.classify.sessionSpeciesNames
 import com.minimappr.field.ui.FieldSoundAlertPolicy
 import com.minimappr.field.ui.FieldSoundAlertPost
+import com.minimappr.field.ui.NotificationSpeciesSummary
 import com.minimappr.field.ui.notificationSpecies
-import com.minimappr.field.ui.soundAlerts
 import com.minimappr.field.ui.rendersSameAs
+import com.minimappr.field.ui.soundAlerts
 import com.minimappr.field.ui.withAgeText
+import java.io.FileDescriptor
+import java.io.PrintWriter
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,12 +52,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.io.FileDescriptor
-import java.io.PrintWriter
 
 private const val LOG_TAG = "FieldCaptureService"
 private const val WAKE_LOCK_TAG = "minimappr:field-run"
@@ -78,6 +84,12 @@ class FieldCaptureForegroundService : Service() {
     private var serviceScope: CoroutineScope? = null
     private var soundAlertJob: Job? = null
     private var activeRun: FieldServiceRun? = null
+    private var activeMode: FieldServiceMode? = null
+    private var heardSessionCollector: HeardSessionCollector? = null
+    private var promotedTypes: Set<FieldForegroundServiceType> = emptySet()
+    private var notificationsWereShown = false
+    /** What the notification says, for posts that must not change it. */
+    @Volatile private var notificationSpecies: NotificationSpeciesSummary? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
     private val mainThreadHandler = Handler(Looper.getMainLooper())
@@ -110,8 +122,9 @@ class FieldCaptureForegroundService : Service() {
             return START_NOT_STICKY
         }
         FieldCaptureNotification.ensureChannel(this)
+        notificationSpecies = null
         try {
-            ServiceCompat.startForeground(this, FieldCaptureNotification.NOTIFICATION_ID, FieldCaptureNotification.build(this), foregroundTypeFor(request.mode))
+            promoteToForeground(foregroundServiceTypesFor(request.mode, locationIsGranted()))
         } catch (securityOrStateException: RuntimeException) {
             failAndStop("startForeground refused: ${securityOrStateException.message}")
             return START_NOT_STICKY
@@ -120,15 +133,46 @@ class FieldCaptureForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Location type only when granted: Android 14+ refuses startForeground for a type whose permission is missing. */
-    private fun foregroundTypeFor(mode: FieldServiceMode): Int {
-        val audioTypes = when (mode) {
-            FieldServiceMode.CAPTURE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            FieldServiceMode.CHIRP_LAB, FieldServiceMode.SESSION ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    private fun foregroundTypeFor(types: Set<FieldForegroundServiceType>): Int = types.fold(0) { combined, type ->
+        combined or when (type) {
+            FieldForegroundServiceType.MICROPHONE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            FieldForegroundServiceType.MEDIA_PLAYBACK -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            FieldForegroundServiceType.LOCATION -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
-        val usesLocation = mode != FieldServiceMode.CHIRP_LAB && fieldLocationPermission(this) != FieldLocationPermission.NONE
-        return if (usesLocation) audioTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else audioTypes
+    }
+
+    private fun locationIsGranted() = fieldLocationPermission(this) != FieldLocationPermission.NONE
+
+    private fun promoteToForeground(types: Set<FieldForegroundServiceType>) {
+        ServiceCompat.startForeground(
+            this, FieldCaptureNotification.NOTIFICATION_ID, FieldCaptureNotification.build(this, notificationSpecies), foregroundTypeFor(types),
+        )
+        promotedTypes = types
+        notificationsWereShown = NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    /**
+     * A permission was granted (or the app came back to the front) during
+     * the run: take on the location type, show the notification and start
+     * the sensors, all without touching the run. Called with the activity
+     * visible: Android 14+ refuses a location or microphone promotion from
+     * the background. Does nothing when there is nothing new. Main thread.
+     */
+    fun adoptGrantedPermissions() {
+        val run = activeRun ?: return
+        val mode = activeMode ?: return
+        val newTypes = foregroundServiceTypesToAdopt(promotedTypes, mode, locationIsGranted())
+        val notificationsAreNew = !notificationsWereShown && NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (newTypes != null || notificationsAreNew) {
+            try {
+                promoteToForeground(newTypes ?: promotedTypes)
+            } catch (refused: RuntimeException) {
+                // The run goes on with the types it has; the next return to the app tries again.
+                Log.w(LOG_TAG, "re-promotion to $newTypes refused: ${refused.message}")
+                return
+            }
+        }
+        run.adoptGrantedPermissions()
     }
 
     private fun createRun(request: FieldLaunchRequest): FieldServiceRun = when (request) {
@@ -154,6 +198,7 @@ class FieldCaptureForegroundService : Service() {
         }
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + failureHandler)
         serviceScope = scope
+        FieldHeardSessionHolder.keeper(this).onRunStarted()
         val run = try {
             createRun(request)
         } catch (setupFailure: RuntimeException) {
@@ -161,7 +206,18 @@ class FieldCaptureForegroundService : Service() {
             return
         }
         activeRun = run
+        activeMode = request.mode
         acquireLocks(request.mode)
+        if (request !is FieldLaunchRequest.ChirpLab) {
+            val collector = HeardSessionCollector(appConfiguration.heardSession, appConfiguration.liveView, startedAtUnixMs = System.currentTimeMillis())
+            heardSessionCollector = collector
+            scope.launch { collectHeardCalls(collector) }
+            scope.launch {
+                combine(FieldServiceStatusBoard.status, FieldSessionEntryBoard.state) { status, entryState -> Triple(status.serviceState, status.mode, entryState) }
+                    .distinctUntilChanged()
+                    .collect { (serviceState, mode, entryState) -> collector.follow(serviceState, mode, entryState) }
+            }
+        }
         scope.launch { postNewestSpeciesToNotification() }
         soundAlertPolicy.start()
         soundAlertJob = scope.launch { postSoundAlertsToNotifications() }
@@ -172,10 +228,23 @@ class FieldCaptureForegroundService : Service() {
         }
     }
 
+    /** For the list shown after Stop. Here rather than in the screen, so that it goes on while the phone is locked. */
+    private suspend fun collectHeardCalls(collector: HeardSessionCollector) {
+        FieldServiceStatusBoard.status.collect { collector.absorb(it, System.currentTimeMillis()) }
+    }
+
+    /** Before the service reports STOPPED, so that the app goes from Live to the list and not past Start. */
+    private fun publishHeardSession() {
+        val collector = heardSessionCollector ?: return
+        heardSessionCollector = null
+        collector.finish(FieldServiceStatusBoard.status.value, System.currentTimeMillis())?.let(FieldHeardSessionHolder.keeper(this)::onRunEnded)
+    }
+
     /**
-     * Re-posts the notification when the newest bird (or its bearing)
-     * changes, and on an age ticker so "just now" moves on to "1 min ago"
-     * even when no new bird arrives. The age is worded from the freshest
+     * Re-posts the notification when Live's headline call (or its bearing)
+     * changes or leaves the picture (back to the idle text), and on an age
+     * ticker so "just now" moves on to "1 min ago" even when no new bird
+     * arrives. The age is worded from the freshest
      * call time, and the post is distinct on the rendered title and text
      * only: the call time shifts on every clock-model refit, which must not
      * re-post an unchanged notification.
@@ -189,14 +258,17 @@ class FieldCaptureForegroundService : Service() {
             }
         }
         val newestBirds = FieldServiceStatusBoard.status
-            .map { status -> status.session?.picture?.notificationSpecies(status.sessionSpeciesNames(), appConfiguration.liveView, status.regional) }
+            .map { status -> status.notificationSpecies(appConfiguration.liveView) }
             .distinctUntilChanged()
-            .filterNotNull()
+            .dropWhile { it == null } // startForeground already posted the idle text
         combine(newestBirds, ageTicks) { newestBird, _ ->
-            newestBird.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
+            newestBird?.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
         }
             .distinctUntilChanged { previous, next -> previous.rendersSameAs(next) }
-            .collect { worded -> FieldCaptureNotification.update(this, worded) }
+            .collect { worded ->
+                notificationSpecies = worded
+                FieldCaptureNotification.update(this, worded)
+            }
     }
 
     /** Drones and gunshots of the categories the session reports, on the alerting channel (birds stay on the silent one). */
@@ -257,6 +329,8 @@ class FieldCaptureForegroundService : Service() {
         // Order: the run stops audio before its device / files close.
         activeRun?.stop()
         activeRun = null
+        activeMode = null
+        publishHeardSession()
         // Collector first, then its notifications; the policy lock orders a post already in flight before the cancel.
         soundAlertJob?.cancel()
         soundAlertJob = null

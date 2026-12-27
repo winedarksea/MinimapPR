@@ -33,8 +33,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Pinned: Gobley 0.3.7 (the newest) looks for build script output where cargo
+      # no longer puts it. With Rust 1.100 and later, cargoBuildAndroidArm64Debug fails
+      # with FileNotFoundException: target/release/build/quote/<hash>/output.
+      # Go back to @stable when a Gobley release builds with current Rust.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.92.0
         with:
           targets: aarch64-linux-android,x86_64-linux-android
 

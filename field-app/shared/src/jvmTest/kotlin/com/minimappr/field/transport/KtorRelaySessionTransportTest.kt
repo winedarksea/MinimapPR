@@ -116,8 +116,8 @@ class KtorRelaySessionTransportTest {
         val reconnectsBefore = joiner.transport.state.value.reconnectAttempts
 
         relay.dropPeerSocket(joiner.nodeId)
-        awaitCondition("joiner link goes down") { !joiner.transport.state.value.linkReady }
-        awaitCondition("joiner resumes") { joiner.transport.state.value.linkReady }
+        // The listener's record, not the state: a poll can miss a link that is down only for the first backoff.
+        awaitCondition("joiner link goes down and resumes") { joiner.listener.linkStates.size >= 3 && joiner.transport.state.value.linkReady }
         assertTrue(joiner.transport.state.value.reconnectAttempts > reconnectsBefore)
         assertEquals(listOf(true, false, true), joiner.listener.linkStates.toList())
         assertEquals(RelayJoinerAdmission.ACCEPTED, joiner.transport.state.value.joinerAdmission)
@@ -151,18 +151,19 @@ class KtorRelaySessionTransportTest {
             host.transport.send(null, fieldFrameLanEnvelope(harness.hostIdentity.nodeId, null, sequence + 1L, byteArrayOf(1)), isBulkTraffic = false)
         }
         awaitCondition("the relay rejects frames over the cap") { relay.framesRejected.get() >= CAPPED_SENDS }
-        awaitCondition("the host hears the typed cap") { harness.hostListener.relaySessionCapReports.get() == 1 }
-        assertTrue(host.transport.state.value.relaySessionCapReached)
+        // The state last: it changes only after the listener was told.
+        awaitCondition("the state shows the cap") { host.transport.state.value.relaySessionCapReached }
         assertEquals(1, harness.hostListener.relaySessionCapReports.get(), "reported once, not once per rejected frame")
     }
 
     @Test
     fun aConnectRefusedWith429ReachesTheHostListener() = runBlocking {
         val host = harness.openHost()
+        awaitRelayAdmission(host)
         relay.maximumInboundMessagesPerSession.set(0)
         relay.dropPeerSocket(harness.hostIdentity.nodeId)
-        awaitCondition("the reconnect is refused with 429 and reported") { harness.hostListener.relaySessionCapReports.get() == 1 }
-        assertTrue(host.transport.state.value.relaySessionCapReached)
+        awaitCondition("the reconnect is refused with 429") { host.transport.state.value.relaySessionCapReached }
+        assertEquals(1, harness.hostListener.relaySessionCapReports.get(), "reported before the state shows it")
         assertFalse(host.transport.state.value.socketWelcomed)
         // The cap never resets: several backoff periods later there was still only the one refused connect.
         kotlinx.coroutines.delay(LIFETIME_CAP_NO_RECONNECT_WAIT_MILLISECONDS)
@@ -173,6 +174,7 @@ class KtorRelaySessionTransportTest {
     @Test
     fun aBusyRelaysConnectRefusalIsAnOrdinaryReconnect() = runBlocking {
         val host = harness.openHost()
+        awaitRelayAdmission(host)
         relay.refuseConnectsAsBusy.set(true)
         val reconnectsBefore = host.transport.state.value.reconnectAttempts
         relay.dropPeerSocket(harness.hostIdentity.nodeId)
@@ -202,6 +204,9 @@ class KtorRelaySessionTransportTest {
             client.close()
         }
     }
+
+    /** A socket can only be dropped, and a reconnect refused, once the relay has let the host in. */
+    private suspend fun awaitRelayAdmission(host: RelayHostSession) = awaitCondition("the relay admits the host") { host.transport.state.value.socketWelcomed }
 
     private companion object {
         /** Past the relay's 64 KiB frame cap, so it can only arrive chunked. */

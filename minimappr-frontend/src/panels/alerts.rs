@@ -1,63 +1,34 @@
+use crate::api::HANDLED_ALERT_LIST_LIMIT;
+use crate::event_text::{age_class, age_text};
+use crate::live_status::open_alerts::open_alert_count_memo;
+use crate::panels::alert_actions::{use_alert_work, AlertActionMenu, StatusChange};
 use crate::panels::alert_audio::AlertAudio;
-use crate::ptz_messages::describe_camera_alert;
-use crate::state::{Alert, AppState, CopItemKind, CopSelection};
+pub use crate::panels::alert_filter::AlertFilter;
+use crate::panels::alert_text::{alert_destination, alert_message, rule_outcome_text};
+use crate::panels::live_clock::ticking_now_ms;
+use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
+use crate::panels::row_focus::keep_focus_while_rows_move;
+use crate::state::alert_feed::{alert_status, is_open_alert};
+use crate::state::{Alert, AppState, CopItemKind, PolledFeed};
 use crate::ui::{
-    alert_status_badge_class, classify_age_from_ns, cop_sidebar_element_id, is_cop_item_selected,
-    severity_badge_class, short_id,
+    alert_status_badge_class, cop_sidebar_element_id, is_cop_item_selected, severity_badge_class, short_id,
 };
+use crate::workspace::dock_section::{section_status_memo, FeedNotice, UnreadableRecordsNotice};
+use crate::workspace::section_status::SectionStatus;
 use leptos::prelude::*;
-use wasm_bindgen_futures::spawn_local;
+use std::collections::{HashMap, VecDeque};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AlertFilter {
-    Open,
-    Sent,
-    Escalated,
-    Acked,
-    Dismissed,
-    All,
-}
-
-impl AlertFilter {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Open => "Open",
-            Self::Sent => "Sent",
-            Self::Escalated => "Escalated",
-            Self::Acked => "Acked",
-            Self::Dismissed => "Dismissed",
-            Self::All => "All",
-        }
-    }
-}
-
-fn alert_status(alert: &Alert) -> &str {
-    alert.status.as_deref().unwrap_or("sent")
-}
+const STALE_AFTER_SECONDS: f64 = 60.0;
+const LOST_AFTER_SECONDS: f64 = 300.0;
 
 fn alert_severity(alert: &Alert) -> &str {
     alert.severity.as_deref().unwrap_or("normal")
 }
 
-fn is_actionable_alert(alert: &Alert) -> bool {
-    matches!(alert_status(alert), "sent" | "escalated")
-}
-
-fn alert_matches_filter(alert: &Alert, filter: AlertFilter) -> bool {
-    match filter {
-        AlertFilter::Open => is_actionable_alert(alert),
-        AlertFilter::Sent => alert_status(alert) == "sent",
-        AlertFilter::Escalated => alert_status(alert) == "escalated",
-        AlertFilter::Acked => alert_status(alert) == "acknowledged",
-        AlertFilter::Dismissed => alert_status(alert) == "dismissed",
-        AlertFilter::All => true,
-    }
-}
-
 fn alert_sort_rank(alert: &Alert) -> (u8, u8, i64) {
     let status_rank = match alert_status(alert) {
         "sent" => 0,
-        "escalated" => 1,
+        "action_failed" => 1,
         "acknowledged" => 2,
         "dismissed" => 3,
         _ => 4,
@@ -87,74 +58,105 @@ fn alert_card_severity_class(severity: &str) -> &'static str {
     }
 }
 
-fn update_alert_status_signal(state: &AppState, alert_id: &str, next_status: String) {
-    state.alerts.update(|alerts| {
-        if let Some(existing) = alerts.iter_mut().find(|item| item.alert_id == alert_id) {
-            existing.status = Some(next_status);
-        }
-    });
+/// The alerts to list, in order, each with a key that stays the same between polls.
+/// An alert from a handler without a row id has none, so its key is made from what it says.
+fn alert_rows(alerts: &VecDeque<Alert>, filter: AlertFilter) -> Vec<(String, Alert)> {
+    let mut listed: Vec<Alert> =
+        alerts.iter().filter(|alert| filter.matches(alert)).cloned().collect();
+    listed.sort_by_key(alert_sort_rank);
+    let mut unsaved_alerts_by_content: HashMap<String, usize> = HashMap::new();
+    listed
+        .into_iter()
+        .map(|alert| {
+            if !alert.alert_id.is_empty() {
+                return (format!("id:{}", alert.alert_id), alert);
+            }
+            let content = format!("{:?}:{:?}:{:?}", alert.triggered_ns, alert.rule_name, alert.message);
+            let occurrence = unsaved_alerts_by_content.entry(content.clone()).or_default();
+            *occurrence += 1;
+            (format!("unsaved:{occurrence}:{content}"), alert)
+        })
+        .collect()
 }
 
 #[component]
-pub fn AlertsPane() -> impl IntoView {
+pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let alerts = state.alerts;
-    let active_filter = RwSignal::new(AlertFilter::Open);
+    let now_ms = ticking_now_ms();
+    let rows = Memo::new(move |_| alerts.with(|alerts| alert_rows(alerts, active_filter.get())));
+    let open_alerts = open_alert_count_memo(&state);
+    let missing_rows_text = Memo::new(move |_| {
+        active_filter.get().shows_open_alerts().then(|| open_alerts.with(|count| count.missing_rows_text())).flatten()
+    });
+    let counted_rows = |is_counted: fn(&Alert) -> bool| {
+        Signal::derive(move || alerts.with(|alerts| alerts.iter().filter(|alert| is_counted(alert)).count()))
+    };
+    let open_status = section_status_memo(Some(PolledFeed::Alerts), counted_rows(is_open_alert));
+    let handled_status = section_status_memo(Some(PolledFeed::HandledAlerts), counted_rows(|alert| !is_open_alert(alert)));
+    // An empty list says "none" only when every feed that fills it has answered.
+    let empty_text = move || {
+        let filter = active_filter.get();
+        let statuses = [(filter.shows_open_alerts(), open_status.get()), (filter.shows_handled_alerts(), handled_status.get())];
+        let mut shown_statuses = statuses.into_iter().filter(|(is_shown, _)| *is_shown).map(|(_, status)| status);
+        match shown_statuses.find(|status| !matches!(status, SectionStatus::Empty | SectionStatus::HasItems)) {
+            Some(SectionStatus::Loading) => "Loading…".to_string(),
+            Some(_) => "Nothing to show from the last refresh; there may be newer alerts".to_string(),
+            None => filter.none_text(),
+        }
+    };
+    let critical_count = move || {
+        alerts.with(|alerts| {
+            alerts
+                .iter()
+                .filter(|alert| is_open_alert(alert) && matches!(alert_severity(alert), "critical" | "high"))
+                .count()
+        })
+    };
 
     view! {
         <div class="tab-pane alerts-triage-pane">
-            {move || {
-                let all_alerts: Vec<_> = alerts.get().into_iter().collect();
-                if all_alerts.is_empty() {
-                    return view! { <div class="empty-state">"No active alerts"</div> }.into_any();
-                }
-
-                let open_count = all_alerts.iter().filter(|alert| is_actionable_alert(alert)).count();
-                let critical_count = all_alerts
-                    .iter()
-                    .filter(|alert| is_actionable_alert(alert) && matches!(alert_severity(alert), "critical" | "high"))
-                    .count();
-                let critical_counter_class = if critical_count > 0 {
-                    "tone-badge danger"
-                } else {
-                    "tone-badge neutral"
-                };
-                let selected_filter = active_filter.get();
-                let mut filtered_alerts: Vec<_> = all_alerts
-                    .into_iter()
-                    .filter(|alert| alert_matches_filter(alert, selected_filter))
-                    .collect();
-                filtered_alerts.sort_by_key(alert_sort_rank);
-
-                view! {
-                    <div class="alert-triage-toolbar">
-                        <div class="alert-triage-counters">
-                            <span class="tone-badge warn">{format!("{open_count} open")}</span>
-                            <span class=critical_counter_class>
-                                {format!("{critical_count} critical/high")}
-                            </span>
-                        </div>
-                        <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
-                            <AlertFilterButton filter=AlertFilter::Open active_filter />
-                            <AlertFilterButton filter=AlertFilter::Sent active_filter />
-                            <AlertFilterButton filter=AlertFilter::Escalated active_filter />
-                            <AlertFilterButton filter=AlertFilter::Acked active_filter />
-                            <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
-                            <AlertFilterButton filter=AlertFilter::All active_filter />
-                        </div>
+            <div class="alert-triage-toolbar">
+                // The number of open alerts is in the heading of the section.
+                {move || (critical_count() > 0).then(|| view! {
+                    <div class="alert-triage-counters">
+                        <span class="tone-badge danger">{format!("{} open critical or high", critical_count())}</span>
                     </div>
+                })}
+                <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
+                    <AlertFilterButton filter=AlertFilter::Open active_filter />
+                    <AlertFilterButton filter=AlertFilter::Sent active_filter />
+                    <AlertFilterButton filter=AlertFilter::ActionFailed active_filter />
+                    <AlertFilterButton filter=AlertFilter::Acked active_filter />
+                    <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
+                    <AlertFilterButton filter=AlertFilter::All active_filter />
+                </div>
+            </div>
+            {move || missing_rows_text.get().map(|text| view! { <p class="list-scope-note" role="note">{text}</p> })}
+            // The open alerts have theirs under the heading of the section.
+            <Show when=move || active_filter.get().shows_handled_alerts()>
+                <p class="list-scope-note" role="note">
+                    {format!("Of the handled alerts, only the newest {HANDLED_ALERT_LIST_LIMIT} are listed.")}
+                </p>
+                <FeedNotice feed=PolledFeed::HandledAlerts status=handled_status />
+                <UnreadableRecordsNotice feed=PolledFeed::HandledAlerts />
+            </Show>
 
-                    {if filtered_alerts.is_empty() {
-                        view! { <div class="empty-state">"No alerts match this filter"</div> }.into_any()
-                    } else {
-                        view! {
-                            <div class="alert-stack">
-                                {filtered_alerts.into_iter().map(|alert| view! { <AlertCard alert /> }).collect_view()}
-                            </div>
-                        }.into_any()
-                    }}
-                }.into_any()
-            }}
+            <Show
+                when=move || rows.with(|rows| !rows.is_empty())
+                fallback=move || view! { <div class="empty-state">{empty_text}</div> }
+            >
+                <div class="alert-stack">
+                    <For
+                        each=move || {
+                            keep_focus_while_rows_move();
+                            rows.get()
+                        }
+                        key=|(row_key, _)| row_key.clone()
+                        children=move |(row_key, alert)| view! { <AlertCard row_key alert rows now_ms /> }
+                    />
+                </div>
+            </Show>
         </div>
     }
 }
@@ -179,192 +181,192 @@ fn AlertFilterButton(filter: AlertFilter, active_filter: RwSignal<AlertFilter>) 
     }
 }
 
+/// The card stays while polls renew its alert, so the keyboard focus survives them;
+/// only the text is rebuilt when the alert changed.
 #[component]
-fn AlertCard(alert: Alert) -> impl IntoView {
+fn AlertCard(
+    row_key: String,
+    alert: Alert,
+    rows: Memo<Vec<(String, Alert)>>,
+    now_ms: ReadSignal<f64>,
+) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let selected_cop_item = state.selected_cop_item;
-    let is_pending = RwSignal::new(false);
-    let error_message = RwSignal::new(None::<String>);
 
-    let rule_name = alert
-        .rule_name
-        .clone()
-        .unwrap_or_else(|| "Unnamed rule".to_string());
-    let message = alert
-        .message
-        .clone()
-        .unwrap_or_else(|| "No operator detail".to_string());
-    let severity = alert_severity(&alert).to_string();
-    let status = alert_status(&alert).to_string();
-    let (age_text, age_class) = classify_age_from_ns(alert.triggered_ns, 60.0, 300.0);
-    let severity_class = severity_badge_class(&severity);
-    let status_class = alert_status_badge_class(&status);
-    let card_severity_class = alert_card_severity_class(&severity);
     let alert_id = alert.alert_id.clone();
-    let hover_id = alert_id.clone();
-    let leave_id = alert_id.clone();
-    let click_id = alert_id.clone();
-    let row_id = alert_id.clone();
-    let row_element_id = cop_sidebar_element_id(CopItemKind::Alert, &alert_id);
-    let is_actionable = is_actionable_alert(&alert);
-    let detection_id = alert.detection_id.clone();
-    let track_id = alert.track_id.clone();
-    let destination = alert
-        .destination
-        .clone()
-        .unwrap_or_else(|| "cop".to_string());
-    let camera_outcome = describe_camera_alert(&destination, &alert.payload);
-    let payload_summary =
-        if alert.payload.is_object() && !alert.payload.as_object().unwrap().is_empty() {
-            serde_json::to_string(&alert.payload).unwrap_or_else(|_| "{}".to_string())
-        } else {
-            String::new()
-        };
-
-    let patch_status = move |next_status: &'static str, reason: Option<&'static str>| {
-        if !is_actionable || is_pending.get_untracked() {
-            return;
-        }
-
-        let state = state.clone();
+    // Without a row id there is nothing to select or to send a status for.
+    let has_row_id = !alert_id.is_empty();
+    let row_element_id = has_row_id.then(|| cop_sidebar_element_id(CopItemKind::Alert, &alert_id));
+    end_cop_hover_with_the_row(&state, CopItemKind::Alert, &alert_id);
+    let record = row_record_memo(alert, move || {
+        rows.with(|rows| rows.iter().find(|(key, _)| *key == row_key).map(|(_, alert)| alert.clone()))
+    });
+    let is_actionable = Memo::new(move |_| has_row_id && record.with(is_open_alert));
+    let is_selected = {
         let alert_id = alert_id.clone();
-        is_pending.set(true);
-        error_message.set(None);
+        Memo::new(move |_| {
+            has_row_id
+                && selected_cop_item.with(|selection| is_cop_item_selected(selection, CopItemKind::Alert, &alert_id))
+        })
+    };
 
-        spawn_local(async move {
-            match crate::api::patch_alert_status(&alert_id, next_status, reason).await {
-                Ok(next_status) => update_alert_status_signal(&state, &alert_id, next_status),
-                Err(error) => error_message.set(Some(error)),
+    let begin_hover = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || {
+            if has_row_id {
+                begin_cop_hover_while_moving(&state, CopItemKind::Alert, &alert_id);
             }
-            is_pending.set(false);
-        });
+        }
+    };
+    let end_hover = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || state.end_cop_hover(CopItemKind::Alert, alert_id.clone())
+    };
+    let begin_focus = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || {
+            if has_row_id {
+                state.begin_cop_focus(CopItemKind::Alert, alert_id.clone());
+            }
+        }
+    };
+    let end_focus = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move || state.end_cop_focus(CopItemKind::Alert, alert_id.clone())
+    };
+    let select = {
+        let (state, alert_id) = (state.clone(), alert_id.clone());
+        move |_| {
+            if has_row_id {
+                state.select_cop_item(CopItemKind::Alert, alert_id.clone());
+            }
+        }
     };
 
+    let work = use_alert_work();
+    let is_pending = work.is_status_change_pending(&alert_id);
+    let status_change_problem = work.status_change_problem(&alert_id);
+    let menu_alert_id = alert_id.clone();
+    let change_status = move |change: StatusChange| {
+        if is_actionable.get_untracked() {
+            work.change_status(&state, &alert_id, change);
+        }
+    };
     let acknowledge = {
-        let patch_status = patch_status.clone();
-        move |_| patch_status("acknowledged", None)
+        let change_status = change_status.clone();
+        move |_| change_status(StatusChange::Acknowledge)
     };
-    let dismiss = {
-        let patch_status = patch_status.clone();
-        move |_| patch_status("dismissed", Some("dismissed from COP triage"))
-    };
-    let escalate = move |_| patch_status("escalated", Some("operator escalation from COP triage"));
+    let dismiss = move |_| change_status(StatusChange::Dismiss);
 
     view! {
         <article
             id=row_element_id
             class=move || format!(
-                "alert-card {card_severity_class}{}{}",
-                if is_actionable { " alert-live" } else { "" },
-                if is_cop_item_selected(&selected_cop_item.get(), CopItemKind::Alert, &row_id) {
-                    " cop-row-selected"
-                } else {
-                    ""
-                },
+                "alert-card {}{}{}",
+                record.with(|alert| alert_card_severity_class(alert_severity(alert))),
+                if is_actionable.get() { " alert-live" } else { "" },
+                if is_selected.get() { " cop-row-selected" } else { "" },
             )
-            on:mouseenter=move |_| {
-                selected_cop_item.set(Some(CopSelection::hovered(
-                    CopItemKind::Alert,
-                    hover_id.clone(),
-                )));
-            }
-            on:click=move |_| {
-                selected_cop_item.set(Some(CopSelection::pinned(
-                    CopItemKind::Alert,
-                    click_id.clone(),
-                )));
-            }
-            on:mouseleave={
-                let leave_id = leave_id.clone();
-                move |_| {
-                    let should_clear = selected_cop_item
-                        .get_untracked()
-                        .as_ref()
-                        .is_some_and(|selected| {
-                            selected.kind == CopItemKind::Alert
-                                && selected.id == leave_id
-                                && !selected.pinned
-                        });
-                    if should_clear {
-                        selected_cop_item.set(None);
-                    }
-                }
-            }
+            on:mousemove=move |_| begin_hover()
+            on:mouseleave=move |_| end_hover()
+            on:focusin=move |_| begin_focus()
+            on:focusout=move |_| end_focus()
+            on:click=select
         >
             <header class="alert-card-head">
                 <div class="alert-card-titleblock">
-                    <div class="alert-card-title">{rule_name}</div>
+                    // A button for the keyboard; its click is handled by the card.
+                    <button
+                        type="button"
+                        class="alert-card-title alert-card-select"
+                        aria-current=move || is_selected.get().then_some("true")
+                    >
+                        {move || record.with(|alert| alert.rule_name.clone()).unwrap_or_else(|| "Unnamed rule".to_string())}
+                    </button>
                     <div class="alert-card-age">
-                        <span class=age_class>{age_text}</span>
-                        <span class="alert-card-destination">{destination}</span>
+                        <span class=move || age_class(
+                            record.with(|alert| alert.triggered_ns), now_ms.get(), STALE_AFTER_SECONDS, LOST_AFTER_SECONDS,
+                        )>
+                            {move || age_text(record.with(|alert| alert.triggered_ns), now_ms.get())}
+                        </span>
+                        <span class="alert-card-destination">{move || record.with(|alert| alert_destination(alert).to_string())}</span>
                     </div>
                 </div>
                 <div class="alert-card-badges">
-                    <span class=severity_class>{severity.clone()}</span>
-                    <span class=status_class>{status.clone()}</span>
+                    <span class=move || record.with(|alert| severity_badge_class(alert_severity(alert)))>
+                        {move || record.with(|alert| alert_severity(alert).to_string())}
+                    </span>
+                    <span class=move || record.with(|alert| alert_status_badge_class(alert_status(alert)))>
+                        {move || record.with(|alert| alert_status(alert).replace('_', " "))}
+                    </span>
                 </div>
             </header>
 
-            <p class="alert-card-message">{message}</p>
-            {camera_outcome.map(|outcome| view! { <p class="alert-card-message">{outcome}</p> })}
-
-            <div class="alert-evidence-grid">
-                <EvidencePivots detection_id=detection_id.clone() track_id=track_id.clone() />
-                <div class="alert-card-id-block">
-                    <span>"Alert"</span>
-                    <code class="alert-card-id">{short_id(&alert.alert_id, 18)}</code>
-                </div>
-            </div>
-
-            <AlertAudio alert=alert.clone() />
-
-            {if payload_summary.is_empty() {
-                ().into_any()
-            } else {
-                view! {
-                    <details class="alert-payload">
-                        <summary>"Payload"</summary>
-                        <code>{payload_summary}</code>
-                    </details>
-                }.into_any()
-            }}
+            {move || record.with(alert_card_text)}
 
             <div class="alert-card-actions">
                 <button
                     class="btn-sm btn-ack"
-                    disabled=move || !is_actionable || is_pending.get()
+                    disabled=move || !is_actionable.get() || is_pending.get()
                     on:click=acknowledge
                 >
                     {move || if is_pending.get() { "Working" } else { "Ack" }}
                 </button>
                 <button
                     class="btn-sm"
-                    disabled=move || !is_actionable || is_pending.get()
+                    disabled=move || !is_actionable.get() || is_pending.get()
                     on:click=dismiss
                 >
                     "Dismiss"
                 </button>
-                <button
-                    class="btn-sm btn-danger"
-                    disabled=move || !is_actionable || is_pending.get()
-                    on:click=escalate
-                >
-                    "Escalate"
-                </button>
+                <AlertActionMenu alert_id=menu_alert_id now_ms />
             </div>
 
-            {move || match error_message.get() {
-                Some(error) => view! { <div class="alert-card-error">{error}</div> }.into_any(),
-                None => ().into_any(),
-            }}
+            // Of no use once the alert was handled, here or elsewhere.
+            {move || status_change_problem.get().filter(|_| is_actionable.get()).map(|problem| view! {
+                <div class="alert-card-error" role="alert">{problem}</div>
+            })}
         </article>
+    }
+}
+
+/// What the alert says and what it can play. Rebuilt only when the alert changed.
+fn alert_card_text(alert: &Alert) -> impl IntoView + use<> {
+    let message = alert_message(alert).unwrap_or_else(|| "No operator detail".to_string());
+    let rule_outcome = rule_outcome_text(alert);
+    let payload_text = alert
+        .payload
+        .as_object()
+        .filter(|fields| !fields.is_empty())
+        .map(|_| alert.payload.to_string());
+
+    view! {
+        <p class="alert-card-message">{message}</p>
+        {rule_outcome.map(|outcome| view! { <p class="alert-card-message alert-rule-outcome">{outcome}</p> })}
+
+        <div class="alert-evidence-grid">
+            <EvidencePivots detection_id=alert.detection_id.clone() track_id=alert.track_id.clone() />
+            <div class="alert-card-id-block">
+                <span>"Alert"</span>
+                <code class="alert-card-id">{short_id(&alert.alert_id, 18)}</code>
+            </div>
+        </div>
+
+        <AlertAudio alert=alert.clone() />
+
+        {payload_text.map(|payload| view! {
+            <details class="alert-payload">
+                <summary>"Payload"</summary>
+                <code>{payload}</code>
+            </details>
+        })}
     }
 }
 
 #[component]
 fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
-    let selected_cop_item = state.selected_cop_item;
+    let track_state = state.clone();
 
     let detection_button = detection_id.clone().map(|id| {
         let select_id = id.clone();
@@ -374,10 +376,7 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
                 class="alert-evidence-chip"
                 on:click=move |event| {
                     event.stop_propagation();
-                    selected_cop_item.set(Some(CopSelection::pinned(
-                        CopItemKind::Detection,
-                        select_id.clone(),
-                    )));
+                    state.select_cop_item(CopItemKind::Detection, select_id.clone());
                 }
             >
                 <span>"Detection"</span>
@@ -394,10 +393,7 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
                 class="alert-evidence-chip"
                 on:click=move |event| {
                     event.stop_propagation();
-                    selected_cop_item.set(Some(CopSelection::pinned(
-                        CopItemKind::Track,
-                        select_id.clone(),
-                    )));
+                    track_state.select_cop_item(CopItemKind::Track, select_id.clone());
                 }
             >
                 <span>"Track"</span>
@@ -416,5 +412,30 @@ fn EvidencePivots(detection_id: Option<String>, track_id: Option<String>) -> imp
                 ().into_any()
             }}
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alert(id: &str, triggered_ns: i64, status: &str) -> Alert {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "rule_id": "robin", "timestamp_ns": triggered_ns, "status": status,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn row_keys_are_unique_and_do_not_depend_on_what_is_above() {
+        let mut alerts = VecDeque::from([alert("a", 9, "sent"), alert("", 5, "sent"), alert("", 5, "sent")]);
+        let keys = |alerts: &VecDeque<Alert>| -> Vec<String> {
+            alert_rows(alerts, AlertFilter::Open).into_iter().map(|(key, _)| key).collect()
+        };
+        let before = keys(&alerts);
+        assert_eq!(before.iter().collect::<std::collections::HashSet<_>>().len(), 3);
+        alerts.push_front(alert("b", 10, "sent"));
+        alerts.push_front(alert("c", 11, "dismissed"));
+        assert_eq!(keys(&alerts)[1..], before);
     }
 }

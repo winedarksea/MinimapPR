@@ -25,6 +25,7 @@ HOUSEKEEPING_INDEXES: tuple[tuple[str, str, str], ...] = (
     ("idx_pings_source_track_id", "pings", "source_track_id"),
     ("idx_alerts_track_id", "alerts", "track_id"),
     ("idx_large_artifacts_source_track_id", "large_artifacts", "source_track_id"),
+    ("idx_detection_list_changes_changed", "detection_list_changes", "changed_ns"),
 )
 
 

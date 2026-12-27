@@ -29,6 +29,8 @@ class OpenedSessionTransport(
     val identity: FieldSessionIdentity,
     val transport: FieldSessionTransport?,
     val relayHost: RelayHostSession?,
+    /** Set only for a Wi-Fi joiner, whose [transport] keeps trying for ever: what to say when nobody answers. */
+    val noAnswerFromLanHost: SessionEntryFailure.NoHostAtAddress? = null,
 ) : AutoCloseable {
     override fun close() {
         relayHost?.close() ?: transport?.close()
@@ -41,7 +43,8 @@ class OpenedSessionTransport(
  * exchange here (resolve → open → connect → host admission), so a wrong
  * code throws a typed failure before the runner opens the microphone.
  * LAN joins only build the client: the WebSocket connects (and retries)
- * once the controller starts it.
+ * once the controller starts it, and [requireFirstAnswerFromLanHost] ends a
+ * join nobody answers.
  */
 class FieldSessionTransportOpener(
     private val sessionConfiguration: FieldSessionConfiguration,
@@ -81,7 +84,9 @@ class FieldSessionTransportOpener(
             ?: throw SessionEntryFailedException(SessionEntryFailure.HostUnreachable("host address '${target.hostAndPort}' is not ip:port"))
         val identity = FieldSessionIdentity.newJoiner(parseSessionIdHex(target.sessionIdHex))
         val client = KtorJoinerWebSocketClient(hostName, port, sessionConfiguration, httpClientFactory, scope, diagnosticLog = diagnosticLog)
-        return OpenedSessionTransport(identity, client, relayHost = null)
+        val addressWasTyped = parameters.hostAddress != null && parameters.expectedSessionIdHex == null
+        val noAnswer = SessionEntryFailure.NoHostAtAddress("$hostName:$port", addressWasTyped)
+        return OpenedSessionTransport(identity, client, relayHost = null, noAnswerFromLanHost = noAnswer)
     }
 
     private suspend fun openRelayHost(opener: RelaySessionOpener): OpenedSessionTransport {

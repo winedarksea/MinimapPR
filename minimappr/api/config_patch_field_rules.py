@@ -28,6 +28,15 @@ BEAMFORMER_TYPES = {
 CLASSIFICATION_AUDIO_SOURCES = {"beamformed", "omni", "nearest_node_omni"}
 TRACKING_FILTERS = {"linear", "kalman"}
 COORDINATE_MODES = {"flat", "geodetic"}
+# Each is a task started at boot, so a slip of the keyboard would stop the next start.
+MAX_FUSION_WORKER_COUNT = 64
+# The settings page and MQTT clients hold these in 32 bits.
+LARGEST_WHOLE_SETTING = 2**32 - 1
+WHOLE_SETTINGS_FROM_ONE = {
+    "hass_mqtt_keepalive_seconds",
+    "hass_queue_size",
+    "hass_detection_off_delay_seconds",
+}
 HASS_TOPIC_LEVEL_KEYS = {"hass_discovery_prefix", "hass_base_topic", "hass_device_id"}
 
 
@@ -73,8 +82,8 @@ def config_patch_field_error(key: str, value: object) -> tuple[str | None, objec
         return f"{key}: must be >= 1", value
     elif key in {"cop_detections_max_age_seconds", "cop_tracks_max_age_seconds"} and value <= 0.0:  # type: ignore[operator]
         return f"{key}: must be > 0", value
-    elif key == "fusion_worker_count" and value < 1:  # type: ignore[operator]
-        return "fusion_worker_count: must be >= 1", value
+    elif key == "fusion_worker_count" and not (1 <= value <= MAX_FUSION_WORKER_COUNT):  # type: ignore[operator]
+        return f"fusion_worker_count: must be in [1, {MAX_FUSION_WORKER_COUNT}]", value
     elif key == "fusion_classification_queue_size" and value < 1:  # type: ignore[operator]
         return "fusion_classification_queue_size: must be >= 1", value
     elif key == "fusion_report_window_localized_emission_cap" and value < 0:  # type: ignore[operator]
@@ -238,8 +247,8 @@ def config_patch_field_error(key: str, value: object) -> tuple[str | None, objec
             return None, v
     elif key == "hass_mqtt_port" and (value < 1 or value > 65535):  # type: ignore[operator]
         return "hass_mqtt_port: must be in [1, 65535]", value
-    elif key == "hass_mqtt_keepalive_seconds" and value < 1:  # type: ignore[operator]
-        return "hass_mqtt_keepalive_seconds: must be >= 1", value
+    elif key in WHOLE_SETTINGS_FROM_ONE and not (1 <= value <= LARGEST_WHOLE_SETTING):  # type: ignore[operator]
+        return f"{key}: must be in [1, {LARGEST_WHOLE_SETTING}]", value
     elif key == "hass_publish_interval_seconds" and value < 1.0:  # type: ignore[operator]
         # Each cycle recomputes zone occupancy (O(zones x tracks) point-in-polygon).
         return "hass_publish_interval_seconds: must be >= 1.0", value
@@ -247,14 +256,10 @@ def config_patch_field_error(key: str, value: object) -> tuple[str | None, objec
         return "hass_publish_min_interval_seconds: must be >= 0", value
     elif key == "hass_reconcile_interval_seconds" and value <= 0.0:  # type: ignore[operator]
         return "hass_reconcile_interval_seconds: must be > 0", value
-    elif key == "hass_queue_size" and value < 1:  # type: ignore[operator]
-        return "hass_queue_size: must be >= 1", value
     elif key == "hass_reconnect_backoff_initial_seconds" and value <= 0.0:  # type: ignore[operator]
         return "hass_reconnect_backoff_initial_seconds: must be > 0", value
     elif key == "hass_reconnect_backoff_max_seconds" and value <= 0.0:  # type: ignore[operator]
         return "hass_reconnect_backoff_max_seconds: must be > 0", value
-    elif key == "hass_detection_off_delay_seconds" and value < 1:  # type: ignore[operator]
-        return "hass_detection_off_delay_seconds: must be >= 1", value
     elif key == "hass_track_slot_count" and (value < 0 or value > 64):  # type: ignore[operator]
         return "hass_track_slot_count: must be in [0, 64]", value
     elif key == "hass_zone_spl_window_seconds" and value <= 0.0:  # type: ignore[operator]

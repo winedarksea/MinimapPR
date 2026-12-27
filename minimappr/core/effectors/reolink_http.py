@@ -12,6 +12,7 @@ import contextlib
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -20,6 +21,7 @@ import httpx
 
 from minimappr.core.effectors.base import EffectorDriverError
 from minimappr.core.effectors.error_redaction import strip_url_queries_from_httpx_logs
+from minimappr.core.effectors.repeated_order import send_until_accepted
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +31,12 @@ _JPEG_START_OF_IMAGE = b"\xff\xd8"
 
 
 class ReolinkCameraError(EffectorDriverError):
-    def __init__(self, reason: str, *, rsp_code: int | None = None) -> None:
+    """``may_be_obeyed_later``: the request may have been sent, and no answer to it came."""
+
+    def __init__(self, reason: str, *, rsp_code: int | None = None, may_be_obeyed_later: bool = False) -> None:
         super().__init__(reason if rsp_code is None else f"{reason} (rspCode {rsp_code})", reason=reason)
         self.rsp_code = rsp_code
+        self.may_be_obeyed_later = may_be_obeyed_later
 
 
 class PtzDirection(str, Enum):
@@ -47,12 +52,19 @@ class PtzDirection(str, Enum):
     ZOOM_OUT = "ZoomDec"
 
 
+# Runs the request it is given, once, and returns its result.
+SendRequest = Callable[[Callable[[], Awaitable[dict[str, Any]]]], Awaitable[dict[str, Any]]]
+
+
 @dataclass(frozen=True, slots=True)
 class ReolinkHttpConfig:
     request_timeout_seconds: float = 6.0
-    # Short, because Stop is what limits how far a runaway move gets.
-    stop_timeout_seconds: float = 1.5
+    # Short, because Stop is what limits how far a runaway move gets. The earlier ones are
+    # still listened to: a camera that needs 5 s to answer has stopped all the same.
+    stop_repeat_after_seconds: float = 1.5
     stop_attempts: int = 3
+    # For all of them together; below the limit of a status read, which repeats a failed Stop.
+    stop_answer_limit_seconds: float = 7.5
     # Renew before the lease ends, so a move never starts on a dying token.
     login_renewal_margin_seconds: float = 120.0
     # The camera locks the account after a few wrong passwords, and status polls and live
@@ -102,6 +114,7 @@ class ReolinkHttpClient:
         self._token_expires_at_monotonic = 0.0
         self._login_paused_until_monotonic = float("-inf")
         self._login_lock = asyncio.Lock()
+        self._is_closing = False
         self._last_position: ReolinkPosition | None = None
         self._last_position_monotonic = 0.0
 
@@ -112,11 +125,16 @@ class ReolinkHttpClient:
 
     async def close(self) -> None:
         """Log out (the camera allows few sessions) and drop the connection."""
-        token, self._token = self._token, None
-        if token is not None:
-            with contextlib.suppress(ReolinkCameraError):
-                await self._post("Logout", {}, action=0, token=token)
-        await self._http.aclose()
+        # Or a late read would open a session that nobody closes.
+        self._is_closing = True
+        try:
+            async with self._login_lock:
+                token, self._token = self._token, None
+            if token is not None:
+                with contextlib.suppress(ReolinkCameraError):
+                    await self._post("Logout", {}, action=0, token=token)
+        finally:
+            await self._http.aclose()
 
     def _unexpired_token(self) -> str | None:
         return self._token if time.monotonic() < self._token_expires_at_monotonic else None
@@ -143,6 +161,8 @@ class ReolinkHttpClient:
                 return still_valid
 
     async def _log_in(self) -> str:
+        if self._is_closing:
+            raise ReolinkCameraError("unreachable")
         if time.monotonic() < self._login_paused_until_monotonic:
             raise ReolinkCameraError("login_rejected")
         try:
@@ -178,8 +198,12 @@ class ReolinkHttpClient:
             kwargs["timeout"] = timeout_seconds
         try:
             response = await self._http.request(method, self._url, **kwargs)
-        except httpx.TimeoutException:
-            raise ReolinkCameraError("timeout") from None
+        except httpx.TimeoutException as exc:
+            was_sent = not isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout))
+            raise ReolinkCameraError("timeout", may_be_obeyed_later=was_sent) from None
+        except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            was_sent = not isinstance(exc, httpx.ConnectError)
+            raise ReolinkCameraError("unreachable", may_be_obeyed_later=was_sent) from None
         except (httpx.HTTPError, httpx.InvalidURL, RuntimeError):
             # RuntimeError: the client was closed by a concurrent detach.
             raise ReolinkCameraError("unreachable") from None
@@ -217,20 +241,27 @@ class ReolinkHttpClient:
         action: int = 0,
         timeout_seconds: float | None = None,
         waits_for_login_renewal: bool = True,
+        send: SendRequest | None = None,
     ) -> dict[str, Any]:
-        """Run one command, logging in again once if the token was rejected."""
+        """Run one command, logging in again once if the token was rejected.
+
+        ``send`` sends the request itself, without the login before it.
+        """
+
+        async def _post(token: str) -> dict[str, Any]:
+            return await self._post(command, parameters, action=action, token=token, timeout_seconds=timeout_seconds)
+
+        send = send or _send_plainly
         token = None if waits_for_login_renewal else self._unexpired_token()
         if token is None:
             token = await self._current_token(rejected_token=None)
         try:
-            return await self._post(
-                command, parameters, action=action, token=token, timeout_seconds=timeout_seconds
-            )
+            return await send(lambda: _post(token))
         except ReolinkCameraError as exc:
             if exc.rsp_code != _RSP_CODE_LOGIN_REQUIRED:
                 raise
         token = await self._current_token(rejected_token=token)
-        return await self._post(command, parameters, action=action, token=token, timeout_seconds=timeout_seconds)
+        return await send(lambda: _post(token))
 
     # -- reads -----------------------------------------------------------
 
@@ -326,30 +357,37 @@ class ReolinkHttpClient:
 
     # -- movement --------------------------------------------------------
 
-    async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
+    async def start_moving(self, direction: PtzDirection, *, speed: int, send: SendRequest | None = None) -> None:
         """Start a move that runs until ``stop()``; the caller owns that Stop."""
         self._last_position = None
         bounded_speed = max(self._config.min_speed, min(self._config.max_speed, int(speed)))
         await self.command(
-            "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}
+            "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}, send=send
         )
 
-    async def stop(self) -> None:
-        for attempt in range(1, self._config.stop_attempts + 1):
-            try:
-                await self.command(
-                    "PtzCtrl",
-                    {"channel": self._channel, "op": "Stop"},
-                    timeout_seconds=self._config.stop_timeout_seconds,
-                    waits_for_login_renewal=False,
-                )
-                # Read before the camera came to rest, so status must ask again.
-                self._last_position = None
-                return
-            except ReolinkCameraError as exc:
-                if attempt == self._config.stop_attempts:
-                    logger.error("camera did not accept Stop after %d attempts: %s", attempt, exc)
-                    raise
+    async def stop(self, *, before_repeat: Callable[[], Awaitable[None]] | None = None) -> None:
+        """Until the camera accepts one of the attempts. ``before_repeat`` may raise to end them."""
+        try:
+            await send_until_accepted(
+                self._send_stop,
+                attempts=self._config.stop_attempts,
+                repeat_after_seconds=self._config.stop_repeat_after_seconds,
+                limit_seconds=self._config.stop_answer_limit_seconds,
+                before_repeat=before_repeat,
+            )
+        except TimeoutError:
+            logger.error("camera did not answer Stop within %.1f s", self._config.stop_answer_limit_seconds)
+            raise ReolinkCameraError("timeout") from None
+        # Read before the camera came to rest, so status must ask again.
+        self._last_position = None
+
+    async def _send_stop(self) -> None:
+        await self.command(
+            "PtzCtrl",
+            {"channel": self._channel, "op": "Stop"},
+            timeout_seconds=self._config.stop_answer_limit_seconds,
+            waits_for_login_renewal=False,
+        )
 
     async def center_on_picture_region(
         self, *, x: int, y: int, width: int, height: int, picture_width: int, picture_height: int, speed: int
@@ -370,6 +408,10 @@ class ReolinkHttpClient:
                 }
             },
         )
+
+
+async def _send_plainly(send_request: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    return await send_request()
 
 
 def _command_value(response: httpx.Response) -> dict[str, Any]:

@@ -11,6 +11,7 @@ from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerCo
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
 from minimappr.core.housekeeping_log_line import describe_removed_data
+from minimappr.core.detection_progress import DetectionProgressTracker
 from minimappr.core.fusion_node import FusionMetrics, FusionNode
 from minimappr.core.pipeline_drop_summary import ORDINARY_DROP_REASONS, PipelineDropSummary
 from tests.hot_path_release_gate import APP_STREAM_RECONNECT_LOG_MARKERS
@@ -106,6 +107,7 @@ def test_audio_loss_that_starts_late_warns_again(caplog) -> None:
     fusion = SimpleNamespace(
         _DROP_REASON_COUNTER_FIELDS=FusionNode._DROP_REASON_COUNTER_FIELDS,
         _metrics=FusionMetrics(),
+        _detection_progress=DetectionProgressTracker(("localization", "classification", "rules")),
         _ordinary_drop_summary=PipelineDropSummary(300.0),
         _drop_warning_last_logged_s={},
         _drop_warning_interval_seconds=0.0,

@@ -1,0 +1,12 @@
+{
+ "classifiers": [
+  {
+   "count": 19,
+   "name": "birdnet"
+  },
+  {
+   "count": 2,
+   "name": "yamnet"
+  }
+ ]
+}

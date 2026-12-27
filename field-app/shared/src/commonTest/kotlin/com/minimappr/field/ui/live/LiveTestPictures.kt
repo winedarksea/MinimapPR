@@ -2,7 +2,14 @@ package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.BirdnetV3Label
+import com.minimappr.field.classify.FieldRegionalPicture
+import com.minimappr.field.ffi.FieldSessionRegion
+import com.minimappr.field.classify.birdnetRowOfSessionLabelId
+import com.minimappr.field.classify.FieldRegionalCheckState
 import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.ffi.FieldChirpScheduleMode
+import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldChirpWaveformSpec
 import com.minimappr.field.ffi.FieldCouplePoint
 import com.minimappr.field.ffi.FieldDeviceRole
 import com.minimappr.field.ffi.FieldEntityState
@@ -14,12 +21,35 @@ import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureEntity
 import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ffi.FieldPictureNode
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldSyncStatus
+import com.minimappr.field.session.callCaptureTimesNs
+import com.minimappr.field.ui.NotificationSpeciesSummary
+import com.minimappr.field.ui.notificationSpeciesOf
+
+/** The lock-screen words for a picture on its own, as in a session that has just polled it for the first time. */
+internal fun FieldSessionPicture.notificationSpecies(
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+): NotificationSpeciesSummary? = headlineCall(names, configuration, regional)?.let(::notificationSpeciesOf)
 
 /** Shared picture fixtures for the Live screen model tests (ids, names, builders). */
 internal object LiveTestPictures {
+    /** Robin likely, wren unlikely; everything else has no entry. */
+    val regionWhereWrensAreRare by lazy {
+        FieldRegionalPicture(
+            FieldRegionalCheckState.ACTIVE, 48, 0.03f, 0.7f, FieldSessionRegion(45.0, -93.3, 48u),
+            FloatArray(wrenId.toInt() + 1) { Float.NaN }.also {
+                it[robinId.toInt()] = 0.99f
+                it[wrenId.toInt()] = 0.001f
+            },
+            ::birdnetRowOfSessionLabelId,
+        )
+    }
     const val SECOND_NS = 1_000_000_000L
     val selfId = 10u
     val partnerId = 20u
@@ -38,6 +68,13 @@ internal object LiveTestPictures {
         }
     }
     val liveViewConfiguration = FieldLiveViewConfiguration()
+
+    fun sessionSettings(soundCategories: List<FieldReportableSoundCategory>) = FieldSessionSettings(
+        settingsEpoch = 1u, scheduleMode = FieldChirpScheduleMode.PERIODIC, periodicRoundIntervalMs = 10_000u, scheduleLeadTimeMs = 500u,
+        slotDurationMs = 300u, coarseScheduleUncertaintyMs = 50u,
+        waveform = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 12_000.0, 18_000.0, 0.05), airTemperatureC = 20.0,
+        reportableSoundCategories = soundCategories, stage1Modes = emptyList(), classifierMembers = emptyList(), locallyMissingClassifierModelIds = emptyList(),
+    )
     val screenConfiguration = LiveScreenConfiguration()
 
     /** A member; [east] null = not in a solved layout. [clockSynced] defaults to "placed means synced". */
@@ -126,11 +163,15 @@ internal object LiveTestPictures {
         relativeSigmaM: Double? = null,
         contourRadiusM: Double? = null,
         lastHeardSessionNs: Long? = null,
+        /** The call that placed it; null as from a phone that does not know. */
+        positionCallId: ULong? = null,
+        positionSessionNs: Long? = lastHeardSessionNs.takeIf { positionCallId != null },
     ) = FieldPictureEntity(
         birdEntityId = id, state = if (east != null) FieldEntityState.PINPOINTED else FieldEntityState.DIRECTION_KNOWN, islandId = 1u,
         eastM = east, northM = north, upM = null, bearingFromNodeId = bearingFrom, bearingAzimuthRad = azimuthRad, bearingSigmaRad = bearingSigmaRad,
         species = listOfNotNull(label?.let { FieldSpeciesScore(it, 0.7f) }), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = lastHeardSessionNs, eventLogSequence = 4u,
         horizontalPositionUncertaintyM = contourRadiusM, relativeHorizontalSigmaM = relativeSigmaM,
+        positionCallId = positionCallId, positionSessionTimeNs = positionSessionNs,
     )
 
     /** Self + partner on the layout's east axis 1.5 m apart (the original two-phone fixture). */
@@ -174,7 +215,7 @@ internal object LiveTestPictures {
         sync: FieldSyncStatus? = null,
         uncertainty: LiveEntityPositionUncertaintyReader = LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     ): LiveSceneModel = picture.liveSceneModel(
-        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty),
+        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty, picture.callCaptureTimesNs()),
     )
 
     fun cardsOf(picture: FieldSessionPicture, scene: LiveSceneModel): List<LiveSpeciesCard> =

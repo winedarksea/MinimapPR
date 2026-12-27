@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.follow_endings import MANUAL_MOVE
 from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.reolink_http import PtzDirection
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.models import NodeCapability, Vec3
@@ -83,6 +85,29 @@ async def require_ptz_manager(request: Request, node_id: str) -> EffectorManager
     return state.effector_manager
 
 
+async def require_ptz_manager_to_move(
+    request: Request,
+    node_id: str,
+    *,
+    owner: MovementOwner,
+    reason: str,
+    hold_id: str | None = None,
+    takes_only_at_rest: bool = False,
+) -> tuple[EffectorManager, MovementPermit]:
+    """For routes that turn or calibrate the camera: what happens during the lookup or later still counts.
+
+    ``takes_only_at_rest``: for a request that is refused while the camera turns, and must not halt it.
+    """
+    manager: EffectorManager = _require_storage_state(request).effector_manager
+    permit = manager.movement_permit(node_id)
+    # Now, or something older could turn it once more during the lookup.
+    if hold_id is not None:
+        manager.take_camera_to_hold(node_id, permit, hold_id)
+    elif not (takes_only_at_rest and manager.is_turning(node_id)):
+        manager.take_camera(node_id, permit, owner=owner, reason=reason)
+    return await require_ptz_manager(request, node_id), permit
+
+
 def _execution_response(result: ExecutionResult) -> JSONResponse:
     return JSONResponse(status_code=200 if result.status == "COMPLETED" else 409, content=asdict(result))
 
@@ -106,13 +131,19 @@ async def arm_node_effector(node_id: str, payload: _EffectorArmBody, request: Re
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/disarm")
 async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _execution_response(await manager.disarm(node_id))
+    # Like Stop, it must not wait on the database; the lookup only tells why there is no camera.
+    manager: EffectorManager = _require_storage_state(request).effector_manager
+    result = await manager.disarm(node_id)
+    if result.failure_class == "not_found":
+        await require_ptz_manager(request, node_id)
+    return _execution_response(result)
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/aim")
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
+    )
     target_position = payload.target
     if target_position is None and payload.ground_target is not None:
         ground = manager.ground_target(node_id, *payload.ground_target)
@@ -127,7 +158,7 @@ async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Re
         target_position = tuple(float(value) for value in track["position_m"])
     return _execution_response(
         await manager.slew_to_target(
-            node_id, target_position, track_id=payload.track_id, owner=MovementOwner.MANUAL
+            node_id, target_position, track_id=payload.track_id, owner=MovementOwner.MANUAL, permit=permit
         )
     )
 
@@ -141,16 +172,22 @@ async def stop_node_effector(node_id: str, payload: _EffectorStopBody, request: 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/move")
 async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE, hold_id=payload.hold_id
+    )
     return _execution_response(
-        await manager.hold_to_move(node_id, payload.direction, speed=payload.speed, hold_id=payload.hold_id)
+        await manager.hold_to_move(
+            node_id, payload.direction, speed=payload.speed, hold_id=payload.hold_id, permit=permit
+        )
     )
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/center")
 async def center_node_effector(node_id: str, payload: _EffectorCenterBody, request: Request) -> JSONResponse:
-    manager = await require_ptz_manager(request, node_id)
-    return _execution_response(await manager.center_on_picture_point(node_id, payload.x, payload.y))
+    manager, permit = await require_ptz_manager_to_move(
+        request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
+    )
+    return _execution_response(await manager.center_on_picture_point(node_id, payload.x, payload.y, permit=permit))
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/snapshot")

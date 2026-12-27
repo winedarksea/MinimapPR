@@ -1,49 +1,56 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.FieldLiveViewConfiguration
-import com.minimappr.field.classify.FieldRegionalLikelihood
-import com.minimappr.field.classify.FieldRegionalPicture
-import com.minimappr.field.classify.FieldSpeciesNameLookup
-import com.minimappr.field.ffi.FieldSessionPicture
-import com.minimappr.field.ui.live.FieldSoundCategory
+import com.minimappr.field.classify.FieldRegionalMark
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.ui.live.LiveHeadlineCall
 import com.minimappr.field.ui.live.LiveUserFacingText
-import com.minimappr.field.ui.live.speciesRows
+import com.minimappr.field.ui.live.headlineCall
 
 /**
- * Notification content for the newest bird: title = species and score, text
+ * Notification content for the newest named sound: title = its name and score, text
  * = short bearing. `newestCallSessionTimeNs` lets the service word its
  * age ([withAgeText]); it moves on clock-model refits, so compare posts
  * with [rendersSameAs], not `equals`.
  */
-data class NotificationSpeciesSummary(val title: String, val text: String, val newestCallSessionTimeNs: Long? = null)
+data class NotificationSpeciesSummary(
+    val title: String,
+    val text: String,
+    /** The call shown: always Live's `headlineCall`. */
+    val callId: ULong,
+    val newestCallSessionTimeNs: Long? = null,
+)
 
 /**
- * Same title and text on screen. The notification re-posts only when this is
+ * Same title and text on screen (null: the idle text). The notification re-posts only when this is
  * false: `newestCallSessionTimeNs` moves on every clock-model refit, and the
  * age it feeds is already worded into `text` by [withAgeText].
  */
-fun NotificationSpeciesSummary.rendersSameAs(other: NotificationSpeciesSummary): Boolean = title == other.title && text == other.text
+fun NotificationSpeciesSummary?.rendersSameAs(other: NotificationSpeciesSummary?): Boolean = this?.title == other?.title && this?.text == other?.text
 
 /**
- * The newest confirmed bird (taxon group Aves) for the notification, or
- * null to keep the idle text. Other sounds, and above all a human voice,
- * never reach the lock screen; nor does an unnamed label, which could be one.
- * A bird the range model calls unlikely here yields to the newest likely
- * one; shown only when no other bird was heard, suffixed "(unusual here)".
+ * Live's headline call ([headlineCall]) worded for the notification, or null
+ * to keep the idle text. The filter that keeps voices and unnamed sounds off
+ * the lock screen is the headline's own, so the two cannot disagree, and
+ * neither can their marks.
  */
-fun FieldSessionPicture.notificationSpecies(
-    names: FieldSpeciesNameLookup,
-    configuration: FieldLiveViewConfiguration,
-    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
-): NotificationSpeciesSummary? {
-    val birds = speciesRows(names, configuration, regional).filter { it.category == FieldSoundCategory.BIRD && !it.isHumanVoice }
-    val newestBird = birds.firstOrNull { it.regionalLikelihood != FieldRegionalLikelihood.UNLIKELY } ?: birds.firstOrNull() ?: return null
-    val score = newestBird.latestScore?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
-    val unusualSuffix = if (newestBird.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY) LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX else ""
+fun FieldServiceStatus.notificationSpecies(configuration: FieldLiveViewConfiguration): NotificationSpeciesSummary? =
+    headlineCall(configuration)?.let(::notificationSpeciesOf)
+
+internal fun notificationSpeciesOf(headline: LiveHeadlineCall): NotificationSpeciesSummary {
+    val score = headline.score?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
+    val markSuffix = when (headline.regionalMark) {
+        FieldRegionalMark.NONE -> ""
+        FieldRegionalMark.UNUSUAL -> LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX
+        FieldRegionalMark.UNCERTAIN -> LiveUserFacingText.UNCERTAIN_NOTIFICATION_SUFFIX
+    }
+    val reasons = LiveUserFacingText.UNCERTAIN_NOTIFICATION_REASONS.takeIf { headline.regionalMark == FieldRegionalMark.UNCERTAIN }
+    val where = headline.shortBearingText ?: "heard by ${headline.heardBy.joinToString()}"
     return NotificationSpeciesSummary(
-        title = newestBird.commonName + (score?.let { " $it" } ?: "") + unusualSuffix,
-        text = newestBird.shortBearingText ?: "heard by ${newestBird.heardBy.joinToString()}",
-        newestCallSessionTimeNs = newestBird.newestCallSessionTimeNs,
+        title = headline.commonName + (score?.let { " $it" } ?: "") + markSuffix,
+        text = listOfNotNull(reasons, where).joinToString(" · "),
+        callId = headline.callId,
+        newestCallSessionTimeNs = headline.captureSessionTimeNs,
     )
 }
 

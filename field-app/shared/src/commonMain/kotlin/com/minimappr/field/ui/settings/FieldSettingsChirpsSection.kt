@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.settings.FieldSettingField
+import com.minimappr.field.ui.NO_BREAK_SPACE
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.theme.FieldSpacing
@@ -49,7 +50,7 @@ internal fun FieldSettingsChirpsSection(state: FieldSettingsChirpsSectionState, 
                 label = FieldSettingsUserFacingText.VOLUME,
                 value = state.chirpPeakDbfs,
                 range = state.chirpPeakRangeDbfs,
-                valueText = { "${it.roundToLong()} dBFS peak" },
+                valueText = { "${it.roundToLong()}${NO_BREAK_SPACE}dBFS peak" },
                 enabled = true,
                 testTag = FieldSettingsTestTags.CHIRP_PEAK_SLIDER,
                 onValueCommitted = { onIntent(FieldSettingsIntent.SetChirpPeakDbfs(it)) },
@@ -93,7 +94,7 @@ private fun SessionWideChirpControls(state: FieldSettingsChirpsSectionState, edi
             label = FieldSettingsUserFacingText.ROUND_INTERVAL,
             value = state.periodicRoundIntervalMs.toDouble(),
             range = state.periodicRoundIntervalRangeMs,
-            valueText = { "${(it / MILLISECONDS_PER_SECOND).roundToLong()} s" },
+            valueText = { "${(it / MILLISECONDS_PER_SECOND).roundToLong()}${NO_BREAK_SPACE}s" },
             enabled = editable,
             testTag = FieldSettingsTestTags.ROUND_INTERVAL_SLIDER,
             onValueCommitted = { onIntent(FieldSettingsIntent.SetPeriodicRoundIntervalMs(it.roundToLong())) },
@@ -105,7 +106,7 @@ private fun SessionWideChirpControls(state: FieldSettingsChirpsSectionState, edi
         label = FieldSettingsUserFacingText.AIR_TEMPERATURE,
         value = state.airTemperatureC,
         range = state.airTemperatureRangeC,
-        valueText = { "${it.roundToLong()} °C" },
+        valueText = { "${it.roundToLong()}${NO_BREAK_SPACE}°C" },
         enabled = editable,
         testTag = FieldSettingsTestTags.AIR_TEMPERATURE_SLIDER,
         onValueCommitted = { onIntent(FieldSettingsIntent.SetAirTemperatureC(it)) },
@@ -127,7 +128,7 @@ private fun AdvancedChirpControls(state: FieldSettingsChirpsSectionState, editab
             Text(FieldSettingsUserFacingText.BAND, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
                 "${formatOneDecimal(range.snap(dragBand.start.toDouble()) / HERTZ_PER_KILOHERTZ)}–" +
-                    "${formatOneDecimal(range.snap(dragBand.endInclusive.toDouble()) / HERTZ_PER_KILOHERTZ)} kHz",
+                    "${formatOneDecimal(range.snap(dragBand.endInclusive.toDouble()) / HERTZ_PER_KILOHERTZ)}${NO_BREAK_SPACE}kHz",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

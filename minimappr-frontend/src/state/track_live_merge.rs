@@ -105,7 +105,12 @@ pub fn apply_live_track_update(
         Some(existing) if is_strictly_newer(existing.last_update_ns, incoming.last_update_ns) => {
             return false;
         }
-        Some(existing) => *existing = incoming.clone(),
+        Some(existing) => {
+            // Live events carry no tier; the one from REST still holds.
+            let known_capability_tier = existing.capability_tier.take();
+            *existing = incoming.clone();
+            existing.capability_tier = existing.capability_tier.take().or(known_capability_tier);
+        }
         None => tracks.push(incoming.clone()),
     }
     ledger
@@ -179,7 +184,9 @@ pub fn merge_polled_tracks(
             });
         match live_copy {
             Some(live) if !is_strictly_newer(polled_track.last_update_ns, live.last_update_ns) => {
-                merged.push(live.clone());
+                let mut kept = live.clone();
+                kept.capability_tier = polled_track.capability_tier.or(kept.capability_tier);
+                merged.push(kept);
             }
             Some(live) => {
                 polled_track.provisional = live.provisional;
@@ -245,6 +252,21 @@ mod tests {
         assert_eq!(merged[0].last_update_ns, Some(300));
         assert!(merged[0].provisional);
         assert_eq!(merged[0].label_category.as_deref(), Some("aerial"));
+    }
+
+    #[test]
+    fn the_capability_tier_from_rest_survives_live_updates() {
+        let mut ledger = LiveTrackLedger::default();
+        let mut tracks = Vec::new();
+        apply_live_track_update(&mut tracks, &mut ledger, track("t1", 200), 0.0);
+        let mut polled = track("t1", 100);
+        polled.capability_tier = Some("full_3d".to_string());
+        let mut merged = merge_polled_tracks(&tracks, vec![polled], &mut ledger, 1_000.0);
+        assert_eq!(merged[0].last_update_ns, Some(200));
+        assert_eq!(merged[0].capability_tier.as_deref(), Some("full_3d"));
+        apply_live_track_update(&mut merged, &mut ledger, track("t1", 300), 2_000.0);
+        assert_eq!(merged[0].last_update_ns, Some(300));
+        assert_eq!(merged[0].capability_tier.as_deref(), Some("full_3d"));
     }
 
     #[test]

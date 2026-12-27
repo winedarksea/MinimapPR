@@ -2,7 +2,7 @@
 //!
 //! The server-backed COP fills `AppState` from REST polling and `/ws/live`.
 //! The field build has no server: detections come from the phone's own
-//! Stage-1 + BirdNET (and, later, from relay peers), and connection status
+//! Stage-1 + BirdNET and from relay peers, and connection status
 //! comes from the relay. This shim is the seam that writes those into the
 //! same `AppState` signals, so shared components (feeds, map layers, bird
 //! entity tray) can render field data without knowing where it came from.
@@ -24,6 +24,9 @@ pub struct FieldDetectionReport {
     pub label: String,
     pub confidence: f64,
     pub has_clip: bool,
+    /// When the sound was heard; `None` for a peer's call, whose clock this
+    /// page cannot convert.
+    pub heard_at_unix_milliseconds: Option<f64>,
 }
 
 /// Replaces `ws::start_ws` + `api::start_polling` in the field build: there is
@@ -49,23 +52,14 @@ pub fn publish_detection(state: &AppState, report: FieldDetectionReport, feed_ca
         event_id: report.event_id,
         node_id: Some(report.reporting_node_label),
         reporting_modality: Some(LOCAL_REPORTING_MODALITY.to_string()),
-        spatial_display_mode: None,
-        localization_range_projection_mode: None,
-        localization_range_observability: None,
         localization_method: Some(LOCAL_LOCALIZATION_METHOD.to_string()),
-        capability_tier: None,
-        solve_bearing: None,
         label: Some(report.label),
         confidence: Some(report.confidence),
         label_confidence: Some(report.confidence),
-        received_ns: Some((js_sys::Date::now() * NANOSECONDS_PER_MILLISECOND) as i64),
-        position_m: None,
-        position_geo: None,
-        position_covariance_m2: None,
+        sound_time_ns: report.heard_at_unix_milliseconds.map(|milliseconds| (milliseconds * NANOSECONDS_PER_MILLISECOND) as i64),
+        report_time_ns: Some((js_sys::Date::now() * NANOSECONDS_PER_MILLISECOND) as i64),
         has_audio: Some(report.has_clip),
-        snippet_path: None,
-        track_id: None,
-        contributors: Vec::new(),
+        ..Detection::default()
     };
     state.detections.update(|feed| {
         feed.push_front(detection);

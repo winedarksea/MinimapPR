@@ -1,11 +1,14 @@
 pub mod acoustic;
 pub mod bird_entities;
+pub mod birds_on_map;
+pub mod cop_highlight;
 pub mod detections;
 pub mod heatmap;
 pub mod nodes;
 pub mod omni;
 pub mod overlays;
 pub mod tracks;
+mod tracks_on_map;
 pub mod uncertainty;
 pub mod zones;
 
@@ -120,4 +123,5 @@ pub fn mount_core_marker_layers(state: &AppState) {
     acoustic::mount(state);
     uncertainty::mount(state);
     bird_entities::mount(state);
+    cop_highlight::mount(state);
 }

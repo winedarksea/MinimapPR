@@ -1,52 +1,37 @@
-use crate::map::bindings::{remove_node_omni_halo, set_node_omni_halo};
-use crate::state::AppState;
+//! Without Field Mode birds (no "Heard nearby" tray): a chip beside each node that
+//! recently heard something it could not place. Never an area around the node, which
+//! would read as an estimated position with its uncertainty.
+
+use crate::event_text::location_evidence_text;
+use crate::map::bindings::{remove_node_heard_only_chip, set_node_heard_only_chip};
+use crate::state::{AppState, LocationEvidence};
 use leptos::prelude::*;
 use std::collections::HashSet;
 
 pub fn mount(state: &AppState) {
-    let nodes = state.nodes;
-    let omni_detection_summaries = state.omni_detection_summaries;
-    let map_layers = state.map_layers;
-    let theme = state.theme;
-    let bird_entities_enabled = state.bird_entities_enabled;
+    let (nodes, summaries) = (state.nodes, state.omni_detection_summaries);
+    let (map_layers, bird_entities_enabled) = (state.map_layers, state.bird_entities_enabled);
 
-    Effect::new(move |prev_ids: Option<HashSet<String>>| {
-        let _ = theme.get();
-        // Entity mode keeps the map spatial-only: no omni halo pinned on a node.
-        let visible = map_layers.get().omni && !bird_entities_enabled.get();
-        let node_positions = nodes.with(|ns| {
-            ns.iter()
-                .filter_map(|node| {
-                    node.position_geo
-                        .as_ref()
-                        .map(|geo| (node.node_id.clone(), geo.lat, geo.lon))
-                })
-                .collect::<Vec<_>>()
-        });
-        omni_detection_summaries.with(|summaries| {
-            let mut current_ids = HashSet::new();
-            if visible {
-                for summary in summaries {
-                    let Some((_, lat, lon)) = node_positions
-                        .iter()
-                        .find(|(node_id, _, _)| node_id == &summary.node_id)
-                    else {
+    Effect::new(move |previous_node_ids: Option<HashSet<String>>| {
+        let is_shown = map_layers.with(|layers| layers.omni) && !bird_entities_enabled.get();
+        let mut node_ids = HashSet::new();
+        if is_shown {
+            nodes.with(|nodes| summaries.with(|summaries| {
+                for summary in summaries.iter().filter(|summary| summary.active_count > 0) {
+                    let node = nodes.iter().find(|node| node.node_id == summary.node_id);
+                    let Some(geo) = node.and_then(|node| node.position_geo.as_ref()) else {
                         continue;
                     };
-                    current_ids.insert(summary.node_id.clone());
-                    if let Ok(summary_js) = serde_wasm_bindgen::to_value(summary) {
-                        set_node_omni_halo(&summary.node_id, *lat, *lon, &summary_js);
-                    }
+                    let evidence_text = location_evidence_text(LocationEvidence::HeardOnly);
+                    let call_count = summary.active_count as u32;
+                    set_node_heard_only_chip(&summary.node_id, geo.lat, geo.lon, evidence_text, call_count);
+                    node_ids.insert(summary.node_id.clone());
                 }
-            }
-
-            if let Some(ref prev) = prev_ids {
-                for id in prev.difference(&current_ids) {
-                    remove_node_omni_halo(id);
-                }
-            }
-
-            current_ids
-        })
+            }));
+        }
+        for node_id in previous_node_ids.iter().flatten().filter(|id| !node_ids.contains(*id)) {
+            remove_node_heard_only_chip(node_id);
+        }
+        node_ids
     });
 }

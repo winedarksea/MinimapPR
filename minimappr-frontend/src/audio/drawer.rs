@@ -1,6 +1,8 @@
+use crate::audio::drawer_history::close_with_browser_back;
 use crate::audio::detection_analysis::DetectionAudioAnalysisView;
 use crate::state::AppState;
 use leptos::prelude::*;
+use leptos_router::hooks::use_location;
 
 #[component]
 pub fn AudioAnalysisDrawer() -> impl IntoView {
@@ -12,6 +14,27 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
     let close_drawer = move || {
         is_open.set(false);
     };
+
+    close_with_browser_back(is_open);
+
+    // The drawer lies over the page it was opened from. Expand leads to another page, which may
+    // show the same detection: left open, there would be two forms for it.
+    let pathname = use_location().pathname;
+    Effect::new(move |previous_pathname: Option<String>| {
+        let current_pathname = pathname.get();
+        if previous_pathname.is_some_and(|previous| previous != current_pathname) {
+            close_drawer();
+        }
+        current_pathname
+    });
+
+    // Without the focus, Tab walks through the covered page first and Escape does nothing.
+    let panel = NodeRef::<leptos::html::Aside>::new();
+    Effect::new(move |_| {
+        if let Some(panel) = panel.get() {
+            let _ = panel.focus();
+        }
+    });
 
     view! {
         {move || {
@@ -29,7 +52,7 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
                         role="dialog"
                         aria-label="Audio analysis drawer"
                         tabindex="0"
-                        autofocus=true
+                        node_ref=panel
                         on:keydown=move |ev: web_sys::KeyboardEvent| {
                             if ev.key() == "Escape" {
                                 close_drawer();

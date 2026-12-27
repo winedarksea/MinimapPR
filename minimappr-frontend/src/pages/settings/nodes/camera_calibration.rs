@@ -4,6 +4,9 @@
 //! record printed AprilTags, enter their tape-measured positions, and fit.
 
 use crate::api::{camera_calibration_action, get_camera_calibration, CalibrationAction};
+use crate::components::draft::{values_to_send, NumberDraft};
+use crate::components::number_field::{NumberField, NumberInput};
+use crate::components::number_rules::{json_number, NumberRules};
 use crate::panels::ptz_controls::camera_is_answering;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -81,16 +84,15 @@ fn describe_calibration(state: &CalibrationState) -> String {
     format!("Calibrated with {} tag(s).{accuracy}{mount}{single}{check}", report.tags.len())
 }
 
-/// What was typed for one camera but not yet used. The page rebuilds this form when
-/// another setting is saved, and the server forgets recorded tags when it restarts;
-/// tape measurements must survive both.
+/// What was typed for one camera but not yet used. The server forgets recorded tags
+/// when it restarts, which removes their rows; tape measurements must survive that.
 #[derive(Clone, Default)]
 pub struct CalibrationDraft {
     positions: HashMap<u32, [String; 3]>,
     from_camera: Option<bool>,
 }
 
-/// Drafts by node id, provided by the page around the rebuilt part.
+/// Drafts by node id, provided by the page around this form.
 #[derive(Clone, Copy)]
 pub struct CalibrationDrafts(StoredValue<HashMap<String, CalibrationDraft>>);
 
@@ -108,6 +110,10 @@ impl CalibrationDrafts {
     }
 }
 
+const COORDINATE: NumberRules = NumberRules::required();
+/// A tag that was not measured may stay blank.
+const TAG_COORDINATE: NumberRules = NumberRules::optional();
+
 /// East, north and up as typed for one tag.
 type PositionInputs = [RwSignal<String>; 3];
 
@@ -117,22 +123,33 @@ fn parse_position(texts: &[String; 3]) -> Result<Option<[f64; 3]>, String> {
     }
     let mut position = [0.0; 3];
     for (value, text) in position.iter_mut().zip(texts) {
-        *value = text
-            .trim()
-            .parse::<f64>()
+        *value = COORDINATE
+            .parse(text)
             .ok()
-            .filter(|number| number.is_finite())
+            .flatten()
             .ok_or_else(|| "Enter east, north and up in meters for each tag, or leave all three empty".to_string())?;
     }
     Ok(Some(position))
 }
 
+/// Not for a lone sign: it is the start of a number. "Calibrate" still refuses it.
+fn tag_coordinate_error(text: &str) -> Option<String> {
+    if matches!(text.trim(), "-" | "+") {
+        return None;
+    }
+    TAG_COORDINATE.parse(text).err()
+}
+
 #[component]
-pub fn CameraCalibration(node_id: String) -> impl IntoView {
+pub fn CameraCalibration(
+    node_id: String,
+    /// Changes when the node was saved.
+    refetch_on: Signal<()>,
+) -> impl IntoView {
     let state: RwSignal<Option<CalibrationState>> = RwSignal::new(None);
     let busy = RwSignal::new(false);
     let message: RwSignal<Option<String>> = RwSignal::new(None);
-    let pointed_at = [RwSignal::new(String::new()), RwSignal::new(String::new())];
+    let pointed_at = ["East (m)", "North (m)"].map(|label| NumberDraft::starting_with(label, COORDINATE, ""));
     let drafts = use_context::<CalibrationDrafts>().unwrap_or_else(CalibrationDrafts::new);
     let from_camera = RwSignal::new(drafts.get(&node_id).from_camera.unwrap_or(false));
     let answering = camera_is_answering(node_id.clone());
@@ -166,6 +183,7 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
 
     Effect::new(move |_| {
         answering.track();
+        refetch_on.track();
         spawn_local(async move {
             let Some(id) = node_id.try_get_value() else { return };
             // An unsupported or unconnected camera shows no calibration at all.
@@ -199,10 +217,13 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
     };
 
     let set_heading = move |_| {
-        let coordinates = pointed_at.map(|text| text.get_untracked().trim().parse::<f64>().ok().filter(|v| v.is_finite()));
-        match coordinates {
-            [Some(east), Some(north)] => run(CalibrationAction::PointedAt, json!({"point": [east, north]}), "Saving…"),
-            _ => message.set(Some("Enter the point's east and north in meters".to_string())),
+        match values_to_send(pointed_at) {
+            Ok(point) => run(
+                CalibrationAction::PointedAt,
+                json!({"point": point.map(|coordinate| coordinate.map(json_number))}),
+                "Saving…",
+            ),
+            Err(problem) => message.set(Some(problem)),
         }
     };
     let fit_tags = move |_| {
@@ -251,11 +272,10 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                     "Rough: center the camera on something, then enter where that is on the map."
                 </p>
                 <div class="ptz-calibration-row">
-                    {["East (m)", "North (m)"].into_iter().zip(pointed_at).map(|(label, input)| view! {
+                    {pointed_at.into_iter().map(|draft| view! {
                         <label class="node-inline-field">
-                            {label}
-                            <input type="number" step="0.01" prop:value=move || input.get()
-                                on:input=move |ev| input.set(event_target_value(&ev)) />
+                            {draft.label}
+                            <NumberField draft=draft />
                         </label>
                     }).collect_view()}
                     <button class="btn-sm" disabled=move || busy.get() on:click=set_heading>
@@ -286,16 +306,18 @@ pub fn CameraCalibration(node_id: String) -> impl IntoView {
                             {["East", "North", "Up"].into_iter().zip(row.1).map(|(label, input)| view! {
                                 <label class="node-inline-field">
                                     {label}
-                                    <input type="number" step="0.01"
-                                        aria-label=format!("Tag {} {label} (m)", row.0)
-                                        prop:value=move || input.get()
-                                        on:input=move |ev| {
-                                            input.set(event_target_value(&ev));
+                                    <NumberInput
+                                        label=format!("Tag {} {label} (m)", row.0)
+                                        rules=TAG_COORDINATE
+                                        text=input
+                                        error=Signal::derive(move || tag_coordinate_error(&input.get()))
+                                        on_text=Callback::new(move |text| {
+                                            input.set(text);
                                             let texts = row.1.map(|text| text.get_untracked());
                                             drafts.change(node_id.get_value(), |draft| {
                                                 draft.positions.insert(row.0, texts);
                                             });
-                                        } />
+                                        }) />
                                 </label>
                             }).collect_view()}
                             <span class="muted">{move || tag_errors(row.0)}</span>
@@ -359,6 +381,9 @@ mod tests {
         assert_eq!(parse_position(&texts(["", " ", ""])), Ok(None));
         assert_eq!(parse_position(&texts(["1", "-2.5", "0"])), Ok(Some([1.0, -2.5, 0.0])));
         assert!(parse_position(&texts(["1", "", "0"])).is_err());
-        assert!(parse_position(&texts(["1", "NaN", "0"])).is_err());
+        for bad in ["NaN", "1e999", "-", "abc"] {
+            assert!(parse_position(&texts(["1", bad, "0"])).is_err(), "{bad}");
+        }
+        assert!(parse_position(&texts(["-", "-", "-"])).is_err(), "typed signs are not an empty row");
     }
 }

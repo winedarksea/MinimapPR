@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from minimappr.storage.alert_action_store import expired_alert_actions
 from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.detection_owned_files import (
     FileUnlinkOutcome,
@@ -49,6 +50,7 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
         "server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
     ),
     ("audio_streams", "audio_streams", "last_audio_ns <= ?"),
+    ("detection_list_changes", "detection_list_changes", "changed_ns <= ?"),
     # By the end of the day, so a day is not cut short.
     ("audio_loss_daily", "audio_loss_daily", f"day_start_ns <= ? - {NANOSECONDS_PER_DAY}"),
 )
@@ -270,11 +272,13 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "bit_reports": 0,
             "track_updates": 0,
             "alerts": 0,
+            "alert_actions": 0,
             "environment": 0,
             "dropped_tracks": 0,
             "audio_outages": 0,
             "audio_streams": 0,
             "audio_loss_daily": 0,
+            "detection_list_changes": 0,
             "file_delete_errors": 0,
         }
         operational_ttls = operational_ttls_seconds or {}
@@ -311,4 +315,7 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             if ttl_s is None or ttl_s < 0:
                 continue
             await expire_rows(key, table, where_sql, (now_ns - int(ttl_s * NANOSECONDS_PER_SECOND),))
+        # After the alerts, so the actions of those just deleted go too.
+        where_sql, cutoffs_ns = expired_alert_actions(now_ns=now_ns, operational_ttls_seconds=operational_ttls)
+        await expire_rows("alert_actions", "alert_actions", where_sql, cutoffs_ns)
         return summary

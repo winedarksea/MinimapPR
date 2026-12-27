@@ -1111,13 +1111,17 @@ async def test_birdnet_chunked_dispatch_limits_same_chunk_retries(tmp_path: Path
         )
         assert response.triggered is True
 
-    await asyncio.sleep(0.25)
-
-    status = await fusion.status()
-    assert classifier.calls == 2
-    assert status["metrics"]["birdnet_chunk_dispatches_suppressed"] == 1
-
+    # Each of the three frames ends as a classifier call or as a suppressed dispatch.
+    deadline = asyncio.get_running_loop().time() + 20.0
+    while True:
+        status = await fusion.status()
+        suppressed = status["metrics"]["birdnet_chunk_dispatches_suppressed"]
+        if classifier.calls + suppressed >= 3 or asyncio.get_running_loop().time() > deadline:
+            break
+        await asyncio.sleep(0.02)
     await fusion.stop()
+    assert (classifier.calls, suppressed) == (2, 1)
+
     await storage.close()
 
 
@@ -2410,10 +2414,16 @@ async def test_fusion_status_exposes_health_and_buffer_state(
     assert "buffer_state" in status
     assert isinstance(status["buffer_state"], list)
 
-    # Simulate trigger-without-emission to flip active_drought via timestamps.
-    now_ns = time.time_ns()
-    fusion._metrics.last_trigger_enqueue_ns = now_ns
-    fusion._metrics.last_detection_emission_ns = now_ns - 120 * 1_000_000_000
+    # Everything fails for longer than the limit (core/stage_failure_watch.py).
+    now_ns = time.monotonic_ns()
+    fusion._metrics.last_trigger_enqueue_ns = time.time_ns()
+    fusion._detection_progress.detection_emitted(now_ns=now_ns - 120 * 1_000_000_000)
+    for seconds_ago in range(90, -1, -5):
+        item = {"stage_name": "localization", "item_id": f"evt-{seconds_ago}"}
+        finished_ns = now_ns - seconds_ago * 1_000_000_000
+        fusion._detection_progress.item_started(**item, now_ns=finished_ns)
+        fusion._detection_progress.note_failure(**item)
+        fusion._detection_progress.item_finished(**item, now_ns=finished_ns)
 
     status2 = await fusion.status()
     assert status2["health"]["active_drought"] is True

@@ -48,7 +48,7 @@ class BirdnetV3OnnxClassifier(
 
     override fun ensureLoaded(): FieldClassifierAvailability = lifecycle.ensureLoaded()
 
-    override fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int, rowAdmission: FieldSpeciesRowAdmission): List<ScoredSpecies> {
+    override fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int, rowAdmission: FieldSpeciesRowAdmission): FieldWindowSpeciesRanking {
         val model = lifecycle.requireLoaded()
         require(samples.size == windowSampleCount) { "window has ${samples.size} samples, expected $windowSampleCount" }
         val environment = OrtEnvironment.getEnvironment()

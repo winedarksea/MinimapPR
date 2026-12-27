@@ -19,6 +19,9 @@ class SessionEntryProgressTextTest {
     fun retryIsOfferedOnlyWhenTheSameRequestCanSucceed() {
         assertTrue(SessionEntryFailure.NoHostFound.retryingSameRequestCanHelp)
         assertTrue(SessionEntryFailure.RelayUnreachable("timeout").retryingSameRequestCanHelp)
+        listOf(true, false).forEach { typed ->
+            assertTrue(SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = typed).retryingSameRequestCanHelp)
+        }
         assertFalse(SessionEntryFailure.WrongJoinCode(remainingAttempts = 3).retryingSameRequestCanHelp)
         assertFalse(SessionEntryFailure.JoinCodeExhausted.retryingSameRequestCanHelp)
         assertFalse(SessionEntryFailure.NeedsAppUpdate.retryingSameRequestCanHelp)

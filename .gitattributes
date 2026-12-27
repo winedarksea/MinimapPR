@@ -3,3 +3,5 @@
 # The app checks these files' exact size and SHA-256, so no line-ending changes.
 field-app/androidApp/src/main/assets/models/** -text
 data/models/drone_head.metadata.json -text
+# The built web page checks each file against a hash of its exact bytes, so Windows must not add CRs.
+minimappr/frontend/** -text

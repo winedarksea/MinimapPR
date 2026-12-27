@@ -1,0 +1,31 @@
+{
+ "basis": "corrected",
+ "bin_count": 3,
+ "bin_deg": 0.0001,
+ "bins": [
+  {
+   "lat": 40.0002,
+   "lon": -87.9997,
+   "weight": 7
+  },
+  {
+   "lat": 40.0002,
+   "lon": -87.9996,
+   "weight": 1
+  },
+  {
+   "lat": 40.0004,
+   "lon": -88.0004,
+   "weight": 1
+  }
+ ],
+ "excluded": {
+  "direction_only": 1,
+  "heard_only": 10,
+  "no_map_position": 0
+ },
+ "label": null,
+ "located_calls": 9,
+ "now_ns": 1781103600000000000,
+ "window": "7d"
+}

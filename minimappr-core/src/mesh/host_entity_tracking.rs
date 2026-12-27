@@ -302,13 +302,21 @@ impl HostEntityTracking {
             let snapshots: BTreeMap<EntityId, BirdEntityRecord> =
                 pipeline.registry.entities().into_iter().map(|entity| (entity.entity_id, entity.clone())).collect();
             let changes: Vec<BirdEntityChange> = pipeline.maintain(island_now_ns);
-            for change in changes {
-                let Some(wire_id) = self.wire_id_of(island_id, change.entity_id) else { continue };
-                let expired = change.kind == BirdEntityChangeKind::Expired;
+            // Maintenance can copy a moved track onto its entity without a state change. Logged now, as
+            // no call's: the next unlocated call would otherwise carry the move as if it had made it.
+            let moved: Vec<(EntityId, bool)> = snapshots
+                .iter()
+                .filter(|(id, before)| pipeline.registry.get(**id).is_some_and(|now| now.position_m != before.position_m))
+                .filter(|(id, _)| changes.iter().all(|change| change.entity_id != **id))
+                .map(|(id, _)| (*id, false))
+                .collect();
+            let changed = changes.iter().map(|change| (change.entity_id, change.kind == BirdEntityChangeKind::Expired));
+            for (entity_id, expired) in changed.chain(moved) {
+                let Some(wire_id) = self.wire_id_of(island_id, entity_id) else { continue };
                 let entity = if expired {
-                    snapshots.get(&change.entity_id).cloned()
+                    snapshots.get(&entity_id).cloned()
                 } else {
-                    self.pipelines[&island_id].registry.get(change.entity_id).cloned()
+                    self.pipelines[&island_id].registry.get(entity_id).cloned()
                 };
                 let Some(entity) = entity else { continue };
                 let state_override = expired.then_some(BirdEntityState::Expired);
@@ -316,7 +324,7 @@ impl HostEntityTracking {
                 update.detached_call_sources = std::mem::take(&mut self.pending_detached_call_sources);
                 updates.push(update);
                 if expired {
-                    self.wire_ids.remove(&(island_id, change.entity_id));
+                    self.wire_ids.remove(&(island_id, entity_id));
                 }
             }
         }

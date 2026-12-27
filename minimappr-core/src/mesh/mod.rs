@@ -48,6 +48,8 @@ mod host_couple_bearing;
 pub mod host_entity_restoration;
 pub mod host_entity_tracking;
 mod host_entity_call_attribution;
+#[cfg(test)]
+mod host_entity_position_tests;
 pub mod host_membership;
 pub mod host_message_handling;
 pub mod host_restoration;
@@ -79,6 +81,7 @@ mod node_chirp_schedule_tests;
 #[cfg(test)]
 mod node_split_brain_tests;
 pub mod readiness_selection;
+pub mod regionally_uncertain_labels;
 pub mod round_diagnostics;
 pub mod session_clock_alignment;
 pub mod session_settings_application;

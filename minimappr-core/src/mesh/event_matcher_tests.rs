@@ -59,6 +59,7 @@ impl<'a> Detection<'a> {
             anchor_reference_s: self.anchor_s,
             onset_reference_s: self.onsets_s,
             island_delay_s: COUPLE_DELAY_S,
+            listed_only: false,
         };
         matcher.decide(&detection, &MatcherConfig::default())
     }

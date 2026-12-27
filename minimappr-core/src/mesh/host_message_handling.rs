@@ -13,10 +13,19 @@ use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
 impl FieldHostStateMachine {
     fn accept_detection(&mut self, detection: &DetectionEvent, now_ms: MeshMilliseconds) -> Vec<HostAction> {
+        self.calls.observe_mark(detection);
+        // Logged with what the host knows as well, for phones without the
+        // model, and without a mark for a region the session has left.
+        let detection = &DetectionEvent {
+            regionally_unlikely_in: self.calls.regionally_uncertain_labels.mark_for(&detection.species_scores),
+            ..detection.clone()
+        };
         if !self.event_log.append_detection_if_new(self.host_term, detection) {
             return Vec::new();
         }
-        self.sync.note_detection(detection.node_id, now_ms, &self.config);
+        if !self.calls.regionally_uncertain_labels.is_uncertain(&detection.species_scores) {
+            self.sync.note_detection(detection.node_id, now_ms, &self.config);
+        }
         let present = self.present_nodes(now_ms);
         let mut calls = std::mem::take(&mut self.calls);
         let intake = calls.on_detection(detection, &self.call_context(&present), now_ms);

@@ -54,6 +54,7 @@ class FieldClassificationWorker(
      * and the host re-deals its rota duty. Throws are logged, not fatal.
      */
     private val onClassifierModelLoadFailed: (UShort) -> Unit = {},
+    private val backpressureGate: DropWhileBusyBackpressureGate = DropWhileBusyBackpressureGate(),
 ) {
     /** BirdNET alone, gated at [FieldClassifierConfiguration.reportScoreThreshold]: the pre-chain worker. */
     constructor(
@@ -83,7 +84,6 @@ class FieldClassificationWorker(
 
     private class PendingRescore(val request: FieldSourceRescoreRequest, val onResult: (FieldSourceRescoreResult) -> Unit) : WorkItem
 
-    private val backpressureGate = DropWhileBusyBackpressureGate()
     // Unbounded only in type: the gate admits one window at a time,
     // [pendingRescoreCount] bounds rescores; the extra slot is the stop sentinel.
     private val handoffQueue = LinkedBlockingQueue<WorkItem>()
@@ -205,8 +205,10 @@ class FieldClassificationWorker(
                     // Last line of defence: one bad window must not end the worker.
                     recorder.recordUnexpectedWindowFailure(pending.windowKey, unexpected)
                 } finally {
-                    recorder.update { it.copy(windowInFlight = false) }
+                    // Free before the status says so, or a window offered on seeing it would be dropped. The status
+                    // reads the gate at each attempt to write, so it cannot hide a window accepted in between.
                     backpressureGate.release()
+                    recorder.update { it.copy(windowInFlight = backpressureGate.isBusy) }
                 }
             }
         } finally {

@@ -124,15 +124,23 @@ def _run_server(*, no_sidecar: bool = False) -> None:
         _run_split_python_server(settings)
         return
     configure_process_logging(LoggingOptions.from_settings(settings))
+    _serve(settings, host=settings.host, port=settings.port)
+
+
+def _serve(settings: Settings, *, host: str, port: int) -> None:
     uvicorn.run(
         "minimappr.main:app",
-        host=settings.host,
-        port=settings.port,
+        host=host,
+        port=port,
         # High-frequency ingest frames would flood the access log; application
         # code emits periodic summaries instead via IngestProcessor.
         access_log=False,
         log_config=None,  # core/logging_setup.py formats uvicorn's lines too
-        http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
+        http=uvicorn_http_protocol(
+            TcpKeepaliveOptions.from_settings(settings),
+            stalled_upload_wait_seconds=settings.shutdown_upload_wait_seconds,
+        ),
+        # No timeout_graceful_shutdown: it would cancel writes half way (core/server_stopping.py).
     )
 
 
@@ -161,14 +169,7 @@ def _run_split_python_server(settings: Settings) -> None:
             os.environ["MINIMAPPR_PROCESS_ROLE"] = "api"
             os.environ["MINIMAPPR_INGEST_BACKEND"] = "python"
             os.environ["MINIMAPPR_DIRECT_INGEST_ENABLED"] = "false"
-            uvicorn.run(
-                "minimappr.main:app",
-                host=settings.host,
-                port=settings.port,
-                access_log=False,
-                log_config=None,  # core/logging_setup.py formats uvicorn's lines too
-                http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
-            )
+            _serve(settings, host=settings.host, port=settings.port)
         finally:
             _restore_env("MINIMAPPR_PROCESS_ROLE", previous_process_role)
             _restore_env("MINIMAPPR_DIRECT_INGEST_ENABLED", previous_direct_ingest)
@@ -266,14 +267,7 @@ def _restore_env(key: str, previous_value: str | None) -> None:
 def _run_ingest_server() -> None:
     settings = Settings.from_env()
     configure_process_logging(LoggingOptions.from_settings(settings))
-    uvicorn.run(
-        "minimappr.main:app",
-        host=settings.ingest_host,
-        port=settings.ingest_port,
-        access_log=False,
-        log_config=None,  # core/logging_setup.py formats uvicorn's lines too
-        http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
-    )
+    _serve(settings, host=settings.ingest_host, port=settings.ingest_port)
 
 
 async def _run_cleanup(*, args: argparse.Namespace, settings: Settings, parser: argparse.ArgumentParser) -> None:
@@ -304,7 +298,7 @@ async def _run_cleanup(*, args: argparse.Namespace, settings: Settings, parser: 
         return
 
     if args.cleanup_mode == "partial":
-        storage = Storage(settings.db_path)
+        storage = Storage(settings.db_path, limits=settings.storage_limits())
         await storage.initialize()
         try:
             cleanup_service = CleanupService(settings=settings, storage=storage)

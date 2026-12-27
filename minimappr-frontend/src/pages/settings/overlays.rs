@@ -1,11 +1,17 @@
 use crate::api::{
-    delete_overlay, list_overlays, patch_overlay, upload_overlay, MapOverlay, MapOverlayUpdate,
+    delete_overlay, list_overlays, patch_overlay, readable_refusal, upload_overlay, MapOverlay, MapOverlayUpdate,
 };
+use crate::components::draft::{not_saved, values_to_send, Draft, NumberDraft};
 use crate::components::form_row::FormRow;
+use crate::components::number_field::NumberField;
+use crate::components::number_rules::NumberRules;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlInputElement;
+
+const OPACITY: NumberRules = NumberRules::required().between(0.0, 1.0);
+const NEW_OVERLAY_OPACITY: &str = "0.75";
 
 fn parse_bounds_json(value: &str) -> Result<Vec<Vec<f64>>, String> {
     let trimmed = value.trim();
@@ -39,6 +45,7 @@ fn format_bounds(bounds: &[Vec<f64>]) -> String {
 #[component]
 pub fn OverlaysView() -> impl IntoView {
     let overlays: RwSignal<Vec<MapOverlay>> = RwSignal::new(Vec::new());
+    let is_loaded = RwSignal::new(false);
     let loading = RwSignal::new(true);
     let uploading = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
@@ -46,7 +53,7 @@ pub fn OverlaysView() -> impl IntoView {
 
     let upload_name = RwSignal::new(String::new());
     let upload_kind = RwSignal::new("image".to_string());
-    let upload_opacity = RwSignal::new("0.75".to_string());
+    let upload_opacity = NumberDraft::starting_with("Opacity", OPACITY, NEW_OVERLAY_OPACITY);
     let upload_storey = RwSignal::new(String::new());
     let upload_bounds = RwSignal::new(String::new());
     let upload_file: RwSignal<Option<web_sys::File>> = RwSignal::new(None);
@@ -56,10 +63,16 @@ pub fn OverlaysView() -> impl IntoView {
         error.set(None);
         spawn_local(async move {
             match list_overlays().await {
-                Ok(items) => overlays.set(items),
-                Err(message) => error.set(Some(message)),
+                Ok(items) => {
+                    let _ = overlays.try_set(items);
+                    let _ = is_loaded.try_set(true);
+                }
+                Err(reason) => {
+                    let problem = format!("Could not load the overlays: {}", readable_refusal(&reason));
+                    let _ = error.try_set(Some(problem));
+                }
             }
-            loading.set(false);
+            let _ = loading.try_set(false);
         });
     };
     reload();
@@ -80,12 +93,11 @@ pub fn OverlaysView() -> impl IntoView {
             error.set(Some(message));
             return;
         }
-        let opacity = upload_opacity
-            .get_untracked()
-            .trim()
-            .parse::<f64>()
-            .unwrap_or(0.75)
-            .clamp(0.0, 1.0);
+        let opacity = match values_to_send([upload_opacity]) {
+            Ok([Some(opacity)]) => opacity,
+            Ok([None]) => return,
+            Err(problem) => return error.set(Some(problem)),
+        };
         uploading.set(true);
         let kind = upload_kind.get_untracked();
         let bounds = upload_bounds.get_untracked();
@@ -100,7 +112,7 @@ pub fn OverlaysView() -> impl IntoView {
                     upload_file.set(None);
                     notice.set(Some("Overlay uploaded".to_string()));
                 }
-                Err(message) => error.set(Some(message)),
+                Err(reason) => error.set(Some(format!("Not uploaded. {}", readable_refusal(&reason)))),
             }
             uploading.set(false);
         });
@@ -144,15 +156,7 @@ pub fn OverlaysView() -> impl IntoView {
                         </select>
                     </FormRow>
                     <FormRow label="Opacity">
-                        <input
-                            type="number"
-                            min="0"
-                            max="1"
-                            step="0.05"
-                            class="settings-field-input"
-                            prop:value=move || upload_opacity.get()
-                            on:input=move |event| upload_opacity.set(event_target_value(&event))
-                        />
+                        <NumberField draft=upload_opacity class="settings-field-input" />
                     </FormRow>
                     <FormRow label="Storey">
                         <input
@@ -190,24 +194,23 @@ pub fn OverlaysView() -> impl IntoView {
                     <button class="btn-primary" disabled=move || uploading.get() on:click=on_upload>
                         {move || if uploading.get() { "Uploading..." } else { "Upload overlay" }}
                     </button>
-                    {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
+                    {move || error.get().map(|message| view! { <span class="daily-error" role="alert">{message}</span> })}
                     {move || notice.get().map(|message| view! { <span class="tone-badge ok">{message}</span> })}
                 </div>
             </section>
 
-            {move || if loading.get() {
-                view! { <div class="empty-state"><p>"Loading overlays..."</p></div> }.into_any()
-            } else if overlays.get().is_empty() {
-                view! { <div class="empty-state"><p>"No overlays imported yet."</p></div> }.into_any()
-            } else {
-                view! {
-                    <div class="overlay-list">
-                        {move || overlays.get().into_iter().map(|overlay| {
-                            view! { <OverlayCard overlay overlays /> }
-                        }).collect_view()}
-                    </div>
-                }.into_any()
-            }}
+            {move || (!is_loaded.get() && loading.get()).then(|| view! {
+                <div class="empty-state"><p>"Loading overlays..."</p></div>
+            })}
+            {move || (is_loaded.get() && overlays.with(Vec::is_empty)).then(|| view! {
+                <div class="empty-state"><p>"No overlays imported yet."</p></div>
+            })}
+            // Keyed: saving or switching one overlay leaves the texts of the others alone.
+            <div class="overlay-list">
+                <For each=move || overlays.get() key=|overlay| overlay.id.clone() let:overlay>
+                    <OverlayCard overlay overlays />
+                </For>
+            </div>
         </div>
     }
 }
@@ -215,14 +218,25 @@ pub fn OverlaysView() -> impl IntoView {
 #[component]
 fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl IntoView {
     let overlay_id = overlay.id.clone();
-    let opacity_text = RwSignal::new(overlay.opacity.to_string());
-    let bounds_text = RwSignal::new(format_bounds(&overlay.bounds));
+    let id_of_card = overlay.id.clone();
+    let current = Memo::new(move |_| overlays.with(|items| items.iter().find(|item| item.id == id_of_card).cloned()));
+    let opacity = NumberDraft::of("Opacity", OPACITY, Signal::derive(move || {
+        current.with(|overlay| overlay.as_ref().map(|overlay| overlay.opacity.to_string())).unwrap_or_default()
+    }));
+    let bounds_text: Draft<String> = Draft::of(Signal::derive(move || {
+        current.with(|overlay| overlay.as_ref().map(|overlay| format_bounds(&overlay.bounds))).unwrap_or_default()
+    }));
+    // The box as clicked: a refused change has to put it back.
+    let is_enabled = Draft::of(Signal::derive(move || {
+        current.with(|overlay| overlay.as_ref().is_some_and(|overlay| overlay.enabled))
+    }));
     let saving = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
 
     let patch_enabled = {
         let overlay_id = overlay_id.clone();
         move |enabled: bool| {
+            is_enabled.change(enabled);
             saving.set(true);
             error.set(None);
             let id = overlay_id.clone();
@@ -242,8 +256,9 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
                             *existing = updated;
                         }
                     }),
-                    Err(message) => error.set(Some(message)),
+                    Err(reason) => error.set(Some(not_saved(&[readable_refusal(&reason)]))),
                 }
+                is_enabled.saved(&enabled);
                 saving.set(false);
             });
         }
@@ -253,18 +268,15 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
         let overlay_id = overlay_id.clone();
         move |_| {
             error.set(None);
-            let opacity = opacity_text
-                .get_untracked()
-                .trim()
-                .parse::<f64>()
-                .unwrap_or(0.75)
-                .clamp(0.0, 1.0);
-            let bounds = match parse_bounds_json(&bounds_text.get_untracked()) {
-                Ok(value) => value,
-                Err(message) => {
-                    error.set(Some(message));
-                    return;
-                }
+            let sent_opacity = opacity.text().get_untracked();
+            let sent_bounds = bounds_text.get_untracked();
+            let opacity_value = match values_to_send([opacity]) {
+                Ok([value]) => value,
+                Err(problem) => return error.set(Some(problem)),
+            };
+            let bounds = match parse_bounds_json(&sent_bounds) {
+                Ok(bounds) => bounds,
+                Err(problem) => return error.set(Some(not_saved(&[problem]))),
             };
             saving.set(true);
             let id = overlay_id.clone();
@@ -272,20 +284,23 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
                 match patch_overlay(
                     &id,
                     MapOverlayUpdate {
-                        opacity: Some(opacity),
+                        opacity: opacity_value,
                         bounds: Some(bounds),
                         ..MapOverlayUpdate::default()
                     },
                 )
                 .await
                 {
-                    Ok(updated) => overlays.update(|items| {
-                        if let Some(existing) = items.iter_mut().find(|item| item.id == updated.id)
-                        {
-                            *existing = updated;
-                        }
-                    }),
-                    Err(message) => error.set(Some(message)),
+                    Ok(updated) => {
+                        overlays.update(|items| {
+                            if let Some(existing) = items.iter_mut().find(|item| item.id == updated.id) {
+                                *existing = updated;
+                            }
+                        });
+                        opacity.text().saved(&sent_opacity);
+                        bounds_text.saved(&sent_bounds);
+                    }
+                    Err(reason) => error.set(Some(not_saved(&[readable_refusal(&reason)]))),
                 }
                 saving.set(false);
             });
@@ -301,7 +316,7 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
             spawn_local(async move {
                 match delete_overlay(&id).await {
                     Ok(()) => overlays.update(|items| items.retain(|item| item.id != id)),
-                    Err(message) => error.set(Some(message)),
+                    Err(reason) => error.set(Some(format!("Not deleted. {}", readable_refusal(&reason)))),
                 }
                 saving.set(false);
             });
@@ -334,27 +349,19 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
                     <input
                         type="checkbox"
                         class="settings-field-input"
-                        prop:checked=overlay.enabled
+                        prop:checked=move || is_enabled.get()
                         on:change=move |event| patch_enabled(event_target_checked(&event))
                     />
                     <span>"Enabled"</span>
                 </label>
                 <FormRow label="Opacity">
-                    <input
-                        type="number"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        class="settings-field-input"
-                        prop:value=move || opacity_text.get()
-                        on:input=move |event| opacity_text.set(event_target_value(&event))
-                    />
+                    <NumberField draft=opacity class="settings-field-input" />
                 </FormRow>
                 <label class="overlay-bounds-label">"Bounds"
                     <textarea
                         class="settings-field-textarea overlay-bounds-editor overlay-bounds-editor--compact"
                         prop:value=move || bounds_text.get()
-                        on:input=move |event| bounds_text.set(event_target_value(&event))
+                        on:input=move |event| bounds_text.change(event_target_value(&event))
                     />
                 </label>
             </div>
@@ -362,7 +369,7 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
                 <button class="btn-sm" disabled=move || saving.get() on:click=save_metadata>
                     "Save geometry"
                 </button>
-                {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
+                {move || error.get().map(|message| view! { <span class="daily-error" role="alert">{message}</span> })}
             </div>
         </section>
     }

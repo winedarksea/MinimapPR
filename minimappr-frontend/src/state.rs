@@ -1,25 +1,40 @@
 use crate::api::MapOverlay;
 use crate::recording::RecordingSession;
-use leptos::prelude::{Get, Memo, RwSignal, StoredValue};
+use crate::workspace::zones::draft::ZoneDraft;
+use leptos::prelude::{Effect, Get, Memo, RwSignal, StoredValue, Track as _};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub mod alert_feed;
+pub mod alert_status_changes;
+mod detection;
 mod detection_wire;
 pub use detection_wire::SimilarDetectionMatch;
 pub mod entities;
+pub mod feed_health;
 pub mod feeds;
+pub mod location_evidence;
 pub mod models;
+pub mod review_drafts;
+pub mod selection;
 pub mod track_live_merge;
+pub use detection::{Detection, ReviewState};
 pub use entities::{BirdEntity, BirdEntityEvent};
+pub use feed_health::{FeedHealthSignals, PolledFeed};
 pub use feeds::*;
+pub use location_evidence::LocationEvidence;
 pub use models::*;
+pub use review_drafts::ReviewDrafts;
+pub use selection::{CopItemKind, CopRecord, CopSelection, SelectedCopItem};
 pub use track_live_merge::{LiveTrackLedger, TrackRemovedEvent};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum WsStatus {
+    /// The first attempt has no outcome yet.
+    #[default]
+    Connecting,
     Connected,
     Reconnecting,
-    #[default]
     Disconnected,
 }
 
@@ -32,90 +47,12 @@ pub struct FilterState {
     pub show_alerts: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopItemKind {
-    Track,
-    Detection,
-    Alert,
-    Node,
-    Zone,
-}
-
-impl CopItemKind {
-    pub fn as_js_kind(self) -> &'static str {
-        match self {
-            Self::Track => "track",
-            Self::Detection => "detection",
-            Self::Alert => "alert",
-            Self::Node => "node",
-            Self::Zone => "zone",
-        }
-    }
-
-    pub fn as_label(self) -> &'static str {
-        match self {
-            Self::Track => "Track",
-            Self::Detection => "Detection",
-            Self::Alert => "Alert",
-            Self::Node => "Node",
-            Self::Zone => "Zone",
-        }
-    }
-
-    pub fn from_js_kind(kind: &str) -> Option<Self> {
-        match kind {
-            "track" => Some(Self::Track),
-            "detection" => Some(Self::Detection),
-            "alert" => Some(Self::Alert),
-            "node" => Some(Self::Node),
-            "zone" => Some(Self::Zone),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CopSelection {
-    pub kind: CopItemKind,
-    pub id: String,
-    /// Clicks pin the selection; hover-only highlights clear on mouse leave.
-    pub pinned: bool,
-}
-
-impl CopSelection {
-    pub fn hovered(kind: CopItemKind, id: String) -> Self {
-        Self {
-            kind,
-            id,
-            pinned: false,
-        }
-    }
-
-    pub fn pinned(kind: CopItemKind, id: String) -> Self {
-        Self {
-            kind,
-            id,
-            pinned: true,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapContextMenuState {
     pub lat: f64,
     pub lon: f64,
     pub screen_x: f64,
     pub screen_y: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ZoneDraft {
-    pub id: String,
-    pub name: String,
-    pub zone_type: String,
-    pub center_lat: f64,
-    pub center_lon: f64,
-    pub radius_m: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -206,9 +143,28 @@ pub struct AppState {
     /// Incremented when a recording reaches a terminal state so consumers can
     /// reload persisted recording data without coupling to the controls.
     pub recordings_library_refresh_tick: RwSignal<u64>,
-    /// COP item currently hovered or clicked; drives map and sidebar highlighting.
+    /// The clicked item. Only a click, a link or closing it changes this; use
+    /// `select_cop_item` and `clear_cop_selection`.
     pub selected_cop_item: RwSignal<Option<CopSelection>>,
+    /// The row or map item under the pointer; use `begin_cop_hover` and
+    /// `end_cop_hover`.
+    pub hovered_cop_item: RwSignal<Option<CopSelection>>,
+    /// The row with the keyboard focus; use `begin_cop_focus` and `end_cop_focus`.
+    /// Apart from the hover, so that a passing mouse does not end it.
+    pub focused_cop_item: RwSignal<Option<CopSelection>>,
+    /// The selection with its record, which stays after it left the feeds.
+    pub selected_item: Memo<Option<SelectedCopItem>>,
+    /// Unsaved reviews, one per detection id. First used by 1A.
+    #[allow(dead_code)]
+    pub review_drafts: RwSignal<ReviewDrafts>,
+    /// Loading, last error and last success of each polled feed.
+    pub feed_health: FeedHealthSignals,
+    /// Alerts handled on this page, which running requests do not know of yet.
+    pub alert_status_changes: RwSignal<alert_status_changes::AlertStatusChanges>,
+    /// The server's number of open alerts, from the last summary that no such change overlapped.
+    pub open_alert_summary: RwSignal<Option<alert_status_changes::OpenAlertSummary>>,
     pub map_context_menu: RwSignal<Option<MapContextMenuState>>,
+    /// The zone being drawn or reshaped on the map.
     pub zone_draft: RwSignal<Option<ZoneDraft>>,
     /// Outbound Home Assistant bridge state. Pushed on transition by the server;
     /// the Settings page also polls while mounted so it stays correct with the
@@ -230,15 +186,27 @@ impl AppState {
                 .filter(|node| node.has_capability("ptz_camera"))
                 .collect::<Vec<_>>()
         });
+        let tracks = RwSignal::new(vec![]);
+        let detections = RwSignal::new(VecDeque::new());
+        let alerts = RwSignal::new(VecDeque::new());
+        let zones = RwSignal::new(vec![]);
+        let bird_entities = RwSignal::new(vec![]);
+        let selected_cop_item = RwSignal::new(None);
+        let selected_item = selection::selected_item_memo(
+            selected_cop_item,
+            selection::CopRecordFeeds { tracks, detections, alerts, nodes, zones, bird_entities },
+        );
+        // Keeps the memo running while no view shows the selection.
+        Effect::new(move |_| selected_item.track());
         Self {
             nodes,
             ptz_nodes,
-            tracks: RwSignal::new(vec![]),
+            tracks,
             track_live_ledger: StoredValue::new(LiveTrackLedger::default()),
-            detections: RwSignal::new(VecDeque::new()),
+            detections,
             omni_detection_summaries: RwSignal::new(vec![]),
-            alerts: RwSignal::new(VecDeque::new()),
-            zones: RwSignal::new(vec![]),
+            alerts,
+            zones,
             zone_occupancy: RwSignal::new(vec![]),
             overlays: RwSignal::new(vec![]),
             modality: ModalityFeeds::new(),
@@ -252,7 +220,7 @@ impl AppState {
             config: RwSignal::new(None),
             cop_status: RwSignal::new(None),
             fusion_status: RwSignal::new(None),
-            ws_status: RwSignal::new(WsStatus::Disconnected),
+            ws_status: RwSignal::new(WsStatus::default()),
             filter: RwSignal::new(FilterState::default()),
             theme: RwSignal::new(crate::prefs::current_theme()),
             audio_drawer_open: RwSignal::new(false),
@@ -260,11 +228,18 @@ impl AppState {
             audio_drawer_track_id: RwSignal::new(None),
             active_recording: RwSignal::new(None),
             recordings_library_refresh_tick: RwSignal::new(0),
-            selected_cop_item: RwSignal::new(None),
+            selected_cop_item,
+            hovered_cop_item: RwSignal::new(None),
+            focused_cop_item: RwSignal::new(None),
+            selected_item,
+            review_drafts: RwSignal::new(ReviewDrafts::default()),
+            feed_health: FeedHealthSignals::new(),
+            alert_status_changes: RwSignal::new(Default::default()),
+            open_alert_summary: RwSignal::new(None),
             map_context_menu: RwSignal::new(None),
             zone_draft: RwSignal::new(None),
             hass_status: RwSignal::new(None),
-            bird_entities: RwSignal::new(vec![]),
+            bird_entities,
             bird_entities_enabled: RwSignal::new(false),
         }
     }
