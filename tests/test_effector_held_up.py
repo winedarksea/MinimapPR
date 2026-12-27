@@ -23,8 +23,8 @@ _SPEEDS = ("slow", "normal", "fast")
 # Counts per second, about as measured.
 _RATES = {"slow": 17, "normal": 46, "fast": 104}
 _NEVER = (3600.0, 3600.0)
-# "lagging" reads tell where it was so long ago.
-_LAG_SECONDS = 0.8
+# These tell where it was so long ago.
+_LAG_SECONDS = {"lagging": 0.8, "lagging_long": 4.0}
 
 
 class _LateCamera(TurningReolinkCamera):
@@ -46,9 +46,9 @@ class _LateCamera(TurningReolinkCamera):
 
     async def _obey(self, request: httpx.Request) -> httpx.Response:
         response = await super()._obey(request)
-        if request.url.params["cmd"] == "GetPtzCurPos" and self._reads == "lagging":
+        if request.url.params["cmd"] == "GetPtzCurPos" and self._reads in _LAG_SECONDS:
             body = response.json()
-            body[0]["value"]["PtzCurPos"]["Tpos"] = self._place_before(_LAG_SECONDS)
+            body[0]["value"]["PtzCurPos"]["Tpos"] = self._place_before(_LAG_SECONDS[self._reads])
             return httpx.Response(200, json=body)
         if request.url.params["cmd"] != "GetPtzCurPos" or self._reads != "stale" or not self.starts:
             return response
@@ -200,7 +200,7 @@ async def test_taps_with_wrong_positions_add_up_to_no_flip(tmp_path, monkeypatch
 async def test_a_position_that_stood_still_blocks_up_only_until_it_changes(tmp_path, monkeypatch) -> None:
     camera = _LateCamera(reads="stale", tilt=150)
     manager = await _manager(tmp_path, monkeypatch, camera)
-    for number in range(3):
+    for number in range(4):
         moved, _ = await _tap(manager, _UP, "slow", f"press-{number}")
     assert moved.failure_class == "position_unknown"
     camera._reads = "usual"

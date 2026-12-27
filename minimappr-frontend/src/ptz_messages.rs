@@ -37,6 +37,7 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "not_calibrated" => "The camera is not calibrated yet, so it cannot aim at a position.",
         "near_the_top" => "The camera is near the top, where it would flip over. A slower speed gets a little higher.",
         "position_unknown" => "The camera did not tell in time where it points, so it was not moved up.",
+        "target_above_safe_top" => "The target is higher than the camera can safely turn. It went as far up as it can.",
         "target_out_of_range" => "The camera cannot turn that far.",
         "camera_position_unknown" => "Set the camera's position first.",
         "camera_height_unknown" => "Set the camera's height above ground first (Settings, Nodes).",

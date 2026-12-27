@@ -81,6 +81,12 @@ class _Motor:
         self.moving = False
 
 
+    async def wait_until_up_is_safe(self, speed: int) -> None:
+        """The limit itself is tested with the driver."""
+
+    was_stopped_below_top = False
+
+
 def _slew(**motor) -> tuple[ClosedLoopSlew, _Motor]:
     clock = _Clock()
     simulated = _Motor(clock, **motor)
@@ -90,7 +96,7 @@ def _slew(**motor) -> tuple[ClosedLoopSlew, _Motor]:
 @pytest.mark.asyncio
 async def test_reaches_targets_quickly_and_accurately() -> None:
     seconds = []
-    targets = [(825, 440), (1590, 25), (30, 118), (400, 300), (1200, 60), (24, 115)]
+    targets = [(825, 417), (1590, 25), (30, 118), (400, 300), (1200, 60), (24, 115)]
     for seed in range(40):
         slew, motor = _slew(seed=seed)
         for pan, tilt in targets:
@@ -110,15 +116,24 @@ async def test_takes_the_short_way_across_the_wrap() -> None:
     assert (await slew.slew_to(pan_counts=20)).seconds < 6.0
 
 
-@pytest.mark.parametrize("tilt", [24, 441])
 @pytest.mark.asyncio
-async def test_unreachable_tilt_is_refused_without_moving(tilt: int) -> None:
+async def test_a_target_below_the_lower_end_is_refused_without_moving() -> None:
     slew, motor = _slew()
     before = motor.clock.now
     with pytest.raises(SlewError) as refused:
-        await slew.slew_to(tilt_counts=tilt)
+        await slew.slew_to(tilt_counts=24)
     assert refused.value.reason == "target_out_of_range"
     assert motor.clock.now == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tilt", [418, 440, 470])
+async def test_a_target_above_the_safe_top_goes_as_far_as_is_safe_and_says_so(tilt: int) -> None:
+    slew, motor = _slew()
+    with pytest.raises(SlewError) as refused:
+        await slew.slew_to(tilt_counts=tilt)
+    assert refused.value.reason == "target_above_safe_top"
+    assert 406 <= motor.tilt <= 425
 
 
 @pytest.mark.asyncio

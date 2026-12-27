@@ -40,6 +40,7 @@ class TurningReolinkCamera(FakeReolinkCamera):
         self.halt_seconds = _HALT_SECONDS
         # It was driven up to the end, where the real one turns over.
         self.flipped = False
+        self.highest_tilt = 0.0
         self._pan, self._tilt = float(self.position["Ppos"]), float(self.position["Tpos"])
         self._pan_rate = self._tilt_rate = 0.0
         self._advanced_monotonic = time.monotonic()
@@ -59,7 +60,7 @@ class TurningReolinkCamera(FakeReolinkCamera):
     def put_at(self, *, tilt: float) -> None:
         """As somebody else would who moves it, at once."""
         self._advance()
-        self._tilt = float(tilt)
+        self._tilt = self.highest_tilt = float(tilt)
         self._advance()
 
     async def _handle(self, request: httpx.Request) -> httpx.Response:
@@ -101,4 +102,5 @@ class TurningReolinkCamera(FakeReolinkCamera):
         self._pan = (self._pan + self._pan_rate * seconds) % _PAN_COUNTS_PER_TURN
         self.flipped = self.flipped or self._tilt + self._tilt_rate * seconds >= _TILT_LIMITS[1]
         self._tilt = min(max(self._tilt + self._tilt_rate * seconds, _TILT_LIMITS[0]), _TILT_LIMITS[1])
+        self.highest_tilt = max(self.highest_tilt, self._tilt)
         self.position["Ppos"], self.position["Tpos"] = round(self._pan) % _PAN_COUNTS_PER_TURN, round(self._tilt)

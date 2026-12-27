@@ -16,8 +16,11 @@ from typing import Any, Protocol
 
 from minimappr.core.effectors.base import EffectorDriverError
 from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkPosition
+from minimappr.core.effectors.upward_reach import UpwardReach
 
 logger = logging.getLogger(__name__)
+
+TARGET_ABOVE_SAFE_TOP = "target_above_safe_top"
 
 
 class SlewError(EffectorDriverError):
@@ -31,6 +34,13 @@ class PtzMotor(Protocol):
     async def start_moving(self, direction: PtzDirection, *, speed: int) -> None: ...
 
     async def stop(self) -> None: ...
+
+    async def wait_until_up_is_safe(self, speed: int) -> None:
+        """Raises when it does not get so. An upward start asks for the same again."""
+
+    @property
+    def was_stopped_below_top(self) -> bool:
+        """The last upward move was ended before its target."""
 
 
 class SystemClock:
@@ -58,8 +68,6 @@ class PtzAxis:
     # Reachable targets, for an axis with ends.
     lowest_counts: int | None = None
     highest_counts: int | None = None
-    # Going past this does harm, so fast moves toward it stop early.
-    hard_end_counts: int | None = None
 
     def error(self, position: int, target: int) -> int:
         """Signed counts still to travel, the short way round when the axis wraps."""
@@ -100,17 +108,16 @@ PAN_AXIS = PtzAxis(
     counts_per_turn=1600,
 )
 # The motor reaches 460. Holding "up" there flips the camera over (pan jumps half a
-# turn), so targets stay below it.
+# turn), so no upward move may pass 440.
 TILT_AXIS = PtzAxis(
     PtzDirection.UP,
     PtzDirection.DOWN,
-    measured_rates=((1, 13.0), (6, 30.0), (20, 87.0), (32, 138.0), (64, 266.0)),
+    measured_rates=((1, 13.0), (2, 16.5), (6, 30.0), (20, 87.0), (32, 138.0), (64, 266.0)),
     halt_seconds=0.12,
     halt_seconds_per_rate=0.0005,
     speed_steps=((100, 32), (35, 20), (0, 6)),
     lowest_counts=25,
     highest_counts=440,
-    hard_end_counts=460,
 )
 
 
@@ -126,10 +133,15 @@ class SlewConfig:
     # The shortest pulse still moves 2 to 5 counts.
     shortest_pulse_counts: float = 4.0
     tolerance_counts: int = 3
+    # Close enough to the highest safe place, for a target above it. From higher it does not come back down.
+    safe_top_tolerance_counts: int = 10
     # The motor starts to turn about when the start request is answered.
     start_delay_seconds: float = 0.4
-    # Moves are aimed this much travel below a hard end; a slower one finishes.
-    hard_end_margin_seconds: float = 0.3
+    # For going up, where a fast move must end further below the top: several, down to the one that reaches
+    # every target.
+    upward_speeds: tuple[int, ...] = (32, 20, 10, 6, 3, 1)
+    # What another move costs beside its travel, to choose between a fast one with a rest to go and a slow one.
+    next_move_seconds: float = 1.5
     # The camera is at rest within 0.3 s of a Stop, about when the Stop is answered.
     rest_seconds: float = 0.1
     settle_limit_seconds: float = 4.0
@@ -151,15 +163,19 @@ class SlewOutcome:
 class ClosedLoopSlew:
     motor: PtzMotor
     config: SlewConfig = field(default_factory=SlewConfig)
+    reach: UpwardReach = field(default_factory=lambda: UpwardReach(TILT_AXIS))
     clock: Any = field(default_factory=SystemClock)
 
     async def slew_to(self, *, pan_counts: int | None = None, tilt_counts: int | None = None) -> SlewOutcome:
         """Move until both axes are within tolerance.
 
         Raises ``SlewError`` with reason ``target_out_of_range``, ``stalled``,
-        ``not_settled`` or ``did_not_converge``. The camera is told to stop in
+        ``not_settled`` or ``did_not_converge``, and ``target_above_safe_top`` after it went as high as is safe. The camera is told to stop in
         every case, including cancellation.
         """
+        is_above_top = tilt_counts is not None and tilt_counts > self.reach.highest_aim_counts
+        if is_above_top:
+            tilt_counts = self.reach.highest_aim_counts
         targets = [
             (axis, name, target)
             for axis, name, target in (
@@ -175,12 +191,14 @@ class ClosedLoopSlew:
         for correction in range(self.config.max_corrections + 1):
             errors = [(axis.error(getattr(position, name), target), axis, name, target) for axis, name, target in targets]
             # Re-checks both axes every pass, so an unexpected flip is corrected too.
-            remaining = [entry for entry in errors if abs(entry[0]) > self.config.tolerance_counts]
+            remaining = [entry for entry in errors if not self._has_arrived(entry[0], entry[1], is_above_top)]
             try:
                 if not remaining:
                     # One read may have caught a slow last turn, so arrival takes two alike.
                     confirmed = await self._confirm_rest(position)
                     if confirmed == position:
+                        if is_above_top:
+                            raise SlewError(TARGET_ABOVE_SAFE_TOP)
                         return SlewOutcome(position, correction, self.clock.monotonic() - started)
                     position = confirmed
                     continue
@@ -203,9 +221,16 @@ class ClosedLoopSlew:
                 raise
         raise SlewError("did_not_converge")
 
+    def _has_arrived(self, error: int, axis: PtzAxis, is_above_top: bool) -> bool:
+        if is_above_top and axis is self.config.tilt:
+            return error <= self.config.safe_top_tolerance_counts
+        return abs(error) <= self.config.tolerance_counts
+
     async def _pulse(self, axis: PtzAxis, error: int) -> None:
         travel = max(0.0, abs(error) - self.config.shortest_pulse_counts)
         speed = self.config.quicker_pulse_speed if abs(error) >= self.config.quicker_pulse_from_counts else 1
+        if axis is self.config.tilt and error > 0:
+            await self.motor.wait_until_up_is_safe(speed)
         try:
             await self.motor.start_moving(axis.increase if error > 0 else axis.decrease, speed=speed)
             await self.clock.sleep(travel / axis.rate(speed))
@@ -217,10 +242,12 @@ class ClosedLoopSlew:
         config, clock = self.config, self.clock
         heading = 1 if error > 0 else -1
         speed = next(speed for threshold, speed in axis.speed_steps if abs(error) >= threshold)
-        rate = axis.rate(speed)
-        if heading > 0 and axis.hard_end_counts is not None:
-            aim = min(target, round(axis.hard_end_counts - rate * config.hard_end_margin_seconds))
+        goes_up = axis is config.tilt and heading > 0
+        if goes_up:
+            speed, aim = self._upward_plan(target - error, target, fastest_speed=speed)
             error, target = error + aim - target, aim
+            await self.motor.wait_until_up_is_safe(speed)
+        rate = axis.rate(speed)
         # The camera sometimes answers seconds late. No request may outlast the
         # predicted arrival, so such a move still ends on time.
         halt_delay_seconds = axis.halt_delay_seconds(speed)
@@ -236,6 +263,8 @@ class ClosedLoopSlew:
                 async with asyncio.timeout(seconds_left):
                     counts = getattr(await self.motor.position(), name)
                 answered = clock.monotonic()
+                if goes_up and self.motor.was_stopped_below_top:
+                    return
                 if counts != previous:
                     previous, last_change = counts, answered
                 elif answered - last_change > config.stall_seconds:
@@ -251,6 +280,27 @@ class ClosedLoopSlew:
             logger.debug("camera answered too late during a move; stopped at the predicted arrival")
         finally:
             await asyncio.shield(self.motor.stop())
+
+    def _upward_plan(self, position: int, target: int, *, fastest_speed: int) -> tuple[int, int]:
+        """The speed that gets there soonest, and where a move at it ends."""
+        axis, reach = self.config.tilt, self.reach
+        slowest_travel_rate = axis.rate(axis.speed_steps[-1][1])
+
+        def _seconds(speed: int) -> float:
+            aim = min(target, reach.end_counts(speed))
+            seconds = (aim - position) / axis.rate(speed)
+            if aim < target:
+                seconds += self.config.next_move_seconds + (target - aim) / slowest_travel_rate
+            return seconds
+
+        usable = [
+            speed
+            for speed in self.config.upward_speeds
+            if speed <= fastest_speed and position <= reach.start_counts(speed)
+        ]
+        # From above all of them the motor refuses, or knows better.
+        speed = min(usable, key=_seconds, default=self.config.upward_speeds[-1])
+        return speed, round(min(target, reach.end_counts(speed)))
 
     async def _confirm_rest(self, previous: ReolinkPosition) -> ReolinkPosition:
         """Read until two reads in a row agree."""

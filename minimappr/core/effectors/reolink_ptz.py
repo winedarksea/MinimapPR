@@ -33,12 +33,7 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkPosition,
 )
 from minimappr.core.effectors.reolink_motor_orders import ReolinkMotorOrdersMixin, ReolinkMovementConfig
-from minimappr.core.effectors.upward_move_limit import (
-    POSITION_UNKNOWN,
-    FinishedUpwardMove,
-    UpwardMoveConfig,
-    UpwardMoveLimit,
-)
+from minimappr.core.effectors.upward_move_limit import POSITION_UNKNOWN, UPWARD, UpwardMoveRefused
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -49,9 +44,6 @@ class ReolinkLiveViewConfig:
     # The camera scales the picture itself; 16:9, about 50 kB instead of 630 kB.
     width: int = 896
     height: int = 512
-
-
-_UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
 
 
 def _rejected(reason: str) -> ExecutionResult:
@@ -81,11 +73,9 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         self._model: str | None = None
         self._armed = False
         self._movement = ReolinkMovementConfig()
-        self._upward = UpwardMoveConfig()
-        self._last_upward_move: FinishedUpwardMove | None = None
         self._optics = PtzOptics()
-        self._slew = ClosedLoopSlew(self)
         self._init_motor_orders()
+        self._slew = ClosedLoopSlew(self, reach=self._upward_reach)
         self._picture: CameraPictureSettings | None = None
         self._position_m: Vec3 | None = None
         self.calibration: PtzCalibration | None = None
@@ -201,7 +191,7 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         )
 
     def can_reach(self, tilt_counts: int) -> bool:
-        return TILT_AXIS.is_reachable(tilt_counts)
+        return TILT_AXIS.is_reachable(tilt_counts) and tilt_counts <= self._upward_reach.highest_aim_counts
 
     async def turn_to_counts(self, pan_counts: int, tilt_counts: int) -> None:
         with self._one_count_epoch():
@@ -301,7 +291,7 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         if refusal is not None:
             return refusal
         with self._one_count_epoch():
-            if direction in _UPWARD:
+            if direction in UPWARD:
                 return await self._move_up_until(direction, speed, expired, begins)
             begins()
             async with self._turning(direction, speed, start_limit_seconds=self._movement.hold_start_limit_seconds):
@@ -312,37 +302,34 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
     async def _move_up_until(
         self, direction: PtzDirection, speed: int, expired: Callable[[], bool], begins: Callable[[], None]
     ) -> ExecutionResult:
-        config = self._upward
         await self._let_late_stop_finish()
         try:
-            async with asyncio.timeout(config.first_position_limit_seconds):
+            async with asyncio.timeout(self._upward.first_position_limit_seconds):
                 await self.position()
         except TimeoutError:
             return _rejected(POSITION_UNKNOWN)
-        limit = UpwardMoveLimit(self._motor_count, speed=speed, config=config, previous=self._last_upward_move)
-        if (reason := limit.why_not_start()) is not None:
+        # The start asks the same again, but nobody waits for that answer.
+        if (reason := self._upward_limit(speed).why_not_start()) is not None:
             return _rejected(reason)
         begins()
         reading: asyncio.Task[ReolinkPosition] | None = None
-        start_limit_seconds = min(self._movement.hold_start_limit_seconds, limit.seconds_left())
         try:
-            async with self._turning(direction, speed, start_limit_seconds=start_limit_seconds):
-                limit.motor_started()
+            async with self._turning(direction, speed, start_limit_seconds=self._movement.hold_start_limit_seconds):
                 try:
-                    while not expired():
+                    while not expired() and not self.was_stopped_below_top:
                         if reading is None or reading.done():
                             if reading is not None:
                                 _raise_unless_only_unanswered(reading)
                             reading = asyncio.create_task(self.position())
-                        if (reason := limit.why_not_go_on()) is not None:
-                            return _rejected(reason)
-                        # Not for the answer: the limit and the end of the hold do not wait for it.
                         await asyncio.sleep(self._movement.hold_check_seconds)
                 finally:
                     if reading is not None:
                         reading.cancel()
-        finally:
-            self._last_upward_move = limit.finished()
+        except (ReolinkCameraError, UpwardMoveRefused):
+            if not self.was_stopped_below_top:
+                raise
+        if self.upward_move_ended_by is not None:
+            return _rejected(self.upward_move_ended_by)
         return ExecutionResult(status="COMPLETED")
 
     @contextlib.asynccontextmanager
