@@ -61,6 +61,11 @@
 const $ = id => document.getElementById(id);
 let items = [], index = 0, audio = null, source = null, playing = null, version = "call";
 let buffers = {}, picture = null, mark = null, heardFull = false, drag = null, loadNumber = 0, saveQueue = Promise.resolve();
+// Clip numbers whose last answer did not reach the server; shown until each one saves.
+const unsavedClips = new Set();
+// Nobody can judge a new clip this fast: an answer so soon after moving on was meant for the one before.
+const IGNORE_ANSWERS_AFTER_MOVING_ON_MS = 500;
+let movedOnAt = -Infinity;
 
 const current = () => items[index];
 const ANSWER_NAMES = { yes: "coyote", drone: "drone", no: "neither", unsure: "unsure" };
@@ -108,7 +113,8 @@ async function show(newIndex, notice = "") {
 function refresh() {
   const done = items.filter(item => item.answer).length;
   $("title").textContent = `Clip ${index + 1} of ${items.length}`;
-  $("count").textContent = done === items.length ? "All answered. Thank you, you can close this page." : `${done} answered`;
+  const unsaved = unsavedClips.size ? ` | NOT SAVED: clip ${[...unsavedClips].sort((a, b) => a - b).join(", ")}, please answer again` : "";
+  $("count").textContent = (done === items.length && !unsaved ? "All answered. Thank you, you can close this page." : `${done} answered`) + unsaved;
   $("fill").style.width = `${100 * done / items.length}%`;
   for (const button of document.querySelectorAll("[data-answer]"))
     button.classList.toggle("on", Boolean(current().answer) && current().answer.answer === button.dataset.answer);
@@ -165,7 +171,7 @@ async function play(from, to, isFull = false) {
     source = audio.createBufferSource();
     source.buffer = buffers[wanted];
     source.connect(audio.destination);
-    playing = { from, end: to, startedAt: audio.currentTime };
+    playing = { from, end: to, startedAt: audio.currentTime, isFull };
     source.onended = () => { if (isFull) heardFull = true; source = null; playing = null; draw(); };
     source.start(0, from, to - from);
     requestAnimationFrame(tick);
@@ -188,9 +194,11 @@ async function send(item, number, body, marks, advance) {
     const response = await fetchOk("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, base_version: item.answer ? item.answer.version : 0 }) });
     item.answer = await response.json();
+    unsavedClips.delete(number);
   } catch (error) {
-    if (error.status !== 409) { say(`Clip ${number} NOT SAVED: ${error.message}. Is the review server still running?`, true); return false; }
+    if (error.status !== 409) { unsavedClips.add(number); refresh(); say(`Clip ${number} NOT SAVED: ${error.message}. Is the review server still running?`, true); return false; }
     item.answer = error.details.current;
+    unsavedClips.delete(number);
     item.conflicts = (item.conflicts || 0) + 1;
     forgetDraft(item);
     if (current() === item) { mark = savedMark(item); drag = null; }
@@ -206,12 +214,15 @@ async function send(item, number, body, marks, advance) {
   const dropped = !isTarget(body.answer) && mark && mark.source === "hand" ? ` The marks on clip ${number} were removed.` : "";
   if (!isTarget(body.answer)) mark = null;
   forgetDraft(item); keepDraft();
-  if (advance && index < items.length - 1) await show(index + 1, dropped && `Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`);
-  else { refresh(); say(`Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`); }
+  if (advance && index < items.length - 1) {
+    movedOnAt = performance.now();
+    await show(index + 1, dropped && `Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`);
+  } else { refresh(); say(`Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`); }
   return true;
 }
 
 async function choose(answer) {
+  if (performance.now() - movedOnAt < IGNORE_ANSWERS_AFTER_MOVING_ON_MS) return;
   if (!isTarget(answer)) { await save(answer, null, true); return; }
   if (!mark) { const [start, end] = best(); mark = { start, end, source: "excerpt" }; }
   const marks = mark;
@@ -261,7 +272,7 @@ const actions = {
   " ": () => playing ? (stop(), draw()) : play(...best()),
   f: () => play(0, current().duration_seconds, true),
   m: () => mark ? play(mark.start, mark.end) : say("No marks yet."),
-  r: () => { const at = playing; version = version === "call" ? "raw" : "call"; refresh(); if (at) play(at.from, at.end); },
+  r: () => { const at = playing; version = version === "call" ? "raw" : "call"; refresh(); if (at) play(at.from, at.end, at.isFull); },
   y: () => choose("yes"), d: () => choose("drone"), n: () => choose("no"), u: () => choose("unsure"),
   "[": () => markEdge("start"), "]": () => markEdge("end"), c: clearMark,
   arrowleft: () => show(index - 1), arrowright: () => show(index + 1), enter: confirmAndGoOn,
@@ -274,7 +285,11 @@ document.addEventListener("keydown", event => {
 $("playBest").onclick = actions[" "]; $("playFull").onclick = actions.f; $("playMark").onclick = actions.m;
 $("version").onclick = actions.r; $("previous").onclick = actions.arrowleft; $("next").onclick = actions.arrowright;
 for (const button of document.querySelectorAll("button")) button.addEventListener("click", () => button.blur());
-for (const button of document.querySelectorAll("[data-answer]")) button.addEventListener("click", () => choose(button.dataset.answer));
+for (const button of document.querySelectorAll("[data-answer]")) button.addEventListener("click", event => {
+  // An answer moves on at once, so the second click of a double click would answer the next clip unheard.
+  if (event.detail > 1) return;
+  choose(button.dataset.answer);
+});
 
 addEventListener("pagehide", keepDraft);
 

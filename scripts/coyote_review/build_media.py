@@ -77,15 +77,19 @@ def main() -> None:
     media_directory = round_directory / "media"
     media_directory.mkdir(parents=True, exist_ok=True)
     items = [
-        build_item(
-            arguments.data_dir / "clips" / f"{entry['detection_id']}.wav",
-            media_directory,
-            entry["item"],
-            entry["excerpt_start_seconds"],
-        )
+        {
+            **build_item(
+                arguments.data_dir / "clips" / f"{entry['detection_id']}.wav",
+                media_directory,
+                entry["item"],
+                entry["excerpt_start_seconds"],
+            ),
+            "detection_id": entry["detection_id"],
+        }
         for entry in selection["items"]
     ]
-    # The server reads only this list, so it cannot leak which clips are random or how they ranked.
+    # The server sends only this list, without the detection ids, so it cannot leak which clips are random
+    # or how they ranked.
     write_json_atomically(round_directory / "page_items.json", items)
     print(f"{len(items)} clips ready in {media_directory}")
 
