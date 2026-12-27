@@ -50,7 +50,7 @@ fn waiting_text(signals: FieldSignals) -> &'static str {
     if !signals.capture_running.get() {
         "Not listening."
     } else if signals.identification_problem.get().is_some() {
-        "Listening, but birds are not being identified. See the problem above."
+        "Listening, but calls are not being identified. See the problem above."
     } else if signals.birdnet_load_report.get().is_none() {
         "Listening. The bird model is still loading."
     } else {
