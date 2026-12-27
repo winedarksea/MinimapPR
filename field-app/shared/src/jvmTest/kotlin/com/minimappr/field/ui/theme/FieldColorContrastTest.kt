@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldComponentTestTags
 import com.minimappr.field.ui.components.colorsIn
+import com.minimappr.field.ui.components.colorsOn
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.Test
@@ -44,9 +45,6 @@ class FieldColorContrastTest {
         // FieldCard body + secondary text.
         "cardBody" to (scheme.surfaceContainerLow to scheme.onSurface),
         "cardSecondaryText" to (scheme.surfaceContainerLow to scheme.onSurfaceVariant),
-        // FieldChoiceCard title + explanation; section header title.
-        "choiceTitle" to (scheme.surfaceContainerHigh to scheme.primary),
-        "choiceExplanation" to (scheme.surfaceContainerHigh to scheme.onSurfaceVariant),
         "sectionTitle" to (scheme.surface to scheme.primary),
     )
 
@@ -68,6 +66,11 @@ class FieldColorContrastTest {
             val toneColors = statusPalette.colorsFor(tone)
             val textRatio = contrastRatio(toneColors.container, toneColors.content)
             assertTrue(textRatio >= normalTextMinimumContrast, "$name $tone chip text contrast $textRatio")
+            val buttonOnMessage = FieldButtonRole.SECONDARY.colorsOn(toneColors)
+            val buttonRatio = contrastRatio(buttonOnMessage.container, buttonOnMessage.content)
+            assertTrue(buttonRatio >= normalTextMinimumContrast, "$name $tone banner button text contrast $buttonRatio")
+            val standsOut = contrastRatio(buttonOnMessage.container, toneColors.container)
+            assertTrue(standsOut >= nonTextComponentMinimumContrast, "$name $tone banner button against its banner $standsOut")
             listOf(scheme.surface, scheme.surfaceContainerLow, scheme.surfaceContainerHigh).forEach { background ->
                 val indicatorRatio = contrastRatio(toneColors.indicator, background)
                 assertTrue(

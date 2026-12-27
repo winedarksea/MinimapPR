@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +43,7 @@ fun FieldSectionHeader(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,

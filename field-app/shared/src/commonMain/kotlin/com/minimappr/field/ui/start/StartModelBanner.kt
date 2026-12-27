@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.theme.FieldSpacing
+import com.minimappr.field.ui.theme.FieldStatusToneColors
 import com.minimappr.field.ui.theme.FieldTheme
 
 /** What keeps sounds from being named, how far its download is, and the one thing to do about it. */
@@ -44,22 +44,22 @@ internal fun StartModelBanner(
             banner.action?.let { action ->
                 FieldButton(
                     action.label, if (isWhatTheScreenIsFor) FieldButtonRole.MAIN else FieldButtonRole.SECONDARY,
-                    onClick = { onAction(action) }, modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.START_BANNER_ACTION),
+                    onClick = { onAction(action) }, modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.START_BANNER_ACTION), onMessage = toneColors,
                 )
             }
-            banner.technicalDetail?.let { TechnicalDetail(it) }
+            banner.technicalDetail?.let { TechnicalDetail(it, toneColors) }
         }
     }
 }
 
 /** The error as the download reported it, for whoever is asked to help; closed until then. */
 @Composable
-private fun TechnicalDetail(detail: String) {
+private fun TechnicalDetail(detail: String, bannerColors: FieldStatusToneColors) {
     var isOpen by rememberSaveable { mutableStateOf(false) }
     FieldButton(
         if (isOpen) StartFlowCommonText.HIDE_DETAILS else StartFlowCommonText.DETAILS, FieldButtonRole.MINOR,
         onClick = { isOpen = !isOpen }, modifier = Modifier.testTag(StartFlowTestTags.START_BANNER_DETAILS_TOGGLE),
-        contentColor = LocalContentColor.current,
+        onMessage = bannerColors,
     )
     if (!isOpen) return
     Text(detail.wrappableAtNameParts(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(StartFlowTestTags.START_BANNER_DETAIL))

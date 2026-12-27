@@ -14,10 +14,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.style.TextAlign
 import com.minimappr.field.ui.theme.FieldCornerRadius
 import com.minimappr.field.ui.theme.FieldSpacing
+import com.minimappr.field.ui.theme.FieldStatusToneColors
 
 /** What a button is for. The look follows from this alone, so the same kind of action looks the same on every screen. */
 enum class FieldButtonRole {
@@ -44,6 +44,10 @@ internal fun FieldButtonRole.colorsIn(scheme: ColorScheme): FieldButtonColors = 
     FieldButtonRole.DESTRUCTIVE -> FieldButtonColors(scheme.errorContainer, scheme.onErrorContainer)
 }
 
+/** On a coloured message a button has the message's own two colours, swapped: the scheme's green looks muddy there. */
+internal fun FieldButtonRole.colorsOn(message: FieldStatusToneColors): FieldButtonColors =
+    if (this == FieldButtonRole.MINOR) FieldButtonColors(Color.Transparent, message.content) else FieldButtonColors(message.content, message.container)
+
 private val FieldButtonShape = RoundedCornerShape(FieldCornerRadius.large)
 private val FilledButtonPadding = PaddingValues(horizontal = FieldSpacing.extraLarge, vertical = FieldSpacing.small)
 private val MinorButtonSidePadding = FieldSpacing.medium
@@ -53,8 +57,8 @@ private val MinorButtonPadding = PaddingValues(horizontal = MinorButtonSidePaddi
 fun Modifier.minorButtonTextAtStart(): Modifier = offset(x = -MinorButtonSidePadding)
 
 /**
- * Every button of the app. [contentColor] is for a MINOR one on a coloured
- * surface, whose text must be that surface's own; the others bring their fill.
+ * Every button of the app. [onMessage]: the colours of the coloured message
+ * (banner) it lies on, null anywhere else.
  */
 @Composable
 fun FieldButton(
@@ -63,8 +67,8 @@ fun FieldButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    contentColor: Color = Color.Unspecified,
-) = FieldButton(role, onClick, modifier, enabled, contentColor) { Text(label, textAlign = TextAlign.Center) }
+    onMessage: FieldStatusToneColors? = null,
+) = FieldButton(role, onClick, modifier, enabled, onMessage) { Text(label, textAlign = TextAlign.Center) }
 
 /** For a button that holds more than a label. */
 @Composable
@@ -73,16 +77,16 @@ fun FieldButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    contentColor: Color = Color.Unspecified,
+    onMessage: FieldStatusToneColors? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val colors = role.colorsIn(MaterialTheme.colorScheme)
+    val colors = onMessage?.let(role::colorsOn) ?: role.colorsIn(MaterialTheme.colorScheme)
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = FieldSpacing.minimumTouchTarget),
         enabled = enabled,
         shape = FieldButtonShape,
-        colors = materialColors(role, colors.copy(content = contentColor.takeOrElse { colors.content })),
+        colors = materialColors(role, colors),
         contentPadding = if (role == FieldButtonRole.MINOR) MinorButtonPadding else FilledButtonPadding,
         content = content,
     )
