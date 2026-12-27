@@ -70,7 +70,11 @@ pub enum DetectionState {
     NothingRecognised,
     /// Not yet a stop, but for a while no sound got through the stage that failed. While others
     /// get through now and then, a failure is not told: it would only flicker.
-    SoundsFailed { count: u32 },
+    SoundsFailed {
+        count: u32,
+        /// `None`: a moment ago, or not known.
+        last_failed_seconds_ago: Option<f64>,
+    },
     /// No fault is known, but no sound went through yet either.
     NothingExaminedYet,
     /// It worked when there was something to hear, which is long ago.
@@ -106,7 +110,13 @@ impl DetectionState {
             _ if health.failed_sounds_since_one_got_through > 0
                 && !is_recent(health.seconds_since_a_sound_got_through) =>
             {
-                Self::SoundsFailed { count: health.failed_sounds_since_one_got_through }
+                Self::SoundsFailed {
+                    count: health.failed_sounds_since_one_got_through,
+                    // An old failure must not read as a fault that goes on.
+                    last_failed_seconds_ago: health
+                        .seconds_since_last_failed_sound
+                        .filter(|seconds| !is_recent(Some(*seconds))),
+                }
             }
             _ if health.has_examined_a_sound == Some(false) => Self::NothingExaminedYet,
             _ if health.seconds_since_last_examined_sound.is_none() => match health.seconds_since_last_emission {
@@ -151,8 +161,15 @@ impl DetectionState {
             Self::Behind { seconds } => format!("{} behind", duration_text(*seconds)),
             Self::NoSensorOnline => "No sensor online".to_string(),
             Self::NothingRecognised => "Sounds heard, none recognised".to_string(),
-            Self::SoundsFailed { count: 1 } => "Processing failed for 1 sound".to_string(),
-            Self::SoundsFailed { count } => format!("Processing failed for {count} sounds"),
+            Self::SoundsFailed { count, last_failed_seconds_ago } => {
+                let ago = last_failed_seconds_ago.map(|seconds| format!("{} ago", duration_text(seconds)));
+                match (count, ago) {
+                    (1, None) => "Processing failed for 1 sound".to_string(),
+                    (1, Some(ago)) => format!("Processing failed for 1 sound, {ago}"),
+                    (_, None) => format!("Processing failed for {count} sounds"),
+                    (_, Some(ago)) => format!("Processing failed for {count} sounds, last {ago}"),
+                }
+            }
             Self::NoDetectionYet => "No detection yet".to_string(),
             Self::NoDetectionLately { seconds } => format!("Last detection {} ago", duration_text(*seconds)),
             Self::NothingExaminedYet => "No sounds processed yet".to_string(),
@@ -167,7 +184,7 @@ impl DetectionState {
             Self::Stopped { .. } => StatusTone::Danger,
             Self::Behind { .. } if self.is_far_behind() => StatusTone::Danger,
             Self::Behind { .. } => StatusTone::Warning,
-            Self::SoundsFailed { count } if *count >= FAILED_SOUNDS_WARNED_OF_FROM => StatusTone::Warning,
+            Self::SoundsFailed { count, .. } if *count >= FAILED_SOUNDS_WARNED_OF_FROM => StatusTone::Warning,
             Self::SoundsFailed { .. }
             | Self::NothingRecognised
             | Self::NothingExaminedYet
@@ -244,6 +261,10 @@ mod tests {
             serde_json::json!({"failed_sounds_since_one_got_through": count, "seconds_since_a_sound_got_through": got_through,
                 "has_examined_a_sound": got_through.is_some(), "seconds_since_last_examined_sound": got_through})
         };
+        let last_failed = |mut health: serde_json::Value, seconds: f64| {
+            health["seconds_since_last_failed_sound"] = seconds.into();
+            health
+        };
         let wind_a_moment_ago = |mut health: serde_json::Value| {
             health["seconds_since_last_examined_sound"] = 1.0.into();
             health["sounds_heard_none_recognised"] = true.into();
@@ -264,6 +285,9 @@ mod tests {
             (failed(1, Some(hour)), None, "Processing failed for 1 sound", Neutral),
             (failed(1, None), None, "Processing failed for 1 sound", Neutral),
             (wind_a_moment_ago(failed(5, Some(5.0 * hour))), None, "Processing failed for 5 sounds", Warning),
+            (last_failed(failed(1, Some(24.0 * hour)), 24.0 * hour), None, "Processing failed for 1 sound, 1 d ago", Neutral),
+            (last_failed(failed(9, Some(24.0 * hour)), 0.5 * hour), None, "Processing failed for 9 sounds, last 30 min ago", Warning),
+            (last_failed(failed(2, Some(2.0 * hour)), 20.0), None, "Processing failed for 2 sounds", Neutral),
             (failed(3, Some(20.0)), None, "Running", Ok),
             (serde_json::json!({"has_examined_a_sound": false}), None, "No sounds processed yet", Neutral),
             (emitted(None), None, "No detection yet", Neutral),

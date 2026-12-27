@@ -23,23 +23,23 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0E | done | checked |
 | 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
-| 1C | fixes in recheck | checked; its later fixes (a7bea54f3, 7a5902b9d, f008998e0) were not. The scroll fault was fixed in 1H's work and rechecked there |
-| 1D | fixes in recheck | checked; later fixes aa9b29127, b5b28e0f5 were not |
-| 1E | fixes in recheck | checked; later fixes 692671c9c, 199c0c785, c933354b4, b302731d0 were not |
-| 1F | fixes in recheck | rounds 4 and 5 (2dd370ce2..3160ef61b) |
+| 1C | done | rechecked in round 3 |
+| 1D | done | rechecked in round 3; `1D.spec.js` at 720×450 adapted to the phone layout by package 3 |
+| 1E | done | round 3 checked. Round 4: a merging crowd keeps the open or focused list. Limits: the list can lie under the side panels; a review by somebody else shows within 30 s |
+| 1F | done | rounds 8 and 9 checked (round 9 read by the lead). Limit: bursts that end with 13 or more successes are not reported |
 | 1G | done | checked |
-| 1H | fix round 6 | round 5 checked. Open: shutdown must not cut a write; trigger race at start-up. Known limit: a call relabelled into the filter while its time moves can be left out of the list being paged |
+| 1H | done | round 6 checked. Limits: a second Ctrl+C during saves does not end the server; a slow download reader holds the shutdown; the call relabelled while being paged, see 1H |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | fixes in recheck | checked; 51450919b was not |
+| 1L | done | rechecked |
 | 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
-| 2B | done | checked at c339fedd8, rounds 2 and 3 reviewed at 57b22485f; small round 4: focus after Back in the other lists |
+| 2B | done | round 4 checked. Alt+Left not verified |
 | 2C | fix round 3 | open: a hold press must not cancel an unconfirmed Stop; the browser must not hold a Stop back |
-| 2D | fixes in recheck | rechecked at a281bec00, all pass; d9ff7f124 was not. The lost tap after a fast drag also happens on a blank page in Chromium; not tried on a real phone |
+| 2D | done | round 5 checked; round 6: wording after lost answers. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
-| 2F | fix round 6 | rechecked at 53d9511d7 with 18 device tests. Open: a phone without the model must keep uncertain calls apart. Not verified: two phones, no doubles on the phone with real calls |
+| 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
 | 2G | in recheck | round 2 stacked: the newest request of a person wins |
 | 3 | in work | branch `ux/3` |
 | 4 | to check | branch `ux/4`, from 2F |
@@ -353,7 +353,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 | Module | Use |
 |---|---|
 | `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list. The summary's number is used only while a loaded list is known to be incomplete; before the list has loaded there is no number. |
-| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Failures are judged by the last results, not minutes (`stage_failure_watch.py`, table below). `failed_sounds_since_one_got_through` counts the failures at a stage until a sound gets through that stage; one that an earlier stage rejects does not count as that. `seconds_since_a_sound_got_through` is the age of that sound. Limits: `detection_health_*` (`detection_progress_settings.py`). `has_examined_a_sound` is null where the Rust sidecar examines them. `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
+| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Failures are judged by the last results, not minutes (`stage_failure_watch.py`, table below). `failed_sounds_since_one_got_through` counts the failures at a stage until a sound gets through that stage; one that an earlier stage rejects does not count as that. `seconds_since_a_sound_got_through` is the age of that sound, `seconds_since_last_failed_sound` that of the last failure. Limits: `detection_health_*` (`detection_progress_settings.py`). `has_examined_a_sound` is null where the Rust sidecar examines them. `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
 | `live_status/chips.rs` | `LiveStatusChips`, the same on the ribbon and the strip. |
 | `workspace/map_warning_banner.rs` | Warnings below the ribbon; none while all is well. A new feed goes in `WATCHED_FEEDS`. |
 | `api/polling.rs`, `feed_request.rs`, `feed_records.rs` | One loop per feed, 10 s timeout, never two requests of a feed at once. `read_records` keeps the good records and counts the odd ones (`FeedHealth.unreadable_record_count`). Limits in `live_feed_settings.rs`. |
@@ -372,7 +372,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 - Never before the failures have lasted `detection_health_stall_seconds` (60 s), which only matters with a sound every 3 s or faster.
 - Silence changes nothing. After a repair the report ends after at most 13 successes in a row, at every rate.
 - One rule: a likelihood ratio of the newest results against 40 % (begin) and against 70 % (end); at each change the results before it are forgotten.
-- A burst that ended before it was reported is dropped when the next failure comes more than half of `detection_health_stall_seconds` after the last one, with successes between.
+- A burst that was followed by 8 or more successes in a row before it was reported looks repaired: later failures are reported only when they are half the evidence themselves (9 in a row). Traffic in bursts that each end with a few successes counts like any other.
 - Not possible together: "never at 40 %" and "100 % is reported after 4 sounds at one an hour". A stage that fails at 40 % has 4 failures in a row about every 60 sounds. So 4 failures are no stop, but the chip tells them.
 
 **What the Detection chip says** (`live_status/detection_state.rs`; the first row that is true counts). "Got through" means through the stage that failed.
@@ -386,6 +386,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 | No sensor online | "No sensor online" | warning |
 | 4 or more sounds failed and none got through for 5 min | "Processing failed for 4 sounds" | warning |
 | 1 to 3 sounds failed and none got through for 5 min | "Processing failed for 1 sound" | neutral |
+| The same two, when the last failure is over 5 min ago (a late stage may be reached seldom) | "Processing failed for 1 sound, 1 d ago" / "… for 9 sounds, last 30 min ago" | as above |
 | Some failed, but one got through in the last 5 min | as if none had failed: single failures at a busy site do not flicker | |
 | Nothing examined since the start | "No sounds processed yet" | neutral |
 | Not known what is examined (Rust backend): no detection yet / last one over 5 min ago / newer | "No detection yet" / "Last detection 2 h ago" / "Running" | neutral / neutral / ok |

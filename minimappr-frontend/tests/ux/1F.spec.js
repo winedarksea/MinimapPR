@@ -124,17 +124,33 @@ test("nothing reads as none or zero when nothing ever loaded", async ({ page, op
   await expect(page.getByText(/^(No (alerts|open alerts|active|recent|detections|nodes)|None\b|0$)/).filter({ visible: true })).toHaveCount(0);
 });
 
+/** The page's time limit of a request waits until `window.letLimitPass()`, however slow the machine is. */
+async function holdRequestLimit(page) {
+  await page.addInitScript((limitMs) => {
+    const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = window;
+    const held = new Map();
+    window.setTimeout = (callback, delayMs, ...values) => {
+      if (delayMs !== limitMs) return realSetTimeout(callback, delayMs, ...values);
+      const id = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
+      held.set(id, () => callback(...values));
+      return id;
+    };
+    window.clearTimeout = (id) => { if (!held.delete(Number(id))) realClearTimeout(id); };
+    window.letLimitPass = () => { for (const [id, callback] of [...held]) { held.delete(id); callback(); } };
+  }, 10_000);
+}
+
 test("while loading nothing reads as none", async ({ page, open, api }) => {
-  // Shorter than the time limit of a request, after which a feed counts as failing.
-  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 9000 });
+  // Longer than the test: after the time limit of a request a feed counts as failing.
+  for (const feed of EVERY_FEED) api.override(feed, { ...BUSY, delayMs: 280_000 });
+  await holdRequestLimit(page);
   await open("/cop");
   await expect(valueOf(chip(page, "Online"))).toHaveText("Loading…");
-  // At once: one after the other they outlast the delay on a busy machine.
-  await Promise.all([
-    ...["Open alerts", "Tracks", "Detection"].map((label) => expect(valueOf(chip(page, label))).toHaveText("Loading…")),
-    expect(headingButton(page, "Alerts")).toContainText("Loading…"),
-    expect(warnings(page).locator(".map-warning")).toHaveCount(0),
-  ]);
+  for (const label of ["Open alerts", "Tracks", "Detection"]) {
+    await expect(valueOf(chip(page, label))).toHaveText("Loading…");
+  }
+  await expect(headingButton(page, "Alerts")).toContainText("Loading…");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
 });
 
 test("a server that does not report the detection state is not called fine", async ({ page, open, scene }) => {
@@ -207,19 +223,8 @@ test("handled alerts that failed to load are not reported as none", async ({ pag
 test("one hung feed holds back no other, is not asked twice, and is soon called failing", async ({ page, open, api }) => {
   test.setTimeout(300_000);
   api.override("GET /api/v1/detections", { json: [], delayMs: 280_000 });
-  // A slow machine may need longer than the page's limit for a few polls, so the limit waits for the test.
-  await page.addInitScript((limitMs) => {
-    const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = window;
-    const held = new Map();
-    window.setTimeout = (callback, delayMs, ...values) => {
-      if (delayMs !== limitMs) return realSetTimeout(callback, delayMs, ...values);
-      const id = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
-      held.set(id, () => callback(...values));
-      return id;
-    };
-    window.clearTimeout = (id) => { if (!held.delete(Number(id))) realClearTimeout(id); };
-    window.letLimitPass = () => { for (const [id, callback] of [...held]) { held.delete(id); callback(); } };
-  }, 10_000);
+  // A slow machine may need longer than the page's limit for a few polls.
+  await holdRequestLimit(page);
   await open("/cop");
   await expect(valueOf(chip(page, "Online"))).toHaveText("2", { timeout: 60_000 });
   for (const feed of ["nodes", "tracks", "cop/status"]) {
@@ -304,6 +309,8 @@ test("a sound that failed is told, not the age of an older one, and early reject
   await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
   show(5, { seconds_since_last_examined_sound: 1, sounds_heard_none_recognised: true });
   await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 5 sounds");
+  show(1, { seconds_since_last_examined_sound: 1, seconds_since_last_failed_sound: 86_400 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 1 sound, 1 d ago");
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
 });
 

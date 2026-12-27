@@ -27,6 +27,7 @@
   "seconds_since_a_sound_got_through": null,
   "seconds_since_last_emission": null,
   "seconds_since_last_examined_sound": null,
+  "seconds_since_last_failed_sound": null,
   "seconds_since_last_trigger": null,
   "seconds_since_stop_began": null,
   "sounds_heard_none_recognised": false
