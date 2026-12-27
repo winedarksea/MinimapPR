@@ -49,7 +49,11 @@ test("the page joins a session hosted by the phone app, whose peer id is its own
   await expect(page.getByTestId("session-key-state")).toHaveText("installed", soon);
   await phone.line(/ADMITTED \d+/, RELAY_STEP_TIMEOUT_MILLISECONDS);
   await expect(page.getByTestId("connection-badge")).toHaveText("Relay online");
-  await expect(page.getByTestId("group-coverage")).toContainText("does not exchange calls with the phone app");
+  await expect(page.getByTestId("group-coverage")).toContainText("does not share identified sounds with the phone app");
+  await expect(page.getByTestId("group-coverage")).toContainText("The host uses the phone app", soon);
+  // And the app knows that a browser joined, so it does not wait for it.
+  const [, browserPeerId] = await phone.line(/BROWSER (\d+)/, RELAY_STEP_TIMEOUT_MILLISECONDS);
+  expect(Number(browserPeerId)).not.toBe(Number(hostPeerId));
   await sendHeartbeat(page);
   await expect(page.getByTestId("relay-log")).toContainText("sent sealed Heartbeat");
 
@@ -64,7 +68,7 @@ test("a phone app that joins this page's session is not said to exchange calls",
   await phone.line(/LINK_READY true/, RELAY_STEP_TIMEOUT_MILLISECONDS);
   const coverage = page.getByTestId("group-coverage");
   await expect(coverage).toContainText("1 phone has joined with the phone app", soon);
-  await expect(coverage).toContainText("does not exchange calls with the phone app");
+  await expect(coverage).toContainText("does not share identified sounds with the phone app");
   await expect(coverage).not.toContainText("You get");
   await openDiagnostics(page);
   await expect(page.getByTestId("relay-peer-count")).toHaveText("0");

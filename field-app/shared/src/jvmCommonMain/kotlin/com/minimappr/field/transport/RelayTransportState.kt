@@ -18,6 +18,8 @@ data class RelayTransportState(
     val hostPresent: Boolean = false,
     /** Peers announced by the relay since this socket's welcome (other than us). */
     val connectedPeerIds: Set<UInt> = emptySet(),
+    /** Host: peers that have the web page open. Kept when one drops: its peer id stays its own. */
+    val browserPeerIds: Set<UInt> = emptySet(),
     val joinerAdmission: RelayJoinerAdmission =
         if (isHost) RelayJoinerAdmission.NOT_APPLICABLE else RelayJoinerAdmission.AWAITING_HOST,
     val reconnectAttempts: Long = 0,
@@ -25,7 +27,12 @@ data class RelayTransportState(
     val relaySessionCapReached: Boolean = false,
     /** Last socket/upgrade error or relay frame rejection, for diagnostics. */
     val lastError: String? = null,
-)
+) {
+    val connectedBrowserCount: Int get() = connectedPeerIds.count { it in browserPeerIds }
+
+    /** Peers that run the app. */
+    val connectedPhoneCount: Int get() = connectedPeerIds.size - connectedBrowserCount
+}
 
 /** What the host shows for its current join code (plan appendix `HostJoinCodeDisplay`). */
 data class RelayHostJoinCodeDisplay(

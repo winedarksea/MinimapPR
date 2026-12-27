@@ -85,6 +85,13 @@ sealed interface SessionEntryFailure {
         override val userFacingExplanation get() = "Couldn't connect to the host. Check you're both on the same $WI_FI or hotspot."
     }
 
+    /** Join by code: the host accepted the code, then never took this phone into the session. */
+    data object RelayHostGaveNoAnswer : SessionEntryFailure {
+        override val wireName = "relay_host_gave_no_answer"
+        override val userFacingExplanation =
+            "The code is right, but the host doesn't answer. If the host uses the web page, this app can't join it yet: host from the app on one of the phones."
+    }
+
     /** The host runs another wire protocol and refuses the join. */
     data object NeedsAppUpdate : SessionEntryFailure {
         override val wireName = "needs_app_update"

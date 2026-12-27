@@ -60,6 +60,7 @@ from minimappr.core.preprocessing import NodePreprocessorFactory
 from minimappr.core.ingest_reported_position_fix import IngestReportedPositionFixStage
 from minimappr.core.reported_position_fix import ReportedPositionFix, ReportedPositionFixPolicy
 from minimappr.core.site_origin import node_has_trusted_gps_position
+from minimappr.core.unusable_packet_time import UnusablePacketTimes
 from minimappr.interfaces import AudioPreprocessor, StorageBackend
 from minimappr.models import (
     EnvironmentSampleIn,
@@ -312,6 +313,7 @@ class IngestProcessor:
         self._seq_gap_warning_interval_seconds = 10.0
         self._unknown_capability_warning_node_ids: set[str] = set()
         self._ingest_health = IngestHealthClassifier()
+        self._unusable_packet_times = UnusablePacketTimes()
         # Set by the runtime when the site origin is still un-anchored; see
         # set_site_origin_anchor(). None once the site has a real origin.
         self._site_origin_anchor: SiteOriginAnchorCallback | None = None
@@ -537,6 +539,12 @@ class IngestProcessor:
         clock_trust_received_ns = (
             self.clock_trust_receipt_ns() if self.clock_trust_receipt_ns is not None else server_received_ns
         )
+        # The packet's own start identifies a retransmit; its receipt would not.
+        sent_start_time_ns = frame.start_time_ns
+        request_timed_by_receipt = self._unusable_packet_times.timed_by_receipt(request, clock_trust_received_ns)
+        packet_time_unusable = request_timed_by_receipt is not None
+        if request_timed_by_receipt is not None:
+            request, frame = request_timed_by_receipt, request_timed_by_receipt.frame
         runtime = await self._registry.upsert(
             normalized_node,
             server_received_ns,
@@ -605,6 +613,7 @@ class IngestProcessor:
             # debug audio while waiting for a real NTP/GPS discipline source.
             allow_receipt_time_fallback="gps_optional" in normalized_node.capabilities,
         )
+        buffer_uses_receipt_time = buffer_uses_receipt_time or packet_time_unusable
 
         # Reserve before writing frame-derived metadata. A replay must not leave
         # duplicate observation provenance even though it is excluded from audio.
@@ -614,7 +623,7 @@ class IngestProcessor:
             source_type=frame.source_type,
             start_sample_index=frame.start_sample_index,
             end_sample_index=frame.end_sample_index,
-            start_time_ns=frame.start_time_ns,
+            start_time_ns=sent_start_time_ns,
             frame_sequence=frame.sequence,
         )
         # False only once the original committed: a retransmit racing an
@@ -800,7 +809,8 @@ class IngestProcessor:
                 frame.time_quality,
                 frame.timing_diagnostics,
                 measured_timeline_residual_seconds,
-                cross_node_timing_untrusted=cross_node_timing_untrusted(
+                cross_node_timing_untrusted=packet_time_unusable
+                or cross_node_timing_untrusted(
                     time_quality=frame.time_quality,
                     frame_start_time_ns=frame.start_time_ns,
                     server_received_ns=clock_trust_received_ns,

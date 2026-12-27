@@ -112,6 +112,14 @@
 }
 .play-btn:hover { color: var(--md-sys-color-on-surface); }
 
+/* The buttons of one call in a table cell. */
+.call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+}
+
 /* ═══ Track / detection age staleness ══════════════════════════ */
 .age-fresh   { color: var(--mmp-sys-color-ok);   font-family: var(--md-sys-typescale-mono); font-variant-numeric: tabular-nums; font-size: var(--md-sys-typescale-label-small-size); font-weight: 700; }
 .age-stale   { color: var(--mmp-sys-color-warn);  font-family: var(--md-sys-typescale-mono); font-variant-numeric: tabular-nums; font-size: var(--md-sys-typescale-label-small-size); font-weight: 700; }

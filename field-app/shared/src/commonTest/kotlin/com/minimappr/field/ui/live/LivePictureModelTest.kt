@@ -50,7 +50,7 @@ class LivePictureModelTest {
         fun direction(degrees: Double, nearer: UInt?) = p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null), configuration)
         assertEquals(LiveDirectionText("nearer Sam's phone than this one, either side of the line", "40° off the line, ±3°"), direction(40.0, partnerId))
         assertEquals(LiveDirectionText("nearer this phone than Sam's phone, either side of the line", "30° off the line, ±3°"), direction(150.0, selfId))
-        assertEquals(LiveDirectionText("about as near to Sam's phone as to this one, either side of the line", "90° off the line, ±3°"), direction(90.0, null))
+        assertEquals(LiveDirectionText("roughly as near to Sam's phone as to this one, either side of the line", "90° off the line, ±3°"), direction(90.0, null))
         // At or below the along-the-line threshold there are no two sides.
         assertEquals("at or beyond Sam's phone, straight along the line from this one", direction(4.0, partnerId).words)
         assertEquals("at or beyond this phone, straight along the line from Sam's phone", direction(178.0, selfId).words)
@@ -66,7 +66,7 @@ class LivePictureModelTest {
             p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null, nodeA = thirdId, nodeB = partnerId), configuration).words
         assertEquals("nearer Sam's phone than Pixel 3a, either side of the line", words(40.0, partnerId))
         assertEquals("at or beyond Pixel 3a, straight along the line from Sam's phone", words(178.0, thirdId))
-        assertEquals("about as near to Pixel 3a as to Sam's phone, either side of the line", words(90.0, null))
+        assertEquals("roughly as near to Pixel 3a as to Sam's phone, either side of the line", words(90.0, null))
     }
 
     @Test

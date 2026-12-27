@@ -11,15 +11,20 @@ mod field_message_builders;
 mod field_results;
 mod field_signals;
 mod group_coverage;
+mod heard_age;
 mod join_code_state;
 mod joiner_key_exchange;
+mod page_announcement;
 mod peer_detection_check;
+mod phone_names;
 mod relay_message_presenter;
 mod relay_message_receiver;
 mod results_feed;
 mod results_panel;
+mod session_notice;
 mod session_phase;
 mod slow_model_load;
+mod sounds_underway;
 mod stage1_capture_pipeline;
 
 // The relay's browser adapter exists only on wasm32. Everything above also
@@ -30,6 +35,8 @@ mod capture_controller;
 mod field_panels;
 #[cfg(target_arch = "wasm32")]
 mod host_join_code;
+#[cfg(target_arch = "wasm32")]
+mod relay_entry_support;
 #[cfg(target_arch = "wasm32")]
 mod relay_session_controller;
 #[cfg(target_arch = "wasm32")]
@@ -67,6 +74,7 @@ pub fn FieldApp() -> impl IntoView {
                 <h1>"MinimapPR Field"</h1>
                 <session_panel::ConnectionBadge />
             </header>
+            <session_panel::SessionNotice />
             <field_panels::IdentificationProblemPanel />
             <field_panels::SlowModelLoadNotice />
             <field_panels::ListeningPanel />

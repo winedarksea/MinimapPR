@@ -15,10 +15,13 @@ leave rows pointing at audio that no longer exists.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from minimappr.cleanup_policy import CleanupPolicy
+from minimappr.cleanup_steps import FAILED_TABLES_KEY, describe_error
 from minimappr.storage.alert_action_store import expired_alert_actions
 from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.detection_owned_files import (
@@ -27,12 +30,16 @@ from minimappr.storage.detection_owned_files import (
     unlink_file_paths,
 )
 from minimappr.storage.policy_retention_pass import (
+    MANAGED_FILE_TABLES,
     NANOSECONDS_PER_SECOND,
     PROTECTED_RETENTION_TIERS,
     PolicyRetentionPassMixin,
+    ids_kept_by_operator,
 )
 from minimappr.storage.retention_batching import RETENTION_BATCHES
 from minimappr.storage.retention_write_batch import run_to_completion
+
+logger = logging.getLogger(__name__)
 
 # (summary key, table, age predicate on one ``?`` threshold)
 _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
@@ -56,6 +63,9 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
 )
 # Deleting these rows also deletes files.
 _TABLES_OWNING_FILES = frozenset({"detections", "large_artifacts"})
+# Summary keys of rows that hold protected audio or decide about it: an alert owns its
+# evidence and lengthens its detection's life, a track can name an artifact's label.
+ROWS_A_POLICY_CAN_PROTECT = frozenset({"detections", "large_artifacts", "alerts", "alert_actions", "dropped_tracks"})
 # Path parameters per reference lookup; four lookups per chunk stay far below
 # SQLite's bound-parameter limit.
 _REFERENCED_PATH_QUERY_CHUNK = 500
@@ -252,19 +262,48 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         outcome = await self._unlink_released_paths(paths, decided_at_wall_clock_ns=decided_at_wall_clock_ns)
         return max(0, cursor.rowcount), outcome.delete_errors
 
+    async def _expired_row_ids_not_kept(
+        self, table: str, where_sql: str, params: tuple[Any, ...], policy: CleanupPolicy, now_ns: int
+    ) -> AsyncIterator[list[str]]:
+        """Pages of expired rows, without those whose file the operator's policy still keeps."""
+        rows = await self.fetch_between_batches(f"SELECT id FROM {table} WHERE {where_sql}", params)
+        expired_ids = [str(row["id"]) for row in rows]
+        managed = MANAGED_FILE_TABLES[table]
+        page_rows = RETENTION_BATCHES.policy_rows_per_batch
+        for start in range(0, len(expired_ids), page_rows):
+            page = expired_ids[start : start + page_rows]
+            inputs = await self.fetch_between_batches(managed.inputs_of_rows_sql(len(page)), tuple(page))
+            kept = await asyncio.to_thread(ids_kept_by_operator, inputs, managed, policy, now_ns)
+            if table == "detections":
+                # A kept artifact takes its label from its detection; without it no rule would match any more.
+                artifacts = MANAGED_FILE_TABLES["large_artifacts"]
+                inputs = await self.fetch_between_batches(
+                    artifacts.inputs_of_rows_sql(len(page), id_column="la.source_detection_id"), tuple(page)
+                )
+                kept |= await asyncio.to_thread(
+                    ids_kept_by_operator, inputs, artifacts, policy, now_ns, id_name="source_detection_id"
+                )
+            yield [row_id for row_id in page if row_id not in kept]
+
     async def cleanup_retention(
         self,
         *,
         now_ns: int,
         tier_ttls_seconds: dict[str, int],
         operational_ttls_seconds: dict[str, int] | None = None,
+        policy: CleanupPolicy | None = None,
+        held_back_rows: frozenset[str] = frozenset(),
         dry_run: bool = False,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         """Age out rows per tier and per operational table.
+
+        Rows whose file a rule in the operator's ``policy`` still keeps stay, and so do all
+        of ``held_back_rows`` (summary keys). A table that fails is named under
+        ``failed_tables``; the ones after it are still cleaned.
 
         ``dry_run`` counts the rows (and nothing else) a real run would delete.
         """
-        summary = {
+        summary: dict[str, Any] = {
             "observations": 0,
             "detections": 0,
             "pings": 0,
@@ -283,8 +322,30 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         }
         operational_ttls = operational_ttls_seconds or {}
 
+        failed_tables: dict[str, str] = {}
+
         async def expire_rows(key: str, table: str, where_sql: str, params: tuple[Any, ...]) -> None:
-            if dry_run:
+            if key in held_back_rows:
+                return
+            try:
+                await delete_or_count_rows(key, table, where_sql, params)
+            except Exception as error:  # noqa: BLE001 - the tables after it must still be cleaned
+                logger.exception("Row retention failed for %s, the other tables go on", key)
+                failed_tables[key] = describe_error(error)
+
+        async def delete_or_count_rows(key: str, table: str, where_sql: str, params: tuple[Any, ...]) -> None:
+            if table in _TABLES_OWNING_FILES and policy is not None and policy.operator_may_keep_files:
+                async for row_ids in self._expired_row_ids_not_kept(table, where_sql, params, policy, now_ns):
+                    if dry_run:
+                        summary[key] += len(row_ids)
+                    elif row_ids:
+                        still_expired_sql = f"id IN ({','.join('?' * len(row_ids))}) AND {where_sql}"
+                        rows_deleted, delete_errors = await self._delete_rows_and_owned_files(
+                            table, still_expired_sql, (*row_ids, *params)
+                        )
+                        summary[key] += rows_deleted
+                        summary["file_delete_errors"] += delete_errors
+            elif dry_run:
                 summary[key] += await self._count_rows(table, where_sql, params)
             elif table in _TABLES_OWNING_FILES:
                 rows_deleted, delete_errors = await self._delete_rows_and_owned_files(table, where_sql, params)
@@ -318,4 +379,6 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
         # After the alerts, so the actions of those just deleted go too.
         where_sql, cutoffs_ns = expired_alert_actions(now_ns=now_ns, operational_ttls_seconds=operational_ttls)
         await expire_rows("alert_actions", "alert_actions", where_sql, cutoffs_ns)
+        if failed_tables:
+            summary[FAILED_TABLES_KEY] = failed_tables
         return summary

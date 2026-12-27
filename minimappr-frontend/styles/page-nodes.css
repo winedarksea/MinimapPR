@@ -254,7 +254,7 @@
 
 .node-detail-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 12px;
   align-items: start;
 }
@@ -384,10 +384,13 @@
 .node-checkbox,
 .node-inline-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: var(--md-sys-typescale-label-medium-size);
 }
+/* Large buttons on phones have a least width of their own, so they would shrink below their text. */
+.node-inline-field button { flex: none; }
 .node-inline-field input { width: 110px; }
 .node-inline-field :is(input, select) {
   padding: 4px 6px;

@@ -60,7 +60,7 @@ private fun FieldSessionPicture.coupleDirectionWords(bearing: FieldPictureCouple
         fromStraightOutDegrees + spreadDegrees <= configuration.asNearMaximumDegreesFromStraightOut -> {
             // The same words whichever phone the noise makes the nearer one.
             val (first, second) = if (bearing.nodeA == ownNodeId) bearing.nodeB to bearing.nodeA else bearing.nodeA to bearing.nodeB
-            "about as near to ${phoneName(first)} as to ${phoneNameSecond(second)}, $EITHER_SIDE"
+            "roughly as near to ${phoneName(first)} as to ${phoneNameSecond(second)}, $EITHER_SIDE"
         }
         else -> null
     }

@@ -33,13 +33,8 @@ class ReolinkMovementConfig:
     # Tilt 460 is taken as straight up (90 degrees). Good enough for click-to-center;
     # calibration measures it.
     zenith_tilt_counts: int = 460
-    # Holding "up" ends this many seconds of travel below the top: one position
-    # read, the wait for the next one, and the Stop.
-    hold_up_reaction_seconds: float = 0.7
     # A move in progress already reads the position; status reuses reads this fresh.
     status_reuse_seconds: float = 0.6
-    # A read slower than this ends an upward hold, before the motor reaches the top.
-    hold_up_read_limit_seconds: float = 0.4
     hold_check_seconds: float = 0.05
     # An unanswered start may already turn the motor, so a hold does not wait longer for it.
     # Answers normally take 0.2 to 0.45 s.

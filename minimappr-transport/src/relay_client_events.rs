@@ -37,6 +37,11 @@ pub enum RelayClientEvent {
         sender: NodeId,
         envelope: Vec<u8>,
     },
+    /// Tunnelled lane: the sender speaks `FieldMessage` frames, which only the
+    /// Field web page does. That lane cannot read or answer them.
+    FieldMessagePeerHeard {
+        sender: NodeId,
+    },
     /// Authenticated message of a kind this build does not know.
     UnknownMessageKindReceived {
         sender: NodeId,

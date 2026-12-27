@@ -1,5 +1,5 @@
 // Settings forms: only a readable number is ever sent, a blank is never 0, and typing survives
-// polls, live events and refusals. Inputs are found by their visible label, not by their type.
+// polls, live events and refusals. Inputs are found by their visible label or key, not by their type.
 const { expect, test } = require("./support/harness");
 const { SCENE_NOW_NS } = require("./support/scene");
 
@@ -65,7 +65,7 @@ test.beforeEach(async ({ api, scene }) => {
 const FORMS = {
   "config panel": {
     address: "/settings/config",
-    input: (page) => field(configGroup(page, "Audio & Trigger"), ".config-field", "Highpass (Hz)"),
+    input: (page) => field(configGroup(page, "Audio & Trigger"), ".config-field", "audio_highpass_hz"),
     save: (page) => configGroup(page, "Audio & Trigger").locator(".btn-save"),
     route: "PATCH /api/v1/config", sent: (body) => body.audio_highpass_hz, exact: ["0", "41.80"],
   },
@@ -292,8 +292,8 @@ test("camera calibration takes only readable coordinates", async ({ page, open, 
 
 test("one saved config group leaves the draft of another", async ({ page, open, api, live, scene }) => {
   await open("/settings/config");
-  const highpass = field(configGroup(page, "Audio & Trigger"), ".config-field", "Highpass (Hz)");
-  const bandMin = field(configGroup(page, "Localization"), ".config-field", "Band Min (Hz)");
+  const highpass = field(configGroup(page, "Audio & Trigger"), ".config-field", "audio_highpass_hz");
+  const bandMin = field(configGroup(page, "Localization"), ".config-field", "localization_band_min_hz");
   await type(highpass, "75");
   await type(bandMin, "333");
   await configGroup(page, "Audio & Trigger").locator(".btn-save").click();
@@ -337,11 +337,11 @@ test("restart required stays until the server has restarted", async ({ page, ope
   });
   await open("/settings/config");
   const notice = page.getByText(/restart required/i);
-  await type(field(configGroup(page, "Tracking & Fusion"), ".config-field", "Fusion Workers"), "3");
+  await type(field(configGroup(page, "Tracking & Fusion"), ".config-field", "fusion_worker_count"), "3");
   await configGroup(page, "Tracking & Fusion").locator(".btn-save").click();
   await expect(notice).toContainText("fusion_worker_count");
 
-  await type(field(configGroup(page, "Audio & Trigger"), ".config-field", "Highpass (Hz)"), "75");
+  await type(field(configGroup(page, "Audio & Trigger"), ".config-field", "audio_highpass_hz"), "75");
   await configGroup(page, "Audio & Trigger").locator(".btn-save").click();
   await expect.poll(() => api.requestsTo("PATCH /api/v1/config").length).toBe(2);
   await page.getByRole("link", { name: "Rules", exact: true }).click();
@@ -392,9 +392,9 @@ test("a typed broker password is sent as typed; an untouched one is not sent", a
 test("more fusion workers than the server takes are not sent", async ({ page, open, api }) => {
   await open("/settings/config");
   const group = configGroup(page, "Tracking & Fusion");
-  await type(field(group, ".config-field", "Fusion Workers"), "5000000000");
+  await type(field(group, ".config-field", "fusion_worker_count"), "5000000000");
   await group.locator(".btn-save").click();
-  await expect(group.getByRole("alert").filter({ hasText: /^Not saved\. Fusion Workers/ })).toBeVisible();
+  await expect(group.getByRole("alert").filter({ hasText: /^Not saved\. Sounds processed at the same time/ })).toBeVisible();
   await page.goto("/settings/integrations");
   await type(field(page, ".settings-field-row", "Detection off delay"), "5000000000");
   await FORMS["Home Assistant"].save(page).click();
@@ -407,7 +407,7 @@ test("a stored number beyond the limits can be corrected on its page", async ({ 
   scene.config.hass.detection_off_delay_seconds = 5000000000;
   await open("/settings/config");
   const group = configGroup(page, "Tracking & Fusion");
-  const workers = field(group, ".config-field", "Fusion Workers");
+  const workers = field(group, ".config-field", "fusion_worker_count");
   await expect(workers).toHaveValue("5000000000");
   await type(workers, "2");
   await group.locator(".btn-save").click();

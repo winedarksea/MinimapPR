@@ -46,7 +46,7 @@ fun liveStatusBarModel(serviceStatus: FieldServiceStatus): LiveStatusBarModel {
         serviceStatus.serviceState == FieldCaptureServiceState.STARTING -> LiveUserFacingText.STARTING_TITLE
         else -> LiveUserFacingText.LISTENING
     }
-    val phones = if (solo) LiveUserFacingText.SOLO else session?.let { LiveUserFacingText.phonesConnected(it.transport.connectedPeerCount) }
+    val phones = if (solo) LiveUserFacingText.SOLO else session?.let { LiveUserFacingText.phonesAndBrowsersConnected(it.transport.connectedPeerCount, it.transport.connectedBrowserCount) }
     return LiveStatusBarModel(state, phones)
 }
 

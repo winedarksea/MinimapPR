@@ -1,6 +1,5 @@
 package com.minimappr.field.android
 
-import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.PowerManager
@@ -45,18 +44,21 @@ private const val SAVED_LAUNCH_IS_ATTENDED_KEY = "field_launch_is_attended"
 private const val SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY = "field_launch_awaiting_focus_extras"
 
 /**
- * Hosts the shared Compose UI, owns the permission flow, and forwards
- * launch-intent extras (`am start --es mode ...`, the laptop script
- * contract) to the foreground service, which must start while we are
- * visible. Also runs the NSD browser behind Join's session list.
+ * Hosts the shared Compose UI, owns the permission flow, and starts the
+ * foreground service, which must happen while we are visible. Also runs the
+ * NSD browser behind Join's session list.
+ *
+ * Exported for the launcher, so any app can start it with any extras: it
+ * reads nothing from its intent (LaunchRequestSourceTest). Laptop scripts
+ * start runs through the debug source set's `ScriptLaunchActivity`.
  *
  * Process services: the settings and model stores are opened once per
  * process ([FieldProcessStoreHolder]); the content is set once they are, so
  * every UI-started run is built from the saved settings. Script launches
  * (extras) never wait for them and never read them.
  */
-class FieldMainActivity : ComponentActivity() {
-    private val appConfiguration = FieldAppConfiguration()
+open class FieldMainActivity : ComponentActivity() {
+    internal val appConfiguration = FieldAppConfiguration()
     private val discoveredHosts = MutableStateFlow<List<DiscoveredFieldHost>>(emptyList())
     private var processStores: FieldProcessStores? = null
     private var hostBrowser: AndroidNsdHostBrowser? = null
@@ -116,7 +118,6 @@ class FieldMainActivity : ComponentActivity() {
         val currentEntryState = entryState.withoutAbandonedPermissionWait(aStartIsWaiting)
         // Only on a change: a running service publishes to the board from its own threads.
         if (currentEntryState != entryState) FieldSessionEntryBoard.publish(currentEntryState)
-        if (savedInstanceState == null) handleLaunchIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -127,13 +128,11 @@ class FieldMainActivity : ComponentActivity() {
         launchAwaitingFocus?.let { outState.putBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY, it.toExtras()) }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleLaunchIntent(intent)
-    }
-
-    private fun handleLaunchIntent(intent: Intent?) {
-        val request = parseFieldLaunchRequest(intent?.extras, appConfiguration) ?: return
+    /**
+     * A start nobody at the phone asked for. Not called in release builds: only the debug
+     * source set's `ScriptLaunchActivity`, which the system opens for `adb shell` alone, does.
+     */
+    internal fun startUnattended(request: FieldLaunchRequest) {
         // Script launches often hit a dozing phone, and a microphone FGS may
         // only start while we are really visible ("top sleeping" is refused):
         // show over the keyguard, wake the screen, start on window focus.

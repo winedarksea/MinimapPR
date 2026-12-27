@@ -24,7 +24,7 @@ use super::field_configuration::*;
 use super::field_message_builders::build_detection_event;
 use super::field_results::{FieldResult, ResultSource};
 use super::field_signals::{FieldSignals, IdentificationProblem, LatestClassification};
-use super::relay_session_controller::{local_peer_id, send_sealed_message};
+use super::relay_session_controller::{local_peer_id, share_detection};
 use super::results_feed::list_result;
 use super::slow_model_load::slow_model_load_text;
 use super::stage1_capture_pipeline::{ClassificationWindow, Stage1CapturePipeline};
@@ -128,6 +128,7 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
         requested_sample_rate_hz: REQUESTED_CAPTURE_SAMPLE_RATE_HZ,
         chunk_sample_count: WORKLET_CHUNK_SAMPLE_COUNT,
         worklet_url: WORKLET_MODULE_URL.to_string(),
+        start_timeout_milliseconds: MICROPHONE_START_TIMEOUT_MILLISECONDS,
     };
     match start_capture(&options, &on_chunk).await {
         Ok(settings) => {
@@ -321,8 +322,6 @@ async fn classify_window(
     }
     if let Some(peer_id) = local_peer_id() {
         let message = build_detection_event(peer_id, sequence, &window, &classification);
-        if let Err(error) = send_sealed_message(&message) {
-            signals.log_relay(format!("detection not sent: {error}"));
-        }
+        share_detection(&message, signals);
     }
 }

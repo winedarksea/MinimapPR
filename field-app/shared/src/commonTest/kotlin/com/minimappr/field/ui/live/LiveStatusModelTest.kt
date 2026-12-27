@@ -1,5 +1,7 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureEntity
 import com.minimappr.field.ffi.FieldPictureIsland
@@ -121,6 +123,29 @@ class LiveStatusModelTest {
         assertEquals("3 phones placed — ready to locate sounds.", headline(statusPicture(), connectedPeerCount = 1, isHost = false))
         val unplaced = statusPicture(nodes = listOf(node(selfId, true, null), node(partnerId, false, null), node(thirdId, false, null)))
         assertEquals("Listening. Syncing with 1 other phone…", headline(unplaced, connectedPeerCount = 1))
+    }
+
+    /** A web page that joined by code: nothing is ever synced or shared with it. */
+    @Test
+    fun aConnectedBrowserIsNamedAndNeverCountedAsAPhone() {
+        fun hosting(phones: Int, browsers: Int) = FieldSessionStatus(
+            isHost = true, picture = statusPicture(nodes = listOf(node(selfId, true, null))),
+            transport = FieldLanTransportCounters(connectedPeerCount = phones, connectedBrowserCount = browsers),
+        )
+        fun line(session: FieldSessionStatus) = liveStatusLine(session, sceneOf(session.picture!!), solo = false)
+        fun chips(session: FieldSessionStatus) = liveProblemChips(session, classifier = null, solo = false)
+        fun count(session: FieldSessionStatus) = liveStatusBarModel(FieldServiceStatus(mode = FieldServiceMode.SESSION, session = session)).phonesText
+
+        val browserOnly = hosting(phones = 0, browsers = 1)
+        assertEquals("1 browser connected", count(browserOnly))
+        assertEquals("Listening. Waiting for phones to join.", line(browserOnly))
+        assertEquals(listOf("A browser is connected. No sounds are shared with it"), chips(browserOnly).map { it.label })
+
+        val both = hosting(phones = 1, browsers = 2)
+        assertEquals("1 phone and 2 browsers connected", count(both))
+        assertEquals("Listening. Syncing with 1 other phone…", line(both))
+        assertEquals(listOf(LiveProblemKind.BROWSER_CONNECTED), chips(both).map { it.kind })
+        assertEquals("2 phones connected", count(hosting(phones = 2, browsers = 0)))
     }
 
     @Test

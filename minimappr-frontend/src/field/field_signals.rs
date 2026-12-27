@@ -11,6 +11,8 @@ use super::field_configuration::RELAY_MESSAGE_LOG_CAPACITY;
 use super::field_results::FieldResultList;
 use super::group_coverage::GroupMembers;
 use super::join_code_state::JoinCodeState;
+use super::phone_names::PhoneNumbers;
+use super::session_notice::UnsentSounds;
 use super::session_phase::SessionPhase;
 
 /// Why calls are not being identified now.
@@ -24,7 +26,7 @@ impl IdentificationProblem {
     pub fn text(&self) -> String {
         match self {
             Self::ModelUnavailable(error) => {
-                format!("Model unavailable: {error}. This phone cannot identify calls. Calls from peers are still listed.")
+                format!("Model unavailable: {error}. This phone cannot identify sounds. Sounds from other phones are still listed.")
             }
             Self::InferenceFailed(error) => {
                 format!("Inference failed: {error}. The last sound was not identified. The next one is tried again.")
@@ -75,6 +77,8 @@ pub struct FieldSignals {
     pub session_phase: RwSignal<SessionPhase>,
     pub group_members: RwSignal<GroupMembers>,
     pub join_code: RwSignal<JoinCodeState>,
+    pub phone_numbers: RwSignal<PhoneNumbers>,
+    pub unsent_sounds: RwSignal<UnsentSounds>,
     pub relay_message_log: RwSignal<VecDeque<String>>,
     pub relay_sealed_messages_received: RwSignal<u64>,
 }
@@ -108,6 +112,8 @@ impl FieldSignals {
             session_phase: RwSignal::new(SessionPhase::default()),
             group_members: RwSignal::new(GroupMembers::default()),
             join_code: RwSignal::new(JoinCodeState::default()),
+            phone_numbers: RwSignal::new(PhoneNumbers::default()),
+            unsent_sounds: RwSignal::new(UnsentSounds::default()),
             relay_message_log: RwSignal::new(VecDeque::new()),
             relay_sealed_messages_received: RwSignal::new(0),
         }

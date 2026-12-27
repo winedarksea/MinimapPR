@@ -272,7 +272,7 @@ test("a peer's call is listed as received; malformed ones are only logged", asyn
   await answerEveryWindowWith(joinerPage, REPORTED_CLASS_INDEX, 0.6);
   const received = hostPage.getByTestId("detection-feed").locator("li").first();
   await expect(received).toContainText(callName, { timeout: CLASSIFICATION_TIMEOUT_MILLISECONDS });
-  await expect(received).toContainText(/received from peer \d+/);
+  await expect(received).toContainText("received from phone 1");
   await expect(received.locator("time")).toHaveText(/\d{2}:\d{2}:\d{2}/);
   await expect(hostPage.getByTestId("newest-result")).not.toContainText(callName);
 

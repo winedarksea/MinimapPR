@@ -111,6 +111,9 @@ pub enum FieldRelayLinkEvent {
     EnvelopeReceived { envelope: Vec<u8> },
     PeerJoined { peer_id: u32 },
     PeerLeft { peer_id: u32 },
+    /// Host: this peer has the Field web page open, not the app. Nothing can
+    /// be shared with it, so do not count it as a phone. Said once per peer id.
+    BrowserPeerRecognised { peer_id: u32 },
     /// Joiner: the SPAKE2 flights to the host began (again after a reconnect).
     JoinCodeExchangeStarted,
     /// Joiner: the code was right; the session key is installed.
@@ -157,6 +160,8 @@ pub struct FieldRelayLinkStatus {
     /// Authentic envelopes whose inner sender is not the relay sender, or
     /// (joiner) whose relay sender is not the host.
     pub envelopes_dropped_sender_mismatch: u64,
+    /// Host: not sent because only browsers would have received them.
+    pub envelopes_withheld_from_browsers: u64,
     pub relay_frames_received: u64,
     pub authentication_failures: u64,
     pub replays_dropped: u64,

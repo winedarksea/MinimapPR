@@ -65,6 +65,8 @@ class MotorCountMonitor:
         self._last_at_rest: _Reading | None = None
         self._turns: list[_Turn] = []
         self.jumped = False
+        # Of all orders to turn.
+        self.start_count = 0
 
     @property
     def is_moving(self) -> bool:
@@ -72,6 +74,7 @@ class MotorCountMonitor:
 
     def movement_started(self, speed: int, direction: PtzDirection | None = None, *, now: float = -math.inf) -> None:
         """Call before the request is sent: the camera may obey one whose answer is lost."""
+        self.start_count += 1
         if any((turn.speed, turn.direction, turn.ended) == (speed, direction, math.inf) for turn in self._turns):
             # Already possible since then. With a Stop never confirmed they would pile up.
             return
@@ -91,6 +94,25 @@ class MotorCountMonitor:
     def seconds_until_rest(self, now: float) -> float:
         """After ``movement_stopped``."""
         return max([0.0, *(turn.ended + self._config.halt_margin_seconds - now for turn in self._turns)])
+
+    def fastest_rate(self, axis: PtzAxis, speed: int) -> float:
+        """Counts per second, with what the motor may exceed the measured rate by."""
+        return self._config.speed_margin * axis.rate(speed)
+
+    def highest_possible_tilt(self, now: float) -> float | None:
+        """After all that was ordered since the last position. None: no position is known."""
+        if self._last is None:
+            return None
+        turned = _counts_turned(TILT_AXIS, 1, self._turns, self._last.asked, now)
+        return self._last.position.tilt_counts + self._config.speed_margin * turned
+
+    @property
+    def last_tilt_counts(self) -> int | None:
+        return None if self._last is None else self._last.position.tilt_counts
+
+    def seconds_since_position(self, now: float) -> float:
+        """The age of the last known one, as old as it can be."""
+        return math.inf if self._last is None else now - self._last.asked
 
     def trust_again(self) -> None:
         self.jumped = False
