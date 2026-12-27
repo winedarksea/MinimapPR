@@ -6,7 +6,7 @@ Two tiers:
   * larger remote/cached bundles listed in ``tests/fixtures/field_bundles.toml`` and pulled by
     ``scripts/fetch_field_fixtures.py`` into a cache outside git — ``require_field_bundle``
     returns the verified local path, or skips loudly (fails under CI, where a silent skip
-    would hide regressions; see docs/field_mode_test_strategy.md Layer 3 "Storage").
+    would hide regressions, unless the bundle is ``private`` and CI cannot have it; see docs/field_mode_test_strategy.md Layer 3 "Storage").
 """
 
 from __future__ import annotations
@@ -128,14 +128,15 @@ def _running_under_ci() -> bool:
 
 def require_field_bundle(name: str) -> Path:
     """Verified cached bundle path (the extracted directory for ``extract = true`` bundles),
-    else skip loudly — ``pytest.fail`` under CI, where a silent skip would hide regressions."""
+    else skip loudly — ``pytest.fail`` under CI, where a silent skip would hide regressions.
+    ``private`` recordings never reach CI, so there they skip too."""
     import pytest
 
     bundles = {bundle["name"]: bundle for bundle in load_field_bundles_manifest()}
     if name not in bundles:
         raise KeyError(f"{name!r} is not listed in {FIELD_BUNDLES_MANIFEST_PATH}")
     entry = bundles[name]
-    local_path = field_fixture_cache_dir() / entry["cache_path"]
+    local_path = _fetch_script.bundle_archive_path(entry, field_fixture_cache_dir())
     result_path = local_path
     problem = None
     if not local_path.exists():
@@ -145,7 +146,7 @@ def require_field_bundle(name: str) -> Path:
         if mismatch:
             problem = f"is in the cache but does not match field_bundles.toml ({mismatch})"
         elif entry.get("extract"):
-            result_path = _fetch_script.extracted_dir_for(local_path)
+            result_path = _fetch_script.bundle_extracted_dir(entry, field_fixture_cache_dir())
             if not result_path.is_dir():
                 problem = f"is cached but not extracted to {result_path}"
     if problem is None:
@@ -153,8 +154,9 @@ def require_field_bundle(name: str) -> Path:
     message = (
         f"\n\n*** FIELD FIXTURE MISSING: bundle {name!r} {problem} ({local_path}).\n"
         f"*** Fetch it with:  {FETCH_COMMAND_HINT} --only {name}\n"
-        f"*** (cache dir: ${FIELD_FIXTURE_CACHE_ENV} or {DEFAULT_FIELD_FIXTURE_CACHE})\n"
+        f"*** (cache dir: ${FIELD_FIXTURE_CACHE_ENV} or {DEFAULT_FIELD_FIXTURE_CACHE}; dataset folders are\n"
+        f"*** below ${_fetch_script.DATASET_ROOT_ENV} or the repo root)\n"
     )
-    if _running_under_ci():
+    if _running_under_ci() and not entry.get("private"):
         pytest.fail(message)
     pytest.skip(message)

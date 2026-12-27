@@ -13,12 +13,19 @@
 #                 https://...                   plain download (generic User-Agent)
 #                 ssh://user@host:port/abs/path rsync over ssh (e.g. the Bluefin tunnel)
 #                 file:///abs/path              local copy (e.g. an attached drive)
+#                 private:relative/path         below $MINIMAPPR_PRIVATE_DATASET_STORE (one of the
+#                                               three above), so git holds no private address
 #   cache_path  path relative to the cache dir where the file is stored
 #   description what it is and which tests use it
 #   licence     licence / provenance ("private: own recordings, do not redistribute" etc.)
 #   extract     optional bool; when true and cache_path is a .tar/.tar.gz, it is unpacked
 #               into cache_path with ".tar*" stripped (tarfile "data" filter, no absolute
 #               paths or links out of the directory)
+#   dataset_dir optional; the bundle belongs to this dataset folder (localization_dataset/, laid
+#               out like drone_dataset/) instead of the cache, and its paths are relative to it
+#   extract_to  optional; folder to unpack into. Unpacking replaces that folder, so each
+#               archive needs its own
+#   private     optional bool; tests skip loudly without it, also in CI
 #   speech_checked optional bool; true once a person has listened for passers-by
 #
 # Register a new item (prints a ready-to-paste table with sha256/size):
@@ -38,5 +45,75 @@ source = "ssh://colin@bluefin:22/var/home/colin/field_fixture_export/bluefin_bir
 cache_path = "bluefin_bird_snippets_v1.tar.gz"
 extract = true
 description = "20 BirdNET-labelled detection snippets (one per species, highest confidence) + 2 ambience clips (Wind, Rain) from the Bluefin box, with snippets.csv metadata"
+licence = "private: own site recordings, do not redistribute"
+speech_checked = false
+
+# Localization test data (localization_dataset/README.md there describes the folders).
+
+[[bundle]]
+name = "outdoor_noise_4ch_first8"
+sha256 = "62c49c57969f0e35164834841fe5a611ce4ba5f57b5b8123185571347d854e3f"
+size_bytes = 56565760
+source = "private:localization_dataset/archives/outdoor_noise_4ch_first8.tar"
+dataset_dir = "localization_dataset"
+cache_path = "archives/outdoor_noise_4ch_first8.tar"
+extract = true
+extract_to = "outdoor_noise_4ch/first8"
+private = true
+description = "8 four-channel outdoor captures (32 kHz, 2026-12-08) for tuning real-noise scenes and noise models, with the stretches of missing audio"
+licence = "private: own site recordings, do not redistribute"
+speech_checked = false
+
+[[bundle]]
+name = "outdoor_noise_4ch_other17"
+sha256 = "c4916312697597774ae19ba2f78070be56c27a283f31083cb378f60fdf49ef05"
+size_bytes = 166676480
+source = "private:localization_dataset/archives/outdoor_noise_4ch_other17.tar"
+dataset_dir = "localization_dataset"
+cache_path = "archives/outdoor_noise_4ch_other17.tar"
+extract = true
+extract_to = "outdoor_noise_4ch/other17"
+private = true
+description = "17 more captures of 2026-12-07/08, for checking only: never tune on these"
+licence = "private: own site recordings, do not redistribute"
+speech_checked = false
+
+[[bundle]]
+name = "outdoor_noise_mono_20261227"
+sha256 = "6079ac9169b369682859bafe02a0017072950a6d0eb9811f878674977cc5b96d"
+size_bytes = 699484160
+source = "private:localization_dataset/archives/outdoor_noise_mono_20261227.tar"
+dataset_dir = "localization_dataset"
+cache_path = "archives/outdoor_noise_mono_20261227.tar"
+extract = true
+extract_to = "outdoor_noise_mono/20261227"
+private = true
+description = "400 one-channel detection clips over 20 days and all hours, plus 8 coyote calls confirmed by ear, for the clip stress test"
+licence = "private: own site recordings, do not redistribute"
+speech_checked = false
+
+[[bundle]]
+name = "gunshots_shotspotter"
+sha256 = "a3175e3ac086d860b4b286412a71671a9c385df262827818109d98a5988a8bce"
+size_bytes = 45100946
+source = "https://codeload.github.com/ShotSpotter/research.accuracy-of-gunshot-location/tar.gz/b0dc2840cf61c3c532756c01d49f636725c2b9ff"
+dataset_dir = "localization_dataset"
+cache_path = "archives/gunshots_shotspotter_b0dc284.tar.gz"
+extract = true
+extract_to = "gunshots_shotspotter"
+description = "ShotSpotter Sample Live Fire Test Data, commit b0dc2840cf61: 162 live-fire tests, for scripts/measure_gunshot_localization.py"
+licence = "CC BY 4.0, ShotSpotter, Inc. (Tech Note 098, Precision and accuracy of acoustic gunshot location in an urban environment)"
+
+[[bundle]]
+name = "localization_research_notes"
+sha256 = "5127a0b934a95c0b978709fbfe4b664cd559c74ff5ad8f4346a073e7d46f8da7"
+size_bytes = 24801280
+source = "private:localization_dataset/archives/research_notes_20261226.tar"
+dataset_dir = "localization_dataset"
+cache_path = "archives/research_notes_20261226.tar"
+extract = true
+extract_to = "research_notes/20261226"
+private = true
+description = "Reviews, search notes and check scripts behind docs/localization_research_review.md"
 licence = "private: own site recordings, do not redistribute"
 speech_checked = false
