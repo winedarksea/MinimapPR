@@ -68,6 +68,8 @@ pub struct CameraLine {
 pub struct MovementBoard {
     movements: Vec<CameraMovement>,
     stops: BTreeMap<String, StopPress>,
+    /// Presses that were confirmed a moment ago, for a line that has nothing else to show it.
+    confirmed_presses: BTreeMap<String, u32>,
 }
 
 impl MovementBoard {
@@ -123,6 +125,7 @@ impl MovementBoard {
             problem: None,
         };
         self.stops.insert(camera_id.to_string(), press);
+        self.confirmed_presses.remove(camera_id);
     }
 
     /// The end of a held move is a Stop too. It goes on with what an unconfirmed Stop was for;
@@ -170,7 +173,19 @@ impl MovementBoard {
         press.is_repeating = false;
         if press.is_confirmed {
             self.stops.remove(camera_id);
+            self.confirmed_presses.insert(camera_id.to_string(), number);
         }
+    }
+
+    pub fn forget_confirmed_press(&mut self, camera_id: &str, number: u32) {
+        if self.confirmed_presses.get(camera_id) == Some(&number) {
+            self.confirmed_presses.remove(camera_id);
+        }
+    }
+
+    /// For a camera of which nothing else is known.
+    pub fn stop_state_or_last_confirmed(&self, camera_id: &str) -> Option<StopState> {
+        self.stop_state(camera_id).or_else(|| self.confirmed_presses.contains_key(camera_id).then_some(StopState::Confirmed))
     }
 
     /// While this is true a new movement of the camera would be stopped, or would undo the Stop.
@@ -290,6 +305,28 @@ mod tests {
         assert!(board.needs_another_stop("cam", 1), "it may have overtaken the request");
         board.end("row");
         assert!(!board.needs_another_stop("cam", 1));
+    }
+
+    #[test]
+    fn a_confirmed_press_can_be_shown_for_a_moment_and_a_newer_one_replaces_it() {
+        let mut board = board(&[]);
+        let press = |board: &mut MovementBoard, number| {
+            board.press_stop(number, "cam", "cam");
+            board.stop_answered("cam", number, Ok(()));
+            board.end_stop("cam", number);
+        };
+        press(&mut board, 1);
+        assert_eq!(board.stop_state("cam"), None, "over for everything else");
+        assert_eq!(board.stop_state_or_last_confirmed("cam"), Some(StopState::Confirmed));
+        press(&mut board, 2);
+        board.forget_confirmed_press("cam", 1);
+        assert_eq!(board.stop_state_or_last_confirmed("cam"), Some(StopState::Confirmed));
+        board.press_stop(3, "cam", "cam");
+        assert_eq!(board.stop_state_or_last_confirmed("cam"), Some(StopState::Sending));
+        board.forget_confirmed_press("cam", 2);
+        board.stop_answered("cam", 3, Err("x".into()));
+        board.end_stop("cam", 3);
+        assert!(matches!(board.stop_state_or_last_confirmed("cam"), Some(StopState::NotConfirmed { .. })));
     }
 
     #[test]

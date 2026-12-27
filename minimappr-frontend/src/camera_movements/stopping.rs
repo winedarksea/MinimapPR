@@ -17,6 +17,8 @@ pub(super) const MAX_STOP_ATTEMPTS: u32 = 180;
 const TIME_FOR_WAITING_MOVE_MS: u32 = 600;
 /// A line does not vanish at once, or a further press on Stop would hit what lies below it.
 const LINGER_MS: u32 = 1_500;
+/// Long enough to read "Stop confirmed" where no movement ends to show that Stop worked.
+const CONFIRMED_SHOWN_MS: u32 = 5_000;
 
 /// The Stop requests to one camera.
 #[derive(Default)]
@@ -79,7 +81,7 @@ impl CameraMovements {
             }
             let mut lines = with_known_cameras(lines, self.known_cameras.names());
             for line in lines.iter_mut().filter(|line| line.stop.is_none()) {
-                line.stop = self.board.with(|board| board.stop_state(&line.camera_id));
+                line.stop = self.board.with(|board| board.stop_state_or_last_confirmed(&line.camera_id));
             }
             lines
         })
@@ -191,6 +193,11 @@ impl CameraMovements {
         }
         self.change(|board| board.end_stop(&camera_id, number));
         self.let_other_requests_go_on();
+        // On its own: this repeat is aborted by the next press.
+        spawn_local(async move {
+            TimeoutFuture::new(CONFIRMED_SHOWN_MS).await;
+            self.change(|board| board.forget_confirmed_press(&camera_id, number));
+        });
     }
 
     pub(super) fn let_other_requests_go_on(self) {
