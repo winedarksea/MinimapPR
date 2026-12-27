@@ -63,6 +63,7 @@ def _fake_onnxruntime(frame_rows: list[list[float]]) -> types.ModuleType:
     module = types.ModuleType("onnxruntime")
     module.InferenceSession = _FakeSession
     module.SessionOptions = _FakeSessionOptions
+    module.disable_telemetry_events = lambda: None
     return module
 
 
