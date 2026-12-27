@@ -4,6 +4,7 @@ use crate::state::ZoneSpec;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnansweredSaves {
+    /// Also the one whose answer is awaited now.
     pub sent: Vec<ZoneSpec>,
     /// For a new zone: as a list of the stored zones showed it since. Without that, one that was
     /// deleted meanwhile cannot be told from one that never was stored.
@@ -16,6 +17,22 @@ pub fn is_same_zone_id(one: &str, other: &str) -> bool {
 }
 
 impl UnansweredSaves {
+    /// How the line about a further attempt begins that certainly stored nothing.
+    pub fn not_saved(&self) -> &'static str {
+        if self.sent.is_empty() {
+            "Not saved"
+        } else {
+            "Not saved again, and it is not known whether the earlier attempt was saved"
+        }
+    }
+
+    /// The server refused what was sent last. What was seen stays known only as far as an
+    /// attempt that is left can have stored it.
+    pub fn forget_last_sent(&mut self) {
+        self.sent.pop();
+        self.seen_stored = self.seen_stored.take().filter(|seen| self.has_sent_id(&seen.id));
+    }
+
     /// The server adds only the time.
     pub fn has_sent_exactly(&self, stored: &ZoneSpec) -> bool {
         self.sent.iter().any(|sent| *sent == ZoneSpec { created_ns: sent.created_ns, ..stored.clone() })

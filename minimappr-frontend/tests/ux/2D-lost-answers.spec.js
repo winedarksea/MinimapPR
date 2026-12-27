@@ -7,6 +7,7 @@ const {
 } = require("./support/zones-page");
 
 const UNKNOWN = "It is not known whether this was saved: HTTP 504: gateway timeout. Save again to make sure.";
+const UNKNOWN_BEFORE = "Not saved again, and it is not known whether the earlier attempt was saved";
 const problemOf = (page) => editor(page).getByRole("alert").filter({ hasText: /saved/i });
 const store = (scene) => ({ params, body }) => {
   scene.zones = [...scene.zones.filter((zone) => zone.id !== params.id), { ...structuredClone(body), created_ns: 5 }];
@@ -28,7 +29,7 @@ test("a rename without an answer is told as unknown, and the own name is not som
   await name.fill("Pond");
   const undo = api.override(PUT_ZONE, { status: 422, json: { detail: "name too short" } });
   await name.press("Enter");
-  await expect(alert).toHaveText("Not saved: HTTP 422: name too short");
+  await expect(alert).toHaveText(`${UNKNOWN_BEFORE}: HTTP 422: name too short`);
   undo();
   await name.press("Enter");
   await expect(name).toHaveCount(0);
@@ -68,6 +69,81 @@ test("a new zone that was stored and then deleted comes back only on purpose", a
   await button(editor(page), "Create it again").click();
   await expect(editor(page)).toHaveCount(0);
   expect(scene.zones.map((zone) => zone.name)).toEqual(["Pond", "Road", "Barn"]);
+});
+
+const LIST_ZONES = "GET /api/v1/zones";
+const CHANGES = {
+  "new zone": async (page) => {
+    await drawSquare(page, "Barn");
+    return { save: () => button(editor(page), "Save zone").click(), problem: problemOf(page) };
+  },
+  outline: async (page) => {
+    await button(await openZone(page, "Pond"), "Edit outline").click();
+    await waitForStillMap(page);
+    await drag(page, points(page).nth(1), 30, -30);
+    return { save: () => button(editor(page), "Save outline").click(), problem: problemOf(page) };
+  },
+  name: async (page) => {
+    await button(await openZone(page, "Pond"), "Rename").click();
+    const name = zonesSection(page).getByLabel("New name");
+    await name.fill("Lake");
+    return { save: () => name.press("Enter"), problem: zonesSection(page).getByRole("alert") };
+  },
+};
+
+for (const [what, change] of Object.entries(CHANGES)) {
+  test(`${what}: a retry that fails does not deny what the first attempt may have stored`, async ({ page, open, api, scene }) => {
+    serveZones(api, scene);
+    await open("/cop");
+    const { save, problem } = await change(page);
+    loseNextAnswer(api, PUT_ZONE, store(scene));
+    await save();
+    await expect(problem).toHaveText(UNKNOWN);
+    const undo = api.override(LIST_ZONES, { status: 503, json: { detail: "down" } });
+    await save();
+    await expect(problem).toHaveText(`${UNKNOWN_BEFORE}: HTTP 503: down`);
+    undo();
+    await save();
+    await expect.poll(() => api.requestsTo(PUT_ZONE).length).toBe(2);
+    await expect(problem).toHaveCount(0);
+  });
+}
+
+/** Saves with an ID that somebody else's zone has, then with a free one. */
+async function saveWithTakenAndFreeId(page, problemWithTakenId) {
+  const id = editor(page).getByLabel("ID, by which");
+  if (!(await id.isVisible())) await editor(page).locator("summary").click();
+  await id.fill("zone-road");
+  await button(editor(page), "Save zone").click();
+  await expect(problemOf(page)).toContainText(problemWithTakenId);
+  await id.fill("free-barn");
+  await button(editor(page), "Save zone").click();
+}
+
+test("somebody else's zone, met by a taken ID, is never told as the own deleted one", async ({ page, open, api, scene }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await drawSquare(page, "Barn");
+  loseNextAnswer(api, PUT_ZONE, () => {});
+  await button(editor(page), "Save zone").click();
+  await expect(problemOf(page)).toHaveText(UNKNOWN);
+  await saveWithTakenAndFreeId(page, "The zone “Road” already has the ID zone-road");
+  await expect(editor(page)).toHaveCount(0);
+  expect(scene.zones.map((zone) => [zone.id, zone.name]).slice(1)).toEqual([["zone-road", "Road"], ["free-barn", "Barn"]]);
+});
+
+test("after the own zone was deleted, a taken ID does not change which zone that was", async ({ page, open, api, scene }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await drawSquare(page, "Barn");
+  loseNextAnswer(api, PUT_ZONE, store(scene));
+  await button(editor(page), "Save zone").click();
+  await expect(zoneRow(page, "Barn")).toHaveCount(1);
+  await expect(problemOf(page)).toHaveText(UNKNOWN);
+  scene.zones = scene.zones.filter((zone) => zone.name !== "Barn");
+  await saveWithTakenAndFreeId(page, "“Barn” was stored, and has been deleted meanwhile");
+  await expect(problemOf(page)).toContainText("“Barn” was stored, and has been deleted meanwhile");
+  expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
 });
 
 test("Save as another zone that cannot be saved changes nothing", async ({ page, open, api, scene }) => {
