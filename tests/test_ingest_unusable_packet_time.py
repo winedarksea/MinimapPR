@@ -84,3 +84,14 @@ async def test_a_usable_packet_time_is_left_alone(temp_storage) -> None:
     assert await processor._buffer.sensor_end_time_ns(f"{NODE_ID}:ch0") == pytest.approx(
         request.frame.start_time_ns + FRAME_SAMPLES * SECOND_NS // SAMPLE_RATE_HZ, abs=1_000
     )
+
+
+async def test_environment_samples_go_on_once_the_clock_is_right_again(temp_storage) -> None:
+    # They are saved once per interval of the node's own time, so one far ahead would end them.
+    processor = _processor(temp_storage)
+    await _ingest(processor, temp_storage, _unusable_request(0))
+    assert await processor.drain_background_writes(SETTLE_SECONDS)
+    in_an_hour_ns = time.time_ns() + 3600 * SECOND_NS
+    await _ingest(processor, temp_storage, _request(1, temperature_c=21.0, start_time_ns=in_an_hour_ns))
+    assert await processor.drain_background_writes(SETTLE_SECONDS)
+    assert len(await temp_storage.list_environment()) == 2
