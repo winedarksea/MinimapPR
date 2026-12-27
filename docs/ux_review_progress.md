@@ -353,7 +353,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 | Module | Use |
 |---|---|
 | `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list. The summary's number is used only while a loaded list is known to be incomplete; before the list has loaded there is no number. |
-| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Failures are judged by the last results, not minutes (`stage_failure_watch.py`, table below). `failed_sounds_since_one_got_through` counts the failures at a stage until a sound gets through that stage; one that an earlier stage rejects does not count as that. `seconds_since_a_sound_got_through` is the age of that sound. Limits: `detection_health_*` (`detection_progress_settings.py`). `has_examined_a_sound` is null where the Rust sidecar examines them. `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
+| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Failures are judged by the last results, not minutes (`stage_failure_watch.py`, table below). `failed_sounds_since_one_got_through` counts the failures at a stage until a sound gets through that stage; one that an earlier stage rejects does not count as that. `seconds_since_a_sound_got_through` is the age of that sound, `seconds_since_last_failed_sound` that of the last failure. Limits: `detection_health_*` (`detection_progress_settings.py`). `has_examined_a_sound` is null where the Rust sidecar examines them. `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
 | `live_status/chips.rs` | `LiveStatusChips`, the same on the ribbon and the strip. |
 | `workspace/map_warning_banner.rs` | Warnings below the ribbon; none while all is well. A new feed goes in `WATCHED_FEEDS`. |
 | `api/polling.rs`, `feed_request.rs`, `feed_records.rs` | One loop per feed, 10 s timeout, never two requests of a feed at once. `read_records` keeps the good records and counts the odd ones (`FeedHealth.unreadable_record_count`). Limits in `live_feed_settings.rs`. |
@@ -372,7 +372,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 - Never before the failures have lasted `detection_health_stall_seconds` (60 s), which only matters with a sound every 3 s or faster.
 - Silence changes nothing. After a repair the report ends after at most 13 successes in a row, at every rate.
 - One rule: a likelihood ratio of the newest results against 40 % (begin) and against 70 % (end); at each change the results before it are forgotten.
-- A burst that ended before it was reported is dropped when the next failure comes more than half of `detection_health_stall_seconds` after the last one, with successes between.
+- A burst that was followed by 8 or more successes in a row before it was reported looks repaired: later failures are reported only when they are half the evidence themselves (9 in a row). Traffic in bursts that each end with a few successes counts like any other.
 - Not possible together: "never at 40 %" and "100 % is reported after 4 sounds at one an hour". A stage that fails at 40 % has 4 failures in a row about every 60 sounds. So 4 failures are no stop, but the chip tells them.
 
 **What the Detection chip says** (`live_status/detection_state.rs`; the first row that is true counts). "Got through" means through the stage that failed.
@@ -386,6 +386,7 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 | No sensor online | "No sensor online" | warning |
 | 4 or more sounds failed and none got through for 5 min | "Processing failed for 4 sounds" | warning |
 | 1 to 3 sounds failed and none got through for 5 min | "Processing failed for 1 sound" | neutral |
+| The same two, when the last failure is over 5 min ago (a late stage may be reached seldom) | "Processing failed for 1 sound, 1 d ago" / "… for 9 sounds, last 30 min ago" | as above |
 | Some failed, but one got through in the last 5 min | as if none had failed: single failures at a busy site do not flicker | |
 | Nothing examined since the start | "No sounds processed yet" | neutral |
 | Not known what is examined (Rust backend): no detection yet / last one over 5 min ago / newer | "No detection yet" / "Last detection 2 h ago" / "Running" | neutral / neutral / ok |
