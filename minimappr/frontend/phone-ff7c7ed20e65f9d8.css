@@ -44,6 +44,24 @@
     background: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
   }
+  .panel-switcher-item { position: relative; }
+  /* On the corner of the sign, so that nothing moves when it comes. */
+  .panel-switcher-warning {
+    position: absolute;
+    top: 1px;
+    left: calc(50% + 9px);
+    color: var(--mmp-sys-color-warn);
+  }
+  .panel-switcher-warning.danger { color: var(--mmp-sys-color-danger); }
+  .panel-switcher-warning .material-symbols-rounded { font-size: 18px; }
+  /* For screen readers only. */
+  .panel-switcher-warning-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .panel-switcher-item:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);
     outline-offset: -3px;
