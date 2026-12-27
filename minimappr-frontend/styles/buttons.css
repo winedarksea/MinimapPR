@@ -76,13 +76,22 @@
 }
 
 /* A choice that is on. */
+.btn-sm.active {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
 .btn-sm--active {
   background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
   color: var(--md-sys-color-primary);
 }
 
-:is(.btn-sm, .btn-primary, .btn-save, .btn-record):disabled {
-  opacity: 0.45;
+/* Without outline and colour, but still to be read: it says what could be done here. */
+:is(.btn-sm, .btn-primary, .btn-save, .btn-record):is(:disabled, [aria-disabled="true"]),
+:is(.btn-sm, .btn-primary, .btn-save, .btn-record):is(:disabled, [aria-disabled="true"]):hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 9%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 60%, transparent);
   cursor: not-allowed;
 }
 .btn-sm:disabled { pointer-events: none; }

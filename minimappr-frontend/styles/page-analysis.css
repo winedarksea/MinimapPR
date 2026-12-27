@@ -16,11 +16,6 @@
 .classifier-chip {
   padding-left: 10px;
 }
-.classifier-chip.active {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  border-color: transparent;
-}
 .classifier-chip.active::before {
   content: "✓";
   font-weight: 700;
@@ -211,12 +206,6 @@
   margin-left: 8px;
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-small-size);
-}
-
-.btn-sm.active {
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
-  border-color: transparent;
 }
 
 .label-detail-grid {

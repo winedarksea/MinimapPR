@@ -25,6 +25,10 @@ pub(super) fn draft_status_text(
             ))
         }
         ReviewDraftStatus::Dirty => Some("Unsaved changes.".to_string()),
+        // As before the save, so that this line, and with it the end of the page, keeps its height.
+        ReviewDraftStatus::SaveRefused | ReviewDraftStatus::SaveFailed { .. } if !unsaved_fields.is_empty() => {
+            Some("Unsaved changes.".to_string())
+        }
         ReviewDraftStatus::NotLoaded
         | ReviewDraftStatus::Loaded
         | ReviewDraftStatus::SaveRefused
@@ -33,11 +37,26 @@ pub(super) fn draft_status_text(
     }
 }
 
+/// What became of a save that did not end well; `None` for every other state.
+pub(super) fn save_outcome_text(status: &ReviewDraftStatus, has_entries: bool) -> Option<String> {
+    match status {
+        ReviewDraftStatus::SaveRefused => Some(refused_save_text(has_entries)),
+        ReviewDraftStatus::SaveFailed { reason } => {
+            Some(format!("Not saved: {reason}. What you entered is kept; try again."))
+        }
+        ReviewDraftStatus::SaveUnanswered { reason } => Some(format!(
+            "Not known if saved: {reason}. What you entered is kept. Check what the server has, or send it again; it \
+             is not stored twice."
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn has_decision_text(decision: ReviewState) -> String {
     format!("This call has a decision: {}.", decision.as_text().to_lowercase())
 }
 
-pub(super) fn refused_save_text(has_entries: bool) -> String {
+fn refused_save_text(has_entries: bool) -> String {
     let mut text = "Not saved: the review was changed elsewhere since it was opened here.".to_string();
     if has_entries {
         text.push_str(" What you entered is kept; the rest shows the newer review.");

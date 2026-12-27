@@ -13,11 +13,12 @@ mod review_request;
 mod review_save;
 mod review_state_badge;
 mod review_status_text;
+mod save_outcome_message;
 mod show_on_map;
 mod waveform_player;
 
 use crate::audio::detection_actions::{
-    audio_analysis_href, detection_audio_download_url, detection_audio_url,
+    audio_analysis_href_in_zone, detection_audio_download_url, detection_audio_url, time_zone_of_address,
 };
 use crate::audio::clip_failure::ClipFailure;
 use crate::state::AppState;
@@ -55,7 +56,11 @@ pub fn DetectionAudioAnalysisView(
     let audio_url = audio_url_override.unwrap_or_else(|| detection_audio_url(&detection_id));
     let download_url =
         download_url_override.unwrap_or_else(|| detection_audio_download_url(&detection_id));
-    let expand_href = show_expand_link.then(|| audio_analysis_href(&detection_id));
+    let time_zone = time_zone_of_address();
+    let expanded_id = detection_id.clone();
+    let expand_href = show_expand_link.then(|| {
+        Signal::derive(move || audio_analysis_href_in_zone(&expanded_id, time_zone.get().as_deref()))
+    });
 
     let drafts = use_context::<AppState>().expect("AppState").review_drafts;
     let reload_request: RwSignal<u32> = RwSignal::new(0);
@@ -79,7 +84,7 @@ pub fn DetectionAudioAnalysisView(
                 let saved_label = drafts.with(|drafts| drafts.saved(&detection_id).map(name_of_reviewed_call));
                 record_load.with(|load| match load {
                     DetectionRecordLoad::Loading | DetectionRecordLoad::NotApplicable => "Loading…".to_string(),
-                    DetectionRecordLoad::Failed { .. } => "Call".to_string(),
+                    DetectionRecordLoad::Failed { .. } => format!("Call {detection_id}"),
                     DetectionRecordLoad::Loaded(_) => saved_label.unwrap_or_else(|| "Call".to_string()),
                 })
             })
@@ -97,11 +102,12 @@ pub fn DetectionAudioAnalysisView(
     let is_playing: RwSignal<bool> = RwSignal::new(false);
 
     view! {
-        <div class=container_class>
+        <div class=container_class data-detection-id=detection_id.clone()>
             <div class="audio-layout">
                 <AudioAnalysisHeader
                     title=title
                     heard_ns=heard_ns
+                    time_zone=time_zone
                     analysis_id=detection_id.clone()
                     clip_availability=clip_availability
                     clip_load=clip_load
@@ -123,7 +129,7 @@ pub fn DetectionAudioAnalysisView(
                     is_playing=is_playing
                 />
                 {load_detection_metadata.then(|| view! {
-                    <DetectionMetaPanel detection_id=detection_id.clone() record_load=record_load />
+                    <DetectionMetaPanel detection_id=detection_id.clone() record_load=record_load time_zone=time_zone />
                     <DetectionReviewForm
                         detection_id=detection_id.clone()
                         element_id_prefix=instance_prefix

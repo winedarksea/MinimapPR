@@ -120,6 +120,5 @@
   .review-call .audio-layout > * { grid-column: 1; grid-row: auto; }
   .review-call .detection-review-card { order: 1; }
   .review-call .audio-meta:not(.detection-review-card) { order: 2; }
-  /* Kept at the lower edge, it grows upwards: the message above, or the buttons would move. */
-  .review-call .detection-review-decision { bottom: 0; flex-direction: column-reverse; }
+  .review-call .detection-review-decision { bottom: 0; }
 }

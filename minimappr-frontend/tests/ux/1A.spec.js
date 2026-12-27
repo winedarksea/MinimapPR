@@ -56,7 +56,7 @@ test("a correction begun in the drawer is finished on the page and sent once", a
   await expect(labelField(drawer)).toHaveValue("American Robin");
   await labelField(drawer).fill("Song Sparrow");
   await drawer.getByRole("link", { name: "Full page" }).click();
-  await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
+  await expect(page).toHaveURL(/\/audio\/d\/call-0\?tz=America%2FChicago$/);
 
   await expect(drawer).toHaveCount(0);
   await expect(reviewForms(page)).toHaveCount(1);
@@ -115,7 +115,7 @@ test("browser Back also leaves one form", async ({ page, open }) => {
   await expect(labelField(drawer)).toHaveValue("American Robin");
   // Labels, its call list and Analysis lie between, and the open drawer has an entry of its own.
   await page.evaluate(() => history.go(-4));
-  await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
+  await expect(page).toHaveURL(/\/audio\/d\/call-0\?tz=America%2FChicago$/);
   await expect(reviewForms(page)).toHaveCount(1);
   await expect(drawer).toHaveCount(0);
 });
@@ -397,8 +397,8 @@ test("a save from an open form does not overwrite a newer review", async ({ page
   reviewElsewhere(scene, { review_label: "Veery", review_label_category: "thrush", review_notes: "written while open" });
   await button(page, "Confirm").click();
   const alerts = reviewForms(page).getByRole("alert");
-  await expect(alerts.first()).toContainText("Label was also changed elsewhere, to “Veery (thrush)”");
-  await expect(alerts.last()).toContainText("Not saved: the review was changed elsewhere");
+  await expect(alerts.first()).toContainText("Not saved: the review was changed elsewhere");
+  await expect(alerts.last()).toContainText("Label was also changed elsewhere, to “Veery (thrush)”");
   await expect(labelField(page)).toHaveValue("American Robin");
   await expect(page.getByLabel("Category")).toHaveValue("sparrow");
   await expect(page.getByLabel("Notes")).toHaveValue("written while open");

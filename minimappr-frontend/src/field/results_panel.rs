@@ -9,13 +9,13 @@ use super::field_signals::FieldSignals;
 use super::results_feed::label_name;
 use crate::event_text::{age_text, id_score_text};
 use crate::panels::live_clock::ticking_now_ms;
+use crate::shown_time::{local_clock_text, nanoseconds_of};
 
 const NANOSECONDS_PER_MILLISECOND: f64 = 1_000_000.0;
 
-/// Local "14:03:21"; the full date and time are in `datetime`.
+/// Local "14:03:21 −05:00"; the full date and time are in `datetime`.
 fn clock_time_text(unix_milliseconds: f64) -> String {
-    let date = js_sys::Date::new(&JsValue::from_f64(unix_milliseconds));
-    format!("{:02}:{:02}:{:02}", date.get_hours(), date.get_minutes(), date.get_seconds())
+    local_clock_text(nanoseconds_of(unix_milliseconds))
 }
 
 fn iso_time_text(unix_milliseconds: f64) -> String {

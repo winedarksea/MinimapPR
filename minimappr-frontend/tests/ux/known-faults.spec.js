@@ -17,7 +17,7 @@ test("R1: Confirm sends what the open editor shows", async ({ page, open, api })
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer.getByLabel("Label", { exact: true })).toHaveValue("American Robin");
   await drawer.getByRole("link", { name: "Full page" }).click();
-  await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
+  await expect(page).toHaveURL(/\/audio\/d\/call-0\?tz=America%2FChicago$/);
   await expect(page.locator(".audio-page").getByLabel("Label", { exact: true })).toHaveValue("American Robin");
 
   // The reviewer typed into the drawer, which stays open. A repaired page has one editor left.

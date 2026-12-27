@@ -14,6 +14,7 @@ const MAIN_BUTTON: i16 = 0;
 pub fn EncodedLink(
     #[prop(into)] href: String,
     #[prop(optional)] class: &'static str,
+    #[prop(optional, into)] title: Option<&'static str>,
     children: Children,
 ) -> impl IntoView {
     let navigate = use_navigate();
@@ -26,5 +27,5 @@ pub fn EncodedLink(
         event.prevent_default();
         navigate(&address, Default::default());
     };
-    view! { <a class=class href=href on:click=open_in_app>{children()}</a> }
+    view! { <a class=class title=title href=href on:click=open_in_app>{children()}</a> }
 }
