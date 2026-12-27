@@ -68,7 +68,8 @@ pub fn UnreadableRecordsNotice(feed: PolledFeed) -> impl IntoView {
 }
 
 /// `open` is the reader's saved choice and applies while there is something to
-/// show. An empty section starts closed; opening it then is not saved.
+/// show. An empty section starts closed; opening it then is not saved, and lasts
+/// until it is closed: what the reader opened does not close by itself.
 #[component]
 pub fn DockSection(
     title: &'static str,
@@ -106,20 +107,19 @@ pub fn DockSection(
     let can_open = Memo::new(move |_| status.with(|status| status.may_show_body(item_count.get())));
     let starts_closed = Memo::new(move |_| item_count.get() == 0 || heading.with(|heading| heading.starts_closed));
     let opened_although_quiet = RwSignal::new(false);
-    Effect::new(move |_| {
-        if !starts_closed.get() {
-            opened_although_quiet.set(false);
-        }
-    });
-    let is_open = Memo::new(move |_| {
-        can_open.get() && if starts_closed.get() { opened_although_quiet.get() } else { open.get() }
-    });
+    let is_open =
+        Memo::new(move |_| can_open.get() && (opened_although_quiet.get() || (!starts_closed.get() && open.get())));
     let toggle = move |_| {
         if !can_open.get_untracked() {
             return;
         }
-        let choice = if starts_closed.get_untracked() { opened_although_quiet } else { open };
-        choice.update(|is_open| *is_open = !*is_open);
+        let will_be_open = !is_open.get_untracked();
+        if starts_closed.get_untracked() {
+            opened_although_quiet.set(will_be_open);
+        } else {
+            opened_although_quiet.set(false);
+            open.set(will_be_open);
+        }
     };
 
     view! {
