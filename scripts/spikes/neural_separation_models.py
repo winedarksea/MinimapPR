@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,6 +188,7 @@ def run_onnx_export(spec: NeuralModelSpec, models_directory: Path, onnx_path: Pa
     except Exception as export_error:  # noqa: BLE001 - the spike reports any exporter failure verbatim
         outcome["export_error"] = f"{type(export_error).__name__}: {str(export_error)[:600]}"
         return outcome
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # as minimappr/__init__.py does; read on import
     import onnxruntime
 
     session = onnxruntime.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])

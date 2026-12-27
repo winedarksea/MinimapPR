@@ -8,5 +8,9 @@ import os
 # A value the operator set wins; scripts/bench/yamnet_onednn_gate.py compares both.
 os.environ.setdefault("TF_ENABLE_ONEDNN_OPTS", "0")
 
+# ONNX Runtime reports device, model and performance data to Microsoft by
+# default, beginning when it is imported; it reads this only then.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 __all__ = ["__version__"]
 __version__ = "0.3.0"

@@ -244,6 +244,7 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_HOST` (default `0.0.0.0`)
 - `MINIMAPPR_PORT` (default `8080`)
 - `MINIMAPPR_CONFIG_PATH` (default `data/config.yml`)
+- `ORT_DISABLE_TELEMETRY` (default `1`): keeps ONNX Runtime from sending usage data to Microsoft; `0` allows it
 - `MINIMAPPR_DB_PATH` (default `data/minimappr.db`)
 - `MINIMAPPR_SNIPPET_DIR` (default `data/snippets`)
 - `MINIMAPPR_SNIPPET_RETENTION_SECONDS` (default `3600`)
