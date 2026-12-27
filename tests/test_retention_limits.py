@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -104,3 +105,25 @@ async def test_one_failing_cleanup_step_is_logged_and_the_others_run(
     assert len(failed) == 1 and "OverflowError" in summary[failed[0]]["error"]
     assert summary["sqlite_maintenance"] is not None
     assert "Cleanup step failed" in caplog.text
+
+
+@pytest.mark.parametrize("key", sorted(field.name for field in fields(Settings) if longest_retention(field.name)))
+def test_a_retention_time_that_is_no_number_is_refused_at_start(key: str) -> None:
+    with pytest.raises(ValueError, match=f"{key} must be a number"):
+        Settings(**{key: float("nan")})
+
+
+def test_a_transcript_time_that_is_no_number_does_not_start_the_server(server_environment: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS", "nan")
+    with pytest.raises(ValueError, match="transcript_retention_seconds"):
+        Settings.from_env()
+
+
+def test_the_config_answer_shows_the_long_tier_in_force(server_environment: Path) -> None:
+    """The detection time can be raised above the long tier, which then follows it."""
+    longer_seconds = 100_000_000
+    with TestClient(app) as client:
+        assert client.get("/api/v1/config").json()["retention"]["long_seconds"] == 63_072_000
+        answer = client.patch("/api/v1/config", json={"retention_detection_metadata_seconds": longer_seconds})
+        assert answer.status_code == 200, answer.text
+        assert client.get("/api/v1/config").json()["retention"]["long_seconds"] == longer_seconds

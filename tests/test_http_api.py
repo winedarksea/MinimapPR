@@ -1064,6 +1064,7 @@ def test_system_diagnostics_reports_event_loop_stalls_and_housekeeping(monkeypat
                 break
             time.sleep(0.05)
     assert payload["housekeeping"]["last_cycle_seconds"] > 0.0
+    assert payload["housekeeping"]["steps"]["row retention"]["is_failing"] is False
     assert payload["event_loop"]["longest_recent_stall_ms"] >= 0.0
 
 

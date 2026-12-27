@@ -219,6 +219,7 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
+from minimappr.core.retention_limits import long_tier_retention_seconds_in_force
 from minimappr.core.rule_upgrades import (
     candidate_score_errors,
     saved_rule_as_read_now,
@@ -2972,7 +2973,7 @@ async def get_config(request: Request) -> dict:
         "retention": {
             "ephemeral_seconds": settings.retention_ephemeral_seconds,
             "short_seconds": settings.retention_short_seconds,
-            "long_seconds": settings.retention_long_seconds,
+            "long_seconds": long_tier_retention_seconds_in_force(settings),
             "experiment_seconds": settings.retention_experiment_seconds,
             "track_updates_seconds": settings.retention_track_updates_seconds,
             "alerts_seconds": settings.retention_alerts_seconds,
