@@ -32,6 +32,17 @@ impl From<&SessionRegion> for FieldSessionRegion {
     }
 }
 
+/// Back to the logged value, bit for bit, for a region that came from it.
+impl From<FieldSessionRegion> for SessionRegion {
+    fn from(region: FieldSessionRegion) -> Self {
+        Self {
+            latitude_degrees: region.latitude_degrees as f32,
+            longitude_degrees: region.longitude_degrees as f32,
+            birdnet_week: region.birdnet_week,
+        }
+    }
+}
+
 #[uniffi::export]
 impl FieldMeshDevice {
     /// Host only: share the coarse region for `host_fix` (None withdraws it:
@@ -69,15 +80,18 @@ impl FieldMeshDevice {
     }
 
     /// Every phone: the session label ids the range model calls unlikely in
-    /// the region they share (empty withdraws them). A detection led by one
+    /// `session_region`, the one of the session settings the model ran for
+    /// (empty withdraws them). A detection led by one
     /// of them below `unusual_species_report_score` is uncertain: the host
     /// lists it as a call of its own that changes no other call, clip, chirp
-    /// round or bird, and each phone's picture counts it apart.
-    pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32) {
-        let labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score);
+    /// round or bird, and each phone's picture counts it apart. This phone
+    /// also marks its reports of these species, for phones without the model;
+    /// a mark counts only while the session is still in that region.
+    pub fn set_regionally_unlikely_labels(&self, label_ids: Vec<u32>, unusual_species_report_score: f32, session_region: Option<FieldSessionRegion>) {
+        let labels = RegionallyUncertainLabels::new(label_ids, unusual_species_report_score, session_region.map(SessionRegion::from));
         let mut state = self.lock();
         if let Some(host) = state.host.as_mut() {
-            host.calls.regionally_uncertain_labels = labels.clone();
+            host.calls.regionally_uncertain_labels = host.calls.regionally_uncertain_labels.with_own_labels_of(labels.clone());
         }
         state.picture.set_regionally_uncertain_labels(labels);
     }

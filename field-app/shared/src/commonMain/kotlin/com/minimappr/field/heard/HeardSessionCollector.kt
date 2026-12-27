@@ -1,6 +1,7 @@
 package com.minimappr.field.heard
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.sessionSpeciesNames
@@ -46,11 +47,14 @@ class HeardSessionCollector(
     /**
      * Ids are kept for the whole run: a call that left the picture comes back
      * when the host's log is folded again. [collectedByCallId] is no longer
-     * than [collected]; the other two grow by an id (about 80 bytes) per call,
+     * than [collected]; the others grow by an id (about 80 bytes) per call,
      * so about 1 MB in a night of 12,000 calls.
      */
     private val collectedByCallId = HashMap<ULong, CollectedCall>()
     private val leftOutCallIds = HashSet<ULong>()
+
+    /** Left out for being uncertain, with the windows they had: a better window may still make them certain. */
+    private val leftOutUncertainWindowCounts = HashMap<ULong, UInt>()
 
     /** Voices, unnamed sounds and everything else not listed, with the windows they had. */
     private val unlistedWindowCounts = HashMap<ULong, UInt>()
@@ -83,9 +87,19 @@ class HeardSessionCollector(
         for ((index, call) in picture.calls.withIndex()) {
             if (call.callId in leftOutCallIds) continue
             val named = picture.namedBirdCall(call, session.callCaptureTimesNs[call.callId], names, liveViewConfiguration, status.regional)
+            if (staysLeftOutAsUncertain(call, named)) continue
             if (named == null) takeOff(call) else list(call, named, picture.calls.drop(index + 1), nowUnixMs)
         }
         leaveOutOldest()
+    }
+
+    /** False also for a call that was let in again: what it is now decides, bird or not. */
+    private fun staysLeftOutAsUncertain(call: FieldPictureCall, named: LiveHeadlineCall?): Boolean {
+        val windowCount = leftOutUncertainWindowCounts[call.callId] ?: return false
+        if (named?.regionalMark == FieldRegionalMark.UNCERTAIN || call.detectionCount < windowCount) return true
+        leftOutUncertainWindowCounts.remove(call.callId)
+        leftOutCallCount -= 1
+        return false
     }
 
     /** A better window can turn a bird into a voice at any time; a thinner record of the call can not. */
@@ -120,14 +134,17 @@ class HeardSessionCollector(
         if (successor == null) collected.addLast(fresh) else collected.add(collected.indexOf(successor), fresh)
     }
 
+    /** Uncertain ones first, so that many of them push no certain bird off the list. */
     private fun leaveOutOldest() {
         while (collected.size > configuration.maximumCallCount) {
-            val oldest = collected.removeFirst()
+            val oldestUncertain = collected.indexOfFirst { it.named.regionalMark == FieldRegionalMark.UNCERTAIN }
+            val leftOut = collected.removeAt(maxOf(oldestUncertain, 0))
             leftOutCallCount += 1
             // An id two hosts gave out belongs to the later call.
-            if (collectedByCallId[oldest.named.callId] === oldest) {
-                collectedByCallId.remove(oldest.named.callId)
-                leftOutCallIds += oldest.named.callId
+            val callId = leftOut.named.callId
+            if (collectedByCallId[callId] === leftOut) {
+                collectedByCallId.remove(callId)
+                if (oldestUncertain >= 0) leftOutUncertainWindowCounts[callId] = leftOut.windowCount else leftOutCallIds += callId
             }
         }
     }

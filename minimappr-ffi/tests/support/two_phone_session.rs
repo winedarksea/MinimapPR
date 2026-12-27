@@ -55,6 +55,7 @@ pub fn phone(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], offset_n
         skipped_emissions: 0,
         stage1_events: Vec::new(),
         fake_classification: None,
+        fake_apart_classification: None,
         classified_window_sample_counts: Vec::new(),
         notices: Vec::new(),
     }

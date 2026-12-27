@@ -89,7 +89,7 @@ class FieldRegionalLikelihoodTest {
         for (picture in listOf(estimator.update(null, true), estimator.update(minneapolis, false), noModel.update(minneapolis, true))) {
             assertEquals(FieldRegionalLikelihood.UNKNOWN, picture.likelihoodFor(birdnet(1)))
             assertTrue(picture.birdnetRowAdmission().admits(1, 0.3f), "an inactive check ranks nothing apart")
-            assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(1), 0.3f))
+            assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(1), 0.3f, markedUnlikelyByAPhone = false))
             assertTrue(picture.unlikelySpeciesLabelIds().isEmpty())
         }
         assertEquals(0, geomodel.calls.size, "an inactive check never runs the model")
@@ -119,7 +119,7 @@ class FieldRegionalLikelihoodTest {
         for (row in 0 until labels.size) {
             assertEquals(host.likelihoodFor(birdnet(row)), joiner.likelihoodFor(birdnet(row)), "row $row")
             assertEquals(host.birdnetRowAdmission().admits(row, 0.4f), joiner.birdnetRowAdmission().admits(row, 0.4f))
-            for (score in listOf(0.25f, 0.69f, 0.7f, null)) assertEquals(host.markFor(birdnet(row), score), joiner.markFor(birdnet(row), score), "row $row at $score")
+            for (score in listOf(0.25f, 0.69f, 0.7f, null)) assertEquals(host.markFor(birdnet(row), score, markedUnlikelyByAPhone = false), joiner.markFor(birdnet(row), score, markedUnlikelyByAPhone = false), "row $row at $score")
         }
     }
 
@@ -135,11 +135,11 @@ class FieldRegionalLikelihoodTest {
     @Test
     fun anUnlikelySpeciesIsUncertainBelowTheUnusualScoreAndUnusualFromIt() {
         val picture = estimator.update(minneapolis, enabled = true)
-        assertEquals(FieldRegionalMark.UNCERTAIN, picture.markFor(birdnet(1), unusualReportScore - 0.01f))
-        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), unusualReportScore))
-        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), null), "no score is not a low score")
-        assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(0), 0.26f), "a likely species is never uncertain")
-        for (row in listOf(2, 3, 4, 5)) assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(row), 0.26f), "exempt or no geo entry: row $row")
+        assertEquals(FieldRegionalMark.UNCERTAIN, picture.markFor(birdnet(1), unusualReportScore - 0.01f, markedUnlikelyByAPhone = false))
+        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), unusualReportScore, markedUnlikelyByAPhone = false))
+        assertEquals(FieldRegionalMark.UNUSUAL, picture.markFor(birdnet(1), null, markedUnlikelyByAPhone = false), "no score is not a low score")
+        assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(0), 0.26f, markedUnlikelyByAPhone = false), "a likely species is never uncertain")
+        for (row in listOf(2, 3, 4, 5)) assertEquals(FieldRegionalMark.NONE, picture.markFor(birdnet(row), 0.26f, markedUnlikelyByAPhone = false), "exempt or no geo entry: row $row")
         assertEquals(listOf(birdnet(1)), picture.unlikelySpeciesLabelIds())
     }
 

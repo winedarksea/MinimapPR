@@ -8,6 +8,7 @@ use crate::protocol::detection_messages::DetectionEvent;
 use crate::protocol::wire_codes::SpeciesScore;
 use crate::protocol::NodeId;
 
+use super::super::regionally_uncertain_labels::tests::{shared_region, REGION};
 use super::clock_model_tests::{context, engine_after_one_round};
 use super::*;
 
@@ -21,7 +22,7 @@ const FAINT_CONTRAST_DB: f32 = 0.5;
 const LOUD_CONTRAST_DB: f32 = 40.0;
 
 fn labels() -> RegionallyUncertainLabels {
-    RegionallyUncertainLabels::new([VAGRANT], UNUSUAL_SCORE)
+    RegionallyUncertainLabels::new([VAGRANT], UNUSUAL_SCORE, None)
 }
 
 fn score(label_id: u32, score: f32) -> SpeciesScore {
@@ -41,6 +42,7 @@ fn detection(engine: &IslandSyncEngine, node_id: NodeId, local_sequence: u64, sp
         stage1_active_band: None,
         anchor_onset_device_sample_index: Some(anchor),
         onset_device_sample_indices: Some(vec![anchor]),
+        regionally_unlikely_in: None,
     }
 }
 
@@ -138,4 +140,36 @@ fn uncertain_calls_do_not_age_a_trackable_call_out_of_the_matcher() {
         decide(NODES[0], 20.0 + 5.0 * index as f64, VAGRANT, true);
     }
     assert_eq!(decide(NODES[1], 10.0, ROBIN, false), MatchDecision::MergedInto { call_id });
+}
+
+/// A host without the range model, told by a report's mark.
+fn intakes_by_mark(reports: &[(NodeId, u32, f32, bool)]) -> Vec<DetectionIntake> {
+    let config = MeshConfig::default();
+    let engine = engine_after_one_round(&config);
+    let membership = SessionMembership::default();
+    let ctx = CallContext { present: &NODES, ..context(&engine, &membership, &config) };
+    let mut pipeline = CallPipeline::default();
+    pipeline.regionally_uncertain_labels.observe_logged_record(&shared_region());
+    let mut take_in = |(index, (node, label, value, is_marked)): (usize, &(NodeId, u32, f32, bool))| {
+        let report = DetectionEvent { regionally_unlikely_in: is_marked.then_some(REGION), ..detection(&engine, *node, index as u64, vec![score(*label, *value)], 6.0) };
+        pipeline.observe_mark(&report);
+        pipeline.on_detection(&report, &ctx, NOW_MS)
+    };
+    reports.iter().enumerate().map(&mut take_in).collect()
+}
+
+#[test]
+fn one_window_with_a_marked_species_leaves_the_likely_ones_call_alone() {
+    let taken = intakes_by_mark(&[(NODES[0], ROBIN, 0.3, false), (NODES[0], VAGRANT, 0.6, true)]);
+    assert_ne!(taken[0].membership.call_id, taken[1].membership.call_id);
+    assert!(taken.iter().all(|intake| !intake.membership.localizable && intake.messages.is_empty()));
+}
+
+#[test]
+fn a_mark_on_either_of_two_reports_keeps_them_one_call() {
+    for marks in [(true, false), (false, true)] {
+        let taken = intakes_by_mark(&[(NODES[0], VAGRANT, 0.45, marks.0), (NODES[1], VAGRANT, 0.6, marks.1)]);
+        assert_eq!(taken[0].membership.call_id, taken[1].membership.call_id, "{marks:?}");
+        assert!(!taken[1].membership.localizable && taken[1].messages.is_empty(), "{marks:?}");
+    }
 }

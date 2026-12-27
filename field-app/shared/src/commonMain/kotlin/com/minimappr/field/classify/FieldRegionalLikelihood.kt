@@ -92,9 +92,11 @@ class FieldRegionalPicture internal constructor(
     /**
      * The one rule for every mark (headline, notification, lists). A call
      * without a score cannot be called low, so it is at most unusual.
+     * [markedUnlikelyByAPhone]: `FieldPictureCall.regionallyUnlikely`, all a
+     * phone without the model has to go by.
      */
-    fun markFor(sessionLabelId: UInt?, score: Float?): FieldRegionalMark = when {
-        likelihoodFor(sessionLabelId) != FieldRegionalLikelihood.UNLIKELY -> FieldRegionalMark.NONE
+    fun markFor(sessionLabelId: UInt?, score: Float?, markedUnlikelyByAPhone: Boolean): FieldRegionalMark = when {
+        !markedUnlikelyByAPhone && likelihoodFor(sessionLabelId) != FieldRegionalLikelihood.UNLIKELY -> FieldRegionalMark.NONE
         score != null && score < unusualSpeciesReportScore -> FieldRegionalMark.UNCERTAIN
         else -> FieldRegionalMark.UNUSUAL
     }
@@ -119,8 +121,8 @@ class FieldRegionalPicture internal constructor(
     }
 
     companion object {
-        /** Before a run computes anything: flags nothing. */
-        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, 0f, null, null) { null }
+        /** Before a run computes anything: only another phone's mark flags. */
+        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, FieldRegionalLikelihoodConfiguration().unusualSpeciesReportScore, null, null) { null }
     }
 }
 
