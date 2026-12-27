@@ -399,6 +399,9 @@ as stored, and with channels 2 and 3 swapped. Only one is true.
   flip with rounding: moving the delays by 1 fs moves the score between 48 and 50 % and the median between 24 and 38 m. The
   correlation peaks are the same on both machines. Whether to change the pass mark is undecided; until then T3 counts as failed.
 - **The limits for I4 pull against each other.** The guard recovers bearings for lost calls, but it also adds many poor ones.
+- **One T1 limit is close to the noise.** Without a call, bearings must jump by 45 degrees or more between windows. The official
+  run gave 60 (A) and 46 (B). Over 240 other seeds, sets of the same size give 50-75 (A) and 38-60 (B), and 28 % of the sets in B
+  miss the limit. The limit stays as it is; read a narrow miss in B with that in mind, and score more seeds.
 - **The recordings have gaps.** In at least two of them lost packets were filled with zeros (5.6 % and 2.1 % of the audio). T1 only
   draws stretches without a gap.
 - **The weak channel** hears shared sound about 20 dB lower than the others, and its own noise is loud.
