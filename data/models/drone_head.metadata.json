@@ -13,39 +13,45 @@
   "embedding_model": "yamnet",
   "opset": 13,
   "preprocessing": {
-    "version": "yamnet-prep-v1",
+    "version": "yamnet-prep-v2",
     "profile": "yamnet",
     "fingerprint": "1a9b0fade7b0a19b",
     "target_rms": 0.1,
-    "max_input_gain": 32.0
+    "max_input_gain": 64.0
   },
   "thresholds": {
     "drone": {
-      "alert": 0.25,
-      "detect": 0.6
+      "alert": 0.15,
+      "detect": 0.7
     },
     "coyote": {
       "alert": 0.95,
       "detect": 0.95
     }
   },
+  "aggregation": {
+    "type": "frame_fraction",
+    "min_frame_fraction": 0.2,
+    "clip_confidence": "mean",
+    "per_frame_threshold": "min_confidence"
+  },
   "metrics": {
     "drone": {
-      "frame_auc": 0.9879,
-      "clip_auc": 0.9968
+      "frame_auc": 0.9936,
+      "clip_auc": 0.9988
     },
     "coyote": {
-      "frame_auc": 0.9251,
-      "clip_auc": 0.9988
+      "frame_auc": 0.9315,
+      "clip_auc": 0.9974
     }
   },
   "dataset_counts": {
     "ambient": {
-      "files": 16766,
-      "real": 383534,
-      "aug": 383534,
+      "files": 16834,
+      "real": 383766,
+      "aug": 460606,
       "synth": 8000,
-      "promoted": 0
+      "promoted": 3842
     },
     "drone": {
       "files": 40000,
@@ -55,17 +61,17 @@
       "promoted": 0
     },
     "coyote": {
-      "files": 8,
+      "files": 11,
       "real": 1312,
-      "aug": 127264,
+      "aug": 134045,
       "synth": 0,
-      "promoted": 0
+      "promoted": 99
     }
   },
   "training_frame_counts": {
-    "ambient": 621060,
-    "drone": 138978,
-    "coyote": 100842
+    "ambient": 689268,
+    "drone": 233724,
+    "coyote": 254144
   },
   "weak_classes": [
     "coyote"
@@ -73,26 +79,35 @@
   "augmentation": {
     "aug_copies": 1,
     "aug_copies_per_label": {
-      "coyote": 97,
+      "coyote": 95,
       "drone": 2
     },
+    "promoted_aug_copies": 20,
+    "site_mixes": {
+      "coyote": 16000,
+      "drone": 12000
+    },
+    "site_mix_snr_db": [
+      -6.0,
+      18.0
+    ],
     "auto_balance_ratio": 3.0,
     "synth_ambient_count": 1000,
     "segment_seconds": 4.0,
     "segment_overlap": 0.5
   },
   "quantized_model_quality": {
-    "max_probability_difference": 0.1308,
-    "mean_probability_difference": 0.0038,
-    "prediction_agreement": 0.9979,
-    "float_accuracy": 0.9656,
-    "int8_accuracy": 0.9657,
-    "accuracy_drop": -0.0001
+    "max_probability_difference": 0.2549,
+    "mean_probability_difference": 0.0043,
+    "prediction_agreement": 0.9962,
+    "float_accuracy": 0.9738,
+    "int8_accuracy": 0.975,
+    "accuracy_drop": -0.0012
   },
   "quantization": {
     "method": "static_qdq",
     "preprocessed": true,
-    "calibration_frames": 1071491,
+    "calibration_frames": 1383517,
     "calibration_dataset": "all_embedded_frames",
     "calibration_batch_size": 256
   }

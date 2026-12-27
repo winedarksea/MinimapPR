@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Iterable
 
 import numpy as np
+from scipy.signal import resample_poly
 
 from minimappr.classifiers.yamnet import (
     YAMNET_MAX_INPUT_GAIN,
@@ -74,6 +75,7 @@ from minimappr.training.embedding_cache import (
     YamnetEmbedder,
     file_content_hash,
 )
+from minimappr.training.site_mixes import DEFAULT_SITE_MIX_SNR_RANGE_DB, embed_site_mixes
 from minimappr.training.wav_dataset import (
     WavExample,
     discover_wavs,
@@ -216,8 +218,13 @@ def build_variant_plan(
     synth_ambient_count: int,
     segment_seconds: float,
     seed: int,
+    promoted_aug_copies: int = 0,
 ) -> list[PlannedVariant]:
-    """Return the full list of embedding jobs (orig + aug copies + synth ambience)."""
+    """Return the full list of embedding jobs (orig + aug copies + synth ambience).
+
+    ``promoted_aug_copies`` is a floor for reviewed clips from the site: a few dozen
+    would otherwise vanish among tens of thousands of downloaded ones.
+    """
     plan: list[PlannedVariant] = []
     for ex in examples:
         plan.append(PlannedVariant(example=ex, label=ex.label, group=ex.group, variant="orig"))
@@ -225,6 +232,8 @@ def build_variant_plan(
         if ex.origin == "promoted_npy":
             continue
         n_aug = _aug_copies_for(ex.label, aug_copies, aug_copies_per_label)
+        if ex.origin == "promoted":
+            n_aug = max(n_aug, promoted_aug_copies)
         for k in range(n_aug):
             plan.append(
                 PlannedVariant(
@@ -282,14 +291,13 @@ def embed_plan(
         if emb.shape[0] == 0:
             continue
         li = label_to_index[pv.label]
-        for frame in emb:
-            frames.append(frame.astype(np.float32))
-            y.append(li)
-            groups.append(pv.group)
-            train_only.append(pv.train_only)
+        n = emb.shape[0]
+        frames.append(emb.astype(np.float32, copy=False))
+        y += [li] * n
+        groups += [pv.group] * n
+        train_only += [pv.train_only] * n
 
         # Bookkeeping.
-        n = emb.shape[0]
         if pv.synth_wave is not None:
             counts[pv.label]["synth"] += n
         elif pv.variant == "orig":
@@ -307,12 +315,12 @@ def embed_plan(
 
     logger.info(
         "Embedded %d frames (cache hits=%d misses=%d hit_rate=%.2f)",
-        len(frames), cache.hits, cache.misses, cache.hit_rate,
+        len(y), cache.hits, cache.misses, cache.hit_rate,
     )
     if not frames:
         raise SystemExit("No embeddings produced — check --wav-dir / --promoted-dir")
     return (
-        np.stack(frames).astype(np.float32),
+        np.concatenate(frames),
         np.asarray(y, dtype=np.int64),
         np.asarray(groups, dtype=object),
         np.asarray(train_only, dtype=bool),
@@ -447,6 +455,29 @@ def build_model(n_labels: int):
         metrics=["accuracy"],
     )
     return model
+
+
+def make_train_batches(frames: np.ndarray, y: np.ndarray, train_indices: np.ndarray, batch_size: int, seed: int):
+    """Shuffled batches read from ``frames`` as needed: handing Keras the training part would copy gigabytes twice."""
+    import tensorflow as tf
+
+    class TrainBatches(tf.keras.utils.Sequence):
+        def __init__(self) -> None:
+            super().__init__()
+            self._generator = np.random.default_rng(seed)
+            self.on_epoch_end()
+
+        def __len__(self) -> int:
+            return -(-len(train_indices) // batch_size)
+
+        def __getitem__(self, index: int) -> tuple[np.ndarray, np.ndarray]:
+            batch = self._order[index * batch_size : (index + 1) * batch_size]
+            return frames[batch], y[batch]
+
+        def on_epoch_end(self) -> None:
+            self._order = self._generator.permutation(train_indices)
+
+    return TrainBatches()
 
 
 def retained_train_frame_counts(
@@ -789,6 +820,18 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--aug-copies", type=int, default=1)
     parser.add_argument("--aug-copies-per-label", default="coyote=8")
     parser.add_argument(
+        "--promoted-aug-copies", type=int, default=0,
+        help="At least this many aug copies of each promoted WAV, so reviewed site clips carry weight.",
+    )
+    parser.add_argument(
+        "--site-mixes", default="",
+        help="Clips of each label to mix into the reviewed site backgrounds, e.g. coyote=16000,drone=12000. Needs --promoted-dir.",
+    )
+    parser.add_argument(
+        "--site-mix-snr-db", type=float, nargs=2, default=DEFAULT_SITE_MIX_SNR_RANGE_DB, metavar=("LOW", "HIGH"),
+        help="Range of the mixes' level above the background, within 300-6000 Hz.",
+    )
+    parser.add_argument(
         "--auto-balance-ratio", type=float, default=3.0,
         help="Bump aug copies so no label's estimated real-audio size trails the "
              "largest by more than this ratio (e.g. 3.0 = no class below 1/3 of "
@@ -847,6 +890,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         aug_copies=args.aug_copies, aug_copies_per_label=aug_per_label,
         synth_ambient_count=args.synth_ambient_count,
         segment_seconds=args.segment_seconds, seed=args.seed,
+        promoted_aug_copies=args.promoted_aug_copies,
     )
     logger.info("Variant plan: %d embedding jobs", len(plan))
 
@@ -860,11 +904,29 @@ def main(argv: Iterable[str] | None = None) -> int:
         prep_version=f"{YAMNET_PREPROCESS_VERSION}-{yamnet_profile_fingerprint}",
     ) as cache:
         frames, y, groups, train_only, counts = embed_plan(plan, embedder, cache, labels)
+        # ---- Split (per-class, group-aware) ----
+        is_train, is_val, is_test = per_class_group_split(y, groups, train_only, labels, args.seed)
+        site_mix_counts = _parse_per_label(args.site_mixes)
+        if site_mix_counts:
+            train_examples = {
+                name: _examples_in_groups(examples, name, set(groups[is_train & (y == index)]))
+                for index, name in enumerate(labels)
+            }
+            mixes = embed_site_mixes(
+                site_mix_counts,
+                {name: [e for e in train_examples[name] if e.origin == "wav"] for name in site_mix_counts},
+                [e for e in train_examples[NEGATIVE_LABEL] if e.origin == "promoted"],
+                read=_read_wav_at_model_rate, embedder=embedder, cache=cache,
+                snr_range_db=tuple(args.site_mix_snr_db), seed=args.seed,
+            )
+            mixed_labels = np.concatenate([np.full(len(mix), labels.index(name)) for name, mix in mixes.items()])
+            frames = np.concatenate([frames, *mixes.values()])
+            y = np.concatenate([y, mixed_labels])
+            groups = np.concatenate([groups, np.full(len(mixed_labels), "site-mix", dtype=object)])
+            is_train = np.concatenate([is_train, np.ones(len(mixed_labels), dtype=bool)])
+            is_val, is_test = (np.concatenate([part, np.zeros(len(mixed_labels), dtype=bool)]) for part in (is_val, is_test))
 
     logger.info("Frames per label: %s", {labels[i]: int((y == i).sum()) for i in range(n_labels)})
-
-    # ---- Split (per-class, group-aware) ----
-    is_train, is_val, is_test = per_class_group_split(y, groups, train_only, labels, args.seed)
     logger.info("Split frames: train=%d val=%d test=%d", is_train.sum(), is_val.sum(), is_test.sum())
     train_frame_counts = retained_train_frame_counts(y, is_train, labels)
     logger.info("Training frames per label (resampling controls class balance): %s", train_frame_counts)
@@ -881,9 +943,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         callbacks.append(tf.keras.callbacks.EarlyStopping(
             monitor="val_loss", mode="min", patience=6, restore_best_weights=True))
     model.fit(
-        frames[is_train], y[is_train],
+        make_train_batches(frames, y, np.flatnonzero(is_train), args.batch_size, args.seed),
         validation_data=val_data,
-        epochs=args.epochs, batch_size=args.batch_size,
+        epochs=args.epochs,
         callbacks=callbacks, verbose=2,
     )
 
@@ -1013,6 +1075,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         "augmentation": {
             "aug_copies": args.aug_copies,
             "aug_copies_per_label": aug_per_label,
+            "promoted_aug_copies": args.promoted_aug_copies,
+            "site_mixes": site_mix_counts,
+            "site_mix_snr_db": list(args.site_mix_snr_db),
             "auto_balance_ratio": args.auto_balance_ratio,
             "synth_ambient_count": args.synth_ambient_count,
             "segment_seconds": args.segment_seconds,
@@ -1036,6 +1101,15 @@ def main(argv: Iterable[str] | None = None) -> int:
 
     logger.info("Wrote %s + metadata v2 (weak_classes=%s)", int8_path, metadata["weak_classes"])
     return 0
+
+
+def _examples_in_groups(examples: list[WavExample], label: str, groups: set[str]) -> list[WavExample]:
+    return [example for example in examples if example.label == label and example.group in groups]
+
+
+def _read_wav_at_model_rate(path: Path) -> np.ndarray:
+    samples, rate = read_wav_waveform(path)
+    return samples if rate == SAMPLE_RATE else resample_poly(samples, SAMPLE_RATE, rate).astype(np.float32)
 
 
 def _cap_per_label(examples: list[WavExample], labels: list[str], cap: int) -> list[WavExample]:
