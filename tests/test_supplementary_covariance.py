@@ -16,6 +16,7 @@ import json
 import numpy as np
 import pytest
 
+from minimappr.core.cartesian_supplementary_covariance import widening_across_bearing_m2
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty, clock_correlation_covariance_m2
 from minimappr.core.node_position_covariance import WeightedTdoaRow
@@ -246,17 +247,33 @@ def test_total_covariance_with_both_terms_is_positive_semidefinite(layout_name: 
     assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues
 
 
-# The first two end as a cone, the last as a bearing with a capped axis.
+def test_only_the_widening_across_the_bearing_is_kept() -> None:
+    bearing_axis = np.array([0.6, 0.0, 0.8])
+    across, vertical_plane = np.array([0.0, 1.0, 0.0]), np.array([-0.8, 0.0, 0.6])
+    term_m2 = (
+        9.0 * np.outer(across, across) - 4.0 * np.outer(vertical_plane, vertical_plane) - 1.0e12 * np.outer(bearing_axis, bearing_axis)
+        + 50.0 * (np.outer(across, bearing_axis) + np.outer(bearing_axis, across))
+    )
+    np.testing.assert_allclose(widening_across_bearing_m2(term_m2, bearing_axis), 9.0 * np.outer(across, across), atol=1.0e-2)
+
+
+# Of the first three, two end as a cone and the last as a bearing with a capped axis.
 @pytest.mark.parametrize(
-    ("diameter_m", "clock", "environment", "seed"),
-    [(30, "holdover", "exact", 301), (100, "ntp", "all", 320), (1000, "ntp", "all", 323)],
+    ("geometry", "diameter_m", "clock", "environment", "wrong_peak_rate", "seed", "outlier_scale_s"),
+    [
+        ("5 points", 30, "holdover", "exact", 0.25, 301, 1.0e-4),
+        ("5 points", 100, "ntp", "all", 0.25, 320, 1.0e-4),
+        ("5 points", 1000, "ntp", "all", 0.25, 323, 1.0e-4),
+        ("3 tetras", 1000, "gps+ntp", "exact", 0.1, 2, 0.0),
+        ("3 tetras", 300, "gps+ntp", "exact", 0.1, 4, 0.0),
+    ],
 )
 def test_a_bearing_region_stays_positive_semidefinite_with_stated_clocks(
-    diameter_m: int, clock: str, environment: str, seed: int
+    geometry: str, diameter_m: int, clock: str, environment: str, wrong_peak_rate: float, seed: int, outlier_scale_s: float
 ) -> None:
     """The clock term takes back what the pair covariance already holds, but a bearing's
     cone or cap has replaced that one: the difference alone reached variances of -5e13 m^2."""
-    scene = draw_outlier_scene(OutlierSceneSpec("5 points", diameter_m, clock, environment, wrong_peak_rate=0.25, seed=seed))
+    scene = draw_outlier_scene(OutlierSceneSpec(geometry, diameter_m, clock, environment, wrong_peak_rate, seed))
     sensor_ids = sorted(scene.sensor_positions)
     solve = solve_cartesian_tdoa(
         sensor_positions=scene.sensor_positions, measurements=scene.measurements, sound_speed_mps=SOUND_SPEED_MPS,
@@ -264,7 +281,7 @@ def test_a_bearing_region_stays_positive_semidefinite_with_stated_clocks(
         reference_tdoa_s=solve_reference_tdoas(
             measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
         ),
-        sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=5000.0, tdoa_outlier_scale_seconds=1.0e-4,
+        sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=5000.0, tdoa_outlier_scale_seconds=outlier_scale_s,
         clock_offset_uncertainty=SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
             sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
         ),

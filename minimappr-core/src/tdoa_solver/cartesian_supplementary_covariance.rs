@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use nalgebra::Matrix3;
+use nalgebra::{Matrix3, Vector3};
 
 use super::cartesian_solve_quality::CartesianFinalizationInputs;
 use crate::tdoa_clock_correlation_covariance::{clock_correlation_covariance_m2, SensorClockOffsetStd};
@@ -130,17 +130,32 @@ fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matr
     )
 }
 
+/// What an indefinite term adds across the line of sight, without what it takes away.
+/// A bearing's cone already caps the range, and does not hold the pair variances the clock
+/// term subtracts: the whole term gave it negative variances. Without any of it, regions
+/// held the true direction too seldom.
+fn widening_across_bearing_m2(term_m2: &Matrix3<f64>, bearing_axis: &Vector3<f64>) -> Matrix3<f64> {
+    let across = Matrix3::identity() - bearing_axis * bearing_axis.transpose();
+    let decomposition = (across * term_m2 * across).symmetric_eigen();
+    let widening = Matrix3::from_diagonal(&decomposition.eigenvalues.map(|variance_m2| variance_m2.max(0.0)));
+    decomposition.eigenvectors * widening * decomposition.eigenvectors.transpose()
+}
+
 /// Sum of the enabled terms (m^2), or `None` when none applies. The clock term subtracts
-/// the pair clock variance the base covariance holds, so alone it is indefinite: disable
-/// it where the base is not the pairs' own covariance.
+/// the pair clock variance the base covariance holds. Where the base is not the pairs' own
+/// covariance, state the unit `bearing_axis` from the centroid: only
+/// `widening_across_bearing_m2` is added then.
 pub fn cartesian_supplementary_covariance_m2(
     inputs: &CartesianFinalizationInputs<'_>,
-    clock_correlation_enabled: bool,
+    bearing_axis: Option<Vector3<f64>>,
 ) -> Option<Matrix3<f64>> {
     if inputs.informative_request.measurements.is_empty() {
         return None;
     }
-    let clock_term = if clock_correlation_enabled { clock_correlation_term_m2(inputs) } else { None };
+    let clock_term = clock_correlation_term_m2(inputs).map(|term_m2| match &bearing_axis {
+        None => term_m2,
+        Some(axis) => widening_across_bearing_m2(&term_m2, axis),
+    });
     let mirror_term = if inputs.informative_request.plane_mirror_covariance_enabled { plane_mirror_term_m2(inputs) } else { None };
     match (clock_term, mirror_term) {
         (None, None) => None,

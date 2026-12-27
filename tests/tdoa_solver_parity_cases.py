@@ -359,6 +359,16 @@ def build_cases() -> list[dict]:
             OutlierSceneSpec("5 points", 30, "gps+ntp", "exact", wrong_peak_rate=0.1, seed=322), far_field_max_range_m=5000.0, **refit,
             clock_offset_std_s={"node-0": 1.0e-6, "node-1": 2.0e-3, "node-2": 1.0e-6, "node-3": 2.0e-3, "node-4": 1.0e-6},
         ),
+        # Clocks on bearings of plain least squares: the clock term may only widen them, and only
+        # across the line of sight (cartesian_supplementary_covariance.widening_across_bearing_m2).
+        _outlier_scene_case(
+            OutlierSceneSpec("3 tetras", 300, "ntp", "exact", wrong_peak_rate=0.1, seed=6), far_field_max_range_m=5000.0,
+            clock_offset_std_s=dict.fromkeys(("node-0", "node-1", "node-2"), 2.0e-3),
+        ),
+        _outlier_scene_case(
+            OutlierSceneSpec("5 points", 100, "gps+ntp", "exact", wrong_peak_rate=0.1, seed=11), far_field_max_range_m=5000.0,
+            clock_offset_std_s={"node-0": 1.0e-6, "node-1": 2.0e-3, "node-2": 1.0e-6, "node-3": 2.0e-3, "node-4": 1.0e-6},
+        ),
     ]
     return cases
 

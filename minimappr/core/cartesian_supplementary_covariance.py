@@ -26,6 +26,18 @@ from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.plane_mirror_covariance import solve_plane_mirror_covariance_m2
 
 
+def widening_across_bearing_m2(term_m2: np.ndarray, bearing_axis: np.ndarray) -> np.ndarray:
+    """What an indefinite term adds across the line of sight, without what it takes away.
+
+    A bearing's cone already caps the range, and does not hold the pair variances the clock
+    term subtracts: the whole term gave it negative variances. Without any of it, regions
+    held the true direction too seldom.
+    """
+    across = np.eye(3) - np.outer(bearing_axis, bearing_axis)
+    variances_m2, axes = np.linalg.eigh(across @ term_m2 @ across)
+    return (axes * np.maximum(variances_m2, 0.0)) @ axes.T
+
+
 def cartesian_supplementary_covariance_m2(
     *,
     position_m: np.ndarray,
@@ -40,17 +52,18 @@ def cartesian_supplementary_covariance_m2(
     node_position_uncertainty: NodePositionUncertainty | None,
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None,
     plane_mirror_enabled: bool,
-    clock_correlation_enabled: bool = True,
+    bearing_axis: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """Sum of the enabled terms (m^2), or ``None`` when none applies.
 
-    The clock term subtracts the pair clock variance the base covariance holds, so
-    alone it is indefinite: disable it where the base is not the pairs' own covariance.
+    The clock term subtracts the pair clock variance the base covariance holds. Where the
+    base is not the pairs' own covariance, state the unit ``bearing_axis`` from the
+    centroid: only ``widening_across_bearing_m2`` is added then.
     """
     if not measurements:
         return None
     total_m2: np.ndarray | None = None
-    if clock_offset_uncertainty is not None and clock_correlation_enabled:
+    if clock_offset_uncertainty is not None:
         clock_term_m2 = pair_measurement_clock_correlation_covariance_m2(
             position_m=position_m,
             sensor_positions=sensor_positions,
@@ -62,7 +75,7 @@ def cartesian_supplementary_covariance_m2(
             uncertainty=clock_offset_uncertainty,
         )
         if clock_term_m2 is not None:
-            total_m2 = clock_term_m2
+            total_m2 = clock_term_m2 if bearing_axis is None else widening_across_bearing_m2(clock_term_m2, bearing_axis)
     if plane_mirror_enabled:
         mirror_term_m2 = solve_plane_mirror_covariance_m2(
             position_m=position_m,
