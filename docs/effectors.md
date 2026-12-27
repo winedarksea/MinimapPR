@@ -67,6 +67,10 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   killed or the network drops during a move, the camera keeps turning until the server
   reaches it again. Tested on the camera: a restarted server stopped it as soon as it
   connected, and after a power cut the camera stayed still and was reconnected.
+- **A Stop without an answer is sent again**, three times 1.5 s and then with each status read, until the camera
+  accepts a move that was ordered after it. That Stop then answers `superseded`. A Stop ordered after the
+  move, letting go, and the end of a hold without repeats never give way; a move that the camera refuses
+  leaves the older Stop running.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
 
@@ -90,7 +94,8 @@ stays `1` on this model even when tracking is off.
   centre, aim, preset, camera action of an alert or calibration step (also one that is then refused) ends
   Follow and whatever an earlier request still does or waits for: that one is refused as `manual_move`,
   `calibration` or `replaced_by_follow`. It holds for rule cues that were heard before it, too. A late
-  repeat of a hold that is over takes nothing. The return home after a cue counts as that cue.
+  repeat of a hold that is over takes nothing, and repeats of a hold that has not started yet do not take
+  the camera from each other. Whatever ends a hold ends its waiting repeats too. The return home after a cue counts as that cue.
 - `move` and `center` follow arming, but not the rate limit or the no-go zones. Only the
   Reolink driver supports them.
 - **Map points have no height.** The server uses the ground height under the camera: its
@@ -264,8 +269,9 @@ check. A Stop (`stopped`), a disarm (`disarmed`), a new connection setting (`cam
 request of a person in that time refuses it, and nothing turns. The same holds for `aim`, `center`, `move`, `calibration/survey` and
 `calibration/check`. In code: take `manager.movement_permit(node_id)` (or `movement_permits()` when the
 camera is only known later) before the first `await`, and pass it on as `permit`. An alert action
-handler does that in `state_at_arrival()`, and gets it back in `run`. A route that moves the camera for a
-person also calls `take_camera` there; `slew_to_target` and `start_follow` do it themselves.
+handler does that in `state_at_arrival()`, takes the camera there (`take_meant_camera`: the named one, or the
+only one), and gets the state back in `run`. A route that moves the camera for a
+person calls `take_camera` there as well.
 
 **Where it points** (`aimed_at.basis`):
 
@@ -325,9 +331,12 @@ in between and nobody knows how it went. Rows are deleted after `retention_alert
 
 **In the browser.** *Actions* on an alert card asks for the list when it is opened, not with each poll.
 While a camera request runs, or nobody knows how it ended, a strip over every page names the camera and
-has its *Stop*, whatever list or page is open. Stop is sent at once and repeated each second, without
-waiting for the answer before, until it is confirmed and the request has ended. After 2 s without a
-confirmation the strip says "Stop not confirmed" and why. Until then no other action can be started for
+has its *Stop*, whatever list or page is open. Stop is sent at once and repeated each second until it is
+confirmed and the request has ended. A Stop without an answer is given up after 1.8 s,
+the second after 3.6 s, later ones after 7 s; then the next is sent, and
+the strip says "Stop not confirmed" and why; one that the server already has still counts. A held move button
+ends the repeats only when the server has accepted the move.
+Until then no other action can be started for
 that camera. An action that still runs cannot be started again from its alert. Stop in the camera panel works the same way. The result of a request stays on the card
 until the page is reloaded; after that it is in the list under "Asked before". No answer from the server, or an `UNFINISHED` row that is not `running`, reads "Outcome unknown". After
 a lost answer the page asks for the history every 3 s until the row of the request, or for Follow the camera's
@@ -367,12 +376,12 @@ The first reason counts. It is in `detail` of the row when Follow had aimed at l
 |---|---|
 | `stopped` | Stop, from anywhere. |
 | `manual_move` | A hold, centre, aim, preset or *Point camera*, also when that move is then refused. |
-| `calibration` | Tag, survey, fit, check or clear. |
+| `calibration` | Tag, survey, fit, check or clear. A fit or *It points here* while the camera turns is refused as `camera_not_at_rest` and changes nothing. |
 | `disarmed`, `camera_reconnected`, `camera_replaced`, `camera_removed` | What it says; `camera_replaced` is a new `transport`. |
 | `track_lost` | Dropped, gone, or not heard for `effector_aim_max_target_age_seconds`. |
 | `track_heard_only`, `track_direction_only` | Still heard, but without a measured place. |
 | `track_not_measured` | Still heard, but no update said for `effector_aim_max_target_age_seconds` that its distance was measured. |
-| `replaced_by_follow` | A second Follow on this camera. One that is refused at once leaves the first alone. |
+| `replaced_by_follow` | A Follow of another alert on this camera, also when it is then refused. The same Follow asked for again answers `already_running` and changes nothing. |
 | `follow_time_limit`, `server_shutdown` | |
 
 - **A refusal at a later aim is final** (no-go zone, rate limit, camera error): the row gets that `status`
@@ -393,7 +402,8 @@ browser never aims again by itself; while Follow runs it only reads the alert's 
 card and list say "Ended" with the reason, never "Done", and the camera panel shows the followed track, *Stop*, and
 why the last Follow ended. If the node list cannot be loaded any more, the strip says that the camera may still
 turn. If it was never loaded, the strip says that the state of the cameras is not known, with *Try again* and a
-*Stop* for each camera this browser knows by name: from an earlier visit or from an alert's actions.
+*Stop* for each camera this browser knows by name: from an earlier visit or from an alert's actions. "Stop
+confirmed" stays there for 5 s, because no movement ends to show that it worked.
 
 In code, `MovementState.follow` is the only session that may aim. `end_follow(reason)` takes it away before
 anything is awaited, and every aim is compared with it after each wait and again before the first motor

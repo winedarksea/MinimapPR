@@ -14,6 +14,7 @@
 
 mod board;
 mod follow;
+mod held_move;
 mod known_cameras;
 mod stopping;
 mod strip;

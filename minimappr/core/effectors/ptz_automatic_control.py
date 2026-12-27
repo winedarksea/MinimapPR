@@ -36,6 +36,10 @@ class PtzAutomaticControlMixin:
         runtime = self._runtimes.get(node_id)
         return runtime is not None and runtime.driver is not None
 
+    def is_turning(self, node_id: str) -> bool:
+        runtime = self._runtimes.get(node_id)
+        return runtime is not None and runtime.slewing
+
     def camera_position_m(self, node_id: str) -> Vec3 | None:
         runtime = self._runtimes.get(node_id)
         return runtime.spec.position_m if runtime is not None else None

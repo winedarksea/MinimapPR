@@ -29,7 +29,7 @@ class HomeAssistantAlertActions:
             )
         ]
 
-    def state_at_arrival(self) -> None:
+    def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> None:
         return None
 
     async def run(

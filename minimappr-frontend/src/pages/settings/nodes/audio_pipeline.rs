@@ -218,7 +218,12 @@ impl PipelineNodeFeed {
 pub fn AudioPipelineSection(node_id: String) -> impl IntoView {
     let feed = PipelineNodeFeed::new();
     let id = StoredValue::new(node_id);
-    let refresh = move || spawn_local(feed.refresh(id.get_value()));
+    let refresh = move || {
+        // None: a tick that was due when the page was left.
+        if let Some(node_id) = id.try_get_value() {
+            spawn_local(feed.refresh(node_id));
+        }
+    };
     refresh();
     if let Ok(timer) = set_interval_with_handle(refresh, LIVE_REFRESH_INTERVAL) {
         on_cleanup(move || timer.clear());

@@ -17,6 +17,7 @@ mod polling;
 mod ptz;
 mod config_save;
 mod refusal_text;
+mod request_guard;
 mod review_queue;
 mod rules;
 mod transcript_feed;
@@ -49,6 +50,7 @@ pub use ptz::{
 };
 pub use config_save::{patch_config, ConfigSaveProblem};
 pub use refusal_text::{readable_refusal, readable_refusal_without_secrets};
+pub use request_guard::hold_back_other_requests;
 pub use review_queue::{
     get_review_queue_call, get_review_queue_page, NotListedReason, ReviewQueueCall, ReviewQueueCallAnswer,
     ReviewQueuePage, ReviewQueueScope, ReviewQueueToggles,

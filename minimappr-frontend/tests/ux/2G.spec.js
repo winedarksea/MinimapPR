@@ -224,10 +224,31 @@ test("the camera panel shows whom it follows, with Stop, and afterwards why it e
 
 const NO_LIST = { status: 503, json: { detail: "busy" } };
 const NOT_KNOWN = "It is not known whether a camera moves";
+const LIST = "/api/v1/nodes?";
+
+/** Call before `open`. `stopPolling()` ends the page's own repeats, so that only "Try again" can load the list. */
+async function controlPolling(page) {
+  await page.addInitScript(() => {
+    const setTimer = window.setTimeout;
+    window.setTimeout = (callback, delayMs, ...rest) =>
+      setTimer(() => { if (!(window.isPollingStopped && delayMs === 3_000)) callback(...rest); }, delayMs);
+  });
+  let open = 0;
+  const count = (change) => (request) => { if (request.url().includes(LIST)) open += change; };
+  page.on("request", count(1));
+  page.on("requestfinished", count(-1));
+  page.on("requestfailed", count(-1));
+  return async () => {
+    await page.evaluate(() => { window.isPollingStopped = true; });
+    // One that was sent before could still bring the list.
+    await expect.poll(() => open).toBe(0);
+  };
+}
 
 test("without the list of devices the strip says so, stops a camera known from an alert, and asks again", async ({ page, open, api, scene }) => {
   serveCamera(api, scene, { follow: following() });
   const undo = api.override("GET /api/v1/nodes", NO_LIST);
+  const stopPolling = await controlPolling(page);
   await open("/cop");
   await expect(strip(page)).toContainText(NOT_KNOWN);
   await expect(strip(page)).toContainText("HTTP 503");
@@ -240,10 +261,13 @@ test("without the list of devices the strip says so, stops a camera known from a
   await expect(strip(page)).toContainText("Stop confirmed.");
   expect(api.requestsTo(STOP)[0].params.id).toBe("cam-1");
 
+  await stopPolling();
   undo();
   scene.nodes[0].ptz_status = status(following());
+  const loads = api.requestsTo("GET /api/v1/nodes").length;
   await strip(page).getByRole("button", { name: "Try again" }).click();
-  await expect(strip(page)).toContainText("Running: Follow", { timeout: 3_000 });
+  await expect(strip(page)).toContainText("Running: Follow");
+  expect(api.requestsTo("GET /api/v1/nodes")).toHaveLength(loads + 1);
   await expect(strip(page)).not.toContainText(NOT_KNOWN);
 });
 
@@ -254,17 +278,64 @@ test("a camera from an earlier visit has its Stop on every page without the list
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).join())).toContain("known_cameras");
   await expect(strip(page)).toHaveCount(0);
   const undo = api.override("GET /api/v1/nodes", NO_LIST);
+  const stopPolling = await controlPolling(page);
   for (const address of PAGES) {
     await open(address);
     await expect(strip(page), address).toContainText(NOT_KNOWN);
     await expect(stopButton(page), address).toBeInViewport({ ratio: 1 });
   }
   // Removed meanwhile: with the list back it is forgotten.
+  await stopPolling();
   undo();
   scene.nodes[0].capabilities = [];
   await strip(page).getByRole("button", { name: "Try again" }).click();
   await expect(strip(page)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => localStorage.getItem("mmp.known_cameras.v1"))).toBe("{}");
+});
+
+test("Stop of a camera whose state is not known says whether it was confirmed", async ({ page, open, api, scene }) => {
+  serveCamera(api, scene);
+  api.override("GET /api/v1/nodes", NO_LIST);
+  await page.addInitScript(() => localStorage.setItem("mmp.known_cameras.v1", JSON.stringify({ "cam-1": "cam-1", "cam-2": "cam-2" })));
+  await open("/review");
+  const line = (camera) => strip(page).locator(".camera-strip-line").filter({ hasText: `Stop ${camera}` });
+  // Noted by the page itself: a slow computer could look too late.
+  await page.evaluate(() => {
+    window.shownStopTexts = [];
+    new MutationObserver(() => {
+      const text = document.querySelector(".camera-strip-stop-state")?.textContent ?? null;
+      if (window.shownStopTexts.at(-1)?.text !== text) window.shownStopTexts.push({ text, atMs: performance.now() });
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  const shown = () => page.evaluate(() => window.shownStopTexts);
+  await expect(line("cam-1")).toContainText("State not known.");
+  await stopButton(page).click();
+  // Then it is gone again: it was about that press only.
+  await expect.poll(async () => (await shown()).map((item) => item.text).slice(-2)).toEqual(["Stop confirmed.", null]);
+  const [confirmed, gone] = (await shown()).slice(-2);
+  expect(gone.atMs - confirmed.atMs).toBeGreaterThan(3_000);
+  await expect(line("cam-1")).toContainText("State not known.");
+  expect(api.requestsTo(STOP)).toHaveLength(1);
+
+  const undo = api.override(STOP, { status: 409, json: { status: "FAILED", failure_class: "unreachable" } });
+  await stopButton(page).click();
+  await expect(line("cam-1")).toContainText("Stop not confirmed: The camera cannot be reached on the network. Sending it again.");
+  await expect(line("cam-1")).not.toContainText("Stop confirmed.");
+  await expect(line("cam-2")).not.toContainText(/Stop (not )?confirmed/);
+  undo();
+  await expect(line("cam-1")).toContainText("Stop confirmed.");
+});
+
+test("another reason for the missing list leaves its button in place", async ({ page, open, api, scene }) => {
+  serveCamera(api, scene);
+  let httpStatus = 503;
+  api.override("GET /api/v1/nodes", () => ({ status: httpStatus, json: { detail: "busy" } }));
+  await open("/review");
+  await expect(strip(page)).toContainText("HTTP 503");
+  const button = await strip(page).getByRole("button", { name: "Try again" }).elementHandle();
+  httpStatus = 502;
+  await expect(strip(page)).toContainText("HTTP 502");
+  expect(await button.evaluate((element) => element.isConnected)).toBe(true);
 });
 
 // --- A lost answer -----------------------------------------------------------------------------------

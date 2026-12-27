@@ -47,7 +47,9 @@ class PtzMovementPermitMixin:
             return MovementPermit(arrival=arrival)
         return MovementPermit(runtime, runtime.movement.stop_count, runtime.armed, arrival)
 
-    def take_camera(self, node_id: str, permit: MovementPermit, *, owner: MovementOwner, reason: str) -> None:
+    def take_camera(
+        self, node_id: str, permit: MovementPermit, *, owner: MovementOwner, reason: str, hold_id: str | None = None
+    ) -> None:
         """For each request of a person to move or calibrate it, as soon as the camera is known.
 
         It counts even if the request is refused later: whoever asked wants the camera, so an
@@ -55,7 +57,13 @@ class PtzMovementPermitMixin:
         """
         runtime = self._runtimes.get(node_id)
         if runtime is not None and self._permit_refusal(runtime, permit) is None:
-            runtime.movement.take(permit.arrival, owner, reason)
+            runtime.movement.take(permit.arrival, owner, reason, hold_id=hold_id)
+
+    def meant_camera_id(self, target_id: str | None) -> str | None:
+        """Known without a lookup: the named one, or the only one."""
+        if target_id is not None:
+            return target_id
+        return next(iter(self._runtimes)) if len(self._runtimes) == 1 else None
 
     def _permit_refusal(self, runtime: PtzRuntime, permit: MovementPermit) -> str | None:
         if permit.runtime is not runtime or self._runtimes.get(runtime.spec.id) is not runtime:

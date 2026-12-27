@@ -128,12 +128,18 @@ class PtzCalibrationControlMixin:
             runtime.spec.id, replace(calibration, motor_count_shifted=runtime.driver.motor_count_shifted)
         )
 
-    async def calibrate_from_pointing(self, node_id: str, point_m: Vec3) -> ExecutionResult:
+    async def calibrate_from_pointing(
+        self, node_id: str, point_m: Vec3, *, permit: MovementPermit | None = None
+    ) -> ExecutionResult:
         """The camera now looks at ``point_m``: set the heading, taking the mount as level."""
 
         async def _fit(runtime: PtzRuntime) -> PtzCalibration:
             driver = runtime.driver
+            last_move = runtime.movement.task
             position = await driver.position()
+            if runtime.movement.task is not last_move:
+                # It began to turn while it was asked, so this is not where the person saw it point.
+                raise CalibrationError("camera_not_at_rest")
             pan_deg, _ = driver.survey_angles(position, 0.5, 0.5)
             picture = driver.picture_settings()
             mount = heading_from_pointing(
@@ -148,20 +154,30 @@ class PtzCalibrationControlMixin:
                 report={"method": "pointed_at"},
             )
 
-        return await self._calibrate(node_id, _fit)
+        return await self._calibrate(node_id, _fit, permit)
 
     async def calibrate_from_tags(
-        self, node_id: str, tag_positions_m: dict[int, Vec3], *, relative_to_camera: bool
+        self,
+        node_id: str,
+        tag_positions_m: dict[int, Vec3],
+        *,
+        relative_to_camera: bool,
+        permit: MovementPermit | None = None,
     ) -> ExecutionResult:
         """Fit the recorded sightings of these tags to their measured positions and save the result."""
 
         async def _fit(runtime: PtzRuntime) -> PtzCalibration:
             return await self._fit_tags(runtime, tag_positions_m, relative_to_camera)
 
-        return await self._calibrate(node_id, _fit)
+        return await self._calibrate(node_id, _fit, permit)
 
     async def calibrate_from_tape(
-        self, node_id: str, tags: list[TapedTag], tag_to_tag: list[TagToTagDistance]
+        self,
+        node_id: str,
+        tags: list[TapedTag],
+        tag_to_tag: list[TagToTagDistance],
+        *,
+        permit: MovementPermit | None = None,
     ) -> ExecutionResult:
         """Fit the recorded sightings together with tape distances, heights and compass bearings."""
 
@@ -185,7 +201,7 @@ class PtzCalibrationControlMixin:
                 raise CalibrationError(f"measurements_disagree:{layout.contradicted_tag_id}")
             return self._tag_calibration(runtime, layout.mount, list(sightings.values()), report)
 
-        return await self._calibrate(node_id, _fit)
+        return await self._calibrate(node_id, _fit, permit)
 
     async def _fit_tags(
         self, runtime: PtzRuntime, tag_positions_m: dict[int, Vec3], relative_to_camera: bool
@@ -236,18 +252,26 @@ class PtzCalibrationControlMixin:
         runtime.tag_sightings.clear()
         return await self._save_calibration(node_id, None)
 
-    async def _calibrate(self, node_id: str, fit: Callable[[PtzRuntime], Awaitable[PtzCalibration]]) -> ExecutionResult:
+    async def _calibrate(
+        self,
+        node_id: str,
+        fit: Callable[[PtzRuntime], Awaitable[PtzCalibration]],
+        permit: MovementPermit | None,
+    ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
-        # The fit reads where the camera points, so nothing may turn it meanwhile.
-        self._permit_check_of_person(runtime, None, MovementOwner.CALIBRATION, CALIBRATION)
+        if runtime.slewing:
+            # Before it takes the camera: whoever turns it goes on.
+            return ExecutionResult(status="REJECTED", failure_class="camera_not_at_rest")
+        # The fit reads where the camera points, so nothing older may turn it meanwhile.
+        refusal = self._permit_check_of_person(runtime, permit, MovementOwner.CALIBRATION, CALIBRATION)()
+        if refusal is not None:
+            return ExecutionResult(status="REJECTED", failure_class=refusal)
         if not hasattr(runtime.driver, "survey_angles"):
             return ExecutionResult(status="REJECTED", failure_class="calibration_unsupported")
         if runtime.spec.position_m is None:
             return ExecutionResult(status="REJECTED", failure_class="camera_position_unknown")
-        if runtime.slewing:
-            return ExecutionResult(status="REJECTED", failure_class="camera_not_at_rest")
         try:
             calibration = await fit(runtime)
         except EffectorDriverError as exc:

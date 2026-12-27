@@ -221,7 +221,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test("a Stop without an answer is repeated without waiting, and called not confirmed", async ({ page, open, api }) => {
+test("a Stop without an answer is given up, repeated, and called not confirmed", async ({ page, open, api }) => {
   const running = answerLater();
   api.override(GET_ACTIONS, offers([pointCamera()]));
   api.override(POST_ACTION, async () => { await running.finished; return { json: outcome() }; });
@@ -231,8 +231,8 @@ test("a Stop without an answer is repeated without waiting, and called not confi
   await actionsButton(alert).click();
   await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
   await stopButton(page).click();
-  await expect(strip(page)).toContainText("Stop not confirmed: no answer yet. Sending it again.", { timeout: 6_000 });
-  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 8_000 }).toBeGreaterThan(4);
+  await expect(strip(page)).toContainText("Stop not confirmed: no answer within 1.8 s. Sending it again.", { timeout: 6_000 });
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(2);
   undo();
   api.override(STOP, { json: { status: "COMPLETED" } });
   await expect(strip(page)).toContainText("Stop confirmed.");
@@ -266,11 +266,12 @@ test("one press, by pointer or key, leaves one repeating Stop; nothing new start
   await expect(panelOf(other)).toContainText("Not now: this camera is being stopped.");
   await panelOf(other).getByRole("button", { name: /^Point to where/ }).evaluate((button) => button.click());
   await page.waitForTimeout(1_000);
+  // One loop sends one each second; the presses above must not have left more. Not counted per
+  // time: drawing the map can hold up the page for seconds here.
   const before = sentAtMs.length;
-  await page.waitForTimeout(5_000);
-  // One loop sends one each second; the four presses above must not have left more.
-  expect(sentAtMs.length - before).toBeGreaterThanOrEqual(3);
-  expect(sentAtMs.length - before).toBeLessThanOrEqual(6);
+  await expect.poll(() => sentAtMs.length, { timeout: 25_000 }).toBeGreaterThanOrEqual(before + 4);
+  const pauses = sentAtMs.slice(before + 1).map((at, index) => at - sentAtMs[before + index]);
+  expect(Math.min(...pauses)).toBeGreaterThan(500);
   expect(api.requestsTo(POST_ACTION)).toHaveLength(1);
   running.finish();
   await expect(strip(page)).toHaveCount(0);
@@ -311,9 +312,9 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   await open(`/settings/nodes/${camera.id}`);
   const stop = page.locator(".ptz-pad").getByRole("button", { name: "Stop", exact: true });
   await stop.click();
-  await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer yet", { timeout: 6_000 });
+  await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer within 1.8 s", { timeout: 6_000 });
   await expect(stopButton(page, camera.id)).toBeVisible();
-  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 8_000 }).toBeGreaterThan(4);
+  await expect.poll(() => api.requestsTo(STOP).length, { timeout: 12_000 }).toBeGreaterThan(2);
   // The other half: letting go of a move button.
   const releases = () => api.requestsTo(STOP).filter((request) => request.body.hold_id);
   const up = page.locator(".ptz-pad").getByRole("button", { name: "Look up" });
@@ -321,8 +322,8 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   await page.mouse.down();
   await expect.poll(() => api.requestsTo("POST /api/v1/nodes/:id/effector/move").length).toBeGreaterThan(0);
   await page.mouse.up();
-  await expect.poll(() => releases().length, { timeout: 8_000 }).toBeGreaterThan(2);
-  await expect(page.getByText("Stop not confirmed: no answer")).toBeVisible();
+  await expect.poll(() => releases().length, { timeout: 15_000 }).toBeGreaterThan(2);
+  await expect(page.locator(".ptz-controls").getByRole("alert")).toContainText("Stop not confirmed: no answer");
 });
 
 test("Enter and Space on the menu button never run an action, held keys neither", async ({ page, open, api }) => {
