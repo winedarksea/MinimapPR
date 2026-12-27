@@ -47,6 +47,11 @@ class PtzMovementPermitMixin:
             return MovementPermit(arrival=arrival)
         return MovementPermit(runtime, runtime.movement.stop_count, runtime.armed, arrival)
 
+    def permit_stands(self, node_id: str, permit: MovementPermit) -> bool:
+        """Nobody stopped, disarmed or took the camera since the permit's request arrived."""
+        runtime = self._runtimes.get(node_id)
+        return runtime is not None and self._permit_refusal(runtime, permit) is None
+
     def take_camera(
         self, node_id: str, permit: MovementPermit, *, owner: MovementOwner, reason: str, hold_id: str | None = None
     ) -> None:

@@ -31,6 +31,15 @@ def take_meant_camera(manager: EffectorManager, target_id: str | None, *, reason
     return permits
 
 
+def meant_camera_is_still_taken(
+    manager: EffectorManager, target_id: str | None, permits: dict[str, MovementPermit]
+) -> bool:
+    """False once a Stop or somebody else has overruled the request that got these permits."""
+    camera_id = manager.meant_camera_id(target_id)
+    # An unknown one is refused by the request itself.
+    return camera_id not in permits or manager.permit_stands(camera_id, permits[camera_id])
+
+
 async def chosen_camera(storage: Any, target_id: str | None) -> str | ActionOutcome:
     """The camera's id, or the refusal. Never picks one of several."""
     camera_ids = [camera["id"] for camera in await ptz_cameras(storage)]

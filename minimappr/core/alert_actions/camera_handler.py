@@ -10,7 +10,12 @@ import asyncio
 import time
 from typing import Any, Callable
 
-from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras, take_meant_camera
+from minimappr.core.alert_actions.camera_choice import (
+    chosen_camera,
+    meant_camera_is_still_taken,
+    ptz_cameras,
+    take_meant_camera,
+)
 from minimappr.core.alert_actions.camera_target import (
     DIRECTION_HEARD,
     LIVE_TRACK,
@@ -62,6 +67,9 @@ class CameraAlertActions:
 
     def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> dict[str, MovementPermit]:
         return take_meant_camera(self._manager(), target_id, reason=MANUAL_MOVE)
+
+    def still_stands(self, target_id: str | None, state_at_arrival: dict[str, MovementPermit]) -> bool:
+        return meant_camera_is_still_taken(self._manager(), target_id, state_at_arrival)
 
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]

@@ -164,6 +164,66 @@ def test_the_same_request_again_does_not_disturb_the_one_that_is_looked_up(scene
     assert len(aimed_at) == 1
 
 
+@pytest.mark.parametrize("action", _ALERT_ACTIONS)
+@pytest.mark.parametrize("overruled_by", ["stop", "aim"])
+def test_the_same_request_after_a_stop_or_another_person_is_a_new_wish(
+    scene, monkeypatch, action: str, overruled_by: str
+) -> None:
+    """The first one is still looked up then, and will not move the camera any more."""
+    server, _, aimed_at = scene
+    storage = app.state.storage
+    get_alert, asked, again = storage.get_alert, [], []
+
+    async def _get_alert(alert_id: str):
+        asked.append(alert_id)
+        if len(asked) == 1:
+            path, body = ("stop", {}) if overruled_by == "stop" else ("aim", {"target": _NO_GO})
+            await _post(f"{EFFECTOR}/{path}", body)
+            again.append(await _post(ACTIONS, {"action": action, "target_id": "cam-1"}))
+            # It is the one that runs now: a further click is no new wish.
+            if action == "follow_with_camera":
+                again.append(await _post(ACTIONS, {"action": action, "target_id": "cam-1"}))
+        return await get_alert(alert_id)
+
+    monkeypatch.setattr(storage, "get_alert", _get_alert)
+    first = server.post(ACTIONS, json={"action": action, "target_id": "cam-1"})
+    assert again[0].status_code == (202 if action == "follow_with_camera" else 200), again[0].json()
+    assert [answer.json()["failure_class"] for answer in again[1:]] in ([], ["already_running"])
+    assert first.status_code == 409
+    assert len(aimed_at) == 1
+    assert (movement_state().follow is not None) == (action == "follow_with_camera")
+
+
+def test_an_overruled_request_that_ends_does_not_unlock_the_newer_one(scene, monkeypatch) -> None:
+    server, camera, aimed_at = scene
+    storage = app.state.storage
+    get_alert, first_may_go_on, asked = storage.get_alert, asyncio.Event(), []
+
+    async def _get_alert(alert_id: str):
+        asked.append(alert_id)
+        if len(asked) == 1:
+            await first_may_go_on.wait()
+        return await get_alert(alert_id)
+
+    async def _all() -> list[httpx.Response]:
+        same = (ACTIONS, {"action": "point_camera", "target_id": "cam-1"})
+        first = asyncio.create_task(_post(*same))
+        await _until(lambda: asked)
+        await _post(f"{EFFECTOR}/stop", {})
+        second = asyncio.create_task(_post(*same))
+        await _until(lambda: camera.starts)
+        first_may_go_on.set()
+        answers = [await first, await _post(*same)]
+        return [*answers, await second]
+
+    monkeypatch.setattr(storage, "get_alert", _get_alert)
+    first, third, second = server.portal.call(_all)
+    assert first.json()["failure_class"] == "stopped"
+    assert third.json()["failure_class"] == "already_running"
+    assert second.status_code == 200, second.json()
+    assert len(aimed_at) == 1
+
+
 def test_an_alert_that_does_not_exist_does_not_block_the_next_request(scene) -> None:
     server, _, _ = scene
     for _ in range(2):

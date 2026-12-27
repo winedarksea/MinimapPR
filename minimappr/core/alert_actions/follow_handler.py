@@ -5,7 +5,12 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
-from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras, take_meant_camera
+from minimappr.core.alert_actions.camera_choice import (
+    chosen_camera,
+    meant_camera_is_still_taken,
+    ptz_cameras,
+    take_meant_camera,
+)
 from minimappr.core.alert_actions.camera_target import CameraTarget, live_track_target
 from minimappr.core.alert_actions.contract import (
     ActionOffer,
@@ -51,6 +56,9 @@ class CameraFollowAction:
             # Asked for again: the session that runs must not be ended by it.
             return manager.movement_permits()
         return take_meant_camera(manager, target_id, reason=REPLACED_BY_FOLLOW)
+
+    def still_stands(self, target_id: str | None, state_at_arrival: dict[str, MovementPermit]) -> bool:
+        return meant_camera_is_still_taken(self._manager(), target_id, state_at_arrival)
 
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]
