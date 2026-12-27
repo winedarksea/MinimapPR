@@ -4,8 +4,9 @@
 gaps are final, looks up whether this server was stalled at the time, and writes.
 
 A failed write is kept and tried again: storage tends to be blocked exactly when
-audio is lost. Records are limited per node and day, and in how many can wait;
-past either limit an outage still counts in the daily totals.
+audio is lost. A record that itself cannot be saved is logged and dropped instead,
+or it would hold back all others for good. Records are limited per node and day,
+and in how many can wait. Either way an outage still counts in the daily totals.
 
 Every few seconds the task also saves where each stream stands and that the
 server is alive. The next start resumes from that, so audio lost to a restart is
@@ -23,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from minimappr.core.audio_loss_changes_writer import save_or_drop_unsavable
 from minimappr.core.audio_loss_events import (
     NANOSECONDS_PER_SECOND,
     LossEvent,
@@ -61,6 +63,8 @@ class AudioOutageRecorderConfig:
     # Also how much a killed server can overstate the loss of its restart. Each
     # node's own row is refreshed as often.
     streams_save_interval_seconds: float = 5.0
+    # Writes are tried again every second, for as long as it takes.
+    failed_write_log_interval_seconds: float = 300.0
 
 
 class AudioOutageRecorder:
@@ -90,7 +94,7 @@ class AudioOutageRecorder:
         self._streams_saved_seconds = -math.inf
         self._totals_written_seconds = monotonic_seconds()
         self._failed_writes = 0
-        self._last_write_failed = False
+        self._failed_write_logged_seconds = -math.inf
         self._waiting_limit_logged = False
         self._stop_requested = asyncio.Event()
         self._sweep_task: asyncio.Task[None] | None = None
@@ -285,14 +289,15 @@ class AudioOutageRecorder:
             if not changes.outages and not include_totals:
                 continue
             try:
-                await self._storage.save_audio_loss_changes(node_id, changes)
+                dropped = await save_or_drop_unsavable(self._storage, node_id, changes)
+                # An ongoing one gets another chance when it ends.
+                self._open_record_ids.difference_update(row.id for row in dropped)
             except sqlite3.IntegrityError as exc:
                 # The node's row was deleted; its records would have gone with it.
                 _logger.info("Dropped audio loss records of deleted node %s: %s", node_id, exc)
             except Exception as exc:  # noqa: BLE001 - kept for the next sweep
                 self._note_failed_write(exc)
                 return
-            self._last_write_failed = False
             self._pending_by_node.pop(node_id, None)
         self._waiting_limit_logged = False
 
@@ -317,7 +322,6 @@ class AudioOutageRecorder:
         except Exception as exc:  # noqa: BLE001 - tried again on the next sweep
             self._note_failed_write(exc)
             return False
-        self._last_write_failed = False
         for node_id in ended:
             saved_audio.pop(node_id, None)
         saved_audio.update(newest_audio)
@@ -325,9 +329,14 @@ class AudioOutageRecorder:
 
     def _note_failed_write(self, error: Exception) -> None:
         self._failed_writes += 1
-        if not self._last_write_failed:
-            _logger.warning("Saving audio loss records failed, will retry: %s", error)
-        self._last_write_failed = True
+        now = self._monotonic_seconds()
+        # By time, not by whether the last write failed: streams may save while records do not.
+        if now - self._failed_write_logged_seconds < self._config.failed_write_log_interval_seconds:
+            return
+        self._failed_write_logged_seconds = now
+        _logger.warning(
+            "Saving audio loss records failed, will retry (%d failures since the start): %r", self._failed_writes, error
+        )
 
     async def _resume_streams(self) -> None:
         now_ns = self._wall_clock_ns()
