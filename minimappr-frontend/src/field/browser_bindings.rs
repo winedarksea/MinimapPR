@@ -192,3 +192,10 @@ pub fn publish_diagnostic<T: Serialize>(key: &str, value: &T) {
         let _ = js_sys::Reflect::set(&diagnostics, &JsValue::from_str(key), &serialized);
     }
 }
+
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()`: never set, but may stand still in sleep.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub fn page_clock_milliseconds() -> f64;
+}
