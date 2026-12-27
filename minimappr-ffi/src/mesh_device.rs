@@ -481,7 +481,7 @@ impl FieldMeshDevice {
     /// The session as this phone's event-log mirror shows it (poll next to
     /// `sync_status`); identical on host and joiners up to mirror lag.
     pub fn session_picture(&self, local_now_ns: i64) -> crate::session_picture::FieldSessionPicture {
-        self.lock().session_picture(local_now_ns)
+        self.session_picture_in_slices(local_now_ns)
     }
 }
 
