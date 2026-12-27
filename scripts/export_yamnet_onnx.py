@@ -44,6 +44,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import minimappr  # noqa: F401 - turns ONNX Runtime telemetry off, also for the tf2onnx child process
+
 logger = logging.getLogger("export_yamnet_onnx")
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -269,7 +271,10 @@ def verify_runs_on_onnxruntime_cpu(model_path: Path) -> None:
     CPU-EP load here is the meaningful "runs on the phone's runtime" check.
     """
     import numpy as np  # noqa: PLC0415
-    import onnxruntime as ort  # noqa: PLC0415
+
+    from minimappr.classifiers.onnxruntime_loading import import_onnxruntime  # noqa: PLC0415
+
+    ort = import_onnxruntime()
 
     session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     probe_waveform = np.zeros(YAMNET_SAMPLE_RATE_HZ, dtype=np.float32)

@@ -49,6 +49,7 @@ from minimappr.classifiers.birdnet_v3_audio import (  # noqa: E402
     BirdNETV3WindowPolicy,
     prepare_birdnet_v3_windows,
 )
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime  # noqa: E402
 
 logger = logging.getLogger("quantize_birdnet_v3")
 
@@ -223,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
 
+    ort = import_onnxruntime()
     from onnxruntime.quantization import (  # noqa: PLC0415
         CalibrationMethod,
         QuantFormat,
@@ -262,8 +264,6 @@ def main(argv: list[str] | None = None) -> int:
             logger.error("static quantization needs --calibration-audio with decodable, non-silent clips")
             return 1
         logger.info("calibrating on %d windows from %d files", len(windows), len(audio_files))
-        import onnxruntime as ort  # noqa: PLC0415
-
         input_name = ort.InferenceSession(str(prepared_path), providers=["CPUExecutionProvider"]).get_inputs()[0].name
         static_path = args.output_dir / f"{stem}_INT8_static{args.output_suffix}.onnx"
         method = {
