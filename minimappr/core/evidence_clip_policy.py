@@ -63,6 +63,7 @@ class EvidenceRetentionPolicy:
             "label": row["label"],
             "confidence": row["label_confidence"],
             "review_state": row["review_state"] or "unreviewed",
+            "review_label": row["review_label"],
         }
         lifetime_seconds = self.lifetime_seconds(row["category"], context)
         if lifetime_seconds is None:
