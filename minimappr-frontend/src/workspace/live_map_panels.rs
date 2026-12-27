@@ -2,7 +2,9 @@
 //! window shows them all, and the choice then has no effect. Every panel stays in the page, so a
 //! change of panel or of window size loses nothing: the styles only hide the others (`phone-live-map.css`).
 
+use crate::pages::analysis::keyboard_place::wait_until_in_document;
 use crate::state::AppState;
+use crate::workspace::warnings_out_of_view::provide_warnings_out_of_view;
 use crate::workspace::zones::draft::ZoneDraft;
 use leptos::prelude::*;
 use leptos::task::{spawn_local, tick};
@@ -29,6 +31,16 @@ impl LiveMapPanel {
         }
     }
 
+    /// Its list, which scrolls in itself where the window is high enough.
+    fn list_selector(self) -> Option<&'static str> {
+        match self {
+            Self::Map => None,
+            Self::BirdsAndCalls => Some(".workspace-dock-right > .workspace-dock-sections"),
+            Self::Alerts => Some(".workspace-dock-right > .workspace-drawer .workspace-drawer-body"),
+            Self::Nodes => Some(".workspace-dock-left > .workspace-dock-sections"),
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Map => "Map",
@@ -48,19 +60,26 @@ impl LiveMapPanel {
     }
 }
 
+/// How far a panel is scrolled: the page as one in a low window, else the list in it.
+#[derive(Clone, Copy, Default)]
+struct ScrollPlace {
+    page_px: i32,
+    list_px: i32,
+}
+
 /// The panel in view. It belongs to the app, not to the page: links on other pages choose it too.
 #[derive(Clone, Copy)]
 pub struct ShownLiveMapPanel {
     panel: RwSignal<LiveMapPanel>,
-    /// How far each panel was scrolled, where a low window scrolls the page as one.
-    scrolled_px: StoredValue<[i32; LiveMapPanel::ALL.len()]>,
+    places: StoredValue<[ScrollPlace; LiveMapPanel::ALL.len()]>,
 }
 
 pub fn provide_shown_live_map_panel() {
     provide_context(ShownLiveMapPanel {
         panel: RwSignal::new(LiveMapPanel::default()),
-        scrolled_px: StoredValue::new([0; LiveMapPanel::ALL.len()]),
+        places: StoredValue::new(Default::default()),
     });
+    provide_warnings_out_of_view();
 }
 
 pub fn use_shown_live_map_panel() -> ShownLiveMapPanel {
@@ -69,6 +88,10 @@ pub fn use_shown_live_map_panel() -> ShownLiveMapPanel {
 
 fn live_map_page() -> Option<web_sys::Element> {
     document().query_selector(".cop-workspace").ok().flatten()
+}
+
+fn list_in(page: &web_sys::Element, panel: LiveMapPanel) -> Option<web_sys::Element> {
+    page.query_selector(panel.list_selector()?).ok().flatten()
 }
 
 /// `(panel to show now, panel to return to when the drawing ends)`.
@@ -96,17 +119,43 @@ impl ShownLiveMapPanel {
         if shown_before == panel {
             return;
         }
-        if let Some(page) = live_map_page() {
-            self.scrolled_px.update_value(|scrolled| scrolled[shown_before as usize] = page.scroll_top());
-        }
+        self.remember_place();
         self.panel.set(panel);
         // As soon as the page has the new panel, not in the next frame: on a slow screen the reader
         // may have scrolled by then, and would be taken back.
         spawn_local(async move {
             tick().await;
-            if let Some(page) = live_map_page() {
-                page.set_scroll_top(self.scrolled_px.with_value(|scrolled| scrolled[panel as usize]));
-            }
+            self.return_to_place();
+        });
+    }
+
+    pub fn remember_place(self) {
+        let panel = self.panel.get_untracked();
+        let Some(page) = live_map_page() else { return };
+        let list_px = list_in(&page, panel).map_or(0, |list| list.scroll_top());
+        self.places.update_value(|places| places[panel as usize] = ScrollPlace { page_px: page.scroll_top(), list_px });
+    }
+
+    fn return_to_place(self) {
+        let panel = self.panel.get_untracked();
+        let Some(page) = live_map_page() else { return };
+        let place = self.places.with_value(|places| places[panel as usize]);
+        page.set_scroll_top(place.page_px);
+        if let Some(list) = list_in(&page, panel) {
+            list.set_scroll_top(place.list_px);
+        }
+    }
+
+    /// `page`: the live map page, built anew after a visit to another page.
+    pub fn return_to_place_in(self, page: NodeRef<leptos::html::Main>) {
+        let while_page_is_open = StoredValue::new(()); // Goes with the page.
+        Effect::new(move |_| {
+            let Some(page) = page.get() else { return };
+            spawn_local(async move {
+                if wait_until_in_document(&page, || while_page_is_open.try_get_value().is_none()).await {
+                    self.return_to_place();
+                }
+            });
         });
     }
 

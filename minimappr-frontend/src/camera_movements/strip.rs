@@ -9,8 +9,8 @@ use crate::state::AppState;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-/// With more lines than this some of them can lie below the edge of the strip (`page-audio.css`), so
-/// one button that is always in view stops them all.
+/// With more lines than this some of them can lie below the edge of the strip, so one button that is
+/// always in view stops them all. In a low window it is there from two on (`page-audio.css`).
 const MAX_LINES_WITHOUT_STOP_ALL: usize = 4;
 /// A phone shows only the Stop buttons, side by side, and has room for more of them (`phone-strips.css`).
 const MAX_BUTTONS_IN_VIEW_ON_A_PHONE: usize = 6;
@@ -31,12 +31,13 @@ pub fn CameraStrip() -> impl IntoView {
             movements.stop(&line.camera_id, &line.camera_name);
         }
     });
-    let has_stop_all = Memo::new(move |_| line_count.get() > MAX_LINES_WITHOUT_STOP_ALL);
+    let has_stop_all = Memo::new(move |_| line_count.get() > 1);
     view! {
         <Show when=move || missing_list.with(Option::is_some) || lines.with(|lines| !lines.is_empty())>
             <section
                 class="camera-strip"
                 class:has-whole-lines=move || line_count.get() <= MAX_WHOLE_LINES_ON_A_PHONE
+                class:has-many-lines=move || { line_count.get() > MAX_LINES_WITHOUT_STOP_ALL }
                 class:has-hidden-lines=move || { line_count.get() > MAX_BUTTONS_IN_VIEW_ON_A_PHONE }
                 aria-label="Moving cameras"
             >

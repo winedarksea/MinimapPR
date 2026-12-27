@@ -5,6 +5,7 @@ use crate::live_status::node_counts::NodeCounts;
 use crate::live_status::warnings::{map_warnings, MapWarning, WarningKind, WATCHED_FEEDS};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::{AppState, PolledFeed};
+use crate::workspace::warnings_out_of_view::{element_name, use_warnings_out_of_view};
 use leptos::prelude::*;
 
 #[component]
@@ -39,8 +40,10 @@ fn WarningLine(kind: WarningKind, warnings: Memo<Vec<MapWarning>>) -> impl IntoV
         })
     });
     let tone = kind.tone();
+    let line = NodeRef::<leptos::html::Div>::new();
+    use_warnings_out_of_view().watch(kind, line);
     view! {
-        <div class=format!("map-warning {}", tone.class())>
+        <div class=format!("map-warning {}", tone.class()) data-warning=element_name(kind) node_ref=line>
             <span class="material-symbols-rounded map-warning-icon" aria-hidden="true">{tone.problem_icon()}</span>
             <div class="map-warning-text">
                 <strong>{kind.headline()}</strong>

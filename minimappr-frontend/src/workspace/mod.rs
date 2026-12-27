@@ -9,6 +9,7 @@ pub mod panel_switcher;
 pub mod registry;
 pub mod section_status;
 pub mod status_ribbon;
+pub mod warnings_out_of_view;
 pub mod zones;
 pub mod zones_pane;
 
@@ -122,9 +123,15 @@ pub fn MapWorkspace() -> impl IntoView {
     let seismic_trace_count = Signal::derive(move || state.modality.seismic_traces.with(|traces| traces.len()));
     let speech_line_count = Signal::derive(move || state.modality.speech_lines.with(|lines| lines.len()));
 
+    let page = NodeRef::<leptos::html::Main>::new();
+    shown_panel.return_to_place_in(page);
+
     view! {
         <main
             class="cop-workspace"
+            node_ref=page
+            // Scrolling in a list inside the page does not bubble.
+            on:scroll:capture=move |_| shown_panel.remember_place()
             data-live-map-panel=move || shown_panel.get().style_name()
             style=move || dock_widths.style_properties()
         >
