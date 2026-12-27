@@ -253,6 +253,37 @@ class HeardSessionCollectorTest {
         assertEquals(3, heard.leftOutCallCount)
     }
 
+    /** A full list of robins, then a wren that comes in uncertain and is [next] in the picture after. */
+    private fun heardAfterAnUncertainCallWasLeftOut(next: FieldPictureCall): HeardSession {
+        val collector = collector(HeardSessionConfiguration(maximumCallCount = 3))
+        val robins = (1..3).map(::robin)
+        fun status(now: Long, last: FieldPictureCall) = poll(now, robins + last).copy(regional = LiveTestPictures.regionWhereWrensAreRare)
+        collector.absorbAt(4, status(4, vagrant(4)))
+        collector.absorbAt(5, status(5, next))
+        return collector.finishAt(6, status(6, next))
+    }
+
+    @Test
+    fun aCallLeftOutWhileUncertainComesInOnceItIsCertain() {
+        val heard = heardAfterAnUncertainCallWasLeftOut(vagrant(4, windows = 3u, score = 0.95f))
+        assertEquals(listOf(4L, 3L, 2L), heard.capturedAtSeconds())
+        assertEquals(1, heard.leftOutCallCount, "the oldest robin")
+    }
+
+    @Test
+    fun aCallLeftOutWhileUncertainIsNoLeftOutBirdOnceItIsAVoice() {
+        val heard = heardAfterAnUncertainCallWasLeftOut(call(4u, 4 * SECOND_NS, 0.95f, listOf(selfId, partnerId), label = humanId, windowCount = 3u))
+        assertEquals(listOf(3L, 2L, 1L) to 0, heard.capturedAtSeconds() to heard.leftOutCallCount)
+    }
+
+    @Test
+    fun anUncertainCallLeftOutStaysOutWhileUncertainOrFromAThinnerRecord() {
+        for (next in listOf(vagrant(4, windows = 3u, score = 0.6f), robin(4))) {
+            val heard = heardAfterAnUncertainCallWasLeftOut(next)
+            assertEquals(listOf(3L, 2L, 1L) to 1, heard.capturedAtSeconds() to heard.leftOutCallCount)
+        }
+    }
+
     @Test
     fun aRunThatHeardNothingIsEmptyAndOneThatNeverListenedIsNone() {
         assertEquals(emptyList(), collector().finishAt(5, poll(5, emptyList())).calls)

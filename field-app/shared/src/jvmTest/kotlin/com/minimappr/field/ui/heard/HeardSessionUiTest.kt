@@ -91,7 +91,8 @@ class HeardSessionUiTest {
     fun aReachedLimitIsStated() = runSmallPhoneUiTest {
         keeper.onRunEnded(heard(callCount = 20, leftOut = 5))
         openApp()
-        onNodeWithTag(HeardSessionTestTags.SUMMARY).assertTextContains("latest 20 of 25 calls", substring = true)
+        onNodeWithTag(HeardSessionTestTags.SUMMARY)
+            .assertTextContains("20 of 25 calls are listed, the most this list holds. Uncertain calls are left out first, then the oldest.")
     }
 
     @Test
