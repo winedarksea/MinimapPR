@@ -60,19 +60,26 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 | Halt after a Stop | later the faster it turned: 0.1 s at pan speed 6, 0.4 s at 32, 0.6 s at 64 |
 | Diagonal moves | work (`RightUp`, `LeftDown`); aiming does not use them |
 
-- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
-  turn. Targets end at 440 and fast upward moves stop short.
-- **Moving up by a button needs the position**, which this camera tells 0.2 to 1.2 s late. So it is read
-  before each start. If it does not come within 1.5 s, the camera is not moved and the answer is
-  `position_unknown`. While it moves, the driver reckons with the highest tilt that is possible by now and
-  leaves 1 s for the Stop: a hold ends (`near_the_top`) by 420 when slow, 385 at normal speed and 320
-  when fast, and starts only half a second of travel below that. A late answer alone ends nothing. A position
-  older than 2.5 s, or one that lags more than about 1 s behind the ordered move, does (`position_unknown`).
-  The next upward move also reckons with where the last one can have ended, for 3 s and for as long as the
-  camera still tells the place from before it. After a move that the camera accepted, that same place is no
-  position at all: "up" is then refused until the position changes or the camera is moved another way.
-  Limits: `UpwardMoveConfig`.
-  Not seen before the next answer: somebody who moves the camera up with its own app.
+- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a turn.
+- **One limit for every upward move**: a button, a click, an aim, a rule's cue, Follow, a calibration. The driver
+  reckons with the highest tilt that is possible by now and stops the motor 1 s of travel below 440: by 420 at
+  slow speed, 385 at normal and 320 at fast. No move starts less than half a second of travel below that
+  (`near_the_top`). Limits: `UpwardReachConfig`, `UpwardMoveConfig`, `PositionLagConfig`.
+- **The highest possible tilt** is the last told one plus all upward travel that it may not show yet: since as long
+  ago as the positions lag, which each first move after a rest of 5 s shows anew (until then 5 s), and since the
+  told tilt last changed. Pan moves change nothing in it, and a move down lowers it only when a position shows
+  that. After two accepted upward moves without any change in it the position counts as unknown.
+- **Moving up by a button** reads the position first. If none comes within 1.5 s, the camera is not moved and the
+  answer is `position_unknown`. A late answer alone ends no hold. A position older than 2.5 s, or one that lags
+  more than about 1 s behind the ordered move, does.
+- **Aims reach tilt 417** (80 degrees up). For a higher target the camera goes to between 407 and 425 and the
+  answer is `target_above_safe_top`, not `COMPLETED`; Follow ends with it. Above about 280 an aim goes up in slower
+  steps: in the simulation 100 to 400 takes 7.2 s instead of 4.7, 330 to 400 3.9 s instead of 2.6, and arrives as precisely.
+- **What can still flip it**: a Stop that the camera obeys much later than measured (the slowest took 1.1 s), or that
+  gets lost, while it moves up near the limit: in the simulation 2 s more at fast speed, 3 s at the others, or two lost Stops. Somebody who moves the camera
+  up with its own app at the same time: that shows only in the next answer. A position that begins to lag by seconds
+  in the middle of a series of moves.
+- **Not tried on the real camera yet**: the end of the travel near the top, and aims above 330.
 - **Letting go before the start** still gives the shortest pulse, in each direction. A press on Stop, or a
   newer move, ends it without one. The first answer to a move comes when nothing speaks against the start any
   more, so a tap that moved nothing says why.
@@ -123,6 +130,11 @@ Measured through the server and its pages on the real camera (RLC-823S1, 2026-12
 | Network between server and camera cut for 9 s while holding | it kept turning and Stop answered `timeout`; still 0.3 s after the network was back |
 | SIGTERM to the server while holding | still after 0.5 s; 1 login, 1 logout |
 | Follow, target crossing at about 5 degrees/s | 19 to 40 degrees behind it |
+| Tap on "up" | slow 7 to 10 counts, normal 22 to 30; "down" slow 10. Still 1.1 to 1.4 s after letting go |
+| Holding "up" | slow 3 s: 46 counts, 16.5 counts/s while turning; normal 2.5 s: 103, 43 counts/s; fast 1.2 s: 85, too short for its full speed |
+| Letting go of a held "up" | still after 0.27 to 0.61 s |
+| Stop during a held "up" | still after 0.31 s at slow, 0.41 s at normal, 0.50 s at fast |
+| Tap on "up", then Stop at once | no movement, 4 of 4 |
 | Position reads | median 318 ms, 29 % over 400 ms, longest 1.2 s |
 
 The driver checks at connect, and then every 15 s, whether the camera would move by itself (person tracking,
