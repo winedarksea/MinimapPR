@@ -61,7 +61,7 @@ class LiveUnidentifiedAndUnknownSigmaTest {
         val fan = scene.directions.single()
         assertTrue(fan.isUnclear)
         assertNull(fan.sigmaRad)
-        assertEquals("direction unclear from this phone · 10 s ago", cardsOf(p, scene).single().locations.single().text())
+        assertEquals("direction unclear from this phone · 10\u00A0s ago", cardsOf(p, scene).single().locations.single().text())
     }
 
     @Test

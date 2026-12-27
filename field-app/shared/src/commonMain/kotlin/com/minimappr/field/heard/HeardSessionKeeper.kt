@@ -42,7 +42,15 @@ class HeardSessionKeeper(
     /** Reads what an earlier process left. Does nothing once a run has started: that text is older. */
     fun restore() = synchronized(lock) {
         if (runHasStarted || mutableUnread.value != null) return@synchronized
-        attempt("read") { store.load()?.let(HeardSessionCodec::decode) }?.let { mutableUnread.value = it }
+        val savedText = attempt("read") { store.load() } ?: return@synchronized
+        runCatching { HeardSessionCodec.decode(savedText) }
+            .onSuccess { mutableUnread.value = it }
+            .onFailure { failure ->
+                reportFailure("heard-session decode failed: $failure")
+                // Broken content fails again at every start. A failed read or a newer build's file may work next time.
+                if (failure is IllegalArgumentException) forget()
+            }
+        Unit
     }
 
     fun onRunStarted() = synchronized(lock) {

@@ -3,6 +3,8 @@ package com.minimappr.field.ui.settings
 import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelFileSource
 import com.minimappr.field.models.FieldModelFileState
+import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
 import com.minimappr.field.ui.theme.FieldStatusTone
 import kotlin.math.roundToLong
 
@@ -58,7 +60,7 @@ object FieldModelStateLabels {
 
     private fun downloadingLabel(state: FieldModelFileState.Downloading): FieldModelStateLabel {
         state.waitingFor?.let { reason ->
-            return FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, reason.replaceFirstChar { it.uppercaseChar() }, FieldStatusTone.WARNING)
+            return FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, reason.replaceFirstChar { it.uppercaseChar() }.replace("Wi-Fi", WI_FI), FieldStatusTone.WARNING)
         }
         val totalBytes = state.totalBytes
         val text = if (totalBytes != null && totalBytes > 0) {
@@ -86,8 +88,8 @@ object FieldByteSizeText {
             value /= BYTES_PER_KILOBYTE
             unitIndex++
         }
-        if (unitIndex == 0) return "$bytes ${UNITS[0]}"
+        if (unitIndex == 0) return "$bytes$NO_BREAK_SPACE${UNITS[0]}"
         val tenths = (value * TENTHS).roundToLong()
-        return "${tenths / TENTHS.toLong()}.${tenths % TENTHS.toLong()} ${UNITS[unitIndex]}"
+        return "${tenths / TENTHS.toLong()}.${tenths % TENTHS.toLong()}$NO_BREAK_SPACE${UNITS[unitIndex]}"
     }
 }

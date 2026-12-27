@@ -32,7 +32,7 @@ class StartBannerSelectionTest {
     @Test
     fun missingBirdModelOffersADownloadWithItsSize() {
         val banner = selectStartBanner(defaultChain, models(birdnet = FieldModelFileState.Missing))!!
-        assertEquals("Bird model not downloaded, 80.3 MB", banner.message)
+        assertEquals("Bird model not downloaded, 80.3\u00A0MB", banner.message)
         assertEquals(FieldStatusTone.WARNING, banner.tone)
         assertEquals(StartBannerAction.DownloadModel(FieldModelMemberIds.BIRDNET, "Download"), banner.action)
     }

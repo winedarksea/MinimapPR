@@ -45,6 +45,7 @@ private fun SessionEntryState.relayConnected(): Boolean? = (this as? SessionEntr
 private fun SessionEntryFailure.detailOrNull(): String? = when (this) {
     is SessionEntryFailure.RelayUnreachable -> detail
     is SessionEntryFailure.HostUnreachable -> detail
+    is SessionEntryFailure.NoHostAtAddress -> hostAndPort
     is SessionEntryFailure.AudioStartFailed -> detail
     is SessionEntryFailure.Unexpected -> detail
     is SessionEntryFailure.PermissionDenied -> permission.wireName

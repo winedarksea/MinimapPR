@@ -2,11 +2,16 @@ package com.minimappr.field.heard
 
 import com.minimappr.field.classify.FieldRegionalMark
 
-private const val FORMAT_LINE = "heard-session 2"
+private const val FORMAT_NAME = "heard-session "
+private const val FORMAT_VERSION = 2
+private const val FORMAT_LINE = "$FORMAT_NAME$FORMAT_VERSION"
 private const val FIELD_SEPARATOR = "\t"
 private const val HEADER_FIELD_COUNT = 4
 private const val CALL_FIELD_COUNT = 4
 private val MARK_WORDS = mapOf(FieldRegionalMark.NONE to "", FieldRegionalMark.UNUSUAL to "unusual", FieldRegionalMark.UNCERTAIN to "uncertain")
+
+/** The text was written by a later build: nothing is wrong with it, only this build cannot read it. */
+class NewerHeardSessionFormatException(formatLine: String) : Exception("written by a newer build: $formatLine")
 
 /** A [HeardSession] as lines of tab-separated text. */
 object HeardSessionCodec {
@@ -19,9 +24,11 @@ object HeardSessionCodec {
         }
     }
 
-    /** Throws [IllegalArgumentException] for anything [encode] did not write. */
+    /** Throws [NewerHeardSessionFormatException] for a later format, [IllegalArgumentException] for anything else [encode] did not write. */
     fun decode(text: String): HeardSession {
         val lines = text.lines().dropLastWhile { it.isEmpty() }
+        val version = lines.firstOrNull()?.takeIf { it.startsWith(FORMAT_NAME) }?.removePrefix(FORMAT_NAME)?.toIntOrNull()
+        if (version != null && version > FORMAT_VERSION) throw NewerHeardSessionFormatException(lines.first())
         require(lines.size >= 2 && lines.first() == FORMAT_LINE) { "not a heard-session file" }
         val header = lines[1].split(FIELD_SEPARATOR)
         require(header.size == HEADER_FIELD_COUNT) { "bad heard-session header" }

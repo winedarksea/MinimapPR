@@ -148,11 +148,13 @@ class AndroidFieldSessionRunner(
     /** Null before the rig exists. */
     val silentCaptureDropCounters: SilentCaptureDropCounterSnapshot? get() = rig?.silentDropCounters?.snapshot()
 
-    /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. */
+    /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. Also from [scope], later. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun start(scope: CoroutineScope) {
+    suspend fun start(scope: CoroutineScope) = recordingEntryFailure { startSession(scope) }
+
+    private suspend fun recordingEntryFailure(block: suspend () -> Unit) {
         try {
-            startSession(scope)
+            block()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -262,6 +264,13 @@ class AndroidFieldSessionRunner(
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
+        openedTransport.lanHostAddress?.let { hostAndPort ->
+            scope.launch {
+                recordingEntryFailure {
+                    requireFirstAnswerFromLanHost(sessionController.status, hostAndPort, sessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds)
+                }
+            }
+        }
         // After capture: fix times map to device samples through the capture anchor.
         captureHasStarted = true
         runLocationAndRegion.startLocation()

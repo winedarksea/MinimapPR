@@ -1,7 +1,8 @@
 package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
+import com.minimappr.field.ui.components.FieldWholeWordText
 import com.minimappr.field.ui.theme.FieldStatusTone
 import com.minimappr.field.ui.theme.FieldTheme
 import kotlin.time.Clock
@@ -120,14 +122,15 @@ private fun WifiSessionBody(state: LiveInviteCardState.WifiSession, sessionNameM
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Text(
+    // Whoever types an address must not take it for two.
+    FieldWholeWordText(
         state.joinAddresses.joinToString("\n"),
-        style = MaterialTheme.typography.bodyMedium,
-        fontFamily = FontFamily.Monospace,
-        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_ADDRESSES),
+        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        textModifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_ADDRESSES),
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CellularJoinCodeBody(
     state: LiveInviteCardState.CellularJoinCode,
@@ -145,18 +148,17 @@ private fun CellularJoinCodeBody(
         }
     }
     Text(LiveUserFacingText.INVITE_CODE_INSTRUCTION, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(
+    FieldWholeWordText(
         state.displayCode,
-        style = MaterialTheme.typography.headlineMedium,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
-        modifier = codeModifier.testTag(LiveScreenTestTags.INVITE_CODE),
+        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+        textModifier = codeModifier.testTag(LiveScreenTestTags.INVITE_CODE),
     )
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+    // With large text the button goes under the countdown, which would otherwise be broken inside its words.
+    FlowRow(modifier = Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
             joinCodeCountdownText(state.expiresAtUnixMs, nowUnixMs),
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
+            modifier = Modifier.testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
         )
         FieldButton(LiveUserFacingText.NEW_CODE, FieldButtonRole.SECONDARY, onRequestNewCode, Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE))
     }

@@ -44,8 +44,8 @@ fun SyncStatusPanel(session: FieldSessionStatus) {
         Text("Session ${sync.sessionIdHex.ifEmpty { "-" }}")
         Text("Joined: ${sync.joined}; clock aligned: ${sync.sessionClockAligned}")
         Text(
-            "Session clock offset ${sync.sessionClockOffsetMs?.formatDecimals(MILLISECOND_DECIMALS) ?: "-"} ms, " +
-                "best RTT ${sync.sessionClockBestRoundTripMs?.formatDecimals(MILLISECOND_DECIMALS) ?: "-"} ms " +
+            "Session clock offset ${sync.sessionClockOffsetMs?.formatDecimals(MILLISECOND_DECIMALS) ?: "-"}${NO_BREAK_SPACE}ms, " +
+                "best RTT ${sync.sessionClockBestRoundTripMs?.formatDecimals(MILLISECOND_DECIMALS) ?: "-"}${NO_BREAK_SPACE}ms " +
                 "(${sync.clockProbeExchangesAccepted} probes)",
         )
         Text("Rounds started ${sync.roundsStarted}, completed ${sync.roundsCompleted}, heard ${sync.roundsHeard}")
@@ -54,7 +54,7 @@ fun SyncStatusPanel(session: FieldSessionStatus) {
         sync.lastLocalRound?.let { round ->
             val slots = round.slots.joinToString { slot ->
                 "${if (slot.isSelf) "self" else slot.emitterNodeId.toString()}:" +
-                    (slot.snrDb?.formatDecimals(OFFSET_DECIMALS)?.let { "$it dB" } ?: "miss")
+                    (slot.snrDb?.formatDecimals(OFFSET_DECIMALS)?.let { "$it${NO_BREAK_SPACE}dB" } ?: "miss")
             }
             Text("Last round ${round.roundId}: $slots")
         }
@@ -68,9 +68,9 @@ fun SyncStatusPanel(session: FieldSessionStatus) {
 private fun PeerRow(peer: FieldPeerSyncStatus) {
     Text(
         "Peer ${peer.nodeId}${if (peer.isReference) " (ref)" else ""}: " +
-            "range ${peer.rangeM?.formatDecimals(RANGE_DECIMALS) ?: "-"} m, " +
-            "θ ${peer.roundClockOffsetUs?.formatDecimals(OFFSET_DECIMALS) ?: "-"} µs " +
+            "range ${peer.rangeM?.formatDecimals(RANGE_DECIMALS) ?: "-"}${NO_BREAK_SPACE}m, " +
+            "θ ${peer.roundClockOffsetUs?.formatDecimals(OFFSET_DECIMALS) ?: "-"}${NO_BREAK_SPACE}µs " +
             "(filt ${peer.filteredClockOffsetUs?.formatDecimals(OFFSET_DECIMALS) ?: "-"}), " +
-            "rate ${peer.rateOffsetPpm?.formatDecimals(OFFSET_DECIMALS) ?: "-"} ppm, ${peer.lastFilterOutcome}",
+            "rate ${peer.rateOffsetPpm?.formatDecimals(OFFSET_DECIMALS) ?: "-"}${NO_BREAK_SPACE}ppm, ${peer.lastFilterOutcome}",
     )
 }

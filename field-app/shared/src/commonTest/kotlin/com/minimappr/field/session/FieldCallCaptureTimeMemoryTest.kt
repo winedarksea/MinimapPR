@@ -62,10 +62,10 @@ class FieldCallCaptureTimeMemoryTest {
         poll(pictureOf(listOf(anchorlessWren), listOf(window(1, 90))))
         val status = poll(pictureOf(listOf(anchorlessWren)).copy(sessionTimeNs = 210 * SECOND_NS))
         val model = screen(status)
-        assertEquals("2 min ago", assertNotNull(model.headlineCall).timeText())
+        assertEquals("2\u00A0min ago", assertNotNull(model.headlineCall).timeText())
         assertEquals(120.0, model.birdCards.single().lastHeardAgeSeconds)
-        assertTrue(model.birdCards.single().locations.single().text().endsWith("2 min ago"), "the card's own line keeps the time too")
-        assertEquals("heard by SM-A037F · 2 min ago", lockScreen(status)?.withAgeText(210 * SECOND_NS)?.text)
+        assertTrue(model.birdCards.single().locations.single().text().endsWith("2\u00A0min ago"), "the card's own line keeps the time too")
+        assertEquals("heard by SM-A037F · 2\u00A0min ago", lockScreen(status)?.withAgeText(210 * SECOND_NS)?.text)
     }
 
     @Test

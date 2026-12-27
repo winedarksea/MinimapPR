@@ -1,6 +1,7 @@
 package com.minimappr.field.ui.start
 
 import com.minimappr.field.ffi.FieldReportableSoundCategory
+import com.minimappr.field.ui.WI_FI
 import com.minimappr.field.ui.settings.FieldSettingsUserFacingText
 
 /*
@@ -51,7 +52,7 @@ object StartScreenCopy {
 /** Join screen copy. */
 object JoinScreenCopy {
     const val TITLE = "Join a session"
-    const val NEARBY_HEADER = "Sessions on this Wi-Fi"
+    const val NEARBY_HEADER = "Sessions on this $WI_FI"
     const val NEARBY_SUPPORTING = "Tap one to join."
     const val CODE_HEADER = "Enter a code"
     const val CODE_SUPPORTING = "For a session hosted over cellular. The host's screen shows the code."
@@ -66,24 +67,24 @@ object JoinScreenCopy {
 
 /** The Join screen's empty state: what the host has to do for a row to appear. */
 object JoinEmptyStateText {
-    const val TITLE = "No sessions on this Wi-Fi yet"
+    const val TITLE = "No sessions on this $WI_FI yet"
     const val MESSAGE =
-        "Ask the host to tap Host a session → Host over Wi-Fi, on the same Wi-Fi or hotspot. " +
+        "Ask the host to tap Host a session → Host over $WI_FI, on the same $WI_FI or hotspot. " +
             "It appears here by the host's phone name. For a cellular session, enter the host's code below."
 }
 
 /** Card copy from the plan's Host design; wording is load-bearing (cellular is honest about earshot). */
 object HostChoiceCopy {
-    const val WIFI_TITLE = "Over Wi-Fi"
+    const val WIFI_TITLE = "Over $WI_FI"
     val wifiReasons = listOf(
         "No mobile data, works with no cell signal.",
-        "Everyone must be on the same Wi-Fi or hotspot.",
+        "Everyone must be on the same $WI_FI or hotspot.",
     )
-    const val WIFI_ACTION = "Host over Wi-Fi"
+    const val WIFI_ACTION = "Host over $WI_FI"
     const val CELLULAR_TITLE = "Over cellular"
     const val CELLULAR_ACTION = "Host over cellular"
     val cellularReasons = listOf(
-        "No shared Wi-Fi needed, works anywhere with signal.",
+        "No shared $WI_FI needed, works anywhere with signal.",
         "Uses a little mobile data.",
         "Phones still need to be within earshot of each other to locate sounds.",
     )

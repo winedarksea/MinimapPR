@@ -3,14 +3,13 @@ package com.minimappr.field.ui.live
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ui.NO_BREAK_SPACE
 import com.minimappr.field.ui.SCORE_DISPLAY_DECIMALS
 import com.minimappr.field.ui.formatDecimals
 import com.minimappr.field.ui.phoneName
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private const val SECONDS_PER_MINUTE = 60.0
-private const val SECONDS_PER_HOUR = 3_600.0
 /** Under this, distances keep one decimal ("1.4 m"); at or above, whole metres. */
 private const val WHOLE_METRES_FROM_M = 10.0
 private const val SUB_TEN_METRE_DECIMALS = 1
@@ -191,7 +190,7 @@ internal fun LiveSceneModel.wherePositioned(located: LiveScenePosition): LiveSou
 private fun distanceM(first: LiveScenePoint, second: LiveScenePoint): Double = hypot(first.xM - second.xM, first.yM - second.yM)
 
 private fun metresText(meters: Double): String =
-    if (meters >= WHOLE_METRES_FROM_M) "${meters.roundToInt()} m" else "${meters.formatDecimals(SUB_TEN_METRE_DECIMALS)} m"
+    if (meters >= WHOLE_METRES_FROM_M) "${meters.roundToInt()}${NO_BREAK_SPACE}m" else "${meters.formatDecimals(SUB_TEN_METRE_DECIMALS)}${NO_BREAK_SPACE}m"
 
 /** "about 6.2 m from this phone (±1.5 m)", "40° off the line, …, either side", "heard near this phone, Pixel 3a". */
 fun LiveSoundWhere.text(): String = when (this) {
@@ -220,12 +219,4 @@ fun LiveSpeciesCard.lastHeardText(): String = lastHeardAgeText(lastHeardAgeSecon
 fun LiveSoundLocation.text(): String =
     if (isLastPlaced) LiveUserFacingText.lastPlaced(ageSeconds?.let(LiveUserFacingText::age), where.text()) else "${where.text()} · ${lastHeardAgeText(ageSeconds)}"
 
-private fun lastHeardAgeText(lastHeardAgeSeconds: Double?): String {
-    val ageSeconds = lastHeardAgeSeconds ?: return "time unknown"
-    return when {
-        ageSeconds < 1.0 -> "just now"
-        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()} s ago"
-        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
-        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
-    }
-}
+private fun lastHeardAgeText(lastHeardAgeSeconds: Double?): String = lastHeardAgeSeconds?.let(LiveUserFacingText::age) ?: "time unknown"

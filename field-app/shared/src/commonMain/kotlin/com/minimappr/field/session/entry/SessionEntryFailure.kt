@@ -1,5 +1,7 @@
 package com.minimappr.field.session.entry
 
+import com.minimappr.field.ui.WI_FI
+
 /** A runtime permission a session choice needs. */
 enum class SessionEntryPermission(val wireName: String) {
     MICROPHONE("microphone"),
@@ -54,23 +56,30 @@ sealed interface SessionEntryFailure {
 
     data object NoInternetConnection : SessionEntryFailure {
         override val wireName = "no_internet_connection"
-        override val userFacingExplanation = "This phone has no internet connection. Turn on mobile data or join a Wi-Fi network."
+        override val userFacingExplanation = "This phone has no internet connection. Turn on mobile data or join a $WI_FI network."
     }
 
     data object NoWifiNetwork : SessionEntryFailure {
         override val wireName = "no_wifi_network"
-        override val userFacingExplanation = "Join a Wi-Fi network or turn on a hotspot first."
+        override val userFacingExplanation = "Join a $WI_FI network or turn on a hotspot first."
     }
 
     /** Join without an address: no host answered NSD in time. */
     data object NoHostFound : SessionEntryFailure {
         override val wireName = "no_host_found"
-        override val userFacingExplanation = "No session found on this Wi-Fi. Make sure the host has started one on the same network."
+        override val userFacingExplanation = "No session found on this $WI_FI. Make sure the host has started one on the same network."
+    }
+
+    /** Join: nothing at the address accepted a connection in time. */
+    data class NoHostAtAddress(val hostAndPort: String) : SessionEntryFailure {
+        override val wireName get() = "no_host_at_address"
+        override val userFacingExplanation get() =
+            "No host answers at $hostAndPort. Check the address, that the host is still hosting, and that both phones are on the same $WI_FI or hotspot."
     }
 
     data class HostUnreachable(val detail: String?) : SessionEntryFailure {
         override val wireName get() = "host_unreachable"
-        override val userFacingExplanation get() = "Couldn't connect to the host. Check you're both on the same Wi-Fi or hotspot."
+        override val userFacingExplanation get() = "Couldn't connect to the host. Check you're both on the same $WI_FI or hotspot."
     }
 
     /** The host runs another wire protocol and refuses the join. */
@@ -90,7 +99,7 @@ sealed interface SessionEntryFailure {
             SessionEntryPermission.MICROPHONE -> "The microphone permission is needed to listen. Allow it in system settings."
             SessionEntryPermission.NOTIFICATIONS -> "The notification permission is needed to keep listening in the background."
             SessionEntryPermission.LOCAL_NETWORK, SessionEntryPermission.NEARBY_WIFI_DEVICES ->
-                "The local network permission is needed to find and reach other phones on this Wi-Fi."
+                "The local network permission is needed to find and reach other phones on this $WI_FI."
         }
     }
 

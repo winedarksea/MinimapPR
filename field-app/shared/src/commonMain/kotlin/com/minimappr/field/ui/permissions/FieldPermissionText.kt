@@ -2,6 +2,7 @@ package com.minimappr.field.ui.permissions
 
 import com.minimappr.field.permissions.FieldPermissionStanding
 import com.minimappr.field.permissions.FieldRuntimePermission
+import com.minimappr.field.ui.WI_FI
 
 /** What a permission is for, in the words shown before Android's own dialog. */
 object FieldPermissionText {
@@ -30,7 +31,7 @@ object FieldPermissionText {
             "Shows the latest sound, alerts for drones and gunshots, and a Stop button while the screen is off. Listening works without it."
         FieldRuntimePermission.LOCATION ->
             "Marks birds that are unusual where you are, and places the phones of a session on the map. Approximate is enough to mark birds. Listening works without it."
-        FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a Wi-Fi session."
+        FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a $WI_FI session."
         FieldRuntimePermission.MOTION ->
             "Lets a session tell walking from handling the phone, so it knows when a phone has moved. The session works without it."
     }

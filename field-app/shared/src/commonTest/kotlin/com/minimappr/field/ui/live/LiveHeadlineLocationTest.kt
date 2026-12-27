@@ -47,7 +47,7 @@ class LiveHeadlineLocationTest {
 
     @Test
     fun aLocatedCallSaysHowFarFromTheNearestPhone() {
-        assertEquals("about 4.5 m from Pixel 3a (±1.0 m)", whereOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u))))
+        assertEquals("about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", whereOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u))))
     }
 
     @Test
@@ -65,13 +65,13 @@ class LiveHeadlineLocationTest {
         val firstCall = call(1u, 40 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), birdEntityIds = listOf(5u))
         val secondCall = call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))
         val model = modelOf(listOf(firstCall, secondCall), robin.copy(lastHeardSessionTimeNs = 98 * SECOND_NS, positionSessionTimeNs = 40 * SECOND_NS))
-        assertEquals("2 s ago", model.headlineCall?.timeText())
+        assertEquals("2\u00A0s ago", model.headlineCall?.timeText())
         assertEquals("heard near Pixel 3a", model.headlineWhere?.text())
-        assertEquals("last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)", model.headlineLastPlaced?.text())
+        assertEquals("last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", model.headlineLastPlaced?.text())
         val row = model.birdCards.single()
-        assertEquals("2 s ago", row.lastHeardText())
-        assertEquals(listOf("heard near Pixel 3a · 2 s ago", "last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)"), row.locations.map { it.text() })
-        assertEquals("Last call 2 s ago: heard only", model.statusDetails.single { it.kind == LiveStatusDetailKind.LAST_CALL }.text)
+        assertEquals("2\u00A0s ago", row.lastHeardText())
+        assertEquals(listOf("heard near Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)"), row.locations.map { it.text() })
+        assertEquals("Last call 2\u00A0s ago: heard only", model.statusDetails.single { it.kind == LiveStatusDetailKind.LAST_CALL }.text)
         assertTrue(LiveUserFacingText.HEARD_AGAIN_WITHOUT_POSITION_HINT in model.sceneHints, "the map still shows the old place")
     }
 
@@ -84,14 +84,14 @@ class LiveHeadlineLocationTest {
         assertEquals(1uL, model.headlineCall?.callId)
         assertEquals("heard near this phone", model.headlineWhere?.text())
         assertNull(model.headlineLastPlaced, "placed after this call, not before it")
-        assertEquals(listOf("heard near this phone · 10 s ago", "about 4.5 m from Pixel 3a (±1.0 m) · 3 s ago"), model.birdCards.first { it.commonName == "American Robin" }.locations.map { it.text() })
+        assertEquals(listOf("heard near this phone · 10\u00A0s ago", "about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m) · 3\u00A0s ago"), model.birdCards.first { it.commonName == "American Robin" }.locations.map { it.text() })
     }
 
     @Test
     fun aPositionOfAnUnknownCallSaysItsTimeIsUnknown() {
         val model = modelOf(listOf(call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))), robin.copy(positionCallId = null, positionSessionTimeNs = null))
         assertNull(model.headlineLastPlaced)
-        assertEquals("last placed, time unknown, about 4.5 m from Pixel 3a (±1.0 m)", model.birdCards.single().locations.last().text())
+        assertEquals("last placed, time unknown, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", model.birdCards.single().locations.last().text())
     }
 
     @Test
@@ -102,8 +102,8 @@ class LiveHeadlineLocationTest {
         )
         val unidentified = entity(5u, 3.0, 4.0, label = null, relativeSigmaM = 1.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 1u, positionSessionNs = 40 * SECOND_NS)
         val row = modelOf(calls, unidentified).birdCards.single()
-        assertEquals("2 s ago", row.lastHeardText())
-        assertEquals(listOf("heard near Pixel 3a · 2 s ago", "last placed 1 min ago, about 4.5 m from Pixel 3a (±1.0 m)"), row.locations.map { it.text() })
+        assertEquals("2\u00A0s ago", row.lastHeardText())
+        assertEquals(listOf("heard near Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)"), row.locations.map { it.text() })
     }
 
     @Test

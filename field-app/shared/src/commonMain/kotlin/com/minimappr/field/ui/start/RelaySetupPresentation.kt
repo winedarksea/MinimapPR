@@ -2,6 +2,7 @@ package com.minimappr.field.ui.start
 
 import com.minimappr.field.session.entry.HostingBlocker
 import com.minimappr.field.session.entry.HostingReadiness
+import com.minimappr.field.ui.WI_FI
 
 /** Whether a join code can lead anywhere right now, shown before the code is typed. */
 sealed interface CellularJoinAvailability {
@@ -41,7 +42,7 @@ object RelaySetupCopy {
     const val EXPLANATION =
         "Cellular sessions meet at a relay, a small server on the internet. This app has none built in. " +
             "Ask the person hosting, or whoever runs your group's relay, for its address. All phones of a session need the same one."
-    const val WIFI_ALTERNATIVE = "On the same Wi-Fi or hotspot you don't need a relay: use a Wi-Fi session."
+    const val WIFI_ALTERNATIVE = "On the same $WI_FI or hotspot you don't need a relay: use a $WI_FI session."
     const val ADDRESS_LABEL = "Relay address"
     const val ADDRESS_EXAMPLE = "https://relay.example.org"
     const val SAVE = "Save"

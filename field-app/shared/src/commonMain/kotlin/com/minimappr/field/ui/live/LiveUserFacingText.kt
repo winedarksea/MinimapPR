@@ -1,6 +1,8 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.classify.FieldRegionalMark
+import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
 
 import kotlin.math.roundToLong
 
@@ -43,9 +45,9 @@ object LiveUserFacingText {
     const val STARTING_TITLE = "Starting…"
     const val HOSTING_ROLE = "Hosting"
     const val JOINING_ROLE = "Joining"
-    const val WIFI_TRANSPORT = "Wi-Fi"
+    const val WIFI_TRANSPORT = WI_FI
     const val CELLULAR_TRANSPORT = "Cellular"
-    const val TRANSPORT_SEPARATOR = " · "
+    const val TRANSPORT_SEPARATOR = "${NO_BREAK_SPACE}· "
     const val THIS_PHONE = "this phone"
     fun joinedRole(hostName: String) = "Joined $hostName"
     fun phoneSynced(name: String) = "$name synced"
@@ -94,9 +96,9 @@ object LiveUserFacingText {
     fun clocksNotSynced(phoneNames: List<String>) = "Clock not synced: ${phoneNames.joinToString(", ")}"
     fun clockSigma(sigmaSeconds: Double, microsecondDisplayBelowSeconds: Double): String =
         if (sigmaSeconds < microsecondDisplayBelowSeconds) {
-            "${(sigmaSeconds * MICROSECONDS_PER_SECOND).roundToLong()} µs"
+            "${(sigmaSeconds * MICROSECONDS_PER_SECOND).roundToLong()}${NO_BREAK_SPACE}µs"
         } else {
-            "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL} ms"
+            "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL}${NO_BREAK_SPACE}ms"
         }
     const val LAYOUT_NOT_RANGED = "Phone layout not ranged yet"
     const val THIS_PHONE_NOT_PLACED = "This phone is not placed yet: waiting for a chirp round"
@@ -113,9 +115,9 @@ object LiveUserFacingText {
     /** "just now", "12 s ago", "3 min ago", "2 h ago"; a negative age (clock just behind) reads "just now". */
     fun age(ageSeconds: Double): String = when {
         ageSeconds < 1.0 -> "just now"
-        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()} s ago"
-        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
-        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
+        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()}${NO_BREAK_SPACE}s ago"
+        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()}${NO_BREAK_SPACE}min ago"
+        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()}${NO_BREAK_SPACE}h ago"
     }
 
     // Problem chips
@@ -157,7 +159,7 @@ object LiveUserFacingText {
     const val NEW_CODE = "New code"
     const val CODE_EXPIRED = "Code expired"
     const val WIFI_JOIN_ADDRESSES_INTRO = "If it doesn't appear, they can open Join → Advanced → Enter address and type:"
-    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this Wi-Fi will see '$sessionName' under Join."
+    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this $WI_FI will see '$sessionName' under Join."
     fun codeExpiresIn(minutes: Long, paddedSeconds: String) = "Expires in $minutes:$paddedSeconds"
     fun wrongAttempts(failedAttempts: Int, maximumFailedAttempts: Int) =
         "$failedAttempts of $maximumFailedAttempts wrong ${if (maximumFailedAttempts == 1) "attempt" else "attempts"}"

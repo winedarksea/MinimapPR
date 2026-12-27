@@ -20,7 +20,8 @@ internal val heardTwoCalls = HeardSession(
 
 class HeardSessionKeeperTest {
     private class FakeStore(var text: String? = null) : HeardSessionStore {
-        override fun load() = text
+        var readFailure: Exception? = null
+        override fun load() = readFailure?.let { throw it } ?: text
         override fun save(text: String) { this.text = text }
         override fun clear() { text = null }
     }
@@ -61,10 +62,38 @@ class HeardSessionKeeperTest {
     }
 
     @Test
-    fun anUnreadableFileIsReportedAndNotShown() {
+    fun aBrokenFileIsReportedAndDeleted() {
         store.text = "something else"
         assertNull(keeperInANewProcess().apply { restore() }.unread.value)
         assertEquals(1, failures.size)
+        assertNull(store.text)
+    }
+
+    @Test
+    fun aFileFromAnOlderBuildIsDeletedToo() {
+        store.text = HeardSessionCodec.encode(heardTwoCalls).replaceFirst("heard-session 2", "heard-session 1")
+        assertNull(keeperInANewProcess().apply { restore() }.unread.value)
+        assertEquals(1, failures.size)
+        assertNull(store.text)
+    }
+
+    @Test
+    fun aFileThatOnlyFailedToReadIsReportedAndKept() {
+        store.text = HeardSessionCodec.encode(heardTwoCalls)
+        store.readFailure = IllegalStateException("EIO")
+        assertNull(keeperInANewProcess().apply { restore() }.unread.value)
+        assertEquals(1, failures.size)
+        store.readFailure = null
+        assertEquals(heardTwoCalls, keeperInANewProcess().apply { restore() }.unread.value)
+    }
+
+    @Test
+    fun aFileFromANewerBuildIsReportedAndKept() {
+        val newer = "heard-session 3\nsomething this build does not know\n"
+        store.text = newer
+        assertNull(keeperInANewProcess().apply { restore() }.unread.value)
+        assertEquals(1, failures.size)
+        assertEquals(newer, store.text)
     }
 
     @Test

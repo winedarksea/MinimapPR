@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
@@ -33,8 +34,8 @@ enum class FieldButtonRole {
     DESTRUCTIVE,
 }
 
-/** Fill and text of a button; a transparent fill is the surface it lies on. */
-internal data class FieldButtonColors(val container: Color, val content: Color)
+/** Fill, text and outline of a button; a transparent fill is the surface it lies on. */
+internal data class FieldButtonColors(val container: Color, val content: Color, val outline: Color? = null)
 
 internal fun FieldButtonRole.colorsIn(scheme: ColorScheme): FieldButtonColors = when (this) {
     FieldButtonRole.MAIN -> FieldButtonColors(scheme.primary, scheme.onPrimary)
@@ -44,9 +45,16 @@ internal fun FieldButtonRole.colorsIn(scheme: ColorScheme): FieldButtonColors = 
     FieldButtonRole.DESTRUCTIVE -> FieldButtonColors(scheme.errorContainer, scheme.onErrorContainer)
 }
 
-/** On a coloured message a button has the message's own two colours, swapped: the scheme's green looks muddy there. */
-internal fun FieldButtonRole.colorsOn(message: FieldStatusToneColors): FieldButtonColors =
-    if (this == FieldButtonRole.MINOR) FieldButtonColors(Color.Transparent, message.content) else FieldButtonColors(message.content, message.container)
+/**
+ * On a coloured message a filled button keeps its colours, so the main action
+ * is the same green everywhere. The tonal fill of SECONDARY looks muddy there:
+ * it is an outline in the message's text colour instead.
+ */
+internal fun FieldButtonRole.colorsOn(message: FieldStatusToneColors, scheme: ColorScheme): FieldButtonColors = when (this) {
+    FieldButtonRole.SECONDARY -> FieldButtonColors(Color.Transparent, message.content, outline = message.content)
+    FieldButtonRole.MINOR -> FieldButtonColors(Color.Transparent, message.content)
+    else -> colorsIn(scheme)
+}
 
 private val FieldButtonShape = RoundedCornerShape(FieldCornerRadius.large)
 private val FilledButtonPadding = PaddingValues(horizontal = FieldSpacing.extraLarge, vertical = FieldSpacing.small)
@@ -80,13 +88,15 @@ fun FieldButton(
     onMessage: FieldStatusToneColors? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val colors = onMessage?.let(role::colorsOn) ?: role.colorsIn(MaterialTheme.colorScheme)
+    val scheme = MaterialTheme.colorScheme
+    val colors = onMessage?.let { role.colorsOn(it, scheme) } ?: role.colorsIn(scheme)
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = FieldSpacing.minimumTouchTarget),
         enabled = enabled,
         shape = FieldButtonShape,
         colors = materialColors(role, colors),
+        border = colors.outline?.let { BorderStroke(FieldSpacing.hairlineBorder, it) },
         contentPadding = if (role == FieldButtonRole.MINOR) MinorButtonPadding else FilledButtonPadding,
         content = content,
     )

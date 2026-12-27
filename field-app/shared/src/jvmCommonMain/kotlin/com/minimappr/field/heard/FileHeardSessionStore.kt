@@ -1,5 +1,6 @@
 package com.minimappr.field.heard
 
+import com.minimappr.field.models.temporaryFileFor
 import com.minimappr.field.models.writeFileAtomically
 import java.io.File
 import java.io.IOException
@@ -11,6 +12,7 @@ class FileHeardSessionStore(private val file: File) : HeardSessionStore {
     override fun save(text: String) = writeFileAtomically(file, text)
 
     override fun clear() {
-        if (!file.delete() && file.exists()) throw IOException("could not delete ${file.absolutePath}")
+        val remaining = listOf(file, temporaryFileFor(file)).filter { !it.delete() && it.exists() }
+        if (remaining.isNotEmpty()) throw IOException("could not delete $remaining")
     }
 }

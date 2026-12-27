@@ -15,8 +15,8 @@ private const val NANOSECONDS_PER_SECOND = 1e9
  */
 fun notificationAgeText(ageSeconds: Double): String = when {
     ageSeconds < SECONDS_PER_MINUTE -> "just now"
-    ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
-    else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
+    ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()}${NO_BREAK_SPACE}min ago"
+    else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()}${NO_BREAK_SPACE}h ago"
 }
 
 /** The summary with its age appended to the text, or with "received, time unknown" when either time is missing. */

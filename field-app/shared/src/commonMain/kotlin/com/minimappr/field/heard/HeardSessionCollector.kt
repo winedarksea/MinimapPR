@@ -8,7 +8,10 @@ import com.minimappr.field.classify.sessionSpeciesNames
 import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.node.FieldCaptureServiceState
+import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.ui.live.LiveHeadlineCall
 import com.minimappr.field.ui.live.LiveSoundWhere
 import com.minimappr.field.ui.live.headlineSoundCategories
@@ -72,14 +75,29 @@ class HeardSessionCollector(
     private val leftOutCallsWithoutId = mutableListOf<LeftOutCall>()
     private var lastFolded: FoldedInputs? = null
     private var finished = false
+    private var gotAsFarAsLive = false
+
+    /**
+     * Tells how far the start has got: a start that is cancelled or fails has
+     * no list to show unless something was heard. Idle counts only for solo;
+     * a session is Idle again as soon as it is stopped.
+     */
+    fun follow(serviceState: FieldCaptureServiceState, mode: FieldServiceMode?, entryState: SessionEntryState) = synchronized(lock) {
+        if (finished || serviceState != FieldCaptureServiceState.RUNNING) return@synchronized
+        gotAsFarAsLive = gotAsFarAsLive || when (entryState) {
+            is SessionEntryState.HostingWifi, is SessionEntryState.HostingCellular, is SessionEntryState.Joined -> true
+            SessionEntryState.Idle -> mode == FieldServiceMode.CAPTURE
+            is SessionEntryState.Preparing, is SessionEntryState.Failed -> false
+        }
+    }
 
     fun absorb(status: FieldServiceStatus, nowUnixMs: Long) = synchronized(lock) { if (!finished) fold(status, nowUnixMs) }
 
-    /** Ends the collection with the run's last [status]; null when the run never got as far as a picture. */
+    /** Ends the collection with the run's last [status]; null when nothing was heard and the run never got as far as Live. */
     fun finish(status: FieldServiceStatus, nowUnixMs: Long): HeardSession? = synchronized(lock) {
         if (!finished) fold(status, nowUnixMs)
         finished = true
-        if (lastFolded == null) return@synchronized null
+        if (lastFolded == null || (!gotAsFarAsLive && collected.isEmpty())) return@synchronized null
         HeardSession(
             startedAtUnixMs = startedAtUnixMs,
             endedAtUnixMs = nowUnixMs,
