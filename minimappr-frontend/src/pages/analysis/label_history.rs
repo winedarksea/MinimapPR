@@ -15,6 +15,8 @@ use leptos_router::components::A;
 use serde::Deserialize;
 
 const RECENT_CALLS_SHOWN: u32 = 50;
+/// 24 names do not fit below 24 bars where three histograms stand side by side.
+const HOURS_PER_NAMED_BAR: usize = 3;
 const HISTOGRAM_BAR_HEIGHT_PX: f64 = 48.0;
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -122,7 +124,7 @@ fn LabelDetailBody(filters: AnalysisFilters, data: LabelDetailResponse) -> impl 
                     <div class="mono">{age_text(data.last_seen_ns, now_ms)}</div>
                 </div>
             </div>
-            <Histogram title="Hour of day" counts=data.hour_histogram name_of=|hour| format!("{hour:02}") />
+            <Histogram title="Hour of day" counts=data.hour_histogram named_every=HOURS_PER_NAMED_BAR name_of=|hour| format!("{hour:02}") />
             <Histogram title="Day of week" counts=data.dow_histogram name_of=|day| WEEKDAYS[day % 7].to_string() />
             <Histogram title="Month of year" counts=data.month_histogram name_of=|month| MONTHS[month % 12].to_string() />
             <div class="card" style="grid-column:1 / -1">
@@ -134,7 +136,14 @@ fn LabelDetailBody(filters: AnalysisFilters, data: LabelDetailResponse) -> impl 
 }
 
 #[component]
-fn Histogram(title: &'static str, counts: Vec<u32>, name_of: fn(usize) -> String) -> impl IntoView {
+fn Histogram(
+    title: &'static str,
+    counts: Vec<u32>,
+    name_of: fn(usize) -> String,
+    /// 1 = every bar has its name below it; the others only when pointed at.
+    #[prop(default = 1)]
+    named_every: usize,
+) -> impl IntoView {
     let highest = counts.iter().copied().max().unwrap_or(0).max(1);
     view! {
         <div class="card">
@@ -145,10 +154,11 @@ fn Histogram(title: &'static str, counts: Vec<u32>, name_of: fn(usize) -> String
                     let height = (share * HISTOGRAM_BAR_HEIGHT_PX).max(if count > 0 { 2.0 } else { 0.0 });
                     let name = name_of(index);
                     let title = format!("{name}: {count}");
+                    let has_visible_name = index % named_every == 0;
                     view! {
                         <div class="hist-slot" title=title>
                             <div class="hist-bar" style:height=format!("{height:.0}px")></div>
-                            <span class="hist-tick">{name}</span>
+                            <span class="hist-tick" class:unnamed=!has_visible_name>{name}</span>
                         </div>
                     }
                 }).collect_view()}

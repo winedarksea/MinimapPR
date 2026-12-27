@@ -4,7 +4,7 @@
   align-items: center;
   gap: var(--mmp-density-gap-sm);
   flex-wrap: wrap;
-  padding: var(--mmp-density-gap-xs) 0;
+  padding: var(--mmp-density-gap-xs) var(--mmp-density-pad-panel);
   margin-bottom: var(--mmp-density-gap-xs);
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -60,6 +60,7 @@
 
 .daily-card {
   --daily-label-column: 270px;
+  --daily-column-gap: 2px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -71,14 +72,31 @@
 .daily-grid-wrap {
   flex: 1;
   overflow: auto;
+  /* A focused hour is scrolled beside the names, not behind them. */
+  scroll-padding-left: var(--daily-label-column);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
+/* As wide as its columns: in a narrower row the names would scroll away with its end. */
+.daily-grid-wrap > * {
+  min-width: calc(var(--daily-label-column)
+    + var(--hour-count) * (var(--narrowest-hour-column) + var(--daily-column-gap)));
+}
 .daily-grid-row {
   display: grid;
-  gap: 2px;
+  grid-template-columns: var(--daily-label-column)
+    repeat(var(--hour-count), minmax(var(--narrowest-hour-column), 1fr));
+  gap: var(--daily-column-gap);
   padding: 2px 0;
+}
+/* The names, and the empty corner above them. */
+.daily-grid-row > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  align-self: stretch;
+  background: var(--md-sys-color-surface-container-low);
 }
 
 /* Top: hourly-total histogram (aligned to the 24 matrix columns) */
@@ -107,7 +125,7 @@
 .daily-axis {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface-variant);
@@ -252,6 +270,8 @@
   font-size: 10px;
   color: var(--md-sys-color-on-surface-variant);
 }
+/* Keeps its height, so that all bars stand on one line. */
+.hist-tick.unnamed { visibility: hidden; }
 
 /* ═══ Heatmap view ════════════════════════════════════════════ */
 .heatmap-view {
@@ -305,6 +325,7 @@
 .unreadable-address-notice {
   margin: 0;
 }
+.unreadable-address-notice { padding-inline: var(--mmp-density-pad-panel); }
 .heatmap-map-wrap {
   position: relative;
   flex: 1;
