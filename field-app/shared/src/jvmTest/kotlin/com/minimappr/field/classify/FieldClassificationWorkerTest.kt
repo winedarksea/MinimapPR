@@ -56,6 +56,8 @@ class FieldClassificationWorkerTest {
         assertEquals(listOf(robin, jay), report.reportedSpecies, "threshold 0.25 keeps robin and jay")
         assertEquals(48_000, report.windowKey.firstDeviceSampleIndex)
         assertIs<FieldClassifierAvailability.Ready>(worker.status.value.availability)
+        // The report comes before the window is counted and logged.
+        assertTrue(awaitCondition { !worker.status.value.windowInFlight })
         assertEquals(1, worker.status.value.classifiedWindowCount)
         val windowLine = events.ofType(FieldRunEventTypes.CLASSIFICATION_WINDOW).single()
         assertTrue(windowLine.contains("\"outcome\":\"classified\""), windowLine)

@@ -214,7 +214,7 @@ class FieldClassifierChainWorkerTest {
         assertEquals(FieldClassifierAvailability.ParentMemberUnavailable(FieldModelMemberIds.YAMNET), worker.member(FieldModelMemberIds.DRONE_HEAD).availability)
         assertTrue(worker.offerWindow(windowKey(0), pcmProvider()))
         assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
-        assertTrue(awaitCondition { worker.member(FieldModelMemberIds.DRONE_HEAD).skippedUnavailableWindowCount == 1L })
+        assertTrue(awaitCondition { worker.member(FieldModelMemberIds.DRONE_HEAD).skippedUnavailableWindowCount == 1L && !worker.status.value.windowInFlight })
         assertEquals(0, droneHead.loadCount)
         assertEquals(1, worker.status.value.classifiedWindowCount)
     }
