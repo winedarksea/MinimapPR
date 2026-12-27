@@ -219,7 +219,7 @@ pub fn RulesView() -> impl IntoView {
     };
 
     view! {
-        <div class="page-stub rules-page">
+        <div class="settings-page rules-page">
             <RuleActionSuggestions />
             <div class="rules-header">
                 <div>

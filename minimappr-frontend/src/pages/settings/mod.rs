@@ -8,15 +8,12 @@ pub mod rules;
 pub mod server;
 
 use crate::panels::restart_notice::{RestartNotice, RestartNoticeBanner};
-use crate::state::AppState;
 use leptos::prelude::*;
 use leptos_router::components::{Outlet, A};
 use leptos_router::hooks::use_location;
 
 #[component]
 pub fn SettingsLayout() -> impl IntoView {
-    let state = use_context::<AppState>().expect("AppState");
-    let nodes = state.nodes;
     let restart_notice = RestartNotice::load();
     provide_context(restart_notice);
     view! {
@@ -29,11 +26,6 @@ pub fn SettingsLayout() -> impl IntoView {
                 <SubNavLink href="/settings/overlays" label="Overlays" />
                 <SubNavLink href="/settings/integrations" label="Integrations" />
                 <SubNavLink href="/settings/server"   label="Server" />
-                {move || (!nodes.get().is_empty()).then(|| view! {
-                    <span class="tone-badge tone-blue" style="margin-left:-0.25rem">
-                        {nodes.get().len().to_string()}
-                    </span>
-                })}
                 <SubNavLink href="/settings/logs"     label="Logs" />
             </nav>
             <RestartNoticeBanner notice=restart_notice />

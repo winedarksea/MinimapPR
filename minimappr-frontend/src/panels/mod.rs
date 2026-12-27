@@ -4,6 +4,7 @@ mod alert_filter;
 pub mod alert_text;
 pub mod alerts;
 pub mod config;
+pub mod config_fields;
 pub mod config_form;
 pub mod detections;
 pub mod heard_nearby_tray;

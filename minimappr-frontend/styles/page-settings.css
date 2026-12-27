@@ -1,3 +1,12 @@
+/* A settings page: a column from the top left, as wide as its window. */
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-md);
+  padding: var(--mmp-density-gap-xs);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.settings-page > .empty-state { text-align: start; }
 .settings-card-head {
   display: flex;
   justify-content: space-between;
@@ -12,7 +21,6 @@
 }
 
 .rules-page {
-  align-items: stretch;
   max-width: 78rem;
 }
 
@@ -162,7 +170,6 @@
 }
 
 .overlays-page {
-  align-items: stretch;
   max-width: 78rem;
 }
 
@@ -219,7 +226,6 @@
 }
 
 .integrations-page {
-  align-items: stretch;
   max-width: 72rem;
 }
 
