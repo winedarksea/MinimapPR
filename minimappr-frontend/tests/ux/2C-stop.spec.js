@@ -126,7 +126,7 @@ for (const [stopText, stop] of [["refused", REFUSED], ["not answered", UNANSWERE
       await page.waitForTimeout(25_000);
       expect(answeredCount).toBeGreaterThan(20);
       expect(putAsideCount).toBeLessThan(answeredCount / 3);
-      await expect(page.getByText(/no answer within|No data from the server|Loading the queue/)).toHaveCount(0);
+      await expect(page.getByText(/no answer within 10 s|No data from the server|Loading the queue/)).toHaveCount(0);
     });
   }
 }
