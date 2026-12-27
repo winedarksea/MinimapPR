@@ -50,6 +50,7 @@ impl StopState {
         match self {
             Self::Sending => "Stopping…",
             Self::Confirmed => "Stopped",
+            Self::Superseded => "Moves again",
             Self::NotConfirmed { is_repeating: true, .. } => "Not confirmed yet",
             Self::NotConfirmed { is_repeating: false, .. } => "Press again",
         }
