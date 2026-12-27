@@ -1,0 +1,159 @@
+/* ═══ Phones: the frame of every page ═══════════════════════════
+   All rules for phones are in the four `phone*.css` files, last in the page. Which windows are
+   phones is said in `shell/phone_window.rs`; a test there compares the conditions. */
+.panel-switcher { display: none; }
+
+@media (max-width: 819.98px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  /* The strips and the switcher take room of their own below the page: they cover nothing. */
+  .app-shell {
+    position: relative;
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+
+  .panel-switcher {
+    flex: none;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+  }
+  .panel-switcher-item {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 2px;
+    border: 0;
+    border-top: 3px solid transparent;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font: inherit;
+    font-size: var(--md-sys-typescale-label-medium-size);
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .panel-switcher-item[aria-current] {
+    border-top-color: var(--md-sys-color-primary);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+  .panel-switcher-item:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -3px;
+  }
+  .panel-switcher-count {
+    padding: 0 6px;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--mmp-sys-color-danger-container);
+    color: var(--mmp-sys-color-on-danger-container);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Five destinations across the whole width, each with its name under its sign. */
+  .topbar {
+    height: auto;
+    gap: 0;
+    padding: 0 2px;
+  }
+  .topbar-brand,
+  .topbar-spacer,
+  .topbar-clock { display: none; }
+  /* The chips below the bar say the same in full. */
+  .topbar-tools > .ws-pill { display: none; }
+  .topbar-nav {
+    flex: 1;
+    min-width: 0;
+    gap: 0;
+    margin: 0;
+  }
+  .topbar-nav a {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 48px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 1px;
+    border-radius: var(--md-sys-shape-corner-sm);
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .topbar-nav .material-symbols-rounded { font-size: 20px; }
+  .topbar-tools { gap: 0; }
+  .topbar-iconbtn {
+    width: 44px;
+    height: 44px;
+  }
+  /* Only its red dot; the text stays for screen readers. */
+  .topbar-rec-chip {
+    justify-content: center;
+    min-width: 32px;
+    min-height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+  }
+  .topbar-rec-chip .rec-dot {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* One line that is swiped: what is wrong comes first. */
+  .live-status.system-strip,
+  .live-status.workspace-status-ribbon {
+    flex-wrap: nowrap;
+    min-height: 46px;
+    padding: 0 6px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  .live-status > .strip-chip {
+    position: relative;
+    flex: none;
+    order: 3;
+  }
+  .live-status > .strip-chip.danger { order: 1; }
+  .live-status > .strip-chip.warn { order: 2; }
+  /* The chip stays small; a tap counts over the whole height of the line. */
+  .live-status > :is(a, button).strip-chip::after {
+    content: "";
+    position: absolute;
+    inset: -11px 0;
+  }
+
+  /* Over the page only: the strips and the switcher stay in reach. */
+  .audio-drawer-root { position: absolute; }
+  .audio-drawer-panel { width: 100%; }
+  .audio-drawer-topbar { min-height: 52px; }
+
+  .cop-workspace .btn-sm,
+  .review-page .btn-sm,
+  .audio-drawer-panel .btn-sm,
+  .play-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A phone with its keyboard open, or on its side. */
+@media (max-width: 819.98px) and (max-height: 560px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .topbar-nav a {
+    min-height: 44px;
+    padding-block: 2px;
+  }
+  .panel-switcher-item {
+    min-height: 44px;
+    gap: 0;
+    padding-block: 0 2px;
+  }
+}
