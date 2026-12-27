@@ -78,6 +78,9 @@ test("an accepted move ends the repeats, is not stopped by one, and letting go s
   await panelStop(page).click();
   await expect(strip(page)).toContainText("Stop not confirmed");
   await lookUp(page).hover();
+  // While one is open. Just before the next one is due the press would be refused.
+  const stopCount = server.count("stop");
+  await expect.poll(() => server.count("stop"), { intervals: [20] }).toBeGreaterThan(stopCount);
   await page.mouse.down();
   await expect.poll(() => server.count("move")).toBeGreaterThan(5);
   const firstMove = server.requests.findIndex((request) => request.kind === "move");
