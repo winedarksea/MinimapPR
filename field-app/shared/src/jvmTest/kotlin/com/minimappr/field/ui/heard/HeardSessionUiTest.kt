@@ -51,7 +51,7 @@ class HeardSessionUiTest {
     }
 
     @Test
-    fun everyCallIsListedAfterStopAndDoneLeadsToStart() = runSmallPhoneUiTest {
+    fun everyCallIsListedAfterStopAndBackLeadsToStart() = runSmallPhoneUiTest {
         val harness = openApp()
         harness.serviceStatus = LiveScreenUiFixtures.solo(LiveScreenUiFixtures.soloPicture)
         waitForIdle()
@@ -68,7 +68,7 @@ class HeardSessionUiTest {
         assertEquals("American Robin, 00:01 UTC, heard near this phone, Unusual here: check before trusting", spoken(74))
         assertEquals("House Wren, 00:02 UTC, heard near this phone, Uncertain: low score, and rare here at this time of year", spoken(73))
         harness.rotate()
-        onNodeWithTag(HeardSessionTestTags.DONE).assertIsDisplayed().performClick()
+        onNodeWithTag(HeardSessionTestTags.BACK).assertIsDisplayed().performClick()
         waitForIdle()
         onNodeWithTag(StartFlowTestTags.START_SCREEN).assertIsDisplayed()
         assertNull(keeper.unread.value)
@@ -99,10 +99,18 @@ class HeardSessionUiTest {
     }
 
     @Test
+    fun withADroneOrGunshotAmongThemTheyAreSounds() = runSmallPhoneUiTest {
+        keeper.onRunEnded(heard(callCount = 20, leftOut = 5).copy(countsOtherSoundsThanBirds = true))
+        openApp()
+        onNodeWithTag(HeardSessionTestTags.SUMMARY)
+            .assertTextContains("20 of 25 sounds are listed. The list was full, so uncertain sounds were left out first, then the oldest.")
+    }
+
+    @Test
     fun itIsWholeWithLargeText() = runSmallPhoneUiTest(fontScale = 1.5f) {
         keeper.onRunEnded(heard(callCount = 20, leftOut = 5))
         openApp()
-        onNodeWithTag(HeardSessionTestTags.DONE).assertIsDisplayed()
+        onNodeWithTag(HeardSessionTestTags.BACK).assertIsDisplayed()
         assertNothingCutOffAndEveryTargetLargeEnough()
     }
 }

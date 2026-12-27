@@ -42,7 +42,7 @@ def turns(monkeypatch: pytest.MonkeyPatch, process_role: str, camera: FakeReolin
         camera.position["Ppos"], camera.position["Tpos"] = pan_counts, tilt_counts
 
     monkeypatch.setattr(ReolinkPtzDriver, "turn_to_counts", _turn)
-    monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, now: False)
+    monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, *, asked, answered: False)
     return made
 
 

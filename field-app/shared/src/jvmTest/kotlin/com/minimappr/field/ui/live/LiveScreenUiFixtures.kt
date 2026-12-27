@@ -145,14 +145,24 @@ private fun TextLayoutResult.isWhollyInsideItsBox(): Boolean {
     }
 }
 
+private fun ComposeUiTest.textLayouts(): List<TextLayoutResult> {
+    val withText = SemanticsMatcher("has a text layout") { SemanticsActions.GetTextLayoutResult in it.config }
+    return onAllNodes(withText, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+        mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }
+    }
+}
+
+/** "Microphon|e needed" for every line that ends inside a word. */
+internal fun ComposeUiTest.wordsBrokenInside(): List<String> = textLayouts().flatMap { layout ->
+    val text = layout.layoutInput.text.text
+    (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }
+        .filter { end -> end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit() }
+        .map { end -> "${text.substring(0, end).takeLast(20)}|${text.substring(end).take(20)}" }
+}
+
 /** No text is clipped or ellipsized, and nothing tappable is under the 48 dp floor. */
 internal fun ComposeUiTest.assertNothingCutOffAndEveryTargetLargeEnough(minimumTouchTargetPx: Float = 48 * PIXELS_PER_DP) {
-    val withText = SemanticsMatcher("has a text layout") { SemanticsActions.GetTextLayoutResult in it.config }
-    onAllNodes(withText, useUnmergedTree = true).fetchSemanticsNodes().forEach { node ->
-        val layouts = mutableListOf<TextLayoutResult>()
-        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-        layouts.forEach { assertTrue(it.isWhollyInsideItsBox(), "cut off: ${it.layoutInput.text}") }
-    }
+    textLayouts().forEach { assertTrue(it.isWhollyInsideItsBox(), "cut off: ${it.layoutInput.text}") }
     onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach { node ->
         assertTrue(node.size.width >= minimumTouchTargetPx && node.size.height >= minimumTouchTargetPx, "touch target ${node.config} is ${node.size}")
     }

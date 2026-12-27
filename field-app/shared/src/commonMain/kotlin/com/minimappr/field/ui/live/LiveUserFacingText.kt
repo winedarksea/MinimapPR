@@ -63,7 +63,7 @@ object LiveUserFacingText {
     fun score(text: String) = "Score $text"
     const val UNUSUAL_HERE = "Unusual here: check before trusting"
     const val UNCERTAIN_HERE = "Uncertain: low score, and rare here at this time of year"
-    const val UNIDENTIFIED_BIRD = "Unidentified bird"
+    /** Also for a located one: nobody knows that it is a bird. */
     const val UNIDENTIFIED_SOUND = "Unidentified sound"
     const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
     const val UNCERTAIN_NOTIFICATION_SUFFIX = " (uncertain)"

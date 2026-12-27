@@ -32,6 +32,9 @@ class HomeAssistantAlertActions:
     def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> None:
         return None
 
+    def still_stands(self, target_id: str | None, state_at_arrival: None) -> bool:
+        return True
+
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: None
     ) -> ActionOutcome:

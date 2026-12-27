@@ -24,18 +24,21 @@ object UtcClockText : FieldClockText {
 
 object HeardSessionUserFacingText {
     const val TITLE = "Heard this session"
-    const val DONE = "Done"
     const val TIME_UNKNOWN = "time unknown"
     const val NOTHING_HEARD_TITLE = "No sounds named"
     const val NOTHING_HEARD_MESSAGE = "None of the chosen sounds was recognized in this session."
     const val TEXT_ONLY = "This list is text only and goes away when you close it or listen again."
 
-    fun callCount(session: HeardSession): String = when {
-        session.leftOutCallCount > 0 ->
-            "${session.calls.size} of ${session.calls.size + session.leftOutCallCount} calls are listed. " +
-                "The list was full, so uncertain calls were left out first, then the oldest."
-        session.calls.size == 1 -> "1 call"
-        else -> "${session.calls.size} calls"
+    /** "Calls" is a word for birds; with a drone or a gunshot among them they are sounds. */
+    fun callCount(session: HeardSession): String {
+        val noun = if (session.countsOtherSoundsThanBirds) "sound" else "call"
+        return when {
+            session.leftOutCallCount > 0 ->
+                "${session.calls.size} of ${session.calls.size + session.leftOutCallCount} ${noun}s are listed. " +
+                    "The list was full, so uncertain ${noun}s were left out first, then the oldest."
+            session.calls.size == 1 -> "1 $noun"
+            else -> "${session.calls.size} ${noun}s"
+        }
     }
 }
 
@@ -45,7 +48,6 @@ object HeardSessionTestTags {
     const val LIST = "field-heard-list"
     const val EMPTY = "field-heard-empty"
     const val BACK = "field-heard-back"
-    const val DONE = "field-heard-done"
 
     /** By place in the list, newest first. */
     fun call(index: Int): String = "field-heard-call-$index"

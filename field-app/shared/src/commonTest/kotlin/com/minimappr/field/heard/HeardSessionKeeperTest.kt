@@ -15,6 +15,7 @@ internal val heardTwoCalls = HeardSession(
         HeardCall("House Wren", 1_800_001_000_000L, "heard near this phone", FieldRegionalMark.UNCERTAIN),
     ),
     leftOutCallCount = 7,
+    countsOtherSoundsThanBirds = true,
 )
 
 class HeardSessionKeeperTest {

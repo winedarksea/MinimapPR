@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
+import com.minimappr.field.ui.components.FieldIcons
 import com.minimappr.field.ui.components.FieldScreenScaffold
 import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.components.FieldTopBarAction
@@ -43,7 +44,7 @@ fun StartScreen(banner: StartBanner?, listenChoice: StartListenChoice, callbacks
         title = StartScreenCopy.TITLE,
         screenTestTag = StartFlowTestTags.START_SCREEN,
         modifier = modifier,
-        trailingAction = FieldTopBarAction(StartScreenCopy.SETTINGS, callbacks.onOpenSettings, StartFlowTestTags.START_SETTINGS),
+        trailingAction = FieldTopBarAction(FieldIcons.SettingsGear, StartScreenCopy.SETTINGS, callbacks.onOpenSettings, StartFlowTestTags.START_SETTINGS),
     ) {
         banner?.let { StartModelBanner(it, isWhatTheScreenIsFor = !listenChoice.namesSounds, callbacks.onBannerAction) }
         ListenButton(listenChoice, callbacks.onListenSolo)

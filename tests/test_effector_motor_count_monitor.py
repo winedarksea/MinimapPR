@@ -24,15 +24,15 @@ _MEASURED_PAN_RATES = [(1, 13), (6, 49), (20, 175), (32, 306), (48, 501), (64, 7
 def test_ordinary_turns_are_plausible(speed: int, counts_per_second: float) -> None:
     monitor = MotorCountMonitor()
     now, pan = 100.0, 1500.0
-    monitor.observe(_at(pan), now)
+    monitor.observe(_at(pan), asked=now, answered=now)
     for read_seconds in (0.2, 0.3, 0.5, 1.2, 0.3):
         monitor.movement_started(speed)
         now, pan = now + read_seconds, pan + counts_per_second * read_seconds
-        assert not monitor.observe(_at(pan), now)
+        assert not monitor.observe(_at(pan), asked=now, answered=now)
     # It still coasts while Stop is on its way.
     monitor.movement_stopped(now + 0.1)
-    assert not monitor.observe(_at(pan + 0.3 * counts_per_second), now + 0.4)
-    assert not monitor.observe(_at(pan + 0.3 * counts_per_second), now + 5.0)
+    assert not monitor.observe(_at(pan + 0.3 * counts_per_second), asked=now + 0.4, answered=now + 0.4)
+    assert not monitor.observe(_at(pan + 0.3 * counts_per_second), asked=now + 5.0, answered=now + 5.0)
     assert not monitor.jumped
 
 
@@ -41,19 +41,19 @@ def test_a_late_answer_right_before_a_prompt_one_is_no_jump(speed: int, counts_p
     """Stopped a real move at speed 48: two counts 0.3 s apart, answered almost together."""
     monitor = MotorCountMonitor()
     monitor.movement_started(speed)
-    monitor.observe(_at(700), 10.0)
-    assert not monitor.observe(_at(700 + counts_per_second * 0.35), 10.05)
+    monitor.observe(_at(700), asked=9.65, answered=10.0)
+    assert not monitor.observe(_at(700 + counts_per_second * 0.35), asked=10.0, answered=10.05)
 
 
 @pytest.mark.parametrize("speed", [20, 32, 48])
 def test_the_jump_seen_on_the_camera_is_noticed_during_a_turn(speed: int) -> None:
     monitor = MotorCountMonitor()
-    monitor.observe(_at(990), 10.0)
+    monitor.observe(_at(990), asked=10.0, answered=10.0)
     monitor.movement_started(speed)
-    assert not monitor.observe(_at(1020), 10.4)
-    assert monitor.observe(_at(1050 + 476), 10.8)
+    assert not monitor.observe(_at(1020), asked=10.4, answered=10.4)
+    assert monitor.observe(_at(1050 + 476), asked=10.8, answered=10.8)
     # Later readings follow the new count, but the shift stays known until it is cleared.
-    assert not monitor.observe(_at(1050 + 520), 11.2)
+    assert not monitor.observe(_at(1050 + 520), asked=11.2, answered=11.2)
     assert monitor.jumped
     monitor.trust_again()
     assert not monitor.jumped
@@ -61,9 +61,9 @@ def test_the_jump_seen_on_the_camera_is_noticed_during_a_turn(speed: int) -> Non
 
 def test_a_count_that_changes_at_rest_is_noticed() -> None:
     monitor = MotorCountMonitor()
-    monitor.observe(_at(200), 10.0)
-    assert not monitor.observe(_at(202), 15.0)
-    assert monitor.observe(_at(230), 20.0)
+    monitor.observe(_at(200), asked=10.0, answered=10.0)
+    assert not monitor.observe(_at(202), asked=15.0, answered=15.0)
+    assert monitor.observe(_at(230), asked=20.0, answered=20.0)
 
 
 @pytest.mark.asyncio

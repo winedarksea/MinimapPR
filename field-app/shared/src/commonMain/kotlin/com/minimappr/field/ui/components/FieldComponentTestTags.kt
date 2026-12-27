@@ -15,7 +15,6 @@ object FieldComponentTestTags {
     const val SECTION_HEADER_ACTION = "field-section-header-action"
     const val EMPTY_STATE = "field-empty-state"
     const val EMPTY_STATE_ACTION = "field-empty-state-action"
-    const val CHOICE_CARD = "field-choice-card"
     const val SYNC_DOT = "field-sync-dot"
     const val BANNER = "field-banner"
     const val BANNER_ACTION = "field-banner-action"

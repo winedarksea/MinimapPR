@@ -52,7 +52,7 @@ def camera(monkeypatch: pytest.MonkeyPatch) -> _SceneCamera:
     # The motor loop has its own tests.
     monkeypatch.setattr(ReolinkPtzDriver, "turn_to_counts", _turn)
     # These tests put the camera elsewhere at once, which is what the monitor looks for.
-    monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, now: False)
+    monkeypatch.setattr(MotorCountMonitor, "observe", lambda self, position, *, asked, answered: False)
     monkeypatch.setattr(april_tag_survey.asyncio, "sleep", _no_wait(april_tag_survey.asyncio.sleep))
     return camera
 

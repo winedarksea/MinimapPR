@@ -2,6 +2,8 @@ package com.minimappr.field.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +40,7 @@ internal fun FieldSettingsSliderRange.snap(value: Double): Double {
  * Labelled slider that commits once, when the drag ends, so a drag is one
  * store write and one validation, not one per frame.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FieldSettingsSliderRow(
     label: String,
@@ -52,8 +55,9 @@ internal fun FieldSettingsSliderRow(
 ) {
     var dragValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        // With large text the value goes under a label that needs the line for itself.
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
             Text(valueText(range.snap(dragValue.toDouble())), style = MaterialTheme.typography.bodyMedium)
         }
         Slider(
@@ -88,7 +92,7 @@ internal fun FieldSettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             supportingText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -116,7 +120,7 @@ internal fun FieldSettingsRadioRow(
         horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             supportingText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }

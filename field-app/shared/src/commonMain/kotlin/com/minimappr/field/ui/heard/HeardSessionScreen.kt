@@ -18,8 +18,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.minimappr.field.heard.HeardCall
 import com.minimappr.field.heard.HeardSession
-import com.minimappr.field.ui.components.FieldButton
-import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldEmptyState
 import com.minimappr.field.ui.components.FieldTopBar
 import com.minimappr.field.ui.components.FieldTopBarBack
@@ -27,12 +25,12 @@ import com.minimappr.field.ui.live.text
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
 
-/** Every named call of the run that just ended, newest first. Done stays in reach under a list of any length. */
+/** Every named call of the run that just ended, newest first. Back leaves it and stays in reach above a list of any length. */
 @Composable
-fun HeardSessionScreen(session: HeardSession, clockText: FieldClockText, onDone: () -> Unit, modifier: Modifier = Modifier) {
+fun HeardSessionScreen(session: HeardSession, clockText: FieldClockText, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier = modifier.fillMaxSize().testTag(HeardSessionTestTags.SCREEN)) {
         Column(modifier = Modifier.fieldScreenInsetsPadding().padding(bottom = FieldSpacing.small), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-            FieldTopBar(HeardSessionUserFacingText.TITLE, back = FieldTopBarBack(onDone, HeardSessionTestTags.BACK))
+            FieldTopBar(HeardSessionUserFacingText.TITLE, back = FieldTopBarBack(onBack, HeardSessionTestTags.BACK))
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().testTag(HeardSessionTestTags.LIST)) {
                 item { HeardSessionSummary(session, clockText) }
                 itemsIndexed(session.calls) { index, call ->
@@ -40,7 +38,6 @@ fun HeardSessionScreen(session: HeardSession, clockText: FieldClockText, onDone:
                     HeardCallRow(call, clockText, Modifier.testTag(HeardSessionTestTags.call(index)))
                 }
             }
-            FieldButton(HeardSessionUserFacingText.DONE, FieldButtonRole.MAIN, onDone, Modifier.fillMaxWidth().testTag(HeardSessionTestTags.DONE))
         }
     }
 }
