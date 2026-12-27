@@ -20,7 +20,9 @@ object FieldSettingsUserFacingText {
 
     // This phone
     const val PHONE_SECTION = "This phone"
-    fun notSavedOnLeaving(reasons: List<String>) = "Not saved: ${reasons.joinToString("; ") { it.trimEnd('.') }}. Correct it, or go back again to leave it as it was."
+    /** Field label to reason: this is shown far from the fields. */
+    fun notSavedOnLeaving(reasonsByField: List<Pair<String, String>>) =
+        "Not saved. ${reasonsByField.joinToString(" ") { (label, reason) -> "$label: ${reason.trimEnd('.')}." }} Correct it, or leave again to keep it as it was."
 
     const val PHONE_NAME_LABEL = "Phone name"
     fun phoneNameSupporting(length: Int, maximum: Int) = "Shown to other phones. $length/$maximum"
@@ -85,7 +87,8 @@ object FieldSettingsUserFacingText {
     const val CONNECTION_SECTION = "Connection"
     const val MOBILE_DATA_DOWNLOADS = "Download models on mobile data"
     const val MOBILE_DATA_DOWNLOADS_SUPPORTING = "Off: model downloads wait for $WI_FI"
-    const val RELAY_ADDRESS_LABEL = "Relay address (cellular sessions)"
+    const val RELAY_ADDRESS_SHORT_LABEL = "Relay address"
+    const val RELAY_ADDRESS_LABEL = "$RELAY_ADDRESS_SHORT_LABEL (cellular sessions)"
     const val RELAY_ADDRESS_PLACEHOLDER = "https://relay.example.org"
     const val RELAY_ADDRESS_SUPPORTING = "Needed to host or join over cellular; there is no built-in relay. Leave empty for $WI_FI sessions only."
 

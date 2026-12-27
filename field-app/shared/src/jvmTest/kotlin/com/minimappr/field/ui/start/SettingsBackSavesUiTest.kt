@@ -48,6 +48,17 @@ class SettingsBackSavesUiTest {
     }
 
     @Test
+    fun openingADeveloperToolSavesItOrSaysWhyNotAsBackDoes() = runSmallPhoneUiTest {
+        typeRelayAddress("relay")
+        onNodeWithTag(FieldSettingsTestTags.DEVELOPER_CHIRP_LAB).performScrollTo().performClick()
+        onNodeWithTag(FieldSettingsTestTags.NOT_SAVED_ON_LEAVING).assertIsDisplayed()
+        onNodeWithTag(FieldSettingsTestTags.RELAY_ADDRESS_FIELD).performScrollTo().performClick().performTextReplacement(RELAY)
+        onNodeWithTag(FieldSettingsTestTags.DEVELOPER_SYNC_STATUS).performScrollTo().performClick()
+        onNodeWithTag(StartFlowTestTags.DEVELOPER_TOOLS_SCREEN).assertIsDisplayed()
+        assertEquals(RELAY, savedRelay())
+    }
+
+    @Test
     fun aRefusedAddressKeepsSettingsOpenWithTheReasonInViewUntilTheSecondBack() = runSmallPhoneUiTest {
         val harness = typeRelayAddress("relay")
         harness.systemBack()

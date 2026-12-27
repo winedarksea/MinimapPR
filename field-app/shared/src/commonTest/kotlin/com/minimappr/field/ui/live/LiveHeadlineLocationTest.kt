@@ -132,7 +132,7 @@ class LiveHeadlineLocationTest {
             ),
         ).headlineWhere?.text()
         assertEquals("nearer SM-A037F than this one, either side of the line", whereAt(40.0, partnerId))
-        assertEquals("about as near to SM-A037F as to this one, either side of the line", whereAt(90.0, null))
+        assertEquals("roughly as near to SM-A037F as to this one, either side of the line", whereAt(90.0, null))
         assertEquals("at or beyond SM-A037F, straight along the line from this one", whereAt(4.0, partnerId))
     }
 

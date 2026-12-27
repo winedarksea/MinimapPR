@@ -68,9 +68,11 @@ class FieldSettingsScreenStateBuilder(
     /** Gone once the refused text is edited. */
     private fun notSavedOnLeaving(local: FieldSettingsLocalUiState): String? {
         if (local.draftsRefusedOnLeaving == null || local.draftsRefusedOnLeaving != local.textDrafts()) return null
-        val reasons = listOf(FieldSettingField.PHONE_NAME, FieldSettingField.RELAY_URL)
-            .mapNotNull { local.problems[FieldSettingsInlineProblemKey.Setting(it)] }
-        return FieldSettingsUserFacingText.notSavedOnLeaving(reasons)
+        val reasonsByField = listOf(
+            FieldSettingsUserFacingText.PHONE_NAME_LABEL to FieldSettingField.PHONE_NAME,
+            FieldSettingsUserFacingText.RELAY_ADDRESS_SHORT_LABEL to FieldSettingField.RELAY_URL,
+        ).mapNotNull { (label, field) -> local.problems[FieldSettingsInlineProblemKey.Setting(field)]?.let { label to it } }
+        return FieldSettingsUserFacingText.notSavedOnLeaving(reasonsByField)
     }
 
     private fun phoneSection(inputs: FieldSettingsScreenInputs) = FieldSettingsPhoneSectionState(

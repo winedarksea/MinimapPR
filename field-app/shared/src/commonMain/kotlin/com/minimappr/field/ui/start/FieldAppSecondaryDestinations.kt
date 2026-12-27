@@ -51,7 +51,12 @@ internal fun FieldSettingsDestination(
     platformBackHandler(true, saveAndLeave)
     FieldSettingsRoute(
         controller,
-        FieldSettingsNavigation(onBack = saveAndLeave, onOpenChirpLab = onOpenChirpLab, onOpenSyncStatus = onOpenSyncStatus),
+        FieldSettingsNavigation(
+            onBack = saveAndLeave,
+            // They replace this screen too, and typed text with it.
+            onOpenChirpLab = { controller.leave(onOpenChirpLab) },
+            onOpenSyncStatus = { controller.leave(onOpenSyncStatus) },
+        ),
         permissionsSection = { FieldPermissionSettingsSection(services.permissions, settings.session.reportableSoundCategories.toSet()) },
     )
 }

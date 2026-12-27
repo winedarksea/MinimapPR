@@ -273,7 +273,7 @@ class FieldSettingsControllerTest {
         harness.controller.leave { left++ }
         advanceUntilIdle()
         assertEquals(0, left)
-        assertTrue("The address starts with https:// (or http:// for a relay on your own network). Correct it" in harness.state.notSavedOnLeaving.orEmpty(), harness.state.notSavedOnLeaving)
+        assertTrue("Relay address: The address starts with https:// (or http:// for a relay on your own network). Correct it" in harness.state.notSavedOnLeaving.orEmpty(), harness.state.notSavedOnLeaving)
         assertEquals("relay", harness.state.connection.relayAddressText)
         harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay2"))
         assertNull(harness.state.notSavedOnLeaving, "being corrected")
