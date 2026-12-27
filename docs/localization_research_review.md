@@ -384,7 +384,9 @@ Nothing here proves performance on our own nodes with real sources. One day woul
 ## 9. What was tried since (2026-12-27)
 
 Limits were written down before each score. Nothing below was relaxed afterwards. "A" and "B" are the two channel readings:
-as stored, and with channels 2 and 3 swapped. Only one is true.
+as stored, and with channels 2 and 3 swapped. Only one is true. Evidence for "as stored": by its
+sample count the node last started on 2026-12-07 at 19:23, an hour after the channel-order fix (ee5700367) and minutes before its
+orientation was set, so it was probably flashed with the fix then. Not proven: a tap on each microphone would settle it.
 
 | Item | Result | Status |
 |---|---|---|
