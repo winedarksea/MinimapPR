@@ -251,7 +251,12 @@ for (const width of [390, 1440]) {
       await page.evaluate((offset) => globalThis.__uxMaps.at(-1).panBy(offset, { duration: 0 }), [chip.x - x, chip.y - y]);
     };
     const chipWidth = (await crowdChip(page).boundingBox()).width;
-    for (const [x, y] of [[4, 400], [width - chipWidth - 4, 400], [width / 2, 800], [width / 2, 60]]) {
+    // On a phone the map ends above the panel switcher.
+    const { top, bottom } = await page.evaluate(() => {
+      const box = globalThis.__uxMaps.at(-1).getCanvas().getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    });
+    for (const [x, y] of [[4, 400], [width - chipWidth - 4, 400], [width / 2, bottom - 44], [width / 2, top + 12]]) {
       await placeChipAt(x, y);
       const sidesOutside = () => openList(page).evaluate((list) => {
         const [box, map] = [list, globalThis.__uxMaps.at(-1).getCanvas()].map((element) => element.getBoundingClientRect());

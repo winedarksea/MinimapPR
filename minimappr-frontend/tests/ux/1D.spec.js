@@ -1,6 +1,7 @@
 // The docks and the selected item: room for the map, what comes first, honest places, resizing,
 // node health, and sections that tell "none" from "not loaded".
 const { expect, test } = require("./support/harness");
+const { panelButton, showPanel } = require("./support/live-map-panels");
 const { secondsAgoNs } = require("./support/scene");
 
 const LAYOUT_KEY = "mmp.workspace.v1";
@@ -410,23 +411,52 @@ const isUncovered = (locator) =>
     return element.contains(top) || Boolean(top?.contains(element));
   });
 
-for (const viewport of [{ width: 960, height: 540 }, { width: 720, height: 450 }]) {
-  test(`at ${viewport.width} × ${viewport.height} a selected call leaves the open alerts' count and its actions in view`, async ({ page, open }) => {
-    await page.setViewportSize(viewport);
-    await open("/cop");
-    for (const id of ["call-0", "call-3"]) {
-      await select(page, "detection", id);
-      const item = selectedItem(page);
-      await expect(item.getByRole("button", { name: "Analyze" })).toBeVisible();
-      await page.waitForTimeout(300);
-      for (const part of [
-        headingButton(page, "Alerts"), item.locator(".selected-item-name"),
-        item.getByRole("button", { name: "Analyze" }), row(page, "detection", id).locator("summary").first(),
-      ]) expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
-      for (const part of [".workspace-drawer-title", ".workspace-drawer-badge"]) {
-        expect(await isUncovered(headingButton(page, "Alerts").locator(part)), `${id}: ${part}`).toBe(true);
-      }
-      await expect(headingButton(page, "Alerts")).toContainText("3 open");
+test("at 960 × 540 a selected call leaves the open alerts' count and its actions in view", async ({ page, open }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  await open("/cop");
+  for (const id of ["call-0", "call-3"]) {
+    await select(page, "detection", id);
+    const item = selectedItem(page);
+    await expect(item.getByRole("button", { name: "Analyze" })).toBeVisible();
+    await page.waitForTimeout(300);
+    for (const part of [
+      headingButton(page, "Alerts"), item.locator(".selected-item-name"),
+      item.getByRole("button", { name: "Analyze" }), row(page, "detection", id).locator("summary").first(),
+    ]) expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
+    for (const part of [".workspace-drawer-title", ".workspace-drawer-badge"]) {
+      expect(await isUncovered(headingButton(page, "Alerts").locator(part)), `${id}: ${part}`).toBe(true);
     }
-  });
-}
+    await expect(headingButton(page, "Alerts")).toContainText("3 open");
+  }
+});
+
+// A phone shows one panel at a time: the switcher has the count, and the alerts are one tap away.
+test("at 720 × 450 a selected call leaves the open alerts' count in view and their actions in reach", async ({ page, open }) => {
+  await page.setViewportSize({ width: 720, height: 450 });
+  await open("/cop");
+  const item = selectedItem(page);
+  const analyze = item.getByRole("button", { name: "Analyze" });
+  const alerts = panelButton(page, "Alerts");
+  for (const id of ["call-0", "call-3"]) {
+    await showPanel(page, "Birds & calls");
+    await select(page, "detection", id);
+    await expect(analyze).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(alerts).toHaveAccessibleName("Alerts 3");
+    for (const part of [alerts, item.locator(".selected-item-name"), row(page, "detection", id).locator("summary").first()]) {
+      expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
+      expect(await isUncovered(part), `${id}: ${part}`).toBe(true);
+    }
+    await analyze.scrollIntoViewIfNeeded();
+    expect(await isUncovered(analyze), id).toBe(true);
+    await showPanel(page, "Alerts");
+    await expect(item).toBeVisible();
+    await expect(headingButton(page, "Alerts")).toContainText("3 open");
+    // The panel is found where it was left, so the second time not at its heading.
+    await headingButton(page, "Alerts").scrollIntoViewIfNeeded();
+    expect(await isUncovered(headingButton(page, "Alerts")), id).toBe(true);
+    const acknowledge = row(page, "alert", "alert-open").getByRole("button", { name: /^Ack/ });
+    await acknowledge.scrollIntoViewIfNeeded();
+    expect(await isUncovered(acknowledge), id).toBe(true);
+  }
+});
