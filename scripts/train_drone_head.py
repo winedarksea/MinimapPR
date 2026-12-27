@@ -267,16 +267,18 @@ def embed_plan(
     embedder: YamnetEmbedder,
     cache: EmbeddingCache,
     labels: list[str],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict]:
     """Embed every planned variant, returning frame-level arrays + per-label counts.
 
-    Returns ``(frames, y, groups, train_only_mask, counts)``.
+    Returns ``(frames, y, groups, recordings, train_only_mask, counts)``. ``groups`` must share a
+    fold; ``recordings`` are what is scored as one clip, since a reviewed night groups many of them.
     """
     label_to_index = {name: i for i, name in enumerate(labels)}
     content_hashes: dict[Path, str] = {}
     frames: list[np.ndarray] = []
     y: list[int] = []
     groups: list[str] = []
+    recordings: list[str] = []
     train_only: list[bool] = []
     counts: dict[str, dict[str, int]] = {
         name: {"files": 0, "real": 0, "aug": 0, "synth": 0, "promoted": 0} for name in labels
@@ -295,6 +297,7 @@ def embed_plan(
         frames.append(emb.astype(np.float32, copy=False))
         y += [li] * n
         groups += [pv.group] * n
+        recordings += [_recording_of(pv)] * n
         train_only += [pv.train_only] * n
 
         # Bookkeeping.
@@ -323,9 +326,17 @@ def embed_plan(
         np.concatenate(frames),
         np.asarray(y, dtype=np.int64),
         np.asarray(groups, dtype=object),
+        np.asarray(recordings, dtype=object),
         np.asarray(train_only, dtype=bool),
         counts,
     )
+
+
+def _recording_of(planned: PlannedVariant) -> str:
+    example = planned.example
+    if example is not None and example.origin in {"promoted", "promoted_npy"}:
+        return f"promoted:{example.path.stem}"
+    return planned.group
 
 
 def _embed_variant(pv, embedder, cache, content_hashes) -> np.ndarray:
@@ -376,6 +387,10 @@ def per_class_group_split(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Group-aware split done independently per class.
 
+    A group shared by several labels (a reviewed night holds both ambient and coyote
+    clips) keeps the fold its first label gave it: a night's wind must not train while
+    its coyotes are tested.
+
     Groups are split on their **real** (non-``train_only``) frames, so splitting
     each label's groups independently guarantees scarce classes (e.g. coyote with
     ~4 source groups) land at least one group in val AND test. Then:
@@ -396,6 +411,7 @@ def per_class_group_split(
     rng = np.random.default_rng(seed)
 
     real = ~train_only
+    fold_by_group: dict[str, str] = {}
     for li in range(len(labels)):
         cls_mask = y == li
         # Groups eligible for splitting: those with at least one real frame.
@@ -405,15 +421,21 @@ def per_class_group_split(
         rng.shuffle(real_groups)
         m = len(real_groups)
         if m <= 1:
-            val_groups: set = set()
-            test_groups: set = set()
+            n_test, n_val = 0, 0
         elif m == 2:
-            test_groups, val_groups = {real_groups[0]}, set()
+            n_test, n_val = 1, 0
         else:
             n_test = max(1, int(round(m * test_frac)))
             n_val = max(1, int(round(m * val_frac)))
-            test_groups = set(real_groups[:n_test])
-            val_groups = set(real_groups[n_test : n_test + n_val])
+        test_groups = {g for g in real_groups if fold_by_group.get(g) == "test"}
+        val_groups = {g for g in real_groups if fold_by_group.get(g) == "val"}
+        unassigned = [g for g in real_groups if g not in fold_by_group]
+        still_to_test = max(0, n_test - len(test_groups))
+        still_to_validate = max(0, n_val - len(val_groups))
+        test_groups.update(unassigned[:still_to_test])
+        val_groups.update(unassigned[still_to_test : still_to_test + still_to_validate])
+        for g in real_groups:
+            fold_by_group[g] = "test" if g in test_groups else "val" if g in val_groups else "train"
 
         for i in np.flatnonzero(cls_mask):
             g = groups[i]
@@ -571,7 +593,7 @@ def sweep_fraction_thresholds(
     return alert, detect, sweep
 
 
-def clip_stats_by_group(frame_scores: np.ndarray, groups: np.ndarray, y_pos: np.ndarray):
+def clip_stats_by_recording(frame_scores: np.ndarray, recordings: np.ndarray, y_pos: np.ndarray):
     """Aggregate per-frame scores to clip level; label = any-positive.
 
     Returns (clip_means, clip_frame_scores, clip_labels): the mean score per
@@ -581,8 +603,8 @@ def clip_stats_by_group(frame_scores: np.ndarray, groups: np.ndarray, y_pos: np.
     clip_means: list[float] = []
     clip_frame_scores: list[np.ndarray] = []
     clip_labels: list[int] = []
-    for g in np.unique(groups):
-        mask = groups == g
+    for recording in np.unique(recordings):
+        mask = recordings == recording
         clip_means.append(float(frame_scores[mask].mean()))
         clip_frame_scores.append(frame_scores[mask])
         clip_labels.append(int(y_pos[mask].max()))
@@ -782,17 +804,19 @@ def onnx_predict(model_path: Path, x: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
-def _parse_per_label(raw: str | None) -> dict[str, int]:
+def _parse_per_label(raw: str | None, labels: list[str], minimum: int) -> dict[str, int]:
+    """``label=count`` pairs. A mistyped pair must stop the run: training for an hour without it hides the mistake."""
     out: dict[str, int] = {}
     for pair in (raw or "").split(","):
         pair = pair.strip()
         if not pair:
             continue
-        key, _, value = pair.partition("=")
-        try:
-            out[key.strip().lower()] = int(value)
-        except ValueError:
-            continue
+        key, _, value = (part.strip().lower() for part in pair.partition("="))
+        if key not in labels:
+            raise ValueError(f"{pair!r}: the label must be one of {', '.join(labels)}")
+        if not value.isdigit() or int(value) < minimum:
+            raise ValueError(f"{pair!r}: the count must be a whole number of at least {minimum}")
+        out[key] = int(value)
     return out
 
 
@@ -860,6 +884,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     if NEGATIVE_LABEL not in labels:
         logger.warning("Negative label %r not in labels %s", NEGATIVE_LABEL, labels)
     n_labels = len(labels)
+    try:
+        aug_per_label = _parse_per_label(args.aug_copies_per_label, labels, minimum=0)
+        site_mix_counts = _parse_per_label(args.site_mixes, labels, minimum=1)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     # ---- Discover ----
     examples = discover_wavs(
@@ -872,7 +901,6 @@ def main(argv: Iterable[str] | None = None) -> int:
         examples = _cap_per_label(examples, labels, args.max_files_per_label)
     logger.info("Discovered %d WAV/promoted examples", len(examples))
 
-    aug_per_label = _parse_per_label(args.aug_copies_per_label)
     if args.auto_balance_ratio > 0:
         real_weights = estimate_real_frame_weights(examples, labels, args.segment_seconds)
         balanced = compute_auto_balance_aug_copies(
@@ -903,10 +931,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         args.cache_dir,
         prep_version=f"{YAMNET_PREPROCESS_VERSION}-{yamnet_profile_fingerprint}",
     ) as cache:
-        frames, y, groups, train_only, counts = embed_plan(plan, embedder, cache, labels)
+        frames, y, groups, recordings, train_only, counts = embed_plan(plan, embedder, cache, labels)
         # ---- Split (per-class, group-aware) ----
         is_train, is_val, is_test = per_class_group_split(y, groups, train_only, labels, args.seed)
-        site_mix_counts = _parse_per_label(args.site_mixes)
         if site_mix_counts:
             train_examples = {
                 name: _examples_in_groups(examples, name, set(groups[is_train & (y == index)]))
@@ -922,7 +949,9 @@ def main(argv: Iterable[str] | None = None) -> int:
             mixed_labels = np.concatenate([np.full(len(mix), labels.index(name)) for name, mix in mixes.items()])
             frames = np.concatenate([frames, *mixes.values()])
             y = np.concatenate([y, mixed_labels])
-            groups = np.concatenate([groups, np.full(len(mixed_labels), "site-mix", dtype=object)])
+            groups, recordings = (
+                np.concatenate([names, np.full(len(mixed_labels), "site-mix", dtype=object)]) for names in (groups, recordings)
+            )
             is_train = np.concatenate([is_train, np.ones(len(mixed_labels), dtype=bool)])
             is_val, is_test = (np.concatenate([part, np.zeros(len(mixed_labels), dtype=bool)]) for part in (is_val, is_test))
 
@@ -954,6 +983,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     test_frames = frames[real_test]
     test_y = y[real_test]
     test_groups = groups[real_test]
+    test_recordings = recordings[real_test]
     probs = model.predict(test_frames, verbose=0) if len(test_frames) else np.zeros((0, n_labels))
 
     per_class: dict[str, dict] = {}
@@ -969,8 +999,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         pos = (test_y == li).astype(np.int64)
         frame_scores = probs[:, li]
         frame_auc = _roc_auc(frame_scores, pos)
-        clip_means, clip_frame_scores, clip_labels = clip_stats_by_group(
-            frame_scores, test_groups, pos
+        clip_means, clip_frame_scores, clip_labels = clip_stats_by_recording(
+            frame_scores, test_recordings, pos
         )
         clip_auc = _roc_auc(clip_means, clip_labels)
         alert, detect, sweep = sweep_fraction_thresholds(

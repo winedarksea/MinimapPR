@@ -33,7 +33,11 @@ class PulseGroupConfig:
     # Group start to group start: pauses of 4.5-5.5 s, pulses and gaps +-10 %.
     shortest_period_seconds: float = 5.1
     longest_period_seconds: float = 6.4
-    start_jitter_seconds: float = 0.03  # while searching; also how far a start is refined
+    start_jitter_seconds: float = 0.03  # while searching
+    # How far a found start may move to the group's best match. More than one pulse
+    # and gap: a group also matches fairly well one beep off, and measured there an
+    # uneven series can look even.
+    start_refinement_seconds: float = 0.25
     # Electronics repeat evenly, birds do not: how much one period may differ
     # from the next, a few frames for the error of the measured starts.
     max_period_change_seconds: float = 0.03
@@ -55,6 +59,7 @@ class PulseGroupAlarm:
     tone_hz: float
     tone_to_reference_ratio: float
     period_seconds: float
+    group_spans_seconds: list[tuple[float, float]]
 
 
 # (start seconds, end seconds) of every group -> does the alarm count as news?
@@ -160,14 +165,16 @@ class _BinSearch:
             ratio = self._tone_to_reference_ratio(starts)
             if ratio < config.min_tone_to_reference_ratio or not self._is_alarm_shaped(starts, weakest_match):
                 continue
-            if is_new_alarm is not None and not is_new_alarm(self._spans_seconds(starts)):
+            spans_seconds = self._spans_seconds(starts)
+            if is_new_alarm is not None and not is_new_alarm(spans_seconds):
                 continue
-            best = PulseGroupAlarm(weakest_match, self.tone_hz, ratio, float(np.mean(np.diff(starts))) * self.hop_seconds)
+            period_seconds = float(np.mean(np.diff(starts))) * self.hop_seconds
+            best = PulseGroupAlarm(weakest_match, self.tone_hz, ratio, period_seconds, spans_seconds)
         return best
 
     def _refined_starts(self, starts: np.ndarray) -> np.ndarray:
-        """Each group's best matching start nearby: a poor fit a few frames off still counts as a match."""
-        reach = 2 * round(self.config.start_jitter_seconds / self.hop_seconds)
+        """Each group's best matching start nearby: a poor fit still counts as a match."""
+        reach = round(self.config.start_refinement_seconds / self.hop_seconds)
         refined = []
         for start in starts:
             first = max(0, start - reach)
@@ -238,3 +245,55 @@ def find_pulse_group_alarm(
         if alarm is not None and (best is None or alarm.group_match > best.group_match):
             best = alarm
     return best
+
+
+class NewPulseGroupAlarmRule:
+    """Whether a found alarm is news, given which samples were classified before.
+
+    It is when a new pulse belongs to it, or when the old audio alone did not hold
+    it yet: a group only counts once the quiet after it has been heard too.
+    """
+
+    def __init__(
+        self,
+        band: BandEnergy,
+        group_count: int,
+        config: PulseGroupConfig,
+        sample_is_new: np.ndarray,
+        sample_rate_hz: int,
+    ) -> None:
+        self._band = band
+        self._group_count = group_count
+        self._config = config
+        self._sample_is_new = sample_is_new
+        self._sample_rate_hz = sample_rate_hz
+        self._alarm_before: dict[int, PulseGroupAlarm | None] = {}
+
+    def __call__(self, group_spans_seconds: list[tuple[float, float]]) -> bool:
+        spans = [
+            (round(start * self._sample_rate_hz), round(end * self._sample_rate_hz))
+            for start, end in group_spans_seconds
+        ]
+        min_new_samples = 0.5 * self._config.pulse_seconds * self._sample_rate_hz
+        if any(np.count_nonzero(self._sample_is_new[start:end]) >= min_new_samples for start, end in spans):
+            return True
+        last_group_start = spans[-1][0]
+        new_offsets = np.flatnonzero(self._sample_is_new[last_group_start:])
+        if new_offsets.size == 0:
+            return False
+        old_alarm = self._alarm_in_samples_before(last_group_start + int(new_offsets[0]))
+        return old_alarm is None or old_alarm.group_spans_seconds[-1][1] <= group_spans_seconds[0][0]
+
+    def _alarm_in_samples_before(self, end_sample: int) -> PulseGroupAlarm | None:
+        if end_sample not in self._alarm_before:
+            hop_samples = round(self._band.hop_seconds * self._sample_rate_hz)
+            # Frames are two hops long: only those that end in the old audio.
+            frame_count = max(0, end_sample // hop_samples - 1)
+            old_band = BandEnergy(
+                tone_energy=self._band.tone_energy[:frame_count],
+                reference_energy=self._band.reference_energy[:frame_count],
+                tone_hz=self._band.tone_hz,
+                hop_seconds=self._band.hop_seconds,
+            )
+            self._alarm_before[end_sample] = find_pulse_group_alarm(old_band, self._group_count, self._config)
+        return self._alarm_before[end_sample]
