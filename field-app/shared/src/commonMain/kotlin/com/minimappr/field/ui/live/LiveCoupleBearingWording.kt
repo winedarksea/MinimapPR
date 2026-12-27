@@ -30,54 +30,49 @@ data class LiveDirectionText(val words: String, val numbers: String?)
 internal fun sigmaDegreesText(sigmaRad: Double?): String? = sigmaRad?.radiansToRoundedDegrees()?.let { "±$it°" }
 
 /**
- * Which way a sound is from a pair of phones, said by the phones people can
- * see: "toward Sam's phone, left or right of the line". For the person
- * holding this phone, its own end of the line is "away from" the other one.
- * A pair without this phone needs both names.
- * θ is measured from the node_a → node_b axis, so the off-line angle is θ
- * toward B's end and 180° − θ toward A's.
+ * What the delay between two phones proves, in words. It gives the
+ * difference of the two distances and nothing else: which phone is nearer,
+ * never "toward" or "away from" one, since a sound between them and one
+ * beyond the nearer phone can give the same delay. Each phrase holds over
+ * [FieldLiveViewConfiguration.wordingSigmaMultiple] σ of the angle.
  */
 fun FieldSessionPicture.coupleDirectionText(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): LiveDirectionText {
     val sigma = sigmaDegreesText(bearing.coneSigmaRad)
-    if (bearing.hasLargeSigma(configuration)) return LiveDirectionText("direction unclear", sigma)
-    val numbers = listOfNotNull("${offLineDegrees(bearing)}° off the line", sigma).joinToString()
-    return LiveDirectionText(coupleDirectionWords(bearing, configuration), numbers)
+    val words = if (bearing.hasLargeSigma(configuration)) null else coupleDirectionWords(bearing, configuration)
+    if (words == null) return LiveDirectionText("direction unclear", sigma)
+    return LiveDirectionText(words, listOfNotNull("${bearing.offLineDegrees().roundToInt()}° off the line", sigma).joinToString())
 }
 
-private fun FieldSessionPicture.coupleDirectionWords(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String {
-    val otherPhone = when (ownNodeId) {
-        bearing.nodeA -> bearing.nodeB
-        bearing.nodeB -> bearing.nodeA
+/** Null when the uncertainty leaves nothing worth saying. */
+private fun FieldSessionPicture.coupleDirectionWords(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String? {
+    val offLineDegrees = bearing.offLineDegrees()
+    if (!offLineDegrees.isFinite()) return null
+    val spreadDegrees = configuration.wordingSigmaMultiple * bearing.coneSigmaRad * DEGREES_PER_RADIAN
+    val fromStraightOutDegrees = RIGHT_ANGLE_DEGREES - offLineDegrees
+    // θ is measured from the node_a → node_b axis.
+    val (near, far) = if (bearing.coneAngleRad * DEGREES_PER_RADIAN < RIGHT_ANGLE_DEGREES) bearing.nodeB to bearing.nodeA else bearing.nodeA to bearing.nodeB
+    return when {
+        // Along the line both sides are the same direction, and only the nearer phone's end of it fits.
+        offLineDegrees + spreadDegrees <= configuration.alongTheLineMaximumOffLineDegrees ->
+            "at or beyond ${phoneName(near)}, straight along the line from ${phoneNameSecond(far)}"
+        fromStraightOutDegrees > maxOf(spreadDegrees, configuration.asNearMinimumDegreesFromStraightOut) ->
+            "nearer ${phoneName(near)} than ${phoneNameSecond(far)}, $EITHER_SIDE"
+        fromStraightOutDegrees + spreadDegrees <= configuration.asNearMaximumDegreesFromStraightOut -> {
+            // The same words whichever phone the noise makes the nearer one.
+            val (first, second) = if (bearing.nodeA == ownNodeId) bearing.nodeB to bearing.nodeA else bearing.nodeA to bearing.nodeB
+            "about as near to ${phoneName(first)} as to ${phoneNameSecond(second)}, $EITHER_SIDE"
+        }
         else -> null
     }
-    val nearer = bearing.nearerNode
-    if (nearer == null) {
-        val line = if (otherPhone != null) "to ${phoneName(otherPhone)}" else "from ${phoneName(bearing.nodeA)} to ${phoneName(bearing.nodeB)}"
-        return "straight out to the left or right of the line $line"
-    }
-    val farther = if (nearer == bearing.nodeA) bearing.nodeB else bearing.nodeA
-    val way = when (otherPhone) {
-        null -> "from ${phoneName(farther)} toward ${phoneName(nearer)}"
-        nearer -> "toward ${phoneName(nearer)}"
-        else -> "away from ${phoneName(otherPhone)}"
-    }
-    return if (bearing.fitsEitherSideOfTheLine(configuration)) "$way, left or right of the line" else "$way, straight along the line"
 }
 
-/**
- * Two phones hear the same delay from either side of their line. Along the
- * line the two sides are the same direction, so there is nothing to say.
- */
-private fun FieldPictureCoupleBearing.fitsEitherSideOfTheLine(configuration: FieldLiveViewConfiguration): Boolean =
-    offLineDegrees(this) > configuration.alongTheLineMaximumOffLineDegrees
+private const val EITHER_SIDE = "either side of the line"
 
-/** 90° for a sound straight out from the line, which is nearer to neither phone. */
-private fun offLineDegrees(bearing: FieldPictureCoupleBearing): Int {
-    val thetaDegrees = bearing.coneAngleRad * DEGREES_PER_RADIAN
-    val offLineDegrees = when (bearing.nearerNode) {
-        null -> RIGHT_ANGLE_DEGREES
-        bearing.nodeB -> thetaDegrees
-        else -> STRAIGHT_ANGLE_DEGREES - thetaDegrees
-    }
-    return offLineDegrees.coerceIn(0.0, RIGHT_ANGLE_DEGREES).roundToInt()
+/** The second phone of a sentence that has named the first. */
+private fun FieldSessionPicture.phoneNameSecond(nodeId: UInt): String = if (nodeId == ownNodeId) "this one" else phoneName(nodeId)
+
+/** 0° along the line through the phones, 90° straight out from it. */
+private fun FieldPictureCoupleBearing.offLineDegrees(): Double {
+    val thetaDegrees = coneAngleRad * DEGREES_PER_RADIAN
+    return minOf(thetaDegrees, STRAIGHT_ANGLE_DEGREES - thetaDegrees)
 }

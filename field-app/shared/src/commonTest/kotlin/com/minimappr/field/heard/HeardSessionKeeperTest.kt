@@ -11,7 +11,7 @@ internal val heardTwoCalls = HeardSession(
     endedAtUnixMs = 1_800_003_600_000L,
     calls = listOf(
         HeardCall("American Robin", 1_800_003_000_000L, "heard by this phone", FieldRegionalMark.NONE),
-        HeardCall("House Wren", null, "toward Pixel 3a, left or right of the line", FieldRegionalMark.UNUSUAL),
+        HeardCall("House Wren", null, "nearer Pixel 3a than this one, either side of the line", FieldRegionalMark.UNUSUAL),
         HeardCall("House Wren", 1_800_001_000_000L, "heard by this phone", FieldRegionalMark.UNCERTAIN),
     ),
     leftOutCallCount = 7,

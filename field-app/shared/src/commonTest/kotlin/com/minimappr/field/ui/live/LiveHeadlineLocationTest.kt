@@ -54,7 +54,7 @@ class LiveHeadlineLocationTest {
     @Test
     fun aPositionIsSaidByThePhonesItIsTowardOrAwayFrom() {
         val phones = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 20.0, 0.0, displayName = "Sam's phone"), node(thirdId, false, 50.0, -60.0))
-        fun whereAt(east: Double, north: Double, sigmaM: Double = 1.0): String? {
+        fun whereAt(east: Double, north: Double, sigmaM: Double = 0.2): String? {
             val bird = entity(5u, east, north, relativeSigmaM = sigmaM, lastHeardSessionNs = 95 * SECOND_NS, positionCallId = 1u)
             val calls = listOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u)))
             return modelOf(picture(emptyList(), emptyList(), calls, nodes = phones, entities = listOf(bird))).headlineWhere?.text()
@@ -63,6 +63,7 @@ class LiveHeadlineLocationTest {
         assertEquals("about 5.0\u00A0m from this phone, away from Sam's phone", whereAt(-4.0, -3.0))
         assertEquals("about 5.0\u00A0m from this phone", whereAt(3.0, 4.0))
         assertEquals("about 1.0\u00A0m from this phone", whereAt(0.8, 0.6, sigmaM = 2.0))
+        assertEquals("about 5.0\u00A0m from this phone", whereAt(4.0, 3.0, sigmaM = 1.0), "2 m to the side it would be beside the phones")
         assertEquals("about 5.0\u00A0m from Sam's phone, away from this phone", whereAt(24.0, 3.0))
     }
 
@@ -130,9 +131,9 @@ class LiveHeadlineLocationTest {
                 listOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), bearingCallId = 1u)),
             ),
         ).headlineWhere?.text()
-        assertEquals("toward SM-A037F, left or right of the line", whereAt(40.0, partnerId))
-        assertEquals("straight out to the left or right of the line to SM-A037F", whereAt(90.0, null))
-        assertEquals("toward SM-A037F, straight along the line", whereAt(4.0, partnerId))
+        assertEquals("nearer SM-A037F than this one, either side of the line", whereAt(40.0, partnerId))
+        assertEquals("about as near to SM-A037F as to this one, either side of the line", whereAt(90.0, null))
+        assertEquals("at or beyond SM-A037F, straight along the line from this one", whereAt(4.0, partnerId))
     }
 
     @Test

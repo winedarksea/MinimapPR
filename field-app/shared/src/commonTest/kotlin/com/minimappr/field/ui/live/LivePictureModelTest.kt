@@ -48,12 +48,12 @@ class LivePictureModelTest {
     fun aDirectionIsSaidByThePhonesPeopleSeeWithTheAngleApart() {
         val p = picture(emptyList(), emptyList(), partnerDisplayName = "Sam's phone")
         fun direction(degrees: Double, nearer: UInt?) = p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null), configuration)
-        assertEquals(LiveDirectionText("toward Sam's phone, left or right of the line", "40° off the line, ±3°"), direction(40.0, partnerId))
-        assertEquals(LiveDirectionText("away from Sam's phone, left or right of the line", "30° off the line, ±3°"), direction(150.0, selfId))
-        assertEquals(LiveDirectionText("straight out to the left or right of the line to Sam's phone", "90° off the line, ±3°"), direction(90.0, null))
+        assertEquals(LiveDirectionText("nearer Sam's phone than this one, either side of the line", "40° off the line, ±3°"), direction(40.0, partnerId))
+        assertEquals(LiveDirectionText("nearer this phone than Sam's phone, either side of the line", "30° off the line, ±3°"), direction(150.0, selfId))
+        assertEquals(LiveDirectionText("about as near to Sam's phone as to this one, either side of the line", "90° off the line, ±3°"), direction(90.0, null))
         // At or below the along-the-line threshold there are no two sides.
-        assertEquals("toward Sam's phone, straight along the line", direction(4.0, partnerId).words)
-        assertEquals("away from Sam's phone, straight along the line", direction(178.0, selfId).words)
+        assertEquals("at or beyond Sam's phone, straight along the line from this one", direction(4.0, partnerId).words)
+        assertEquals("at or beyond this phone, straight along the line from Sam's phone", direction(178.0, selfId).words)
     }
 
     @Test
@@ -64,9 +64,9 @@ class LivePictureModelTest {
         )
         fun words(degrees: Double, nearer: UInt?) =
             p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null, nodeA = thirdId, nodeB = partnerId), configuration).words
-        assertEquals("from Pixel 3a toward Sam's phone, left or right of the line", words(40.0, partnerId))
-        assertEquals("from Sam's phone toward Pixel 3a, straight along the line", words(178.0, thirdId))
-        assertEquals("straight out to the left or right of the line from Pixel 3a to Sam's phone", words(90.0, null))
+        assertEquals("nearer Sam's phone than Pixel 3a, either side of the line", words(40.0, partnerId))
+        assertEquals("at or beyond Pixel 3a, straight along the line from Sam's phone", words(178.0, thirdId))
+        assertEquals("about as near to Pixel 3a as to Sam's phone, either side of the line", words(90.0, null))
     }
 
     @Test
@@ -85,7 +85,7 @@ class LivePictureModelTest {
         assertEquals(4.0, row.ageSeconds)
         assertEquals(0.8f, row.bestScore)
         assertNotNull(row.direction)
-        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "toward SM-A037F, left or right of the line", callId = 2u, newestCallSessionTimeNs = 96 * SECOND_NS), p.notificationSpecies(names, configuration))
+        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "nearer SM-A037F than this one, either side of the line", callId = 2u, newestCallSessionTimeNs = 96 * SECOND_NS), p.notificationSpecies(names, configuration))
         val stale = picture(
             listOf(bearing(0.7, partnerId, 10 * SECOND_NS)),
             emptyList(),

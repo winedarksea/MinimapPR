@@ -155,7 +155,7 @@ class LiveScreenUiTest {
     @Test
     fun aBearingThatFitsBothSidesSaysSoInWordsAndUnderTheMap() = runSmallPhoneUiTest {
         showLive(LiveScreenUiFixtures.session(LiveScreenUiFixtures.pairBearing))
-        for (tag in listOf(LiveScreenTestTags.HEADLINE, robinRow)) assertTrue("left or right of the line" in spoken(tag), spoken(tag))
+        for (tag in listOf(LiveScreenTestTags.HEADLINE, robinRow)) assertTrue("either side of the line" in spoken(tag), spoken(tag))
         onNodeWithTag(LiveScreenTestTags.SCENE_HINTS).assertTextContains(LiveUserFacingText.MIRRORED_DIRECTION_HINT, substring = true)
     }
 

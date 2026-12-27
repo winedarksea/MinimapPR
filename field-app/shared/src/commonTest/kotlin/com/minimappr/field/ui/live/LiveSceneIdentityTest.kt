@@ -145,6 +145,14 @@ class LiveSceneIdentityTest {
         assertEquals(listOf(LiveShapeId.Call(1u)), sceneOf(p).heardNearby.map { it.shapeId })
     }
 
+    /** The phone alone, or phones without a direction: that they heard it again is no other place. */
+    @Test
+    fun callsThatWereOnlyHeardAreNotCountedAsMorePlaces() {
+        val heardThrice = (1u..3u).map { call(it.toULong(), (90L + it.toLong()) * SECOND_NS, 0.6f, listOf(selfId)) }
+        val alone = triangle(emptyList(), heardThrice)
+        assertEquals("heard by this phone", cardsOf(alone, sceneOf(alone)).single().newestPlaceText())
+    }
+
     @Test
     fun theUndrawnFallbackLineClaimsNoShapeAndNamesOnlyPlacedPhones() {
         val p = triangle(emptyList(), listOf(call(1u, 95 * SECOND_NS, 0.6f, listOf(unplacedId)))).let { it.copy(nodes = it.nodes + node(unplacedId, false, null)) }

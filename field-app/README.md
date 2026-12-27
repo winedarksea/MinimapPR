@@ -23,9 +23,9 @@ sounds and opens the choice; a new install reports birds only. "Join a session" 
   if it has one. The lock-screen notification shows the same call. Voices and sounds without a name are never there.
 - "Recent calls" lists the birds by species; drones and gunshots have their own lists above it and raise an alert.
 - "Other sounds" is a closed list of sounds that were named but belong to no kind you can choose, such as a dog or a frog.
-- One phone names sounds but cannot tell where they are. Two show a direction, such as "toward Sam's phone, left or
-  right of the line": two phones cannot tell the sides of the line between them apart. Three can locate. The degrees
-  and their uncertainty are in a species' details.
+- One phone names sounds but cannot tell where they are. Two tell which of them the sound is nearer,
+  such as "nearer Sam's phone than this one, either side of the line": that is all two phones can know. Three can locate.
+  The degrees and their uncertainty are in a species' details.
 - Phones are called by the name set in Settings, else by their model.
 
 **Unusual and uncertain.** Both marks are for birds that the range model says are rare at this place and time of year.
@@ -56,7 +56,8 @@ The phones chirp to measure their distances and keep their clocks in step, so th
   (`FieldSessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds`) and offers "Try again". A connection lost later is
   retried until you stop. Cancel returns to Join with what you typed.
 - **Relay.** The app has no relay built in. "Set up relay" on Host and Join, or Settings, takes the address of a
-  [field-relay-worker](../field-relay-worker/). For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
+  [field-relay-worker](../field-relay-worker/). Going back saves what you typed, or says why it cannot.
+  For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
 
 ## Permissions
 
