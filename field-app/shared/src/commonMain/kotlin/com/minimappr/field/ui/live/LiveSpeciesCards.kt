@@ -137,7 +137,7 @@ private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSc
         }
         LiveSpeciesCard(
             soundKey = key,
-            commonName = if (key.shapeId is LiveShapeId.BirdEntity) LiveUserFacingText.UNIDENTIFIED_BIRD else LiveUserFacingText.UNIDENTIFIED_SOUND,
+            commonName = LiveUserFacingText.UNIDENTIFIED_SOUND,
             latestConfidence = shapeCalls.lastOrNull()?.bestScore,
             bestConfidence = shapeCalls.mapNotNull { it.bestScore }.maxOrNull(),
             callCount = shapeCalls.size,

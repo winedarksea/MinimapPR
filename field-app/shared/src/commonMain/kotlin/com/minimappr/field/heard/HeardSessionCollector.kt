@@ -38,7 +38,7 @@ class HeardSessionCollector(
     private class CollectedCall(var named: LiveHeadlineCall, var windowCount: UInt, var capturedAtUnixMs: Long?)
 
     /** Dropped at the limit, with the windows it had then. */
-    private class LeftOutCall(val wasUncertain: Boolean, val windowCount: UInt)
+    private class LeftOutCall(val wasUncertain: Boolean, val windowCount: UInt, val category: FieldReportableSoundCategory)
 
     /** What a fold depends on; an unchanged picture must not be aged against a later wall clock. */
     private class FoldedInputs(
@@ -69,7 +69,7 @@ class HeardSessionCollector(
     private val unlistedWindowCounts = HashMap<ULong, UInt>()
 
     /** Left out, but their id is a later call's by now. */
-    private var leftOutCallCountWithoutId = 0
+    private val leftOutCallsWithoutId = mutableListOf<LeftOutCall>()
     private var lastFolded: FoldedInputs? = null
     private var finished = false
 
@@ -84,7 +84,9 @@ class HeardSessionCollector(
             startedAtUnixMs = startedAtUnixMs,
             endedAtUnixMs = nowUnixMs,
             calls = collected.newestFirstByCaptureTime { it.named.captureSessionTimeNs }.map { it.toHeardCall() },
-            leftOutCallCount = leftOutCalls.size + leftOutCallCountWithoutId,
+            leftOutCallCount = leftOutCalls.size + leftOutCallsWithoutId.size,
+            countsOtherSoundsThanBirds = (collected.map { it.named.category } + (leftOutCalls.values + leftOutCallsWithoutId).map { it.category })
+                .any { it != FieldReportableSoundCategory.BIRDS },
         )
     }
 
@@ -113,7 +115,7 @@ class HeardSessionCollector(
         val leftOut = leftOutCalls[call.callId] ?: return false
         if (call.detectionCount < leftOut.windowCount) return true
         if (named != null && (!leftOut.wasUncertain || named.regionalMark == FieldRegionalMark.UNCERTAIN)) {
-            leftOutCalls[call.callId] = LeftOutCall(leftOut.wasUncertain, call.detectionCount)
+            leftOutCalls[call.callId] = LeftOutCall(leftOut.wasUncertain, call.detectionCount, named.category)
             return true
         }
         leftOutCalls.remove(call.callId)
@@ -159,11 +161,12 @@ class HeardSessionCollector(
             val leftOut = collected.removeAt(maxOf(oldestUncertain, 0))
             // An id two hosts gave out belongs to the later call.
             val callId = leftOut.named.callId
+            val record = LeftOutCall(wasUncertain = oldestUncertain >= 0, leftOut.windowCount, leftOut.named.category)
             if (collectedByCallId[callId] === leftOut) {
                 collectedByCallId.remove(callId)
-                leftOutCalls[callId] = LeftOutCall(wasUncertain = oldestUncertain >= 0, leftOut.windowCount)
+                leftOutCalls[callId] = record
             } else {
-                leftOutCallCountWithoutId += 1
+                leftOutCallsWithoutId += record
             }
         }
     }
