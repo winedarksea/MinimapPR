@@ -23,23 +23,23 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0E | done | checked |
 | 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
-| 1C | fixes in recheck | checked; its later fixes (a7bea54f3, 7a5902b9d, f008998e0) were not. The scroll fault was fixed in 1H's work and rechecked there |
-| 1D | fixes in recheck | checked; later fixes aa9b29127, b5b28e0f5 were not |
-| 1E | fixes in recheck | checked; later fixes 692671c9c, 199c0c785, c933354b4, b302731d0 were not |
-| 1F | fixes in recheck | rounds 4 and 5 (2dd370ce2..3160ef61b) |
+| 1C | done | rechecked in round 3 |
+| 1D | done | rechecked in round 3; `1D.spec.js` at 720×450 adapted to the phone layout by package 3 |
+| 1E | done | round 3 checked. Round 4: a merging crowd keeps the open or focused list. Limits: the list can lie under the side panels; a review by somebody else shows within 30 s |
+| 1F | done | rounds 8 and 9 checked (round 9 read by the lead). Limit: bursts that end with 13 or more successes are not reported |
 | 1G | done | checked |
-| 1H | fix round 6 | round 5 checked. Open: shutdown must not cut a write; trigger race at start-up. Known limit: a call relabelled into the filter while its time moves can be left out of the list being paged |
+| 1H | done | round 6 checked. Limits: a second Ctrl+C during saves does not end the server; a slow download reader holds the shutdown; the call relabelled while being paged, see 1H |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | fixes in recheck | checked; 51450919b was not |
+| 1L | done | rechecked |
 | 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
-| 2B | done | checked at c339fedd8, rounds 2 and 3 reviewed at 57b22485f; small round 4: focus after Back in the other lists |
+| 2B | done | round 4 checked. Alt+Left not verified |
 | 2C | fix round 3 | open: a hold press must not cancel an unconfirmed Stop; the browser must not hold a Stop back |
-| 2D | fixes in recheck | rechecked at a281bec00, all pass; d9ff7f124 was not. The lost tap after a fast drag also happens on a blank page in Chromium; not tried on a real phone |
+| 2D | done | round 5 checked; round 6: wording after lost answers. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
-| 2F | fix round 6 | rechecked at 53d9511d7 with 18 device tests. Open: a phone without the model must keep uncertain calls apart. Not verified: two phones, no doubles on the phone with real calls |
+| 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
 | 2G | in recheck | round 2 stacked: the newest request of a person wins |
 | 3 | in work | branch `ux/3` |
 | 4 | to check | branch `ux/4`, from 2F |
