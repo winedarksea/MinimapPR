@@ -9,7 +9,7 @@ mod filter_address;
 mod filter_controls;
 pub mod heatmap;
 mod hour_headings;
-mod keyboard_place;
+pub(crate) mod keyboard_place;
 mod label_history;
 pub mod labels;
 mod links;

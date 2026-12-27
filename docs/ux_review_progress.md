@@ -762,6 +762,10 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 13. At 390 × 844 with three cameras, the player, a warning and a selection the map keeps more than 200 px, its buttons are one row that leaves the map's source readable, and the item's facts can be brought into view.
 14. A phone on its side (844 × 390, 915 × 412, 932 × 430 with a coarse pointer) has the phone layout; the same window with a mouse keeps its docks.
 15. Back closes the audio drawer and stays on the page. Status links, buttons of alerts, of the drawer and of Review are at least 44 px. The Daily matrix opens at the newest hours on a phone.
+16. After the heatmap page (opened directly or from the live map, also with browser Back and Forward) the live map has its map, markers and place again, without the heat; the heatmap page shows only the base map and the heat.
+17. A warning that is not on the screen has a mark on the panel switcher, with a text for screen readers; nothing moves when it comes. A tap on the shown panel brings the warning into view.
+18. In a low window with a mouse (844 × 390) "Stop all" is in view from two moving cameras on. A finger can scroll the Stop buttons at their right edge without stopping a camera.
+19. A panel is found where it was left also after a visit to another page.
 
 **What it provides.** A phone is a window under 820 px, or a phone on its side: under 1024 px wide, at most 500 px high, with a coarse pointer.
 `src/shell/phone_window.rs` has the condition and `is_phone_window()`; its tests compare it with the styles. (A tablet with its keyboard open
