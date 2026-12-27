@@ -244,9 +244,14 @@ class PtzMovementControl:
         return ExecutionResult(status="COMPLETED")
 
     async def stop(
-        self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None
+        self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None,
+        wait_for_rest: Callable[..., Awaitable[None]] | None = None,
     ) -> ExecutionResult:
-        """Stop now. Skips every queue, lock and interlock."""
+        """Stop now. Skips every queue, lock and interlock.
+
+        ``wait_for_rest(since_monotonic=...)`` raises when the motor may turn again after an accepted Stop.
+        """
+        pressed_monotonic = time.monotonic()
         state.end_follow(STOPPED)
         state.stop_count += 1
         state.stop_reason = STOPPED
@@ -268,6 +273,8 @@ class PtzMovementControl:
                 # movement waited for the same end and must not be halted by this.
                 if state.task is stopped_task:
                     await stop_motor()
+            if wait_for_rest is not None:
+                await wait_for_rest(since_monotonic=pressed_monotonic)
         except Exception as exc:
             logger.error("camera did not accept Stop: %s", short_failure_reason(exc))
             return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))

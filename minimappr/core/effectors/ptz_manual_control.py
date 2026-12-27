@@ -57,7 +57,13 @@ class PtzManualControlMixin:
         if runtime is None:
             return ExecutionResult(status="FAILED", failure_class="not_found")
         runtime.cancel_home_return()
-        result = await self._movements.stop(runtime.movement, getattr(runtime.driver, "stop", None), hold_id=hold_id)
+        driver = runtime.driver
+        result = await self._movements.stop(
+            runtime.movement,
+            getattr(driver, "stop", None),
+            hold_id=hold_id,
+            wait_for_rest=getattr(driver, "wait_for_rest", None),
+        )
         self._refresh_status_in_background(runtime)
         return result
 

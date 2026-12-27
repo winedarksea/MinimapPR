@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import random
 import time
 from pathlib import Path
@@ -14,71 +13,19 @@ import pytest
 from minimappr.core.effectors.reolink_http import PtzDirection, ReolinkCameraError, ReolinkHttpConfig
 from minimappr.core.effectors.reolink_ptz import ReolinkMovementConfig
 from tests.effector_test_helpers import reolink_camera_manager
+from tests.reolink_order_link import ReolinkOrderLink, wait_until
 
 _QUICK_STOPS = ReolinkHttpConfig(stop_repeat_after_seconds=0.1, stop_answer_limit_seconds=0.5)
 _QUICK_MOVES = ReolinkMovementConfig(hold_start_limit_seconds=0.2, late_start_seconds=0.3, closing_stop_limit_seconds=3.0)
 
 
-class _Link:
-    """Between the driver and the fake camera: decides what happens to each motor order.
-
-    ``fate(op, number)`` gives the seconds until the camera obeys (None: it never hears of it), the
-    seconds until it answers after that, and whether it refuses. Orders count per kind, from 1.
-    """
-
-    def __init__(self, camera, fate) -> None:
-        self._camera, self.fate = camera, fate
-        self.obeyed: list[str] = []
-        self.sent: list[tuple[str, float]] = []
-        self._landing: set[asyncio.Task] = set()
-
-    async def handle(self, request: httpx.Request) -> httpx.Response:
-        operation = json.loads(request.content)[0]["param"].get("op") if request.content else None
-        if request.url.params["cmd"] != "PtzCtrl":
-            return await self._camera._handle(request)
-        self.sent.append((operation, time.monotonic()))
-        kind = "Stop" if operation == "Stop" else "start"
-        number = sum((sent == "Stop") == (kind == "Stop") for sent, _ in self.sent)
-        obey_seconds, answer_seconds, is_refused = self.fate(kind, number)
-
-        async def _obey_and_answer() -> httpx.Response:
-            if obey_seconds is None:
-                await asyncio.sleep(60.0)
-            await asyncio.sleep(obey_seconds)
-            if not is_refused:
-                self.obeyed.append(operation)
-            await asyncio.sleep(answer_seconds)
-            error = {"code": 1, "error": {"rspCode": -1, "detail": "failed"}}
-            return httpx.Response(200, json=[{"cmd": "PtzCtrl", **(error if is_refused else {"code": 0, "value": {}})}])
-
-        # The camera has the request, whether or not somebody still waits for the answer.
-        work = asyncio.create_task(_obey_and_answer())
-        self._landing.add(work)
-        try:
-            return await asyncio.wait_for(asyncio.shield(work), request.extensions["timeout"]["read"])
-        except TimeoutError:
-            raise httpx.ReadTimeout("no answer", request=request) from None
-
-    async def settle(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
-        for work in self._landing:
-            work.cancel()
-        await asyncio.gather(*self._landing, return_exceptions=True)
-
-
 async def _linked(tmp_path: Path, monkeypatch, fate):
     manager, camera, _ = await reolink_camera_manager(tmp_path, monkeypatch)
     driver = manager._runtimes["cam-1"].driver
-    link = _Link(camera, fate)
+    link = ReolinkOrderLink(camera, fate)
     driver._client._http = httpx.AsyncClient(transport=httpx.MockTransport(link.handle), timeout=6.0)
     driver._client._config, driver._movement = _QUICK_STOPS, _QUICK_MOVES
     return manager, driver, link
-
-
-async def _until(condition) -> None:
-    async with asyncio.timeout(10.0):
-        while not condition():
-            await asyncio.sleep(0.005)
 
 
 def _hold(manager, hold_id: str = "press-1", direction: PtzDirection = PtzDirection.LEFT):
@@ -100,10 +47,10 @@ async def test_a_shutdown_while_a_hold_ends(tmp_path, monkeypatch, first_stop, b
         tmp_path, monkeypatch, lambda kind, number: first_stop if (kind, number) == ("Stop", 1) else (0.0, 0.0, False)
     )
     await _hold(manager)
-    await _until(lambda: link.obeyed == ["Left"])
+    await wait_until(lambda: link.obeyed == ["Left"])
     if began:
         # The dead-man ends it.
-        await _until(lambda: link.sent[-1][0] == "Stop")
+        await wait_until(lambda: link.sent[-1][0] == "Stop")
     await manager.stop()
     assert link.obeyed[-1] == "Stop", link.sent
     await link.settle(0.0)
@@ -116,7 +63,7 @@ async def test_a_shutdown_after_a_start_that_lands_late(tmp_path, monkeypatch) -
         tmp_path, monkeypatch, lambda kind, _: (0.25, 0.0, False) if kind == "start" else (0.0, 0.0, False)
     )
     await _hold(manager)
-    await _until(lambda: link.sent)
+    await wait_until(lambda: link.sent)
     await manager.stop()
     await link.settle(0.5)
     assert "Left" in link.obeyed and link.obeyed[-1] == "Stop", link.sent
@@ -130,8 +77,8 @@ async def test_a_start_that_lands_while_the_stop_waits_for_its_answer_is_stopped
     )
     driver._client._config = ReolinkHttpConfig(stop_repeat_after_seconds=2.0, stop_answer_limit_seconds=3.0)
     await _hold(manager)
-    await _until(lambda: "Left" in link.obeyed)
-    await _until(lambda: link.obeyed[-1] == "Stop")
+    await wait_until(lambda: "Left" in link.obeyed)
+    await wait_until(lambda: link.obeyed[-1] == "Stop")
     await manager.stop()
     await link.settle(0.0)
 
@@ -140,7 +87,7 @@ async def test_a_start_that_lands_while_the_stop_waits_for_its_answer_is_stopped
 async def test_a_camera_known_to_rest_is_let_go_at_once(tmp_path, monkeypatch) -> None:
     manager, _, link = await _linked(tmp_path, monkeypatch, lambda *_: (0.0, 0.0, False))
     await _hold(manager)
-    await _until(lambda: link.obeyed == ["Left", "Stop"])
+    await wait_until(lambda: link.obeyed == ["Left", "Stop"])
     await manager.stop_movement("cam-1")
     sent = len(link.sent)
     started = time.monotonic()
@@ -155,7 +102,7 @@ async def test_a_camera_that_answers_nothing_does_not_keep_the_server(tmp_path, 
     )
     driver._movement = ReolinkMovementConfig(closing_stop_limit_seconds=0.8)
     await _hold(manager)
-    await _until(lambda: link.obeyed == ["Left"])
+    await wait_until(lambda: link.obeyed == ["Left"])
     started = time.monotonic()
     await manager.stop()
     assert time.monotonic() - started < 4.0
@@ -167,7 +114,7 @@ async def test_a_camera_that_answers_nothing_does_not_keep_the_server(tmp_path, 
 async def test_nothing_starts_on_a_driver_that_is_closing(tmp_path, monkeypatch) -> None:
     _, driver, link = await _linked(tmp_path, monkeypatch, lambda *_: (0.0, 0.2, False))
     stop = asyncio.create_task(driver.stop())
-    await _until(lambda: link.sent)
+    await wait_until(lambda: link.sent)
     closing = asyncio.create_task(driver.close())
     await asyncio.sleep(0.01)
     with pytest.raises(ReolinkCameraError, match="unreachable"):

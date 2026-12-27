@@ -141,7 +141,7 @@ async def test_a_failed_start_leaves_the_older_stop_running(
 ) -> None:
     _, camera, driver = slow_stops
 
-    async def _refuse(direction: PtzDirection, *, speed: int) -> None:
+    async def _refuse(direction: PtzDirection, *, speed: int, send) -> None:
         await asyncio.sleep(0.3)
         raise ReolinkCameraError("command_refused")
 
@@ -180,10 +180,10 @@ async def test_a_stop_that_is_confirmed_during_a_newer_hold_does_not_wait_for_it
     stop = asyncio.create_task(manager.stop_movement("cam-1"))
     await _until_ordered(camera, "Stop")
     await _keep_holding(manager, 0.4)
-    assert stop.done() and stop.result().status == "COMPLETED"
+    assert stop.done() and stop.result().failure_class == "superseded"
     assert _after(camera, "Left") == []
     # The count goes on changing: that is the hold, not a shift.
-    assert driver._motor_count._moving
+    assert driver._motor_count.is_moving
 
 
 @pytest.mark.asyncio

@@ -85,16 +85,17 @@ class PtzConnectionKeeper:
                 describe_camera_error(runtime, exc),
             )
             return
-        move_was_running = runtime.slewing
-        while runtime.slewing:
-            # It started while this was connecting, and its Stop needs the driver it runs on.
-            await self._end_movement(runtime)
+        previous_driver = runtime.driver
+        move_was_running = await self._end_movements(runtime)
+        if previous_driver is not None and not runtime.shut_down:
+            # Before anybody can move the new one: its last Stops would halt that move.
+            await self._close_driver(runtime, previous_driver)
+            move_was_running = await self._end_movements(runtime) or move_was_running
         if runtime.shut_down:
             await self._close_driver(runtime, driver)
             return
         # Also between two aims. The person asked for the camera as it was connected then.
         runtime.movement.end_follow(CAMERA_RECONNECTED)
-        previous_driver = runtime.driver
         # The settings may have changed while it was connecting.
         runtime.apply_settings_to(driver)
         runtime.driver = driver
@@ -109,13 +110,25 @@ class PtzConnectionKeeper:
             if hasattr(driver, "live_frame")
             else None
         )
-        if previous_driver is not None and previous_driver is not driver:
-            await self._close_driver(runtime, previous_driver)
         if move_was_running and hasattr(driver, "stop"):
             # The old connection was failing, so its Stop may not have arrived.
             with contextlib.suppress(Exception):
                 await driver.stop()
         await self.refresh_status(runtime)
+
+    async def _end_movements(self, runtime: PtzRuntime) -> bool:
+        """Those that started while this was connecting; their Stop needs the driver they run on."""
+        self.prepare_to_close(runtime)
+        was_moving = runtime.slewing
+        while runtime.slewing:
+            await self._end_movement(runtime)
+        return was_moving
+
+    def prepare_to_close(self, runtime: PtzRuntime) -> None:
+        """From here on a movement ends without waiting for its Stop, which closing the driver sends."""
+        prepare = getattr(runtime.driver, "prepare_to_close", None)
+        if prepare is not None:
+            prepare()
 
     async def refresh_status(self, runtime: PtzRuntime) -> None:
         """Ask the camera for its status and remember the answer."""
@@ -147,7 +160,7 @@ class PtzConnectionKeeper:
             failure_reason=raw.get("failure_reason"),
         )
 
-    async def shut_down(self, runtime: PtzRuntime) -> None:
+    async def shut_down(self, runtime: PtzRuntime, *, limit_seconds: float) -> None:
         runtime.shut_down = True
         runtime.cancel_home_return()
         for task in list(runtime.background_tasks):
@@ -156,13 +169,17 @@ class PtzConnectionKeeper:
             runtime.live_frame.close()
         driver, runtime.driver = runtime.driver, None
         if driver is not None:
-            await self._close_driver(runtime, driver)
+            await self._close_driver(runtime, driver, limit_seconds=limit_seconds)
 
-    async def _close_driver(self, runtime: PtzRuntime, driver: Effector) -> None:
+    async def _close_driver(
+        self, runtime: PtzRuntime, driver: Effector, *, limit_seconds: float | None = None
+    ) -> None:
         close = getattr(driver, "close", None)
         if close is None:
             return
+        if limit_seconds is None:
+            limit_seconds = self._config.closing_limit_seconds
         try:
-            await asyncio.wait_for(close(), timeout=self._config.status_timeout_seconds)
+            await asyncio.wait_for(close(), timeout=limit_seconds)
         except Exception as exc:
             logger.debug("ptz node %s driver close failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
