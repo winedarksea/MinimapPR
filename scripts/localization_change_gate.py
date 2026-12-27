@@ -51,6 +51,8 @@ SLICE_KEYS = ("source_kind", "layout", "snr_band", "range_band")
 SCENE_KEYS = ("layout", "range_band", "snr_band", "seed", "source_kind", "noise_kind", "channel_reading", "setting")
 CLUSTER_KEYS = ("recording", "seed")
 MINIMUM_PAIRED_SCENES = 10
+# A slice that keeps fewer of its calls than this fails: the errors of the few left say nothing about it.
+SMALLEST_KEPT_SHARE = 0.5
 # Not a limit: worth a person's look, because the interval alone would not show it.
 LOST_SHARE_TO_REPORT = 0.10
 
@@ -120,9 +122,10 @@ def coverage_problems(rows: list[dict]) -> list[str]:
     problems = [] if any(row.get("snr_band") == FAINT_LEVEL for row in rows) else ["no faint calls"]
     if len({str(row.get("setting")) for row in rows}) > 1:
         problems.append("several solver settings in one file: score with --today-only")
-    readings = {row.get("channel_reading") for row in rows if row.get("recording") is not None}
-    if readings and readings != set(CHANNEL_READINGS):
-        problems.append(f"recorded noise needs both channel readings, not {sorted(map(str, readings))}")
+    for noise in dict.fromkeys(row.get("noise_kind") for row in rows if row.get("recording") is not None):
+        readings = {row.get("channel_reading") for row in rows if row.get("noise_kind") == noise}
+        if readings != set(CHANNEL_READINGS):
+            problems.append(f"{noise} noise needs both channel readings, not {sorted(map(str, readings))}")
     return problems
 
 
@@ -195,7 +198,7 @@ def judge_harm(verdicts: Verdicts, label: str, scenes: PairedScenes, key: str) -
                 continue
             members = scenes.subset(lambda row: row.get(name) == value)  # noqa: B023
             chosen, placed_before = members.errors(key), int(members.localized(key)[0].sum())
-            if chosen[0].size < MINIMUM_PAIRED_SCENES <= placed_before:
+            if placed_before >= MINIMUM_PAIRED_SCENES and chosen[0].size < SMALLEST_KEPT_SHARE * placed_before:
                 worse.append(f"{name} {value}: only {chosen[0].size} of {placed_before} calls are still placed")
             elif chosen[0].size < MINIMUM_PAIRED_SCENES:
                 thin.append(f"{value} ({chosen[0].size})")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from unittest import mock
 
 import numpy as np
@@ -95,7 +96,7 @@ def test_both_slice_rules_count() -> None:
     assert not judge_slice(np.full(160, 3.0), np.full(160, 4.5), clusters, "azimuth_deg")
 
 
-@pytest.mark.parametrize("name", localization_change_gate.SLICE_KEYS)
+@pytest.mark.parametrize("name", ["source_kind", "layout", "snr_band", "range_band"])
 def test_every_kind_of_slice_is_judged(name: str, capsys) -> None:
     rows = scene_rows()
     for index, row in enumerate(rows):
@@ -120,17 +121,29 @@ def test_too_few_scenes_or_too_little_coverage_fail(capsys) -> None:
     assert coverage_problems([])
     assert coverage_problems([row for row in both if row["snr_band"] != "faint"])
     assert coverage_problems(both[: len(rows)])
+    assert coverage_problems([*both, *({**row, "noise_kind": "other"} for row in both[: len(rows)])])
     assert coverage_problems([*both, {**both[0], "setting": [100.0, 0.85]}])
 
 
-def test_a_source_that_is_no_longer_placed_fails(capsys) -> None:
+@pytest.mark.parametrize("still_placed", [0, 12])
+def test_a_source_that_is_hardly_placed_any_more_fails(still_placed: int, capsys) -> None:
     """Its errors are gone, and calls gained elsewhere hide the loss in the total."""
-    rows, traded = scene_rows(), scene_rows()
+    rows, traded, coyotes = scene_rows(), scene_rows(), 0
     for old, new in zip(rows, traded):
-        if old["source_kind"] != "impulse":
+        coyotes += old["source_kind"] == "coyote"
+        if old["source_kind"] == "song" or (old["source_kind"] == "coyote" and coyotes > still_placed):
             del (new if old["source_kind"] == "coyote" else old)["azimuth_deg"]
     assert not judge(rows, traded, None)
-    assert "source_kind coyote: only 0 of 96 calls are still placed" in capsys.readouterr().out
+    assert f"source_kind coyote: only {still_placed} of 96 calls are still placed" in capsys.readouterr().out
+
+
+def test_the_command_fails_on_missing_coverage_and_passes_a_complete_file(tmp_path, monkeypatch) -> None:
+    rows = [{**row, "channel_reading": reading, "scene_digest": reading + row["scene_digest"]} for reading in CHANNEL_READINGS for row in scene_rows()]
+    for name, chosen, code in (("complete", rows, 0), ("one_reading", rows[: len(rows) // 2], 1)):
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(chosen), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["gate", str(path), str(path), "--no-target"])
+        assert localization_change_gate.main() == code
 
 
 def test_a_recording_that_loses_its_calls_is_named(capsys) -> None:

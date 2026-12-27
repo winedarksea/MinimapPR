@@ -207,12 +207,13 @@ def test_the_scene_digest_covers_all_that_the_solvers_get() -> None:
     assert len(digests) == len(changes)
 
 
-def test_capsule_errors_change_the_call_by_gain_and_by_position(monkeypatch) -> None:
+def test_capsule_errors_change_the_call_by_gain_phase_and_position(monkeypatch) -> None:
     drawn_errors, windows = pair_weight_scenes._capsule_errors, []
-    for keeps_gain, keeps_position in ((False, False), (True, False), (False, True)):
-        def some_errors(spec, count, keeps_gain=keeps_gain, keeps_position=keeps_position):
+    for kept in ("none", "gain", "phase", "position"):
+        def some_errors(spec, count, kept=kept):
             gains, shifts_m = drawn_errors(spec, count)
-            return gains if keeps_gain else np.ones_like(gains), shifts_m * keeps_position
+            kept_gains = {"gain": np.abs(gains), "phase": gains / np.abs(gains)}.get(kept, np.ones_like(gains))
+            return kept_gains, shifts_m * (kept == "position")
 
         monkeypatch.setattr(pair_weight_scenes, "_capsule_errors", some_errors)
         scene = draw_scene(SceneSpec("tetra", "mid", "strong", 3, "coyote", capsule_errors=True))

@@ -172,7 +172,7 @@ def test_fetch_extracts_archive_and_require_returns_extracted_dir(tmp_path, fetc
     _write_bundle_manifest(manifest, archive, fetch_script.sha256_of_file(archive), cache_path="set.tar.gz", extract=True)
     new_archive = cache / "set.tar.gz"
     new_archive.write_bytes(archive.read_bytes())  # as after an update stopped before unpacking
-    with pytest.raises(pytest.skip.Exception, match="another version"):
+    with pytest.raises(pytest.skip.Exception, match="unpacked from this version"):
         faf.require_field_bundle("tiny")
     assert fetch_script.fetch(fetch_script.load_bundles(manifest), cache, None) == 0
     assert sorted(path.name for path in (faf.require_field_bundle("tiny") / "set").iterdir()) == ["newer.bin"]
