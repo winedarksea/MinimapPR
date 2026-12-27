@@ -43,6 +43,7 @@ from typing import Any
 import numpy as np
 from scipy.signal import resample_poly
 
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
 from minimappr.core.speech_contracts import SpeechToTextResult
 
 MOONSHINE_ENGINE_NAME = "moonshine"
@@ -127,7 +128,7 @@ class MoonshineTranscriber:
     ) -> None:
         self._decode_config = decode_config or MoonshineDecodeConfig()
         try:
-            import onnxruntime as ort
+            ort = import_onnxruntime()
             from huggingface_hub import snapshot_download
             from transformers import AutoConfig, AutoTokenizer
         except ImportError as exc:  # pragma: no cover - environment dependent

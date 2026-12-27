@@ -95,6 +95,8 @@ jobs:
           -PfieldAppVersionCode=${{ steps.version.outputs.code }}
           :shared:jvmTest
           :shared:testDebugUnitTest
+          :androidApp:testDebugUnitTest
+          :androidApp:testReleaseUnitTest
           :androidApp:assembleDebugAndroidTest
           :androidApp:assembleDebug
 

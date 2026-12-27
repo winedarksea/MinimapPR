@@ -114,7 +114,7 @@ test("an unsent review draft survives a change of panel", async ({ page, open })
     if ((await row(page, "detection", "call-0").getAttribute("open")) === null) {
       await row(page, "detection", "call-0").locator("summary").first().tap();
     }
-    await row(page, "detection", "call-0").getByRole("button", { name: "Analyze" }).tap();
+    await row(page, "detection", "call-0").getByRole("button", { name: "Open clip" }).tap();
   };
   await analyze();
   await drawer.getByLabel("Notes").fill("two birds");

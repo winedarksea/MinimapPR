@@ -98,6 +98,7 @@ class PtzConnectionKeeper:
         runtime.movement.end_follow(CAMERA_RECONNECTED)
         # The settings may have changed while it was connecting.
         runtime.apply_settings_to(driver)
+        driver.on_motor_started = runtime.movement.motor_was_started
         runtime.driver = driver
         runtime.connect_failure_reason = None
         runtime.connect_retry_delay_seconds = 0.0
@@ -136,11 +137,16 @@ class PtzConnectionKeeper:
         if driver is None:
             return
         node_id = runtime.spec.id
+        runtime.last_status_question += 1
+        question = runtime.last_status_question
         try:
             raw = await asyncio.wait_for(driver.get_status(), timeout=self._config.status_timeout_seconds)
         except Exception as exc:
             logger.debug("ptz node %s get_status failed: %s", node_id, describe_camera_error(runtime, exc))
             raw = {"state": "error", "failure_reason": short_failure_reason(exc)}
+        if question < runtime.last_answered_status_question:
+            return
+        runtime.last_answered_status_question = question
         state = raw.get("state", "offline")
         if state == "error":
             runtime.consecutive_status_failures += 1

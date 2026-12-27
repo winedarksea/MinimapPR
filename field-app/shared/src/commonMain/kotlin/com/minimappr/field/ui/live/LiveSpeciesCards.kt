@@ -9,6 +9,7 @@ import com.minimappr.field.ui.formatDecimals
 import com.minimappr.field.ui.phoneName
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -16,6 +17,9 @@ import kotlin.math.roundToInt
 /** A phone within this angle of a sound, seen from the phone nearest to the sound, is the way to go; one opposite it is the way to leave. */
 private const val TOWARD_PHONE_MAXIMUM_ANGLE_DEGREES = 45.0
 private const val STRAIGHT_ANGLE_DEGREES = 180.0
+
+/** A "toward" or "away from" must hold over this many σ of the position. */
+private const val WORDING_SIGMA_MULTIPLE = 2.0
 
 /** Under this, distances keep one decimal ("1.4 m"); at or above, whole metres. */
 private const val WHOLE_METRES_FROM_M = 10.0
@@ -197,18 +201,25 @@ private fun FieldSessionPicture.directionWhere(direction: LiveSceneDirection, co
 internal fun LiveSceneModel.wherePositioned(located: LiveScenePosition): LiveSoundWhere.Position? {
     val nearest = phones.minByOrNull { distanceM(it.position, located.position) } ?: return null
     val distanceMeters = distanceM(nearest.position, located.position)
-    val way = if (distanceMeters > located.relativeHorizontalSigmaMeters) wayFrom(nearest, located.position) else null
+    val way = wayFrom(nearest, located.position, WORDING_SIGMA_MULTIPLE * located.relativeHorizontalSigmaMeters)
     return LiveSoundWhere.Position(nearest.displayName, distanceMeters, located.relativeHorizontalSigmaMeters, way)
 }
 
-/** Angles between phones stay the same in a turned or mirrored scene, so this never claims a compass direction or a side. */
-private fun LiveSceneModel.wayFrom(nearest: LiveScenePhone, sound: LiveScenePoint): String? {
+/**
+ * Angles between phones stay the same in a turned or mirrored scene, so this
+ * never claims a compass direction or a side. Null unless it holds for every
+ * place within [reachMeters] of [sound].
+ */
+private fun LiveSceneModel.wayFrom(nearest: LiveScenePhone, sound: LiveScenePoint, reachMeters: Double): String? {
+    val reachFraction = reachMeters / distanceM(nearest.position, sound)
+    if (!(reachFraction < 1.0)) return null
+    val spreadDegrees = asin(reachFraction) * STRAIGHT_ANGLE_DEGREES / PI
     val angleByPhone = phones.filter { it.nodeId != nearest.nodeId && distanceM(it.position, nearest.position) > 0 }
         .associateWith { angleBetweenDegrees(nearest.position, sound, it.position) }
     val (ahead, aheadAngle) = angleByPhone.minByOrNull { it.value } ?: return null
-    if (aheadAngle <= TOWARD_PHONE_MAXIMUM_ANGLE_DEGREES) return "toward ${ahead.displayName}"
+    if (aheadAngle + spreadDegrees <= TOWARD_PHONE_MAXIMUM_ANGLE_DEGREES) return "toward ${ahead.displayName}"
     val (behind, behindAngle) = angleByPhone.maxBy { it.value }
-    return if (behindAngle >= STRAIGHT_ANGLE_DEGREES - TOWARD_PHONE_MAXIMUM_ANGLE_DEGREES) "away from ${behind.displayName}" else null
+    return if (behindAngle - spreadDegrees >= STRAIGHT_ANGLE_DEGREES - TOWARD_PHONE_MAXIMUM_ANGLE_DEGREES) "away from ${behind.displayName}" else null
 }
 
 /** At [from], between the ways to [first] and [second]. */
@@ -223,14 +234,14 @@ private fun distanceM(first: LiveScenePoint, second: LiveScenePoint): Double = h
 private fun metresText(meters: Double): String =
     if (meters >= WHOLE_METRES_FROM_M) "${meters.roundToInt()}${NO_BREAK_SPACE}m" else "${meters.formatDecimals(SUB_TEN_METRE_DECIMALS)}${NO_BREAK_SPACE}m"
 
-/** "about 6.2 m from this phone, toward Pixel 3a", "toward Pixel 3a, left or right of the line", "heard by this phone, Pixel 3a". */
+/** "about 6.2 m from this phone, toward Pixel 3a", "nearer Pixel 3a than this one, either side of the line", "heard by this phone, Pixel 3a". */
 fun LiveSoundWhere.text(): String = when (this) {
     is LiveSoundWhere.Position -> listOfNotNull("about ${metresText(distanceMeters)} from $nearestPhoneName", wayFromNearestPhone).joinToString()
     is LiveSoundWhere.Direction -> direction.words
     is LiveSoundWhere.HeardNearby -> if (phoneNames.isEmpty()) "heard nearby" else "heard by ${phoneNames.joinToString()}"
 }
 
-/** [text] with the angle and the uncertainty: "…, toward Pixel 3a (±1.5 m)", "…, left or right of the line (40° off the line, ±3°)". */
+/** [text] with the angle and the uncertainty: "…, toward Pixel 3a (±1.5 m)", "…, either side of the line (40° off the line, ±3°)". */
 private fun LiveSoundWhere.detailText(): String {
     val numbers = when (this) {
         is LiveSoundWhere.Position -> "±${metresText(uncertaintyMeters)}"

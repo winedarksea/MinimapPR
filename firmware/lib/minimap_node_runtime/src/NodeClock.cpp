@@ -17,6 +17,13 @@ constexpr double kGpsSlewAlpha = 0.35;
 constexpr uint64_t kMaxAcceptedNtpRttUs = 200000ULL;
 constexpr uint64_t kMinimumPpsIntervalUs = 900000ULL;
 constexpr uint64_t kMaximumPpsIntervalUs = 1100000ULL;
+// No real time is before the firmware was built (in local time, so allow a day)
+// or decades after. A nonsense reply once put a node in 1968: as unsigned
+// nanoseconds that is far in the future, so every later good reply looked old,
+// and GPS was refused while NTP counted as fresh.
+constexpr uint64_t kDayNs = 86400ULL * 1000000000ULL;
+constexpr uint64_t kEarliestPlausibleNtpUtcNs = kBuildEpochNs - kDayNs;
+constexpr uint64_t kLatestPlausibleNtpUtcNs = kBuildEpochNs + (30ULL * 365ULL * kDayNs);
 constexpr int64_t kLargeNtpPhaseCorrectionNs = 2LL * 1000000000LL;
 constexpr int64_t kGpsNtpSanityLimitNs = 2LL * 1000000000LL;
 constexpr uint64_t kRejectedGpsEpochLogIntervalUs = 10000000ULL;
@@ -211,6 +218,12 @@ void NodeClock::applyNtpObservation(uint64_t utcNs, uint64_t monotonicUs, uint64
     std::printf(
         "[node] ignored NTP observation with high RTT=%llu us\n",
         static_cast<unsigned long long>(roundTripUs));
+    return;
+  }
+  if (utcNs < kEarliestPlausibleNtpUtcNs || utcNs > kLatestPlausibleNtpUtcNs) {
+    std::printf(
+        "[node] ignored NTP observation with impossible utc_ns=%llu\n",
+        static_cast<unsigned long long>(utcNs));
     return;
   }
 

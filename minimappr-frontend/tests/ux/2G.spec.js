@@ -361,9 +361,9 @@ test("after a lost answer the history of the alert says that it runs and how it 
   await expect(strip(page).getByText("Running: Follow", { exact: true })).toHaveCount(1);
   await expect(strip(page)).not.toContainText("Outcome unknown");
   await menuButton(page).click();
-  server.history = [ended("manual_move", "Someone took the camera for another move."), ...server.history.slice(1)];
+  server.history = [ended("manual_move", "Someone asked the camera for another move."), ...server.history.slice(1)];
   server.camera.ptz_status = status(following({ active: false, ended_ns: SCENE_NOW_NS, ended_reason: "manual_move" }));
-  await expect(card(page)).toContainText("Ended: Follow for up to 5 min: cam-1. Someone took the camera for another move.");
+  await expect(card(page)).toContainText("Ended: Follow for up to 5 min: cam-1. Someone asked the camera for another move.");
   await expect(card(page)).not.toContainText("Outcome unknown");
   await expect(strip(page)).toHaveCount(0);
 });

@@ -135,6 +135,12 @@ pub(super) fn stored_review_text(saved: &SavedReview) -> String {
     format!("Stored: {decision}{training}")
 }
 
+/// The label a person confirmed, else the model's.
+pub(super) fn name_of_reviewed_call(saved: &SavedReview) -> String {
+    let confirmed_label = saved.review_label.as_ref().filter(|_| saved.review_state == ReviewState::Confirmed);
+    confirmed_label.or(saved.label.as_ref()).cloned().unwrap_or_else(|| "Unnamed sound".to_string())
+}
+
 /// What a person decided, to be read beside the model's own label.
 pub(super) fn person_decision_text(saved: &SavedReview) -> String {
     let person_label = saved.review_label.as_ref();
@@ -180,6 +186,21 @@ mod tests {
         assert_eq!(decision(ReviewState::Rejected, None), "Rejected");
         assert_eq!(decision(ReviewState::Unreviewed, None), "Not reviewed");
         assert_eq!(decision(ReviewState::Unknown, None), "The server did not say");
+    }
+
+    #[test]
+    fn a_call_is_named_by_a_confirmed_label_only() {
+        let name = |state: ReviewState| {
+            name_of_reviewed_call(&SavedReview {
+                label: Some("Robin".to_string()),
+                review_state: state,
+                review_label: Some("Song Sparrow".to_string()),
+                ..SavedReview::default()
+            })
+        };
+        assert_eq!(name(ReviewState::Confirmed), "Song Sparrow");
+        assert_eq!(name(ReviewState::Unreviewed), "Robin");
+        assert_eq!(name_of_reviewed_call(&SavedReview::default()), "Unnamed sound");
     }
 
     #[test]

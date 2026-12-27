@@ -17,6 +17,10 @@ class StopPressConfig:
     max_remembered: int = 256
     # After its last copy. A page repeats an unanswered Stop every 4 s.
     remembered_seconds: float = 60.0
+    # A repeat waits so long to see whether a newer request really moves the camera. The page listens
+    # for 8 s. Meanwhile the driver goes on with the Stop of the first copy.
+    newer_move_wait_seconds: float = 6.0
+    newer_move_check_seconds: float = 0.05
 
 
 @dataclass(slots=True)
@@ -27,7 +31,7 @@ class _Press:
 
 class StopPresses:
     def __init__(self, config: StopPressConfig | None = None) -> None:
-        self._config = config or StopPressConfig()
+        self.config = config or StopPressConfig()
         # The one whose last copy is the oldest comes first.
         self._presses: OrderedDict[object, _Press] = OrderedDict()
 
@@ -36,13 +40,13 @@ class StopPresses:
         self._forget_old(now)
         known = self._presses.pop(press, None)
         self._presses[press] = _Press(arrival if known is None else known.arrival, now)
-        if len(self._presses) > self._config.max_remembered:
+        if len(self._presses) > self.config.max_remembered:
             self._presses.popitem(last=False)
         return None if known is None else known.arrival
 
     def _forget_old(self, now: float) -> None:
         while self._presses:
             oldest = next(iter(self._presses))
-            if now - self._presses[oldest].last_copy_monotonic <= self._config.remembered_seconds:
+            if now - self._presses[oldest].last_copy_monotonic <= self.config.remembered_seconds:
                 return
             del self._presses[oldest]

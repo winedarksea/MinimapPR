@@ -49,6 +49,17 @@ if (NOT MSVC)
 endif()
 add_test(NAME node_runner_wire_bytes COMMAND test_node_runner_wire_bytes)
 
+add_executable(test_node_clock_ntp_sanity
+        test_node_clock_ntp_sanity.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeClock.cpp)
+target_include_directories(test_node_clock_ntp_sanity PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${MMPR_RUNTIME_DIR}/include)
+if (NOT MSVC)
+  target_compile_options(test_node_clock_ntp_sanity PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME node_clock_ntp_sanity COMMAND test_node_clock_ntp_sanity)
+
 add_executable(test_nmea_sentence_parse
   test_nmea_sentence_parse.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/src/NmeaSentenceParse.cpp)

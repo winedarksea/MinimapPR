@@ -78,6 +78,13 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
                                 js_sys::encode_uri_component(&track_id),
                             );
                             let download_url = format!("{audio_url}?download=true");
+                            let title = state.tracks.with_untracked(|tracks| {
+                                let track = tracks.iter().find(|track| track.track_id == track_id);
+                                match track.and_then(|track| track.label.as_deref()) {
+                                    Some(label) => format!("{label}, latest sound of the track"),
+                                    None => "Latest sound of the track".to_string(),
+                                }
+                            });
                             view! {
                                 <DetectionAudioAnalysisView
                                     detection_id=track_id
@@ -87,7 +94,7 @@ pub fn AudioAnalysisDrawer() -> impl IntoView {
                                     audio_url_override=audio_url
                                     download_url_override=download_url
                                     load_detection_metadata=false
-                                    analysis_title="Track".to_string()
+                                    analysis_title=title
                                 />
                             }.into_any()
                         } else {

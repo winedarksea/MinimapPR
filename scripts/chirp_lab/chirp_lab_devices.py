@@ -18,6 +18,8 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIRECTORY.parent.parent
 DEVICES_FILE = SCRIPT_DIRECTORY / "devices.json"
 DEFAULT_ADB_TIMEOUT_S = 60
+# What ``am start -W`` prints about the screen that came to the front.
+START_REPORT_PATTERN = re.compile(r"^(Status|Activity): (\S+)\s*$", re.MULTILINE)
 STATUS_LINE_PATTERN = re.compile(r"^(CHIRP_LAB_STATUS|SYNC_STATUS) (\{.*\})\s*$")
 
 
@@ -36,7 +38,8 @@ class Device:
 @dataclass(frozen=True)
 class LabConfig:
     package: str
-    activity: str
+    # Debug builds only; needs DUMP, which adb shell holds. The launcher screen ignores extras.
+    script_launch_activity: str
     service: str
     debug_receiver: str
     adb: str
@@ -66,7 +69,7 @@ def load_lab_config(use_wifi: bool = False) -> LabConfig:
     }
     return LabConfig(
         package=raw["package"],
-        activity=raw["activity"],
+        script_launch_activity=raw["script_launch_activity"],
         service=raw["service"],
         debug_receiver=raw["debug_receiver"],
         adb=os.path.expanduser(os.environ.get("ADB", raw["adb"])),
@@ -94,8 +97,11 @@ def is_connected(config: LabConfig, device: Device) -> bool:
 
 
 def start_activity(config: LabConfig, device: Device, extras: dict[str, object]) -> str:
-    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei, float → --ef."""
-    parts = ["am", "start", "-n", f"{config.package}/{config.activity}"]
+    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei, float → --ef.
+
+    Raises RuntimeError unless the script screen got them: ``am`` also reports success when
+    another screen did, and then no run starts."""
+    parts = ["am", "start", "-W", "-n", f"{config.package}/{config.script_launch_activity}"]
     for key, value in extras.items():
         if value is None:
             continue
@@ -107,7 +113,13 @@ def start_activity(config: LabConfig, device: Device, extras: dict[str, object])
             parts += ["--ef", key, repr(value)]
         else:
             parts += ["--es", key, str(value)]
-    return shell(config, device, " ".join(parts))
+    output = shell(config, device, " ".join(parts))
+    report = dict(START_REPORT_PATTERN.findall(output))
+    package, _, activity = report.get("Activity", "").partition("/")
+    full_activity = package + activity if activity.startswith(".") else activity
+    if report.get("Status") != "ok" or (package, full_activity) != (config.package, config.script_launch_activity):
+        raise RuntimeError(f"{device.name}: the start did not reach {config.script_launch_activity}:\n{output.strip()}")
+    return output
 
 
 def broadcast(config: LabConfig, device: Device, action: str, extras: dict[str, str] | None = None) -> str:

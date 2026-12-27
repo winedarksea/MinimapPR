@@ -10,6 +10,7 @@ import com.minimappr.field.settings.FieldSettingsValidator
 import com.minimappr.field.settings.FieldUserSettings
 import com.minimappr.field.settings.FieldUserSettingsStore
 import com.minimappr.field.settings.orderedSoundCategories
+import com.minimappr.field.ui.start.relayAddressProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /**
  * State holder for the Settings screen. Every edit goes through
- * [FieldUserSettingsStore.update], so the store's validator is the one judge
+ * [FieldUserSettingsStore.update], so the store's validator is the judge
  * of validity; a rejection writes nothing and its violations are shown inline
  * next to the control that caused them until the next accepted edit of it.
  *
@@ -40,6 +41,7 @@ class FieldSettingsController(
 ) {
     private val phoneNameMaximumCharacters = validator.limits.phoneNameMaximumCharacters
     private val local = MutableStateFlow(FieldSettingsLocalUiState())
+    private var hasLeft = false
     private val stateBuilder = FieldSettingsScreenStateBuilder(validator.limits, chainEditor, appVersionText, configuration)
 
     val state: StateFlow<FieldSettingsScreenState> =
@@ -51,7 +53,7 @@ class FieldSettingsController(
         if (intent.changesSessionWideSettings() && sessionAuthority.value is FieldSettingsSessionAuthority.Host) return
         when (intent) {
             is FieldSettingsIntent.EditPhoneName -> local.update { it.copy(phoneNameDraft = intent.text.take(phoneNameMaximumCharacters)) }
-            FieldSettingsIntent.CommitPhoneName -> commitPhoneName()
+            FieldSettingsIntent.CommitPhoneName -> scope.launch { savePhoneName() }
             is FieldSettingsIntent.SetSoundCategoryEnabled -> setSoundCategoryEnabled(intent.category, intent.enabled)
             is FieldSettingsIntent.SetMemberMinimumConfidence -> saveChainEdit(intent.memberId) { chainJson ->
                 chainEditor.setMemberMinimumConfidence(chainJson, intent.memberId, intent.minimumConfidence)
@@ -80,7 +82,7 @@ class FieldSettingsController(
             }
             is FieldSettingsIntent.SetChirpAdvancedExpanded -> local.update { it.copy(chirpAdvancedExpanded = intent.expanded) }
             is FieldSettingsIntent.EditRelayAddress -> local.update { it.copy(relayAddressDraft = intent.text) }
-            FieldSettingsIntent.CommitRelayAddress -> commitRelayAddress()
+            FieldSettingsIntent.CommitRelayAddress -> scope.launch { saveRelayAddress() }
             is FieldSettingsIntent.SetFlagRegionallyUnusualSpecies -> saveSettingsEdit {
                 it.copy(device = it.device.copy(flagRegionallyUnusualSpecies = intent.enabled))
             }
@@ -93,19 +95,47 @@ class FieldSettingsController(
 
     private fun currentInputs() = FieldSettingsScreenInputs(settingsStore.settings.value, modelStore.members.value, sessionAuthority.value, local.value)
 
-    private fun commitPhoneName() {
+    /**
+     * Saves what was typed and then leaves. A value that cannot be saved
+     * keeps the screen, with the reason; leaving again gives it up.
+     */
+    fun leave(onLeft: () -> Unit) {
+        if (hasLeft) return
+        val drafts = local.value.textDrafts()
+        if (drafts.isEmpty || drafts == local.value.draftsRefusedOnLeaving) return finishLeaving(onLeft)
+        scope.launch {
+            savePhoneName()
+            saveRelayAddress()
+            local.update { it.copy(draftsRefusedOnLeaving = it.textDrafts().takeUnless(FieldSettingsTextDrafts::isEmpty)) }
+            if (local.value.draftsRefusedOnLeaving == null) finishLeaving(onLeft)
+        }
+    }
+
+    private fun finishLeaving(onLeft: () -> Unit) {
+        // Two taps can both arrive before the screen is gone.
+        if (hasLeft) return
+        hasLeft = true
+        onLeft()
+    }
+
+    private suspend fun savePhoneName() {
         val draft = local.value.phoneNameDraft ?: return
         val trimmedName = draft.trim()
-        saveSettingsEdit(FieldSettingField.PHONE_NAME, onApplied = { it.copy(phoneNameDraft = null) }) {
+        saveTypedText(FieldSettingField.PHONE_NAME, onApplied = { it.copy(phoneNameDraft = null) }) {
             it.copy(device = it.device.copy(phoneName = trimmedName))
         }
     }
 
-    private fun commitRelayAddress() {
+    private suspend fun saveRelayAddress() {
         val draft = local.value.relayAddressDraft ?: return
         // Blank means "no relay", which the store holds as null (it rejects a blank string).
         val relayUrl = draft.trim().ifEmpty { null }
-        saveSettingsEdit(FieldSettingField.RELAY_URL, onApplied = { it.copy(relayAddressDraft = null) }) {
+        // Judged here, not by the store: a bad address saved earlier must not block every other edit.
+        relayUrl?.let(::relayAddressProblem)?.let { problem ->
+            local.update { it.copy(problems = it.problems + (FieldSettingsInlineProblemKey.Setting(FieldSettingField.RELAY_URL) to problem)) }
+            return
+        }
+        saveTypedText(FieldSettingField.RELAY_URL, onApplied = { it.copy(relayAddressDraft = null) }) {
             it.copy(device = it.device.copy(relayUrl = relayUrl))
         }
     }
@@ -176,16 +206,18 @@ class FieldSettingsController(
         }
     }
 
-    private fun saveSettingsEdit(
-        vararg editedFields: FieldSettingField,
-        onApplied: (FieldSettingsLocalUiState) -> FieldSettingsLocalUiState = { it },
-        transform: (FieldUserSettings) -> FieldUserSettings,
-    ) {
+    private fun saveSettingsEdit(vararg editedFields: FieldSettingField, transform: (FieldUserSettings) -> FieldUserSettings) {
         val clearedKeys: Set<FieldSettingsInlineProblemKey> = editedFields.mapTo(mutableSetOf()) { FieldSettingsInlineProblemKey.Setting(it) }
         scope.launch {
-            applyResult(settingsStore.update(transform), clearedKeys, onApplied) { FieldSettingsInlineProblemKey.Setting(it.field) }
+            applyResult(settingsStore.update(transform), clearedKeys, onApplied = { it }) { FieldSettingsInlineProblemKey.Setting(it.field) }
         }
     }
+
+    private suspend fun saveTypedText(
+        field: FieldSettingField,
+        onApplied: (FieldSettingsLocalUiState) -> FieldSettingsLocalUiState,
+        transform: (FieldUserSettings) -> FieldUserSettings,
+    ) = applyResult(settingsStore.update(transform), setOf(FieldSettingsInlineProblemKey.Setting(field)), onApplied) { FieldSettingsInlineProblemKey.Setting(it.field) }
 
     private fun applyResult(
         result: FieldSettingsUpdateResult,

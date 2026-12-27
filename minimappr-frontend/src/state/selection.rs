@@ -147,6 +147,7 @@ fn keep_last_known_record(
     previous: Option<&SelectedCopItem>,
     selection: Option<CopSelection>,
     record_in_feed: Option<CopRecord>,
+    record_from_another_page: Option<CopRecord>,
 ) -> Option<SelectedCopItem> {
     let selection = selection?;
     let is_in_feed = record_in_feed.is_some();
@@ -154,6 +155,7 @@ fn keep_last_known_record(
         previous
             .filter(|previous| previous.selection == selection)
             .and_then(|previous| previous.record.clone())
+            .or(record_from_another_page)
     });
     Some(SelectedCopItem { selection, record, is_in_feed })
 }
@@ -163,11 +165,16 @@ fn keep_last_known_record(
 pub fn selected_item_memo(
     selected: RwSignal<Option<CopSelection>>,
     feeds: CopRecordFeeds,
+    call_from_another_page: RwSignal<Option<Detection>>,
 ) -> Memo<Option<SelectedCopItem>> {
     Memo::new(move |previous: Option<&Option<SelectedCopItem>>| {
         let selection = selected.get();
         let record_in_feed = selection.as_ref().and_then(|selection| feeds.find(selection));
-        keep_last_known_record(previous.and_then(Option::as_ref), selection, record_in_feed)
+        let from_another_page = call_from_another_page
+            .get()
+            .filter(|call| selection == Some(CopSelection::new(CopItemKind::Detection, call.event_id.clone())))
+            .map(CopRecord::Detection);
+        keep_last_known_record(previous.and_then(Option::as_ref), selection, record_in_feed, from_another_page)
     })
 }
 
@@ -180,6 +187,14 @@ fn hover_after_leaving(hovered: Option<CopSelection>, left: &CopSelection) -> Op
 impl AppState {
     pub fn select_cop_item(&self, kind: CopItemKind, id: impl Into<String>) {
         self.selected_cop_item.set(Some(CopSelection::new(kind, id)));
+    }
+
+    /// Selects a call of another page, which the live lists may not hold any more. The live map
+    /// centers on it when it opens (`pages/cop.rs`).
+    pub fn show_call_on_live_map(&self, call: Detection) {
+        let event_id = call.event_id.clone();
+        self.call_to_show_on_map.set(Some(call));
+        self.select_cop_item(CopItemKind::Detection, event_id);
     }
 
     pub fn clear_cop_selection(&self) {
@@ -243,7 +258,7 @@ mod tests {
         Owner::new().with(|| {
             let feeds = feeds();
             let selected = RwSignal::new(None);
-            let item = selected_item_memo(selected, feeds);
+            let item = selected_item_memo(selected, feeds, RwSignal::new(None));
             assert_eq!(item.get_untracked(), None);
 
             feeds.detections.set(VecDeque::from([detection("call-0", "American Robin")]));
@@ -257,6 +272,20 @@ mod tests {
 
             selected.set(Some(CopSelection::new(CopItemKind::Detection, "gone")));
             assert_eq!(item.get_untracked().unwrap().record, None);
+        });
+    }
+
+    #[test]
+    fn a_call_from_another_page_is_known_without_the_feed_and_stays() {
+        Owner::new().with(|| {
+            let (selected, brought) = (RwSignal::new(None), RwSignal::new(Some(detection("old", "Veery"))));
+            let item = selected_item_memo(selected, feeds(), brought);
+            selected.set(Some(CopSelection::new(CopItemKind::Detection, "other")));
+            assert_eq!(item.get_untracked().unwrap().record, None);
+            selected.set(Some(CopSelection::new(CopItemKind::Detection, "old")));
+            assert!(item.get_untracked().unwrap().record.is_some());
+            brought.set(None);
+            assert!(item.get_untracked().unwrap().record.is_some());
         });
     }
 

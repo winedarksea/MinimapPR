@@ -55,6 +55,9 @@ class PtzRuntime:
     # Last answer from the camera. Readers use this copy, so a slow or hung
     # camera never delays a node list or a status broadcast.
     camera_status: PtzStatus | None = None
+    # Questions for it are numbered, because a slow answer can come after that to a later one.
+    last_status_question: int = 0
+    last_answered_status_question: int = 0
     armed: bool = False
     movement: MovementState = field(default_factory=MovementState)
     # Set once the node is detached, so a connect still in flight is discarded.

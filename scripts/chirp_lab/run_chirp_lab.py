@@ -163,8 +163,8 @@ def command_start(config: LabConfig, arguments: argparse.Namespace) -> int:
         return 1
     started_wall = time.time()
     for role, device in both_devices(config):
-        output = start_activity(config, device, {**common, **per_role[role]})
-        print(f"{role} {device.name}: {output.strip().splitlines()[-1] if output.strip() else 'started'}")
+        start_activity(config, device, {**common, **per_role[role]})
+        print(f"{role} {device.name}: started")
     if not arguments.skip_phase_check:
         offsets = {role: phone_minus_laptop_clock_s(config, device) for role, device in both_devices(config)}
         print("clock offsets vs laptop: " + ", ".join(f"{role} {offsets[role]:+.3f} s" for role in offsets))

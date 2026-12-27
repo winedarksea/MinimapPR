@@ -20,6 +20,8 @@ data class FieldSettingsScreenState(
     val about: FieldSettingsAboutSectionState,
     /** True in a session this phone joined: session-wide values come from the host and are read-only. */
     val sessionSettingsAreHostControlled: Boolean,
+    /** Why Back did not leave: a typed value that cannot be saved. */
+    val notSavedOnLeaving: String? = null,
 )
 
 /** Who decides the session-wide settings (chirps, sound categories, chain) while Settings is open. */

@@ -14,6 +14,8 @@ import com.minimappr.field.settings.FieldUserSettings
 data class FieldSettingsLocalUiState(
     val phoneNameDraft: String? = null,
     val relayAddressDraft: String? = null,
+    /** The typed values that could not be saved when the user wanted to leave; leaving again gives them up. */
+    val draftsRefusedOnLeaving: FieldSettingsTextDrafts? = null,
     val chirpAdvancedExpanded: Boolean = false,
     val connectionAdvancedExpanded: Boolean = false,
     val problems: Map<FieldSettingsInlineProblemKey, String> = emptyMap(),
@@ -26,6 +28,13 @@ data class FieldSettingsScreenInputs(
     val authority: FieldSettingsSessionAuthority,
     val local: FieldSettingsLocalUiState,
 )
+
+/** Text typed but not saved. */
+data class FieldSettingsTextDrafts(val phoneName: String?, val relayAddress: String?) {
+    val isEmpty: Boolean get() = phoneName == null && relayAddress == null
+}
+
+fun FieldSettingsLocalUiState.textDrafts() = FieldSettingsTextDrafts(phoneNameDraft, relayAddressDraft)
 
 /** Pure: inputs in, [FieldSettingsScreenState] out. */
 class FieldSettingsScreenStateBuilder(
@@ -52,7 +61,18 @@ class FieldSettingsScreenStateBuilder(
             connection = connectionSection(inputs),
             about = aboutSection(inputs),
             sessionSettingsAreHostControlled = hostControlled,
+            notSavedOnLeaving = notSavedOnLeaving(inputs.local),
         )
+    }
+
+    /** Gone once the refused text is edited. */
+    private fun notSavedOnLeaving(local: FieldSettingsLocalUiState): String? {
+        if (local.draftsRefusedOnLeaving == null || local.draftsRefusedOnLeaving != local.textDrafts()) return null
+        val reasonsByField = listOf(
+            FieldSettingsUserFacingText.PHONE_NAME_LABEL to FieldSettingField.PHONE_NAME,
+            FieldSettingsUserFacingText.RELAY_ADDRESS_SHORT_LABEL to FieldSettingField.RELAY_URL,
+        ).mapNotNull { (label, field) -> local.problems[FieldSettingsInlineProblemKey.Setting(field)]?.let { label to it } }
+        return FieldSettingsUserFacingText.notSavedOnLeaving(reasonsByField)
     }
 
     private fun phoneSection(inputs: FieldSettingsScreenInputs) = FieldSettingsPhoneSectionState(

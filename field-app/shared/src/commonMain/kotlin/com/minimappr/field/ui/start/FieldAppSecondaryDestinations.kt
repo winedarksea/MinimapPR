@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldDeveloperTools
+import com.minimappr.field.ui.FieldPlatformBackHandler
 import com.minimappr.field.ui.FieldScreen
 import com.minimappr.field.ui.ROW_SPACING
 import com.minimappr.field.ui.components.FieldScreenScaffold
@@ -32,6 +33,7 @@ import com.minimappr.field.ui.settings.FieldSettingsUserFacingText
 @Composable
 internal fun FieldSettingsDestination(
     services: FieldAppServices,
+    platformBackHandler: FieldPlatformBackHandler,
     onBack: () -> Unit,
     onOpenChirpLab: () -> Unit,
     onOpenSyncStatus: () -> Unit,
@@ -45,10 +47,17 @@ internal fun FieldSettingsDestination(
         if (flagsUnusualBirds && !flaggedUnusualBirdsBefore) services.permissions.askBecauseFeatureWasSwitchedOn(FieldRuntimePermission.LOCATION)
         flaggedUnusualBirdsBefore = flagsUnusualBirds
     }
+    val saveAndLeave = { controller.leave(onBack) }
+    platformBackHandler(true, saveAndLeave)
     FieldSettingsRoute(
         controller,
-        FieldSettingsNavigation(onBack = onBack, onOpenChirpLab = onOpenChirpLab, onOpenSyncStatus = onOpenSyncStatus),
-        permissionsSection = { FieldPermissionSettingsSection(services.permissions) },
+        FieldSettingsNavigation(
+            onBack = saveAndLeave,
+            // They replace this screen too, and typed text with it.
+            onOpenChirpLab = { controller.leave(onOpenChirpLab) },
+            onOpenSyncStatus = { controller.leave(onOpenSyncStatus) },
+        ),
+        permissionsSection = { FieldPermissionSettingsSection(services.permissions, settings.session.reportableSoundCategories.toSet()) },
     )
 }
 

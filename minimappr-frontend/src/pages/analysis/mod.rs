@@ -15,7 +15,6 @@ pub mod labels;
 mod links;
 mod loading_notice;
 mod period;
-mod zoned_time;
 
 use leptos::prelude::*;
 use leptos_router::components::{Outlet, A};
