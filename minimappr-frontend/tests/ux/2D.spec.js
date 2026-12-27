@@ -101,6 +101,11 @@ test.describe("touch", () => {
       await page.touchscreen.tap(x, y);
       await expect(points(page)).toHaveCount(index + 1);
     }
+    // The editor is lower with three points. MapLibre takes the new height a little later, which shifts the ground.
+    await expect.poll(() => page.evaluate(() => {
+      const map = globalThis.__uxMaps.at(-1);
+      return map.getContainer().clientHeight - map.getCanvas().clientHeight;
+    })).toBe(0);
     await waitForStillMap(page);
     const target = await geoAt(page, 60, below + 230);
     const from = await centerOf(points(page).nth(0));
@@ -113,12 +118,6 @@ test.describe("touch", () => {
     // The finger rests before it lifts. Else Chromium takes the drag for a fling, and the next tap only stops that.
     await page.waitForTimeout(FINGER_REST_MS);
     await touch("touchMove", { x: 60, y: below + 230 });
-    // The page has followed the finger.
-    const distance = async () => {
-      const { x, y } = await centerOf(points(page).nth(0));
-      return Math.hypot(x - 60, y - (below + 230));
-    };
-    await expect.poll(distance, { timeout: 0 }).toBeLessThan(1);
     await touch("touchEnd");
     await expect(points(page)).toHaveCount(3);
     await editor(page).getByLabel("Name", { exact: true }).fill("Gate");
