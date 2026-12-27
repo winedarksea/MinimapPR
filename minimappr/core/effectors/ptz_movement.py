@@ -89,6 +89,10 @@ class MovementState:
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     hold_id: str | None = None
     starting_hold_id: str | None = None
+    # Nothing speaks against the hold any more. Until then letting go leaves it a short pulse.
+    hold_has_begun: asyncio.Event = field(default_factory=asyncio.Event)
+    # Let go before it had begun.
+    tapped_hold_id: str | None = None
     hold_renewed_monotonic: float = 0.0
     # A renewal can arrive after the Stop that ended its hold.
     ended_hold_ids: deque[str] = field(default_factory=lambda: deque(maxlen=32))
@@ -141,6 +145,11 @@ class MovementState:
 
     def is_new_hold(self, hold_id: str) -> bool:
         return hold_id != self.hold_id and hold_id not in self.ended_hold_ids
+
+    def is_tap(self, hold_id: str) -> bool:
+        """Its movement was accepted, but the driver still finds out whether the motor may start."""
+        is_current = self.hold_id == hold_id and self.starting_hold_id != hold_id
+        return is_current and self.is_moving and not self.hold_has_begun.is_set()
 
     @property
     def is_moving(self) -> bool:
@@ -251,12 +260,13 @@ class PtzMovementControl:
             return state.task
 
     async def hold(
-        self, state: MovementState, hold_id: str, move_until: Callable[[Callable[[], bool]], Awaitable[ExecutionResult]],
+        self, state: MovementState, hold_id: str, move_until: Callable[..., Awaitable[ExecutionResult]],
         *, on_started: Callable[[], None] | None = None, refusal: Callable[[], str | None] | None = None,
     ) -> ExecutionResult:
         """Start a hold-to-move, or renew it when ``hold_id`` is already moving.
 
-        ``move_until(expired)`` moves until ``expired()`` is true. Returns at once.
+        ``move_until(expired, begins=...)`` moves until ``expired()`` is true, and calls ``begins`` right
+        before it starts the motor. Returns then, or says why the camera does not move.
         """
         if hold_id in state.ended_hold_ids:
             # What ended it while this request was looked up; nothing for a repeat that came later.
@@ -265,7 +275,9 @@ class PtzMovementControl:
         state.hold_renewed_monotonic = time.monotonic()
         if state.hold_id == hold_id and (state.is_moving or state.starting_hold_id == hold_id):
             self._extend_manual_hold(state)
-            return ExecutionResult(status="COMPLETED")
+            if state.starting_hold_id == hold_id:
+                return ExecutionResult(status="COMPLETED")
+            return await self._outcome_of_beginning(state, state.task)
         if state.hold_id == hold_id:
             # It ended by itself: a limit, an error or another command.
             state.ended_hold_ids.append(hold_id)
@@ -280,13 +292,15 @@ class PtzMovementControl:
             now = time.monotonic()
             return (
                 state.hold_id != hold_id
+                or state.tapped_hold_id == hold_id
                 or now - state.hold_renewed_monotonic > self._hold.renewal_limit_seconds
                 or now - started > self._hold.longest_hold_seconds
             )
 
         async def _move() -> ExecutionResult:
-            return await move_until(_expired)
+            return await move_until(_expired, begins=begun.set)
 
+        begun = asyncio.Event()
         previous_hold_id, state.hold_id = state.hold_id, hold_id
         if previous_hold_id is not None:
             state.ended_hold_ids.append(previous_hold_id)
@@ -303,17 +317,42 @@ class PtzMovementControl:
                 state.hold_id = None
             return outcome
         outcome.add_done_callback(_log_hold_failure)
+        state.hold_has_begun = begun
+        return await self._outcome_of_beginning(state, outcome)
+
+    async def _outcome_of_beginning(
+        self, state: MovementState, task: asyncio.Task[ExecutionResult]
+    ) -> ExecutionResult:
+        begun = state.hold_has_begun
+        beginning = asyncio.create_task(begun.wait())
+        try:
+            await asyncio.wait({task, beginning}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            beginning.cancel()
+        if not begun.is_set():
+            return _rejected(_why_it_ended(task))
+        # Nobody could renew it while this answer was awaited.
+        state.hold_renewed_monotonic = time.monotonic()
         return ExecutionResult(status="COMPLETED")
 
     async def stop(
         self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None,
-        wait_for_rest: Callable[..., Awaitable[None]] | None = None,
+        wait_for_rest: Callable[..., Awaitable[None]] | None = None, lets_tap_finish: bool = False,
     ) -> ExecutionResult:
         """Stop now. Skips every queue, lock and interlock.
 
+        ``lets_tap_finish``: letting go of a hold that has not begun yet leaves it its shortest pulse.
+        Anything else that ends the hold ends it at once.
         ``wait_for_rest(since_monotonic=...)`` raises when the motor may turn again after an accepted Stop.
         """
         pressed_monotonic = time.monotonic()
+        if lets_tap_finish and hold_id is not None and state.is_tap(hold_id):
+            tap = state.task
+            state.tapped_hold_id = hold_id
+            state.ended_hold_ids.append(hold_id)
+            await asyncio.wait({tap})
+            if state.task is not tap or state.start_lock.locked():
+                return _rejected("superseded")
         state.end_follow(STOPPED)
         state.stop_count += 1
         state.stop_reason = STOPPED

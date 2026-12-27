@@ -16,6 +16,7 @@ from minimappr.settings_store import (
     config_overrides_path,
     load_overrides,
 )
+from minimappr.core.retention_limits import long_tier_retention_seconds, shorten_too_long_retention
 # --- Field Mode W3-entity ---
 from minimappr.core.entity_reporting_config import (
     EntityReportingConfig,
@@ -2483,6 +2484,7 @@ class Settings:
     config_overrides_path: Path = Path("data/config.yml")
 
     def __post_init__(self) -> None:
+        shorten_too_long_retention(self)
         self.db_path = Path(self.db_path)
         self.snippet_dir = Path(self.snippet_dir)
         self.ingest_spool_dir = Path(self.ingest_spool_dir)
@@ -4691,6 +4693,11 @@ class Settings:
         for key, value in file_overrides.items():
             kwargs[key] = value
             _config_logger.info("Applying persisted config override: %s=%r", key, value)
+        if "retention_detection_metadata_seconds" in file_overrides:
+            kwargs["retention_long_seconds"] = long_tier_retention_seconds(
+                long_seconds=kwargs["retention_long_seconds"],
+                detection_metadata_seconds=kwargs["retention_detection_metadata_seconds"],
+            )
 
         return cls(**kwargs)
 

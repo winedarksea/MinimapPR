@@ -18,7 +18,7 @@ import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, AsyncIterator, Callable, Iterator
 
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewError
@@ -33,6 +33,12 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkPosition,
 )
 from minimappr.core.effectors.reolink_motor_orders import ReolinkMotorOrdersMixin, ReolinkMovementConfig
+from minimappr.core.effectors.upward_move_limit import (
+    POSITION_UNKNOWN,
+    FinishedUpwardMove,
+    UpwardMoveConfig,
+    UpwardMoveLimit,
+)
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -46,6 +52,17 @@ class ReolinkLiveViewConfig:
 
 
 _UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
+
+
+def _rejected(reason: str) -> ExecutionResult:
+    return ExecutionResult(status="REJECTED", failure_class=reason)
+
+
+def _raise_unless_only_unanswered(reading: asyncio.Task[ReolinkPosition]) -> None:
+    """The next one may be answered. A shift of the count ends the move."""
+    error = reading.exception()
+    if error is not None and not isinstance(error, ReolinkCameraError):
+        raise error
 
 
 class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
@@ -64,6 +81,8 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         self._model: str | None = None
         self._armed = False
         self._movement = ReolinkMovementConfig()
+        self._upward = UpwardMoveConfig()
+        self._last_upward_move: FinishedUpwardMove | None = None
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
         self._init_motor_orders()
@@ -266,38 +285,78 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
             )
         return position, jumped
 
-    async def move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
-        """Move while ``expired()`` is false, keeping "up" clear of the flip at the top."""
-        with self._one_count_epoch():
-            return await self._move_until(direction, speed, expired)
+    async def move_until(
+        self,
+        direction: PtzDirection,
+        speed: int,
+        expired: Callable[[], bool],
+        *,
+        begins: Callable[[], None] = lambda: None,
+    ) -> ExecutionResult:
+        """Move while ``expired()`` is false, keeping "up" clear of the flip at the top.
 
-    async def _move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
+        ``begins`` is called when nothing speaks against the move any more, right before its start.
+        """
         refusal = self.movement_refusal()
         if refusal is not None:
             return refusal
-        going_up = direction in _UPWARD
-        at_the_top = ExecutionResult(status="REJECTED", failure_class="target_out_of_range")
-        if going_up and not await self._may_go_up(speed):
-            return at_the_top
-        await self._let_late_stop_finish()
-        try:
-            async with asyncio.timeout(self._movement.hold_start_limit_seconds):
-                await self.start_moving(direction, speed=speed)
-            while not expired():
-                if going_up:
-                    async with asyncio.timeout(self._movement.hold_up_read_limit_seconds):
-                        if not await self._may_go_up(speed):
-                            return at_the_top
-                await asyncio.sleep(self._movement.hold_check_seconds)
-        except TimeoutError:
-            raise ReolinkCameraError("timeout") from None
-        finally:
-            await asyncio.shield(self.stop())
+        with self._one_count_epoch():
+            if direction in _UPWARD:
+                return await self._move_up_until(direction, speed, expired, begins)
+            begins()
+            async with self._turning(direction, speed, start_limit_seconds=self._movement.hold_start_limit_seconds):
+                while not expired():
+                    await asyncio.sleep(self._movement.hold_check_seconds)
         return ExecutionResult(status="COMPLETED")
 
-    async def _may_go_up(self, speed: int) -> bool:
-        reaction_counts = TILT_AXIS.rate(speed) * self._movement.hold_up_reaction_seconds
-        return (await self.position()).tilt_counts + reaction_counts < TILT_AXIS.highest_counts
+    async def _move_up_until(
+        self, direction: PtzDirection, speed: int, expired: Callable[[], bool], begins: Callable[[], None]
+    ) -> ExecutionResult:
+        config = self._upward
+        await self._let_late_stop_finish()
+        try:
+            async with asyncio.timeout(config.first_position_limit_seconds):
+                await self.position()
+        except TimeoutError:
+            return _rejected(POSITION_UNKNOWN)
+        limit = UpwardMoveLimit(self._motor_count, speed=speed, config=config, previous=self._last_upward_move)
+        if (reason := limit.why_not_start()) is not None:
+            return _rejected(reason)
+        begins()
+        reading: asyncio.Task[ReolinkPosition] | None = None
+        start_limit_seconds = min(self._movement.hold_start_limit_seconds, limit.seconds_left())
+        try:
+            async with self._turning(direction, speed, start_limit_seconds=start_limit_seconds):
+                limit.motor_started()
+                try:
+                    while not expired():
+                        if reading is None or reading.done():
+                            if reading is not None:
+                                _raise_unless_only_unanswered(reading)
+                            reading = asyncio.create_task(self.position())
+                        if (reason := limit.why_not_go_on()) is not None:
+                            return _rejected(reason)
+                        # Not for the answer: the limit and the end of the hold do not wait for it.
+                        await asyncio.sleep(self._movement.hold_check_seconds)
+                finally:
+                    if reading is not None:
+                        reading.cancel()
+        finally:
+            self._last_upward_move = limit.finished()
+        return ExecutionResult(status="COMPLETED")
+
+    @contextlib.asynccontextmanager
+    async def _turning(self, direction: PtzDirection, speed: int, *, start_limit_seconds: float) -> AsyncIterator[None]:
+        await self._let_late_stop_finish()
+        try:
+            try:
+                async with asyncio.timeout(start_limit_seconds):
+                    await self.start_moving(direction, speed=speed)
+            except TimeoutError:
+                raise ReolinkCameraError("timeout") from None
+            yield
+        finally:
+            await asyncio.shield(self.stop())
 
     async def center_on_picture_point(self, x_fraction: float, y_fraction: float) -> ExecutionResult:
         refusal = self.movement_refusal()

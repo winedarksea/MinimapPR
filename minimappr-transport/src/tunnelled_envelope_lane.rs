@@ -14,7 +14,7 @@
 //! Field protocol minor, so the tunnel never needs a wire bump of its own.
 
 use minimappr_core::protocol::detection_messages::ClipPayloadChunk;
-use minimappr_core::protocol::NodeId;
+use minimappr_core::protocol::{decode_field_message_frame, NodeId};
 use minimappr_relay_wire::RelayFrameKind;
 
 use crate::clip_chunking::{split_payload_frame_into_chunks, ClipReassemblyProgress};
@@ -75,6 +75,21 @@ pub fn encode_envelope_chunk_plaintext(chunk: &ClipPayloadChunk) -> Vec<u8> {
 /// 1 with a minor version of 128 or more.
 pub(crate) fn is_whole_phone_app_envelope(plaintext: &[u8]) -> bool {
     plaintext.starts_with(&[TAG_WHOLE_ENVELOPE, PHONE_APP_ENVELOPE_FIRST_BYTE])
+}
+
+/// The other way round: whether a peer on the tunnelled lane was sent a
+/// `FieldMessage` frame, that is, by the Field web page. Everything the app
+/// sends is ruled out by its lane tag first, whatever else its bytes may read
+/// as: a chunk carries audio, and a frame begins with the protocol's major
+/// version, so another version would make some chunks look like frames.
+fn is_field_message_frame(plaintext: &[u8]) -> bool {
+    !is_from_the_phone_app(plaintext) && decode_field_message_frame(plaintext).is_ok()
+}
+
+/// A page's frame has the whole-envelope tag as its first byte too (major
+/// version 1), so that tag counts only together with the envelope's own.
+fn is_from_the_phone_app(plaintext: &[u8]) -> bool {
+    plaintext.first() == Some(&TAG_ENVELOPE_CHUNK) || is_whole_phone_app_envelope(plaintext)
 }
 
 /// `authenticated_sender` becomes the chunk's node id (see module notes).
@@ -148,6 +163,10 @@ impl RelayClientSession {
     /// Inbound half: a whole envelope is delivered at once, chunks once the
     /// transfer is complete (duplicates after a resend are ignored).
     pub(crate) fn deliver_tunnelled_plaintext(&mut self, sender: NodeId, plaintext: &[u8], now_milliseconds: u64) {
+        if self.sealed_plaintext_lane() == SealedPlaintextLane::TunnelledEnvelopes && is_field_message_frame(plaintext) {
+            self.push_event(RelayClientEvent::FieldMessagePeerHeard { sender });
+            return;
+        }
         match decode_tunnelled_plaintext(plaintext, sender) {
             Ok(TunnelledPlaintext::WholeEnvelope(envelope)) => {
                 self.push_event(RelayClientEvent::TunnelledEnvelopeReceived { sender, envelope })
@@ -168,6 +187,8 @@ impl RelayClientSession {
 
 #[cfg(test)]
 mod tests {
+    use minimappr_core::protocol::{FieldMessage, FIELD_PROTOCOL_MAJOR_VERSION};
+
     use super::*;
 
     #[test]
@@ -181,6 +202,26 @@ mod tests {
         let chunk = ClipPayloadChunk { request_id: 9, node_id: sender, chunk_index: 2, chunk_count: 5, chunk_bytes: vec![7; 10] };
         let encoded = encode_envelope_chunk_plaintext(&chunk);
         assert_eq!(decode_tunnelled_plaintext(&encoded, sender), Ok(TunnelledPlaintext::EnvelopeChunk(chunk)));
+    }
+
+    /// Holds for any protocol version: only the app's own tags are looked at.
+    #[test]
+    fn nothing_the_phone_app_sends_is_taken_for_a_page() {
+        assert!(is_from_the_phone_app(&encode_whole_envelope_plaintext(&[PHONE_APP_ENVELOPE_FIRST_BYTE, 1, 2])));
+        let chunk = ClipPayloadChunk { request_id: 9, node_id: NodeId(42), chunk_index: 0, chunk_count: 1, chunk_bytes: vec![7; 10] };
+        let page_frame = FieldMessage::ClipPayloadChunk(chunk).encode_frame().unwrap();
+        assert!(is_field_message_frame(&page_frame));
+        // A chunk with the bytes a page's frame would have in major version 2.
+        let mut chunk_like_a_frame = page_frame;
+        chunk_like_a_frame[0] = TAG_ENVELOPE_CHUNK;
+        assert!(is_from_the_phone_app(&chunk_like_a_frame) && !is_field_message_frame(&chunk_like_a_frame));
+    }
+
+    /// Fails on a version bump: the page's frames would then begin with the
+    /// chunk tag, so pages need another mark before the bump can ship.
+    #[test]
+    fn a_page_frame_does_not_begin_with_the_chunk_tag() {
+        assert_ne!(FIELD_PROTOCOL_MAJOR_VERSION.to_le_bytes()[0], TAG_ENVELOPE_CHUNK);
     }
 
     #[test]

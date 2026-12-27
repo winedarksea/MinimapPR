@@ -379,6 +379,13 @@ pub struct ConfigSnapshot {
     pub retention_alert_audio_seconds: f64,
     #[serde(default)]
     pub retention_detection_metadata_seconds: f64,
+    /// Not on the settings page, only said there. `None`: this server does not say.
+    #[serde(default)]
+    pub object_recording_rendered_retention_days: Option<f64>,
+    #[serde(default)]
+    pub object_recording_raw_retention_days: Option<f64>,
+    #[serde(default)]
+    pub calibration_bundle_retention_days: Option<f64>,
     #[serde(default)]
     pub omni_scan_enabled: bool,
     #[serde(default)]

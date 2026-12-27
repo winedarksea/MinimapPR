@@ -1,9 +1,9 @@
-//! The host's side of its join code: answers joiners, notices when wrong
-//! tries have used the code up, and replaces it when the person asks.
+//! The host's side of its join code: answers joiners, notices when the code
+//! has run out or wrong tries have used it up, and replaces it when the person asks.
 
 use std::cell::RefCell;
 
-use leptos::prelude::{GetUntracked, Set, Update};
+use leptos::prelude::{Set, Update, WithUntracked};
 use minimappr_core::protocol::session_messages::JoinCodeKeyExchange;
 use minimappr_core::protocol::SessionId;
 use minimappr_core::session_crypto::{SessionKey, DEFAULT_MAXIMUM_FAILED_CONFIRMATIONS};
@@ -11,9 +11,11 @@ use minimappr_transport::join_code_exchange_over_relay::HostRelayJoinCodeRespond
 use minimappr_transport::web_websocket::{BrowserCryptoRandomSource, RelayFetchClient, WebRelayError};
 use minimappr_transport::{FieldJoinCode, RelayTransportConfig};
 
+use super::browser_bindings::page_clock_milliseconds;
 use super::field_configuration::RELAY_HTTP_BASE_URL;
 use super::field_signals::FieldSignals;
-use super::join_code_state::JoinCodeState;
+use super::join_code_life::{BrowserClocks, JoinCodeLife};
+use super::join_code_state::{JoinCodeEnd, JoinCodeState};
 
 /// The relay's answer for a code it no longer has.
 const HTTP_NOT_FOUND: u16 = 404;
@@ -21,6 +23,19 @@ const HTTP_NOT_FOUND: u16 = 404;
 struct CurrentCode {
     code: FieldJoinCode,
     responder: HostRelayJoinCodeResponder,
+    life: JoinCodeLife,
+}
+
+impl CurrentCode {
+    fn end(&mut self) -> Option<JoinCodeEnd> {
+        if self.responder.is_exhausted() {
+            Some(JoinCodeEnd::TooManyWrongTries)
+        } else if self.life.has_run_out(browser_clocks()) {
+            Some(JoinCodeEnd::RanOut)
+        } else {
+            None
+        }
+    }
 }
 
 pub struct HostJoinCode {
@@ -31,6 +46,10 @@ pub struct HostJoinCode {
     current: RefCell<CurrentCode>,
 }
 
+fn browser_clocks() -> BrowserClocks {
+    BrowserClocks { page_clock_milliseconds: page_clock_milliseconds(), time_of_day_milliseconds: js_sys::Date::now() }
+}
+
 fn new_code(lookup_code: String, session_id: SessionId, random_source: &mut BrowserCryptoRandomSource) -> CurrentCode {
     let code = FieldJoinCode::with_generated_secret(lookup_code, random_source);
     let responder = HostRelayJoinCodeResponder::new(
@@ -39,7 +58,7 @@ fn new_code(lookup_code: String, session_id: SessionId, random_source: &mut Brow
         DEFAULT_MAXIMUM_FAILED_CONFIRMATIONS,
         RelayTransportConfig::default().maximum_pending_join_code_exchanges,
     );
-    CurrentCode { code, responder }
+    CurrentCode { code, responder, life: JoinCodeLife::starting(browser_clocks()) }
 }
 
 impl HostJoinCode {
@@ -56,9 +75,9 @@ impl HostJoinCode {
     }
 
     pub fn show(&self, signals: FieldSignals) {
-        let current = self.current.borrow();
-        // A reconnect must not bring a used-up code back.
-        if !current.responder.is_exhausted() {
+        let mut current = self.current.borrow_mut();
+        // A reconnect must not bring an ended code back.
+        if current.end().is_none() {
             signals.join_code.set(JoinCodeState::Usable(current.code.display_text()));
         }
     }
@@ -79,10 +98,18 @@ impl HostJoinCode {
             signals.group_members.update(|members| members.on_peer_received_session_key(sender_peer_id));
             signals.log_relay(format!("peer {sender_peer_id} joined by code (session key sent sealed)"));
         }
-        if current.responder.is_exhausted() && signals.join_code.get_untracked().usable_code().is_some() {
-            signals.join_code.set(JoinCodeState::UsedUp { renewing: false, renewal_failure: None });
-        }
+        drop(current);
+        self.withdraw_if_ended(signals);
         reply.reply_flight
+    }
+
+    /// Takes the code off the page once nobody can join with it any more.
+    pub fn withdraw_if_ended(&self, signals: FieldSignals) {
+        let is_shown = signals.join_code.with_untracked(|code| code.usable_code().is_some());
+        let end = self.current.borrow_mut().end();
+        if let (true, Some(end)) = (is_shown, end) {
+            signals.join_code.set(JoinCodeState::Ended { end, renewing: false, renewal_failure: None });
+        }
     }
 
     /// The old lookup goes first: while the relay still resolved it, whoever

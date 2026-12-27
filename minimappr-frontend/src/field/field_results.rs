@@ -8,7 +8,7 @@ use super::field_configuration::{LOCAL_DETECTION_FEED_CAPACITY, RECEIVED_DETECTI
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultSource {
     ThisPhone,
-    Peer { peer_id: u32, is_host: bool },
+    Peer { peer_id: u32, is_host: bool, phone_number: usize },
 }
 
 impl ResultSource {
@@ -21,7 +21,7 @@ impl ResultSource {
         }
     }
 
-    fn is_this_phone(self) -> bool {
+    pub fn is_this_phone(self) -> bool {
         self == Self::ThisPhone
     }
 
@@ -30,8 +30,8 @@ impl ResultSource {
     pub fn time_description(self) -> String {
         match self {
             Self::ThisPhone => "heard by this phone at".to_string(),
-            Self::Peer { peer_id, is_host: true } => format!("received from the host (peer {peer_id}) at"),
-            Self::Peer { peer_id, is_host: false } => format!("received from peer {peer_id} at"),
+            Self::Peer { is_host: true, .. } => "received from the host at".to_string(),
+            Self::Peer { is_host: false, phone_number, .. } => format!("received from phone {phone_number} at"),
         }
     }
 }
@@ -96,6 +96,10 @@ impl FieldResultList {
         self.results.iter().filter(|result| result.listening_run < listening_run).cloned().collect()
     }
 
+    pub fn has_received_sounds(&self, listening_run: u32) -> bool {
+        self.results.iter().any(|result| !result.source.is_this_phone() && result.listening_run == listening_run)
+    }
+
     /// Received calls are left out: one that waited in a queue is not new.
     pub fn newest_heard_by_this_phone(&self, listening_run: u32) -> Option<FieldResult> {
         self.results
@@ -109,7 +113,7 @@ impl FieldResultList {
 mod tests {
     use super::*;
 
-    const PEER: ResultSource = ResultSource::Peer { peer_id: 7, is_host: false };
+    const PEER: ResultSource = ResultSource::Peer { peer_id: 7, is_host: false, phone_number: 1 };
 
     fn result(source: ResultSource, listening_run: u32, sequence: u64, unix_milliseconds: f64) -> FieldResult {
         FieldResult {
@@ -147,6 +151,8 @@ mod tests {
         list.insert(result(PEER, 1, 1, 30.0));
         assert_eq!(list.of_run(1).len(), 1);
         assert_eq!(list.newest_heard_by_this_phone(1), None);
+        assert!(list.has_received_sounds(1) && !list.has_received_sounds(2));
+        assert_eq!(PEER.time_description(), "received from phone 1 at");
     }
 
     #[test]

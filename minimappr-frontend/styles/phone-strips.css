@@ -80,12 +80,15 @@
     pointer-events: none;
   }
   .camera-strip:not(.has-hidden-lines) > .camera-strip-all { display: none; }
+  /* The lane for scrolling goes on beside it: it would take the touches just below its edge. */
+  .camera-strip.has-hidden-lines > .camera-strip-all { margin-right: 48px; }
   /* Two rows and the edge of the next one. "Stop all" stays above them. */
   .camera-strip.has-hidden-lines > .camera-strip-lines {
     max-height: 114px;
     overflow-y: auto;
-    /* A press on a button stops its camera at once: a finger scrolls here. */
-    padding-right: 32px;
+    /* A press on a button stops its camera at once: a finger scrolls in the outer 32 px. The other
+       16 px keep the buttons away: Chromium gives them touches that miss them by up to that much. */
+    padding-right: 48px;
     background: linear-gradient(var(--md-sys-color-outline-variant), var(--md-sys-color-outline-variant)) right 13px top / 6px 100% no-repeat;
   }
 }

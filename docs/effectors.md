@@ -61,7 +61,21 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 | Diagonal moves | work (`RightUp`, `LeftDown`); aiming does not use them |
 
 - **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
-  turn. Targets end at 440, fast upward moves stop short, and a held "up" ends early.
+  turn. Targets end at 440 and fast upward moves stop short.
+- **Moving up by a button needs the position**, which this camera tells 0.2 to 1.2 s late. So it is read
+  before each start. If it does not come within 1.5 s, the camera is not moved and the answer is
+  `position_unknown`. While it moves, the driver reckons with the highest tilt that is possible by now and
+  leaves 1 s for the Stop: a hold ends (`near_the_top`) by 420 when slow, 385 at normal speed and 320
+  when fast, and starts only half a second of travel below that. A late answer alone ends nothing. A position
+  older than 2.5 s, or one that lags more than about 1 s behind the ordered move, does (`position_unknown`).
+  The next upward move also reckons with where the last one can have ended, for 3 s and for as long as the
+  camera still tells the place from before it. After a move that the camera accepted, that same place is no
+  position at all: "up" is then refused until the position changes or the camera is moved another way.
+  Limits: `UpwardMoveConfig`.
+  Not seen before the next answer: somebody who moves the camera up with its own app.
+- **Letting go before the start** still gives the shortest pulse, in each direction. A press on Stop, or a
+  newer move, ends it without one. The first answer to a move comes when nothing speaks against the start any
+  more, so a tap that moved nothing says why.
 - **It does not stop by itself.** Every move ends with a Stop. The driver also sends one at
   each connect and repeats an unconfirmed one at the next status poll. If the server is
   killed or the network drops during a move, the camera keeps turning until the server
@@ -94,6 +108,22 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   rest is let go at once. One that cannot be reached all that time may go on turning; the next connection stops it.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
+
+Measured through the server and its pages on the real camera (RLC-823S1, 2026-12-27):
+
+| | Result |
+|---|---|
+| Letting go, or Stop | still after 0.3 to 0.9 s |
+| Tab closed while holding | still after 0.9 s |
+| Browser offline while holding | still after 1.1 s |
+| 8 aims, also across pan zero | within about 0.7 degrees after 3.5 to 6.2 s |
+| Stop during an aim | still after 0.6 to 1.0 s |
+| Stop during Follow | still after 0.6 s, and it stayed so |
+| A repeated Stop after a second person's newer move | answered `superseded`; that move went on |
+| Network between server and camera cut for 9 s while holding | it kept turning and Stop answered `timeout`; still 0.3 s after the network was back |
+| SIGTERM to the server while holding | still after 0.5 s; 1 login, 1 logout |
+| Follow, target crossing at about 5 degrees/s | 19 to 40 degrees behind it |
+| Position reads | median 318 ms, 29 % over 400 ms, longest 1.2 s |
 
 The driver checks at connect, and then every 15 s, whether the camera would move by itself (person tracking,
 patrol, or return to guard) and then refuses to move with `camera_moves_itself:<feature>`.

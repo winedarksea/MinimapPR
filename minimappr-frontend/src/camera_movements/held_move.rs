@@ -16,6 +16,7 @@ const MAX_WAIT_FOR_STOP_MS: f64 = 2_000.0;
 /// The server ends a held move by itself 0.9 s after the last renewal.
 const MAX_RELEASE_ATTEMPTS: u32 = 5;
 const STOP_WITHOUT_ANSWER: &str = "Not moved: the camera has not confirmed the last Stop yet. Press and hold again.";
+const LET_GO_TOO_EARLY: &str = "The camera was still ending its last move. Press again.";
 const STOPPED_MEANWHILE: &str = "The camera was still being stopped. Press and hold again.";
 
 impl CameraMovements {
@@ -44,7 +45,7 @@ impl CameraMovements {
             requests.sent_count
         });
         if !is_held() {
-            return Ok(());
+            return Err(LET_GO_TOO_EARLY.to_string());
         }
         first_request.await?;
         // Let go meanwhile: that was a Stop, and it goes on.

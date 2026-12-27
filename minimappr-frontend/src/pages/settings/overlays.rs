@@ -19,7 +19,7 @@ fn parse_bounds_json(value: &str) -> Result<Vec<Vec<f64>>, String> {
         return Ok(Vec::new());
     }
     let parsed = serde_json::from_str::<Vec<Vec<f64>>>(trimmed)
-        .map_err(|error| format!("Bounds JSON is invalid: {error}"))?;
+        .map_err(|error| format!("The corners on the map are not valid JSON: {error}"))?;
     if parsed.len() != 4 {
         return Err("Bounds must contain four [lat, lon] corners".to_string());
     }
@@ -119,7 +119,7 @@ pub fn OverlaysView() -> impl IntoView {
     };
 
     view! {
-        <div class="page-stub overlays-page">
+        <div class="settings-page overlays-page">
             <div class="rules-header">
                 <div>
                     <h2 style="margin:0">"Map Overlays"</h2>
@@ -182,7 +182,7 @@ pub fn OverlaysView() -> impl IntoView {
                         />
                     </FormRow>
                 </div>
-                <label class="overlay-bounds-label">"Bounds JSON"
+                <label class="overlay-bounds-label">"Corners on the map (JSON list of [latitude, longitude])"
                     <textarea
                         class="settings-field-textarea overlay-bounds-editor"
                         placeholder="[[44.0,-93.0],[44.0,-92.9],[43.9,-92.9],[43.9,-93.0]]"
@@ -357,7 +357,7 @@ fn OverlayCard(overlay: MapOverlay, overlays: RwSignal<Vec<MapOverlay>>) -> impl
                 <FormRow label="Opacity">
                     <NumberField draft=opacity class="settings-field-input" />
                 </FormRow>
-                <label class="overlay-bounds-label">"Bounds"
+                <label class="overlay-bounds-label">"Corners on the map (JSON list of [latitude, longitude])"
                     <textarea
                         class="settings-field-textarea overlay-bounds-editor overlay-bounds-editor--compact"
                         prop:value=move || bounds_text.get()

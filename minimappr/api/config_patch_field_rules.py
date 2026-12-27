@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 
 from minimappr.core.hass.topics import is_valid_topic_level
+from minimappr.core.retention_limits import retention_limit_error
 from minimappr.core.track_association_gate_floor import category_gate_floor_config_from_mapping
 
 LOCALIZATION_ALGORITHMS = {"gcc_phat", "srp_phat", "music", "esprit"}
@@ -42,6 +43,9 @@ HASS_TOPIC_LEVEL_KEYS = {"hass_discovery_prefix", "hass_base_topic", "hass_devic
 
 def config_patch_field_error(key: str, value: object) -> tuple[str | None, object]:
     """Return ``(error message or None, normalised value)`` for one patched key."""
+    too_long = retention_limit_error(key, value)
+    if too_long is not None:
+        return too_long, value
     if key == "trigger_rms" and value <= 0.0:  # type: ignore[operator]
         return "trigger_rms: must be > 0", value
     elif key == "trigger_cooldown_seconds" and value < 0.0:  # type: ignore[operator]

@@ -1,11 +1,7 @@
 /* ═══ Config form ═══════════════════════════════════════════════ */
 .config-notice {
   font-size: var(--md-sys-typescale-label-medium-size);
-  color: var(--mmp-sys-color-on-warn-container);
-  background: var(--mmp-sys-color-warn-container);
-  border: 1px solid color-mix(in srgb, var(--mmp-sys-color-warn) 35%, transparent);
-  padding: 8px 12px;
-  border-radius: var(--md-sys-shape-corner-sm);
+  color: var(--md-sys-color-on-surface-variant);
   margin-bottom: var(--mmp-density-gap-md);
 }
 .config-group {
@@ -91,8 +87,8 @@
   line-height: 1.3;
 }
 .retention-input-wrap { display: flex; align-items: center; gap: 5px; }
+.retention-input-wrap .number-field { width: 8rem; }
 .retention-input-wrap input {
-  width: 5.5rem;
   background: var(--md-sys-color-surface-container-lowest);
   border: 1px solid var(--md-sys-color-outline);
   border-radius: var(--md-sys-shape-corner-xs);
@@ -125,6 +121,15 @@
   grid-template-columns: 1fr 1fr;
   align-items: center;
   gap: var(--mmp-density-gap-sm);
+}
+/* The name to use in config.yml, the API and the documentation. */
+.config-key {
+  display: block;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--md-sys-typescale-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .config-field label,
 .settings-field-row label {
@@ -203,7 +208,8 @@
   .settings-field-row { grid-template-columns: 1fr; }
   .config-field input[type="checkbox"] { justify-self: start; }
   .config-group-footer { align-items: flex-start; flex-wrap: wrap; }
-  .retention-settings { grid-template-columns: 1fr; }
+  .retention-settings,
+  .retention-field { grid-template-columns: 1fr; }
 }
 
 /* ═══ Audio player ══════════════════════════════════════════════ */
@@ -230,12 +236,12 @@ audio:not([controls]) { display: none; }
   color: var(--md-sys-color-on-surface-variant);
   text-align: center;
 }
-.page-stub h2 {
+:is(.page-stub, .settings-page) h2 {
   font-size: var(--md-sys-typescale-headline-small-size);
   color: var(--md-sys-color-on-surface);
   font-weight: 600;
 }
-.page-stub p { max-width: 42rem; font-size: var(--md-sys-typescale-body-medium-size); line-height: 1.6; }
+:is(.page-stub, .settings-page) p { max-width: 42rem; font-size: var(--md-sys-typescale-body-medium-size); line-height: 1.6; }
 
 /* ═══ Subnav (nested layout tabs on Analysis/Settings) ══════════ */
 .subnav {

@@ -78,10 +78,15 @@ async def _delete_batch_and_files(
 
 
 async def _apply_retention_policy(
-    *, settings, storage, config: EvidenceClipConfig, now_ns: int, dry_run: bool, scan: EvidencePolicyScan | None
+    *,
+    policy: EvidenceRetentionPolicy,
+    storage,
+    config: EvidenceClipConfig,
+    now_ns: int,
+    dry_run: bool,
+    scan: EvidencePolicyScan | None,
 ) -> tuple[int, int]:
     """Judged off the event loop and without the write guard, one page at a time."""
-    policy = await asyncio.to_thread(EvidenceRetentionPolicy.load, settings)
     clips_deleted = delete_errors = 0
     last_clip_id = scan.last_clip_id if scan is not None else ""
     rows_left = scan.rows_per_cycle if scan is not None else None
@@ -112,7 +117,8 @@ async def _apply_retention_policy(
 async def run_evidence_clip_retention(
     *, settings, storage, now_ns: int, dry_run: bool, policy_scan: EvidencePolicyScan | None = None
 ) -> dict[str, int]:
-    """Without ``policy_scan`` the policy is asked for every clip."""
+    """Without ``policy_scan`` the policy is asked for every clip. Raises, with nothing deleted, if it cannot be read."""
+    policy = await asyncio.to_thread(EvidenceRetentionPolicy.load, settings)
     config = settings.evidence_clip_config()
     clips_deleted = delete_errors = 0
     for where_sql, params in _expiry_conditions(config, now_ns):
@@ -126,7 +132,7 @@ async def run_evidence_clip_retention(
             if not deleted:
                 break
     policy_deleted, policy_errors = await _apply_retention_policy(
-        settings=settings, storage=storage, config=config, now_ns=now_ns, dry_run=dry_run, scan=policy_scan
+        policy=policy, storage=storage, config=config, now_ns=now_ns, dry_run=dry_run, scan=policy_scan
     )
     clips_deleted += policy_deleted
     delete_errors += policy_errors

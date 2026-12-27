@@ -69,8 +69,8 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
     let linked_call_id = Memo::new(move |_| bird.with(|bird| bird.canonical_detection_id.clone()));
 
     view! {
-        <section class="selected-bird" aria-label="Selected animal">
-            <h3>{move || bird.with(|bird| bird.species_top_label.clone())}</h3>
+        <section class="selected-bird" aria-label="Selected source">
+            <h3 class="stays-in-one-line">{move || bird.with(|bird| bird.species_top_label.clone())}</h3>
             <p class="selected-bird-evidence">
                 {move || view! {
                     <LocationCue evidence=evidence.get() />
@@ -89,7 +89,7 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
                 <dt>"Heard"</dt>
                 <dd>{move || format!("{}×", bird.with(|bird| bird.detection_count + bird.absorbed_detection_count))}</dd>
                 // About the species; a strong match says nothing about the place.
-                <dt>"Species match"</dt>
+                <dt>"Match"</dt>
                 <dd>{move || percent_text(bird.with(|bird| bird.species_top_probability))}</dd>
                 <dt>"Linked call"</dt>
                 <dd>{move || view! { <LinkedCallActions call_id=linked_call_id.get() now_ms /> }}</dd>
@@ -99,7 +99,7 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
                     label=Signal::derive(move || Some(bird.with(|bird| bird.species_top_label.clone())))
                     is_voice=Signal::derive(move || bird.with(|bird| is_voice(Some(&bird.species_top_label), None)))
                 />
-                <CenterOnMapButton map_anchor title="Center the map on where this animal was, or on what heard it" />
+                <CenterOnMapButton map_anchor title="Center the map on where this was, or on what heard it" />
             </ActionRow>
         </section>
     }

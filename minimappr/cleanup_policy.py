@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from minimappr.core.retention_limits import LONGEST_RETENTION_SECONDS, too_long_retention_message
 
 
 # A cleanup context without BirdNET provenance (rows written before the V3
@@ -17,12 +20,28 @@ def _normalize_text(value: str | None) -> str:
     return (value or "").strip().lower()
 
 
-def _optional_int(value: object, *, field_name: str) -> int | None:
+class CleanupPolicyError(ValueError):
+    """The policy file exists but cannot be read or is invalid, so what it protects is unknown."""
+
+
+def _optional_max_age_seconds(value: object, *, field_name: str) -> int | None:
     if value is None:
         return None
     parsed = int(value)
     if parsed < 0:
         raise ValueError(f"{field_name} must be >= 0 when provided")
+    if parsed > LONGEST_RETENTION_SECONDS:
+        raise ValueError(too_long_retention_message(field_name, LONGEST_RETENTION_SECONDS))
+    return parsed
+
+
+def _optional_confidence(value: object, *, field_name: str) -> float | None:
+    if value is None:
+        return None
+    parsed = float(value)
+    # Every comparison with NaN is false: such a rule would match any confidence.
+    if not math.isfinite(parsed):
+        raise ValueError(f"{field_name} must be a number")
     return parsed
 
 
@@ -58,13 +77,14 @@ class CleanupDefaults:
         default_snippet_max_age_seconds: int,
         default_artifact_max_age_seconds: int,
     ) -> "CleanupDefaults":
+        def max_age_seconds(field_name: str, default_seconds: int) -> int:
+            stated = payload.get(field_name, payload.get(f"default_{field_name}"))
+            parsed = _optional_max_age_seconds(stated, field_name=field_name)
+            return default_seconds if parsed is None else parsed
+
         return cls(
-            snippet_max_age_seconds=int(
-                payload.get("snippet_max_age_seconds", payload.get("default_snippet_max_age_seconds", default_snippet_max_age_seconds))
-            ),
-            artifact_max_age_seconds=int(
-                payload.get("artifact_max_age_seconds", payload.get("default_artifact_max_age_seconds", default_artifact_max_age_seconds))
-            ),
+            snippet_max_age_seconds=max_age_seconds("snippet_max_age_seconds", default_snippet_max_age_seconds),
+            artifact_max_age_seconds=max_age_seconds("artifact_max_age_seconds", default_artifact_max_age_seconds),
         )
 
 
@@ -111,8 +131,8 @@ class RetentionMatchCriteria:
             retention_tier=payload.get("retention_tier"),
             trigger_source=payload.get("trigger_source"),
             review_state=payload.get("review_state"),
-            confidence_min=float(payload["confidence_min"]) if payload.get("confidence_min") is not None else None,
-            confidence_max=float(payload["confidence_max"]) if payload.get("confidence_max") is not None else None,
+            confidence_min=_optional_confidence(payload.get("confidence_min"), field_name="confidence_min"),
+            confidence_max=_optional_confidence(payload.get("confidence_max"), field_name="confidence_max"),
             birdnet_model_version=(
                 str(payload["birdnet_model_version"]) if payload.get("birdnet_model_version") is not None else None
             ),
@@ -163,11 +183,19 @@ class RetentionActions:
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "RetentionActions":
         return cls(
-            snippet_max_age_seconds=_optional_int(payload.get("snippet_max_age_seconds"), field_name="snippet_max_age_seconds"),
-            artifact_max_age_seconds=_optional_int(payload.get("artifact_max_age_seconds"), field_name="artifact_max_age_seconds"),
+            snippet_max_age_seconds=_optional_max_age_seconds(payload.get("snippet_max_age_seconds"), field_name="snippet_max_age_seconds"),
+            artifact_max_age_seconds=_optional_max_age_seconds(payload.get("artifact_max_age_seconds"), field_name="artifact_max_age_seconds"),
             keep_snippets=_optional_bool(payload.get("keep_snippets")),
             keep_artifacts=_optional_bool(payload.get("keep_artifacts")),
         )
+
+    def limits_file(self, max_age_field: str) -> bool:
+        keep = self.keep_snippets if max_age_field == "snippet_max_age_seconds" else self.keep_artifacts
+        return keep is not None or getattr(self, max_age_field) is not None
+
+    @property
+    def limits_any_file(self) -> bool:
+        return self.limits_file("snippet_max_age_seconds") or self.limits_file("artifact_max_age_seconds")
 
 
 @dataclass(slots=True)
@@ -176,6 +204,8 @@ class RetentionRule:
     priority: int = 0
     match: RetentionMatchCriteria = field(default_factory=RetentionMatchCriteria)
     actions: RetentionActions = field(default_factory=RetentionActions)
+    # From the policy file, not one of the server's own defaults.
+    is_set_by_operator: bool = False
 
     def __post_init__(self) -> None:
         self.rule_id = self.rule_id.strip()
@@ -273,7 +303,9 @@ class CleanupPolicy:
         default_snippet_max_age_seconds: int,
         default_artifact_max_age_seconds: int,
     ) -> "CleanupPolicy":
-        if not path.exists():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return cls(
                 version=1,
                 defaults=CleanupDefaults(
@@ -281,14 +313,20 @@ class CleanupPolicy:
                     artifact_max_age_seconds=default_artifact_max_age_seconds,
                 ),
             )
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError(f"Cleanup policy at {path} must be a JSON object")
-        return cls.from_dict(
-            payload,
-            default_snippet_max_age_seconds=default_snippet_max_age_seconds,
-            default_artifact_max_age_seconds=default_artifact_max_age_seconds,
-        )
+        except (OSError, UnicodeDecodeError) as error:
+            raise CleanupPolicyError(f"{path} cannot be read: {error}") from error
+        try:
+            payload = json.loads(text)
+            if not isinstance(payload, dict):
+                raise ValueError("it must be a JSON object")
+            return cls.from_dict(
+                payload,
+                default_snippet_max_age_seconds=default_snippet_max_age_seconds,
+                default_artifact_max_age_seconds=default_artifact_max_age_seconds,
+            )
+        # A list or text where a number belongs, or an endless number.
+        except (ValueError, TypeError, OverflowError, AttributeError) as error:
+            raise CleanupPolicyError(f"{path} is not a valid retention policy: {error}") from error
 
     def matching_rules(self, context: dict[str, Any]) -> list[RetentionRule]:
         return [rule for rule in self.rules if rule.match.matches(context)]
@@ -313,6 +351,19 @@ class CleanupPolicy:
             snippet_max_age_seconds=None if keep_snippets else snippet_max_age_seconds,
             artifact_max_age_seconds=None if keep_artifacts else artifact_max_age_seconds,
         )
+
+    @property
+    def operator_may_keep_files(self) -> bool:
+        return any(rule.is_set_by_operator and rule.actions.limits_any_file for rule in self.rules)
+
+    def operator_keeps_file(self, context: dict[str, Any], *, max_age_field: str, age_seconds: float) -> bool:
+        """Whether a rule of the policy file still keeps a file whose row has reached its own age limit."""
+        if not any(
+            rule.is_set_by_operator and rule.actions.limits_file(max_age_field) for rule in self.matching_rules(context)
+        ):
+            return False
+        max_age_seconds = getattr(self.resolve_for_context(context), max_age_field)
+        return max_age_seconds is None or age_seconds < max_age_seconds
 
     def snippet_max_age_seconds_for_label(self, label: str | None) -> int | None:
         return self.resolve_for_context({"label": label}).snippet_max_age_seconds

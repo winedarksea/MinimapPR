@@ -38,6 +38,10 @@ impl NumberRules {
         Self { above: Some(limit), ..self }
     }
 
+    pub const fn at_most(self, limit: f64) -> Self {
+        Self { at_most: Some(limit), ..self }
+    }
+
     pub const fn between(self, low: f64, high: f64) -> Self {
         Self { at_least: Some(low), at_most: Some(high), ..self }
     }
@@ -149,6 +153,9 @@ mod tests {
         assert_eq!(latitude.parse("90.1").unwrap_err(), "must be between -90 and 90");
         assert_eq!(NumberRules::required().above(0.0).parse("0").unwrap_err(), "must be more than 0");
         assert_eq!(NumberRules::required().at_least(0.0).parse("-1").unwrap_err(), "must be 0 or more");
+        let days = NumberRules::required().above(0.0).at_most(36_500.0);
+        assert_eq!(days.parse("36500"), Ok(Some(36_500.0)));
+        assert_eq!(days.parse("99999999").unwrap_err(), "must be more than 0 and at most 36500");
         let port = NumberRules::required().whole().between(1.0, 65_535.0);
         assert_eq!(port.parse("1883"), Ok(Some(1883.0)));
         assert_eq!(port.parse("80.5").unwrap_err(), "must be a whole number");

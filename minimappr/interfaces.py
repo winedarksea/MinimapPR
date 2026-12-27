@@ -445,8 +445,10 @@ class StorageBackend(Protocol):
         now_ns: int,
         tier_ttls_seconds: dict[str, int],
         operational_ttls_seconds: dict[str, int] | None = None,
+        policy: CleanupPolicy | None = None,
+        held_back_rows: frozenset[str] = frozenset(),
         dry_run: bool = False,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         ...
 
     async def run_sqlite_maintenance(self) -> dict[str, int]:

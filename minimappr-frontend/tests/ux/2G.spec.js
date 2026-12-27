@@ -209,9 +209,9 @@ test("the camera panel shows whom it follows, with Stop, and afterwards why it e
   api.override("GET /api/v1/nodes/:id/safety", { status: 503, json: { detail: "Not part of this test" } });
   await open("/settings/nodes/cam-1");
   const state = page.locator(".ptz-follow-state");
-  await expect(state).toContainText(/Following Coyote, until \d+:\d\d:\d\d [AP]M at the latest\./);
+  await expect(state).toContainText(/Following Coyote, until 10:04:30 −05:00 at the latest\./);
   await state.getByRole("button", { name: "Stop following" }).click();
-  await expect(state).toContainText(/Follow of Coyote ended at \d+:\d\d:\d\d [AP]M\. The camera was stopped\./);
+  await expect(state).toContainText(/Follow of Coyote ended at \d\d:\d\d:\d\d −05:00\. The camera was stopped\./);
   await expect(state.getByRole("button")).toHaveCount(0);
   expect(api.requestsTo(STOP)[0].params.id).toBe("cam-1");
 

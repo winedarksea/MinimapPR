@@ -156,6 +156,7 @@ class SessionServiceRun(
             put("run_id", runner.parameters.runId)
             put("transport_endpoint", session.transportEndpoint)
             put("connected_peers", session.transport.connectedPeerCount)
+            put("connected_browsers", session.transport.connectedBrowserCount)
             put("envelopes_sent", session.transport.envelopesSent)
             put("envelopes_received", session.transport.envelopesReceived)
             put("envelopes_dropped", session.transport.envelopesDroppedQueueFull + session.transport.envelopesDroppedUnknownRecipient)

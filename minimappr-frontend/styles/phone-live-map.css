@@ -138,8 +138,69 @@
     flex: 0 1 auto;
     min-height: 120px;
     max-height: 45%;
+    position: relative;
     border-width: 2px 0 0;
     border-radius: 0;
+  }
+  /* In a list opened for something else: one line, all of which opens it (`inspector/one_line.rs`). */
+  .cop-workspace:is([data-live-map-panel="alerts"], [data-live-map-panel="nodes"]) .selected-item-details {
+    display: inline-flex;
+    margin-left: auto;
+  }
+  .selected-item.is-one-line {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--mmp-density-gap-sm);
+    min-height: 0;
+    padding-inline: var(--mmp-density-pad-panel) var(--mmp-density-gap-xs);
+  }
+  .is-one-line > .selected-item-header { display: contents; }
+  /* The name has the room first. */
+  .is-one-line .selected-item-kind {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .is-one-line > .selected-item-body {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0;
+    white-space: nowrap;
+  }
+  /* By name: what a new kind of item adds shows until it is listed here, instead of leaving no name. */
+  .is-one-line .selected-item-body :is(
+    .feed-notice, .selected-item-facts, .selected-item-warning, .selected-item-message:not(.stays-in-one-line), .selected-item-place,
+    .selected-item-actions, .selected-item-technical, .selected-bird-evidence, .compact-detail
+  ) { display: none; }
+  .is-one-line .selected-bird {
+    min-width: 0;
+    padding: 0;
+  }
+  .is-one-line :is(.selected-item-name, .stays-in-one-line) {
+    overflow: hidden;
+    margin: 0;
+    font-size: var(--md-sys-typescale-body-medium-size);
+    text-overflow: ellipsis;
+  }
+  .is-one-line .selected-item-not-updating {
+    display: inline-flex;
+    flex: none;
+    order: 1;
+    color: var(--mmp-sys-color-warn);
+  }
+  .is-one-line .topbar-iconbtn {
+    flex: none;
+    order: 1;
+  }
+  .is-one-line .selected-item-details::after {
+    content: "";
+    position: absolute;
+    /* Up to Close. */
+    inset: 0 52px 0 0;
   }
 
   /* The buttons stand beside each other: a column would hide a low map. */
@@ -199,6 +260,16 @@
   .map-context-close,
   .map-context-actions button,
   .map-context-effector-list button { min-width: 44px; min-height: 44px; }
+}
+
+/* No room for the kind beside a name of two words: for screen readers only. */
+@media (max-width: 819.98px) and (max-width: 359.98px) {
+  .is-one-line .selected-item-kind {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
 }
 
 /* What moves takes room from the details of the selected item: its buttons would hide all facts. */
@@ -263,6 +334,7 @@
   }
   /* What is scrolled to stops above it. */
   .cop-workspace:has(.selected-item) { scroll-padding-bottom: 50%; }
+  .cop-workspace:has(.selected-item.is-one-line) { scroll-padding-bottom: 50px; }
   .cop-workspace[data-live-map-panel="map"] .selected-item { max-height: 40%; }
   .map-context-menu {
     order: 8;

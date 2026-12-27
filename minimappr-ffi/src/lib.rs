@@ -54,6 +54,7 @@ pub mod protocol_frames;
 pub mod reportable_sound_category_ffi;
 pub mod relay_http_bodies;
 pub mod relay_link;
+mod relay_link_browser_peers;
 mod relay_link_join_code;
 pub mod relay_link_types;
 pub mod session_label_names;
