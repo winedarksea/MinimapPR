@@ -755,6 +755,19 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 7. At 820 px and wider, 1440 and 1920 px look as before this package (screenshots compared). Rotating or resizing across the limit does not lose saved dock widths.
 8. In Review at 390 × 420 (a phone with its keyboard open) the focused field and the decision buttons can be scrolled into view and are not covered.
 
+**What it provides.** A phone is a window under 820 px: `@media (max-width: 819.98px)`, only in `styles/phone.css` (the frame of every page),
+`phone-live-map.css` and `phone-pages.css` (Review, Analysis), which come last. A test compares the limit with `dock_widths.rs`.
+All panels stay in the page; `data-live-map-panel` on `.cop-workspace` says which one the phone styles show.
+
+| Module (`src/`) | Use |
+|---|---|
+| `workspace/live_map_panels.rs` | `use_shown_live_map_panel().show(LiveMapPanel::Map)`: call it where something on the map, or in a list, is to be seen next. Wider windows ignore it. |
+| `workspace/panel_switcher.rs` | The bar at the bottom of `/cop`. The strips with Stop lie above it, and both take room of their own below the page. |
+| `map/map_point_button.rs` | "Map point", then a tap: the menu that a right click opens. |
+
+In a spec: `showPanel(page, "Alerts")` from `tests/ux/support/live-map-panels.js` before using a panel; it does nothing in a wide window.
+At exactly 820 px the older layout with the centre over the docks remains, because condition 7 asks for no change there.
+
 ## Wave 4
 
 ### 4 · Field wording and buttons · after 2F

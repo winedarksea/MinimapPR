@@ -1,5 +1,6 @@
 // What the specs about zones share: the zones pane, the outline editor and a server that keeps zones.
 const { expect } = require("./harness");
+const { showPanel } = require("./live-map-panels");
 
 const PUT_ZONE = "PUT /api/v1/zones/:id";
 const DELETE_ZONE = "DELETE /api/v1/zones/:id";
@@ -37,6 +38,7 @@ function serveZones(api, scene, usage = {}) {
 const zoneRow = (page, name) => zonesSection(page).locator("details").filter({ has: page.getByText(name, { exact: true }) });
 
 async function openZones(page) {
+  await showPanel(page, "Birds & calls");
   const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
   await expect(heading).toContainText(/\d|None/);
   if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();

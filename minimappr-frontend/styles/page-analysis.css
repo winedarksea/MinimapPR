@@ -273,45 +273,6 @@
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--md-sys-color-outline); background-clip: content-box; }
 
-/* ═══ Responsive ═══════════════════════════════════════════════ */
-@media (max-width: 1080px) {
-  .main-grid {
-    grid-template-columns: 1fr minmax(340px, 1.1fr);
-    grid-template-rows: auto 1fr;
-  }
-  .main-grid .panel:first-child {
-    grid-column: 1 / -1;
-    max-height: 220px;
-  }
-}
-
-@media (max-width: 760px) {
-  .main-grid {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto 1fr;
-  }
-  .main-grid .panel:first-child { max-height: 200px; }
-  .leaflet-container-wrap { min-height: 200px; }
-  .topbar-nav a { padding: 6px 10px; font-size: var(--md-sys-typescale-label-medium-size); }
-  .topbar-clock { display: none; }
-  .topbar-toggle-label { display: none; }
-  .map-overlay-stack {
-    position: static;
-    padding: var(--mmp-density-gap-sm);
-  }
-  .map-overlay-top-left,
-  .map-overlay-bottom-right {
-    top: auto;
-    right: auto;
-    bottom: auto;
-    left: auto;
-  }
-  .map-floating-panel {
-    max-width: none;
-    width: 100%;
-  }
-}
-
 /* The hour that occurs twice when the clock goes back */
 .hour-offset {
   display: block;

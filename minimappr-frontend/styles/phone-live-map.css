@@ -1,0 +1,196 @@
+/* ═══ Phones: one panel of the live map at a time ═══════════════
+   The parts of both docks and of the centre become rows of one column; `data-live-map-panel`
+   (`workspace/live_map_panels.rs`) says which of them show. Status and warnings always do. */
+.map-point-button { display: none; }
+
+/* A tap goes to the place, not to what stands there. */
+.map-point-picking .maplibregl-marker { pointer-events: none; }
+.map-point-picking .maplibregl-canvas { cursor: crosshair; }
+
+@media (max-width: 819.98px) {
+  .cop-workspace {
+    display: flex;
+    flex-direction: column;
+    /* Only a very low window needs it: the parts below have least heights. */
+    overflow: hidden auto;
+  }
+  .workspace-center,
+  .workspace-dock,
+  .cop-workspace:has(.zone-editor) .workspace-dock { display: contents; }
+  .workspace-dock-resize { display: none; }
+
+  .workspace-center > .workspace-status-ribbon {
+    order: 1;
+    /* Where even the least heights do not fit, the rest scrolls below the status. */
+    position: sticky;
+    top: 0;
+    flex: none;
+    justify-content: flex-start;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: var(--md-sys-color-surface-container-low);
+    box-shadow: none;
+  }
+  .map-warnings {
+    order: 2;
+    position: sticky;
+    top: 0;
+    z-index: calc(var(--mmp-z-toolbar) + 1);
+    flex: none;
+    gap: 0;
+    width: 100%;
+    max-height: 30dvh;
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  .map-warning {
+    border-width: 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .zone-editor {
+    order: 3;
+    flex: none;
+    width: 100%;
+    max-height: 50%;
+    padding-bottom: 0;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+  /* Save and Cancel stay in view while the fields scroll behind them. */
+  .zone-editor-actions {
+    position: sticky;
+    bottom: 0;
+    padding-block: 6px;
+    background: var(--md-sys-color-surface-container);
+  }
+  .cop-workspace:has(.zone-editor) .map-point-button { display: none; }
+
+  .cop-workspace-map {
+    order: 4;
+    position: relative;
+    /* Its buttons have high layers of their own; the warnings stay above them all. */
+    isolation: isolate;
+    flex: 1 0 160px;
+  }
+  /* Not `display: none`: without a size the map would lose its place. */
+  .cop-workspace:not([data-live-map-panel="map"]) .cop-workspace-map {
+    position: absolute;
+    visibility: hidden;
+  }
+  /* MapLibre shows its notice of the map's source again by a rule of its own. */
+  .cop-workspace:not([data-live-map-panel="map"]) .cop-workspace-map * { visibility: hidden !important; }
+  .cop-workspace:not([data-live-map-panel="map"]) .zone-editor,
+  .cop-workspace:not([data-live-map-panel="birds-and-calls"]) :is(.heard-nearby-tray, .workspace-dock-right > .workspace-dock-sections),
+  .cop-workspace:not([data-live-map-panel="alerts"]) .workspace-dock-right > .workspace-drawer,
+  .cop-workspace:not([data-live-map-panel="nodes"]) .workspace-dock-left > .workspace-dock-sections { display: none; }
+
+  .workspace-center > .heard-nearby-tray {
+    order: 5;
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 44px;
+    max-height: 30%;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: var(--md-sys-color-surface-container-low);
+    box-shadow: none;
+  }
+  /* Hidden above the map while drawing; here it is in nobody's way. */
+  .cop-workspace[data-live-map-panel="birds-and-calls"]:has(.zone-editor) .heard-nearby-tray { display: flex; }
+  .heard-nearby-header { flex: none; min-height: 44px; }
+  .heard-nearby-list { max-height: none; }
+  .heard-nearby-row { min-height: 44px; }
+
+  /* The list scrolls as one, not each section in itself. */
+  .workspace-dock-right > .workspace-dock-sections,
+  .workspace-dock-left > .workspace-dock-sections {
+    order: 6;
+    flex: 1 1 0;
+    min-height: 140px;
+    padding: var(--mmp-density-gap-sm);
+    pointer-events: auto;
+  }
+  .workspace-dock-sections > .workspace-drawer {
+    flex: none;
+    min-height: 0;
+  }
+  .workspace-dock-sections > .workspace-drawer .workspace-drawer-body { overflow-y: visible; }
+  .workspace-dock-sections .workspace-drawer-summary { max-height: none; }
+  .workspace-dock-right > .workspace-drawer {
+    order: 6;
+    flex: 1 1 0;
+    min-height: 140px;
+    margin: var(--mmp-density-gap-sm);
+  }
+  .workspace-drawer-header { min-height: 44px; }
+  .compact-row > summary { min-height: 44px; }
+  .node-health-name { min-height: 44px; }
+
+  .selected-item {
+    order: 7;
+    flex: 0 1 auto;
+    min-height: 120px;
+    max-height: 45%;
+    border-width: 2px 0 0;
+    border-radius: 0;
+  }
+
+  .map-overlay-stack.map-overlay-bottom-left {
+    left: var(--mmp-density-gap-sm);
+    /* Above the notice of the map's source. */
+    bottom: 44px;
+    max-height: calc(100% - 52px);
+  }
+  .map-toolbar-toggle { min-height: 44px; }
+  .map-point-button { display: flex; }
+  .map-point-button[aria-pressed="true"] {
+    border-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-primary);
+  }
+  .map-floating-panel,
+  .workspace-map-controls { overflow-y: auto; }
+  .map-control-toggle { min-height: 44px; }
+  .map-control-segments .btn-sm { min-height: 44px; min-width: 44px; }
+
+  /* At the foot of the map instead of at the point, where it would leave the window. */
+  .map-context-menu {
+    top: auto !important;
+    bottom: var(--mmp-density-gap-sm);
+    left: var(--mmp-density-gap-sm) !important;
+    right: var(--mmp-density-gap-sm);
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+  .map-context-close,
+  .map-context-actions button,
+  .map-context-effector-list button { min-width: 44px; min-height: 44px; }
+}
+
+/* Small phones: the details of the selected item go before what can be had again by closing it. */
+@media (max-width: 819.98px) and (max-height: 700px) {
+  .cop-workspace:has(.selected-item) .heard-nearby-tray:not(:has(.cop-row-selected)) { display: none; }
+  /* Three rows of buttons would hide all facts above them. */
+  .selected-item-body > .selected-item-actions { position: static; }
+  /* Beside each other: a column would reach over the notice of the map's source. */
+  .map-overlay-stack.map-overlay-bottom-left:not(:has(.map-floating-panel, .workspace-map-controls)) {
+    flex-flow: row wrap;
+    align-items: end;
+  }
+}
+
+/* A phone on its side, or with the keyboard open. */
+@media (max-width: 819.98px) and (max-height: 560px) {
+  .workspace-center > .workspace-status-ribbon { max-width: none; }
+  .map-warnings {
+    top: 34px;
+    max-height: 64px;
+  }
+  .workspace-dock-right > .workspace-dock-sections,
+  .workspace-dock-left > .workspace-dock-sections,
+  .workspace-dock-right > .workspace-drawer { min-height: 90px; }
+  .selected-item { max-height: 55%; }
+}

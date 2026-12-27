@@ -1,5 +1,6 @@
 // Package 2C: what a person can do with an alert, and what became of it.
 const { expect, test } = require("./support/harness");
+const { showPanel } = require("./support/live-map-panels");
 const { SCENE_NOW_NS, secondsAgoNs } = require("./support/scene");
 
 const card = (page, id) => page.locator(`#cop-alert-${id}`);
@@ -199,11 +200,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await open("/cop");
       const alert = card(page, "alert-open");
       await expect(alert).toBeAttached();
-      // At phone width other panels lie over the card; that is not what is tested here.
-      await actionsButton(alert).evaluate((button) => button.click());
-      await panelOf(alert).getByRole("button", { name: /^Point to where/ }).evaluate((button) => button.click());
+      await showPanel(page, "Alerts");
+      await actionsButton(alert).click();
+      await panelOf(alert).getByRole("button", { name: /^Point to where/ }).click();
       await expect(stopButton(page)).toBeInViewport({ ratio: 1 });
-      await alert.getByRole("button", { name: "Ack" }).evaluate((button) => button.click());
+      await alert.getByRole("button", { name: "Ack" }).click();
       await expect(alert).toHaveCount(0);
       await expect(stopButton(page)).toBeInViewport({ ratio: 1 });
       scene.alerts.splice(0);

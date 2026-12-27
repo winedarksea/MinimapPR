@@ -15,6 +15,7 @@
   let _copHighlightData = { type: "FeatureCollection", features: [] };
   let _activeTheme = "dark";
   let _zoneDraft = null;
+  let _isPickingMapPoint = false;
   let _zoneDraftData = { type: "FeatureCollection", features: [] };
 
   const _markers = {};
@@ -305,7 +306,8 @@
     if (!container || typeof ResizeObserver === "undefined") return;
     disconnectResizeObserver();
     _resizeObserver = new ResizeObserver(function () {
-      if (_map) _map.resize();
+      if (!_map) return;
+      _map.resize();
     });
     _resizeObserver.observe(container);
   }
@@ -480,12 +482,26 @@
     _map.on("style.load", showCopHighlight);
     _map.on("style.load", showZoneDraftOnMap);
     installCallAndBirdPointerHandlers(_map);
-    _map.on("contextmenu", function (event) {
-      if (_contextMenuCallback && !_zoneDraft) {
-        _contextMenuCallback(event.lngLat.lat, event.lngLat.lng, event.point.x, event.point.y, []);
-      }
-    });
+    _map.on("contextmenu", openMapPointMenu);
+    _map.on("resize", aimAgainAtPanGoal);
+    showMapPointPicking();
     observeMapContainer(container);
+  }
+
+  function openMapPointMenu(event) {
+    if (_contextMenuCallback && !_zoneDraft) {
+      _contextMenuCallback(event.lngLat.lat, event.lngLat.lng, event.point.x, event.point.y, []);
+    }
+  }
+
+  // For fingers, which have no right button: the next tap opens the menu of its place.
+  function setMapPointPicking(isPicking) {
+    _isPickingMapPoint = Boolean(isPicking);
+    showMapPointPicking();
+  }
+
+  function showMapPointPicking() {
+    if (_map) _map.getContainer().classList.toggle("map-point-picking", _isPickingMapPoint);
   }
 
   function resize() {
@@ -562,7 +578,7 @@
 
   function emitSelection(kind, id) {
     // While an outline is drawn, a click on the map places a point and nothing else.
-    if (_selectionCallback && !_zoneDraft) _selectionCallback(kind, id);
+    if (_selectionCallback && !_zoneDraft && !_isPickingMapPoint) _selectionCallback(kind, id);
   }
 
   function setMarker(key, marker, kind, id, timestampNs, status) {
@@ -834,6 +850,10 @@
   // the pointer in turn, and the last, not the topmost, would win.
   function installCallAndBirdPointerHandlers(map) {
     map.on("click", function (event) {
+      if (_isPickingMapPoint) {
+        openMapPointMenu(event);
+        return;
+      }
       const item = callOrBirdAt(map, event.point);
       if (item) emitSelection(item.kind, item.id);
     });
@@ -965,9 +985,22 @@
     delete _zones[zoneId];
   }
 
+  // Where a movement goes, until it ends. It aims at the middle that the map had when it began;
+  // the details of an item chosen on a phone take room from the map just then.
+  let _panGoal = null;
+
   function panTo(lat, lon) {
     const map = ensureMap();
-    if (map) map.panTo([lon, lat], { duration: 500 });
+    if (!map) return;
+    // Ends the movement before it, and with that its goal.
+    map.panTo([lon, lat], { duration: 500 });
+    _panGoal = { lat, lon };
+    map.once("moveend", function () { _panGoal = null; });
+  }
+
+  // On the map's own event: MapLibre also resizes by itself, before our observer does.
+  function aimAgainAtPanGoal() {
+    if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
   }
 
   function flyTo(lat, lon, zoom) {
@@ -1520,7 +1553,7 @@
     init, disposeCopMap, resize, invalidateMapSize: resize, panTo, flyTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
-    setContextMenuCallback,
+    setContextMenuCallback, setMapPointPicking,
     setNodeMarker, removeNodeMarker, setNodeHeardOnlyChip, removeNodeHeardOnlyChip, pulseNodeHeardOnlyChip,
     setDetectionLayerData, setBirdEntities,
     setTrackMarker, setTrackVelocityVector, removeTrack, pulseTrackMarker,

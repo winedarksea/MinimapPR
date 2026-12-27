@@ -7,7 +7,8 @@ use leptos::prelude::*;
 
 /// Beside and between the docks: four times the widest `--mmp-density-gap-md`.
 const DOCK_MARGINS_PX: f64 = 48.0;
-/// The breakpoint of `workspace-docks.css` below which the centre lies above the docks.
+/// Up to this width the centre lies above the docks (`workspace-docks.css`). A narrower window
+/// is a phone and shows one panel instead (`phone*.css`); the choices then wait for a wider one.
 const CENTER_ABOVE_DOCKS_MAX_WINDOW_PX: f64 = 820.0;
 const DOCK_MARGINS_BELOW_CENTER_PX: f64 = 32.0;
 
@@ -114,6 +115,20 @@ mod tests {
             assert!(window_px - left_px - right_px - DOCK_MARGINS_PX >= MIN_CENTER_WIDTH_PX, "{window_px}");
         }
         assert_eq!(shown(520.0, 520.0, 1920.0), (520.0, 520.0));
+    }
+
+    #[test]
+    fn the_phone_styles_begin_right_below_the_narrowest_window_with_docks() {
+        let phone_limit = format!("(max-width: {}px)", CENTER_ABOVE_DOCKS_MAX_WINDOW_PX - 0.02);
+        for styles in [
+            include_str!("../../styles/phone.css"),
+            include_str!("../../styles/phone-live-map.css"),
+            include_str!("../../styles/phone-pages.css"),
+        ] {
+            let conditions: Vec<&str> = styles.lines().filter(|line| line.starts_with("@media")).collect();
+            assert!(!conditions.is_empty());
+            assert!(conditions.iter().all(|condition| condition.contains(&phone_limit)), "{conditions:?}");
+        }
     }
 
     #[test]
