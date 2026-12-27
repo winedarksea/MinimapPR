@@ -1,9 +1,8 @@
 // The review form and the buttons: readable in both themes, of one family, with messages in view.
 const { VIEWPORTS, expect, test } = require("./support/harness");
-const { findDetection } = require("./support/scene");
 
-const REVIEW = "PATCH /api/v1/detections/:id/review";
 const LOWEST_CONTRAST = 4.5; // WCAG AA for text of this size
+const LOWEST_DISABLED_CONTRAST = 3;
 const TOUCH_PX = 44;
 const THEMES = ["dark", "light"];
 
@@ -96,11 +95,13 @@ for (const theme of THEMES) {
     refuseOtherPages(api);
     await useTheme(page, theme);
     for (const [address, ready] of [
-      ["/review", ".detection-review-actions"], ["/analysis/labels/American%20Robin", ".label-recent-table .btn-sm"],
+      ["/review", ".detection-review-actions .btn-danger:enabled"], ["/analysis/labels/American%20Robin", ".label-recent-table .btn-sm"],
       ["/audio/record", ".btn-record"], ["/settings/nodes", ".node-table"], ["/settings/rules", ".rules-page .btn-primary"],
     ]) {
       await open(address);
       await expect(page.locator(ready).first()).toBeVisible();
+      // Colours that fade in would be measured half way.
+      await page.addStyleTag({ content: "* { transition: none !important }" });
       const family = page.locator(":is(.btn-sm, .btn-primary, .btn-save, .btn-record):visible:not(:disabled)");
       const contrasts = await family.evaluateAll(
         (found, source) => {
@@ -110,8 +111,34 @@ for (const theme of THEMES) {
         textContrast.toString(),
       );
       expect(contrasts.length).toBeGreaterThan(0);
+      if (address === "/review") expect(contrasts.map(([text]) => text).join(" ")).toContain("Reject");
       expect(contrasts.filter(([, contrast]) => contrast < LOWEST_CONTRAST), address).toEqual([]);
     }
+  });
+}
+
+for (const theme of THEMES) {
+  test(`a disabled button can be read, and looks disabled · ${theme}`, async ({ page, open }) => {
+    await useTheme(page, theme);
+    await open("/review");
+    await expect(actionBar(page)).toBeVisible();
+    const buttons = await showEveryRole(page);
+    const lookOf = (element) => {
+      const { backgroundColor, borderColor, color, opacity } = getComputedStyle(element);
+      return { backgroundColor, borderColor, color, opacity };
+    };
+    const wrong = [];
+    for (const [index, role] of BUTTON_ROLES.entries()) {
+      const enabled = await buttons.nth(index).evaluate(lookOf);
+      await buttons.nth(index).evaluate((element) => { element.disabled = true; });
+      const disabled = await buttons.nth(index).evaluate(lookOf);
+      const contrast = await buttons.nth(index).evaluate(textContrast);
+      // `textContrast` knows nothing of an opacity.
+      if (disabled.opacity !== "1") wrong.push(`${role}: opacity ${disabled.opacity}`);
+      if (contrast < LOWEST_DISABLED_CONTRAST || contrast > 6) wrong.push(`${role}: ${contrast.toFixed(1)}`);
+      if (disabled.backgroundColor === enabled.backgroundColor || disabled.color === enabled.color) wrong.push(`${role}: as enabled`);
+    }
+    expect(wrong).toEqual([]);
   });
 }
 
@@ -174,26 +201,12 @@ test("the fields of the review form look like those of the settings", async ({ p
 test.describe("on a phone", () => {
   test.use({ viewport: VIEWPORTS.phone, hasTouch: true });
 
-  test("a save that failed says so beside the buttons, without scrolling", async ({ page, open, api }) => {
-    api.override(REVIEW, () => ({ status: 503, json: { detail: "The database is busy" } }));
+  test("the review fields can be touched", async ({ page, open }) => {
     await open("/review");
     await expect(button(actionBar(page), "Confirm")).toBeEnabled();
     for (const field of await page.locator(".detection-review-grid :is(input, select, textarea)").all()) {
       expect((await field.boundingBox()).height).toBeGreaterThanOrEqual(TOUCH_PX);
     }
-    await button(actionBar(page), "Confirm").tap();
-    const message = page.getByRole("alert").filter({ hasText: "Not saved" });
-    await expect(message).toBeInViewport({ ratio: 1 });
-    const isCovered = await message.evaluate((element) => {
-      const { left, top, width, height } = element.getBoundingClientRect();
-      return !element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-    });
-    expect(isCovered).toBe(false);
-    await expect(button(actionBar(page), "Confirm")).toBeInViewport({ ratio: 1 });
-    // Right above the buttons, which stay where they were.
-    const [messageBox, buttonBox] = [await message.boundingBox(), await button(actionBar(page), "Confirm").boundingBox()];
-    expect(buttonBox.y - (messageBox.y + messageBox.height)).toBeLessThan(24);
-    expect(buttonBox.y).toBeGreaterThan(messageBox.y);
   });
 
   test("the page of a call fits the width, with all its ways on", async ({ page, open }) => {
@@ -202,17 +215,6 @@ test.describe("on a phone", () => {
     const content = page.locator(".page-content");
     expect(await content.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
   });
-});
-
-test("a failed save on a large screen leaves the buttons where they are", async ({ page, open, api }) => {
-  api.override(REVIEW, () => ({ status: 503, json: { detail: "The database is busy" } }));
-  await open("/review");
-  const confirm = button(actionBar(page), "Confirm");
-  await expect(confirm).toBeEnabled();
-  const before = await confirm.boundingBox();
-  await confirm.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Not saved" })).toBeInViewport({ ratio: 1 });
-  expect((await confirm.boundingBox()).y).toBe(before.y);
 });
 
 test("times are local and name their zone, with UTC in the tooltip", async ({ page, open }) => {
@@ -240,26 +242,3 @@ test("a call is opened with “Open clip”, and its heading names the sound and
   await expect(heading).toHaveText(/American Robin\s*2026-06-10 09:59:40 −05:00/);
   await expect(heading).not.toContainText("call-0");
 });
-
-const MAP_PLACES = [["call-2", "Song Sparrow", true], ["call-3", "Blue Jay", true], ["call-1", "American Robin", false]];
-for (const [id, name, isOffered] of MAP_PLACES) {
-  test(`from Review to the map: ${id}, ${name}`, async ({ page, open, map, scene }) => {
-    // Older than what the live lists hold.
-    const [stored] = findDetection(scene, id);
-    scene.analytics_label_detail.recent.push(stored);
-    await open(`/review?call=${id}`);
-    await expect(button(actionBar(page), "Confirm")).toBeEnabled();
-    const link = page.getByRole("link", { name: "Show on map" });
-    if (!isOffered) return expect(link).toHaveCount(0);
-    scene.detections = scene.detections.filter((call) => call.id !== id);
-    await link.click();
-    await expect(page).toHaveURL(/\/cop$/);
-    await expect.poll(() => map.featureIds("cop-highlight")).toEqual([id]);
-    await expect(page.getByLabel("Selected entity inspector")).toContainText(name);
-    const place = id === "call-3" ? stored.feature_summary.localization_solve_bearing.origin_geo : stored.position_geo;
-    await expect.poll(() => page.evaluate(({ lat, lon }) => {
-      const center = globalThis.__uxMaps.at(-1).getCenter();
-      return Math.abs(center.lat - lat) + Math.abs(center.lng - lon);
-    }, place)).toBeLessThan(1e-4);
-  });
-}

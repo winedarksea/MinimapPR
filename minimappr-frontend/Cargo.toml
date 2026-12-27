@@ -49,6 +49,7 @@ web-sys = { version = "0.3", features = [
     "FormData",
     "Window",
     "Document",
+    "CssStyleDeclaration",
     "Element",
     "HtmlElement",
     "HtmlDivElement",
