@@ -72,7 +72,7 @@ impl ZoneRemoval {
                 }
                 Err(reason) => {
                     let _ = self.step.try_set(RemovalStep::NotAsked);
-                    let _ = self.refusal.try_set(Some(format!("Not deleted: {reason}")));
+                    let _ = self.refusal.try_set(Some(reason));
                 }
             }
             // Also after a refusal: the zone may have been deleted by someone else.

@@ -2,18 +2,18 @@
 const { expect, test } = require("./support/harness");
 const {
   PUT_ZONE, button, centerOf, drag, drawSquare, editor, openZone, openZones, points, serveZones, sides,
-  waitForStillMap, zoneRow,
+  waitForAnswersWithoutLimit, waitForStillMap, zoneRow,
 } = require("./support/zones-page");
-
-/** Long enough to try every control meanwhile, shorter than the page's own limit. */
-const SLOW_ANSWER_MS = 8_000;
 
 test("nothing changes the draft while a save runs, and its failure is shown", async ({ page, open, api, scene }) => {
   serveZones(api, scene);
   await open("/cop");
   await drawSquare(page, "Slow");
   await waitForStillMap(page);
-  api.override(PUT_ZONE, { delayMs: SLOW_ANSWER_MS, status: 500, json: { detail: "disk full" } });
+  await waitForAnswersWithoutLimit(page);
+  let sendAnswer;
+  const mayAnswer = new Promise((resolve) => { sendAnswer = resolve; });
+  api.override(PUT_ZONE, () => mayAnswer.then(() => ({ status: 500, json: { detail: "disk full" } })));
   const before = await centerOf(points(page).nth(0));
   await button(editor(page), "Save zone").click();
   await expect(button(editor(page), "Saving…")).toBeDisabled();
@@ -22,7 +22,7 @@ test("nothing changes the draft while a save runs, and its failure is shown", as
     // Not exact: the label of a select is followed by its options.
     await expect(editor(page).getByLabel(field).first()).toBeDisabled();
   }
-  // Also past the disabled fields: every way to change the draft, at once, since the answer is on its way.
+  // Also past the disabled fields: every way to change the draft.
   await page.evaluate(() => {
     const enter = (label, value, event) => {
       const fields = [...document.querySelectorAll(".zone-editor input, .zone-editor select")];
@@ -47,10 +47,11 @@ test("nothing changes the draft while a save runs, and its failure is shown", as
   await page.mouse.click(980, 850);
   await expect(button(editor(page), "Saving…")).toBeDisabled();
   await expect(button(editor(page), "Cancel")).toBeDisabled();
-  expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
+  await expect.poll(() => api.requestsTo(PUT_ZONE).length).toBe(1);
+  sendAnswer();
   const asSent = api.requestsTo(PUT_ZONE)[0].body;
 
-  await expect(editor(page).getByRole("alert")).toContainText("Not saved: HTTP 500: disk full");
+  await expect(editor(page).getByRole("alert")).toContainText("It is not known whether this was saved: HTTP 500: disk full");
   await expect(points(page)).toHaveCount(4);
   const after = await centerOf(points(page).nth(0));
   expect([after.x - before.x, after.y - before.y].map(Math.round)).toEqual([0, 0]);
@@ -126,6 +127,8 @@ test("typing replaces the old name at once, by mouse and by keyboard", async ({ 
     await expect(name).toHaveValue("Lane");
     await page.keyboard.press("Escape");
     await expect(name).toHaveCount(0);
+    // It comes a frame later, and would take the focus from the next field.
+    await expect(row.locator("summary")).toBeFocused();
   }
 });
 

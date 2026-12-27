@@ -96,20 +96,35 @@ pub async fn get_zone_usage(zone_id: &str) -> Result<ZoneUsage, String> {
 }
 
 /// Puts the change onto the zone as it is stored now. Answers with the zone as saved.
-pub async fn save_zone_change(change: &ZoneChange) -> Result<ZoneSpec, ChangeProblem> {
+/// `on_stored_zones` gets the list the change is put onto.
+pub async fn save_zone_change(
+    change: &ZoneChange,
+    on_stored_zones: impl FnOnce(&[ZoneSpec]),
+) -> Result<ZoneSpec, ChangeProblem> {
     let not_saved = |reason: String| ChangeProblem::NotSaved(format!("Not saved: {reason}"));
     let stored = list_zones().await.map_err(not_saved)?;
+    on_stored_zones(&stored);
     let zone = change.applied_to(&stored)?;
     let body = serde_json::to_string(&zone).map_err(|error| not_saved(error.to_string()))?;
     send(Request::put(&zone_url(&zone.id)), Some(body)).await.map_err(|failure| {
-        let is_refused = failure.is_refused;
-        let reason = format!("Not saved: {}", failure.reason);
-        if is_refused { ChangeProblem::NotSaved(reason) } else { ChangeProblem::NotAnswered(reason) }
+        if failure.is_refused {
+            return not_saved(failure.reason);
+        }
+        ChangeProblem::NotAnswered {
+            reason: format!("It is not known whether this was saved: {}. Save again to make sure.", failure.reason),
+            sent: Box::new(zone.clone()),
+        }
     })?;
     Ok(zone)
 }
 
+/// The error is a whole sentence.
 pub async fn delete_zone(zone_id: &str) -> Result<(), String> {
-    send(Request::delete(&zone_url(zone_id)), None).await?;
-    Ok(())
+    match send(Request::delete(&zone_url(zone_id)), None).await {
+        Ok(_) => Ok(()),
+        Err(RequestFailure { reason, is_refused: true }) => Err(format!("Not deleted: {reason}")),
+        Err(RequestFailure { reason, is_refused: false }) => Err(format!(
+            "It is not known whether this was deleted: {reason}. If it stays in the list, delete it again."
+        )),
+    }
 }

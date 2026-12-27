@@ -2,10 +2,11 @@
 
 use super::draft::{NewZoneDetails, OutlineEvent, SaveStep, ZoneDraft, ZoneDraftPurpose, ZONE_TYPES};
 use super::outline::outline_problem;
-use super::save::{focus_zones_pane, save_draft_as_another_zone, save_zone_draft};
+use super::save::{focus_zones_pane, save_zone_draft, take_save_offer};
 use super::starter_square::StarterSquareRow;
 use super::usage::{UsageList, UsageSentence};
 use crate::map::bindings::{begin_zone_draft, end_zone_draft, fit_map_to_zone_draft, show_zone_draft};
+use crate::api::SaveOffer;
 use crate::state::AppState;
 use leptos::ev;
 use leptos::prelude::*;
@@ -150,7 +151,7 @@ fn OpenZoneEditor() -> impl IntoView {
         format!("{count} {}. {verdict}", if count == 1 { "point" } else { "points" })
     });
     let selected_point = draft_memo(draft, ZoneDraft::selected_point);
-    let may_be_stored = draft_memo(draft, ZoneDraft::may_be_stored);
+    let offer = draft_memo(draft, ZoneDraft::offer);
     let problem = draft_memo(draft, |draft| draft.problem().map(str::to_string));
     let question = draft_memo(draft, |draft| match draft.step() {
         SaveStep::NeedsConfirmation(sentences) => Some(sentences.clone()),
@@ -165,8 +166,8 @@ fn OpenZoneEditor() -> impl IntoView {
         });
     };
     let save_state = state.clone();
-    let another_state = state.clone();
-    let save_as_another = Callback::new(move |()| save_draft_as_another_zone(&another_state));
+    let offer_state = state.clone();
+    let take_offer = Callback::new(move |()| take_save_offer(&offer_state));
     let save = Callback::new(move |()| save_zone_draft(&save_state));
 
     let label = title.clone();
@@ -190,8 +191,13 @@ fn OpenZoneEditor() -> impl IntoView {
             </p>
             <p class="zone-editor-state" role="status">{move || outline_text.get()}</p>
             {move || problem.get().flatten().map(|problem| view! { <p class="zone-editor-problem" role="alert">{problem}</p> })}
-            {move || (may_be_stored.get() == Some(true)).then(|| view! {
-                <button type="button" class="btn-sm" on:click=move |_| save_as_another.run(())>"Save as another zone"</button>
+            {move || offer.get().flatten().map(|offer| view! {
+                <button type="button" class="btn-sm" on:click=move |_| take_offer.run(())>
+                    {match offer {
+                        SaveOffer::SaveAsAnotherZone => "Save as another zone",
+                        SaveOffer::CreateAgain => "Create it again",
+                    }}
+                </button>
             })}
             <div class="zone-editor-actions">
                 {move || if let Some(sentences) = question.get().flatten() {

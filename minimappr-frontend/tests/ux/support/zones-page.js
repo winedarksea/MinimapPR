@@ -54,27 +54,49 @@ async function openZone(page, name) {
 /** Longer than it takes from a click to the start of the movement it causes. */
 const STILL_MAP_MS = 300;
 
+// The waits below have no limit of their own, only that of the test: how long a page takes depends
+// on what else the machine does.
+
 /**
  * The map stands still, so that places on the screen stay where they are. Not `map.loaded()`: on a
  * loaded machine that is hardly ever true, as each poll gives the map new data to draw.
  */
 async function waitForStillMap(page) {
-  await expect.poll(() => page.evaluate(async (stillMs) => {
-    const map = globalThis.__uxMaps.at(-1);
-    if (!map?.getSource("zone-draft")) return false;
-    const camera = () => JSON.stringify([map.getCenter(), map.getZoom()]);
-    const before = camera();
-    await new Promise((resolve) => setTimeout(resolve, stillMs));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    return !map.isMoving() && camera() === before;
-  }, STILL_MAP_MS)).toBe(true);
+  await page.evaluate(async (stillMs) => {
+    const camera = () => {
+      const map = globalThis.__uxMaps?.at(-1);
+      return map?.getSource("zone-draft") && !map.isMoving() && JSON.stringify([map.getCenter(), map.getZoom()]);
+    };
+    for (let before = null, now = camera(); !now || now !== before; now = camera()) {
+      before = now;
+      await new Promise((resolve) => setTimeout(resolve, stillMs));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }, STILL_MAP_MS);
 }
 
 /** Two more answers with the stored zones, asked for after this moment. */
 async function waitForTwoPolls(api) {
   const before = api.requestsTo(LIST_ZONES).length;
   // The third request is sent after the second answer.
-  await expect.poll(() => api.requestsTo(LIST_ZONES).length).toBeGreaterThanOrEqual(before + 3);
+  await expect.poll(() => api.requestsTo(LIST_ZONES).length, { timeout: 0 }).toBeGreaterThanOrEqual(before + 3);
+}
+
+const PAGE_REQUEST_LIMIT_MS = 10_000;
+
+/** From now on the page waits for an answer as long as the test takes to give it. */
+const waitForAnswersWithoutLimit = (page) => page.evaluate((limitMs) => {
+  const setTimer = globalThis.setTimeout;
+  globalThis.setTimeout = (task, delayMs, ...rest) => (delayMs === limitMs ? 0 : setTimer(task, delayMs, ...rest));
+}, PAGE_REQUEST_LIMIT_MS);
+
+/** The next request to `key` is carried out by `store`, and its answer lost. Afterwards the server answers again. */
+function loseNextAnswer(api, key, store) {
+  const undo = api.override(key, (request) => {
+    undo();
+    store(request);
+    return { status: 504, json: { detail: "gateway timeout" } };
+  });
 }
 
 const geoAt = (page, x, y) => page.evaluate(([left, top]) => {
@@ -128,11 +150,13 @@ module.exports = {
   editor,
   expectSamePlaces,
   geoAt,
+  loseNextAnswer,
   openZone,
   openZones,
   points,
   serveZones,
   sides,
+  waitForAnswersWithoutLimit,
   waitForStillMap,
   waitForTwoPolls,
   zoneRow,

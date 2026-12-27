@@ -20,6 +20,7 @@ mod refusal_text;
 mod review_queue;
 mod rules;
 mod transcript_feed;
+mod unanswered_saves;
 mod zone_change;
 mod zones;
 
@@ -55,7 +56,8 @@ pub use review_queue::{
 };
 pub use rules::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel, RulesConfigResponse};
 pub(crate) use transcript_feed::upsert_transcript_line;
-pub use zone_change::{is_same_zone_id, ChangeProblem, ZoneChange};
+pub use unanswered_saves::{is_same_zone_id, UnansweredSaves};
+pub use zone_change::{ChangeProblem, SaveOffer, ZoneChange};
 pub use zones::{delete_zone, get_zone_usage, save_zone_change, SoundsDiscarded, SpeechCaptureInZone, ZoneUsage};
 
 use crate::state::NodeStatus;

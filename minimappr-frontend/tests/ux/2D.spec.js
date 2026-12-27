@@ -157,7 +157,7 @@ test("a refused rename keeps what was typed, and a name changed by someone else 
   const name = zonesSection(page).getByLabel("New name");
   await name.fill("Lake");
   await name.press("Enter");
-  await expect(zonesSection(page).getByRole("alert")).toContainText("Not saved: HTTP 503: database is locked");
+  await expect(zonesSection(page).getByRole("alert")).toContainText("It is not known whether this was saved: HTTP 503: database is locked");
   await expect(name).toHaveValue("Lake");
   allow();
   scene.zones[0].name = "Mere";
@@ -266,7 +266,7 @@ test("a failed save keeps the drawn outline, also over a visit to another page",
   await waitForStillMap(page);
   await drag(page, points(page).nth(1), 30, -30);
   await button(editor(page), "Save outline").click();
-  await expect(editor(page).getByRole("alert")).toContainText("Not saved: HTTP 500: disk full");
+  await expect(editor(page).getByRole("alert")).toContainText("It is not known whether this was saved: HTTP 500: disk full");
   const refused = api.requestsTo(PUT_ZONE)[0].body.polygon_geo;
   await page.locator('a[href^="/settings"]').first().click();
   await expect(editor(page)).toHaveCount(0);
@@ -299,7 +299,7 @@ test("deleting asks, names the zone and says who uses it; a refusal keeps it", a
   const allow = api.override(DELETE_ZONE, { status: 500, json: { detail: "database is locked" } });
   await button(row, "Delete").click();
   await button(question, "Delete zone").click();
-  await expect(row.getByRole("alert")).toContainText("Not deleted: HTTP 500: database is locked");
+  await expect(row.getByRole("alert")).toContainText("It is not known whether this was deleted: HTTP 500: database is locked");
   await expect(row).toBeVisible();
   allow();
   await button(row, "Delete").click();
@@ -347,11 +347,10 @@ test("a new outline for a camera no-go zone is confirmed first", async ({ page, 
   expect(api.requestsTo(PUT_ZONE)).toHaveLength(1);
 });
 
-test("add, move, rename and delete with the keyboard alone", async ({ page, open, api, scene }) => {
+test("add a zone and move its point with the keyboard alone", async ({ page, open, api, scene }) => {
   serveZones(api, scene);
   await open("/cop");
   await openZones(page);
-  await waitForStillMap(page);
   await button(zonesSection(page), "Add zone").focus();
   await page.keyboard.press("Enter");
   await expect(editor(page)).toBeFocused();
@@ -382,9 +381,17 @@ test("add, move, rename and delete with the keyboard alone", async ({ page, open
   const [saved] = api.requestsTo(PUT_ZONE);
   const heightM = (saved.body.polygon_geo[2][0] - saved.body.polygon_geo[1][0]) * 111_195;
   expect(heightM).toBeCloseTo(80, 0);
+  await expect(zoneRow(page, "Barn").locator("summary")).toBeFocused();
+});
 
-  const row = zoneRow(page, "Barn");
-  await expect(row.locator("summary")).toBeFocused();
+test("rename and delete a zone with the keyboard alone", async ({ page, open, api, scene }) => {
+  serveZones(api, scene);
+  await open("/cop");
+  await openZones(page);
+  const row = zoneRow(page, "Pond");
+  await row.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(row).toHaveAttribute("open", "");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(row.getByLabel("New name")).toBeFocused();

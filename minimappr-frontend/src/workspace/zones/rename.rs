@@ -1,7 +1,7 @@
 //! The name of a zone, edited in its row.
 
 use super::save::show_saved_zone;
-use crate::api::{save_zone_change, ChangeProblem, ZoneChange};
+use crate::api::{save_zone_change, ChangeProblem, UnansweredSaves, ZoneChange};
 use crate::state::{AppState, ZoneSpec};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -13,6 +13,7 @@ struct RenameDraft {
     typed_name: String,
     is_saving: bool,
     problem: Option<String>,
+    unanswered: UnansweredSaves,
 }
 
 /// Kept by the row, outside the part that closes, so that selecting something else
@@ -26,7 +27,13 @@ impl ZoneRename {
     }
 
     pub fn begin(self, name: String) {
-        self.0.set(Some(RenameDraft { known_name: name.clone(), typed_name: name, is_saving: false, problem: None }));
+        self.0.set(Some(RenameDraft {
+            known_name: name.clone(),
+            typed_name: name,
+            is_saving: false,
+            problem: None,
+            unanswered: UnansweredSaves::default(),
+        }));
     }
 
     pub fn is_open(self) -> bool {
@@ -65,7 +72,8 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
         if new_name.is_empty() {
             return rename.fail("Enter a name.".to_string());
         }
-        if new_name == draft.known_name {
+        // After a save without an answer the server may hold another name.
+        if new_name == draft.known_name && draft.unanswered.sent.is_empty() {
             return close();
         }
         rename.update(|draft| {
@@ -73,19 +81,19 @@ pub fn RenameForm(zone: Memo<ZoneSpec>, rename: ZoneRename, on_closed: Callback<
             draft.problem = None;
         });
         let zone_id = zone.with_untracked(|zone| zone.id.clone());
-        let change = ZoneChange::Rename { zone_id, known_name: draft.known_name, new_name };
+        let change = ZoneChange::Rename { zone_id, known_name: draft.known_name, new_name, unanswered: draft.unanswered };
         let state = state.clone();
         spawn_local(async move {
-            match save_zone_change(&change).await {
+            match save_zone_change(&change, |_| {}).await {
                 Ok(saved) => {
                     close();
                     show_saved_zone(&state, saved);
                 }
-                Err(
-                    ChangeProblem::NotSaved(reason)
-                    | ChangeProblem::NotAnswered(reason)
-                    | ChangeProblem::MayBeStored(reason),
-                ) => rename.fail(reason),
+                Err(ChangeProblem::NotAnswered { reason, sent }) => {
+                    rename.update(|draft| draft.unanswered.sent.push(*sent));
+                    rename.fail(reason);
+                }
+                Err(ChangeProblem::NotSaved(reason) | ChangeProblem::AskFirst { reason, .. }) => rename.fail(reason),
                 Err(ChangeProblem::ChangedElsewhere { reason, stored }) => {
                     rename.update(|draft| draft.known_name = stored.name.clone());
                     rename.fail(reason);

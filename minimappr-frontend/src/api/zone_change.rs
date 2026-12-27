@@ -2,15 +2,28 @@
 //! change is put onto the newest stored copy: what someone else edited meanwhile
 //! in the other fields stays.
 
+use super::unanswered_saves::{is_same_zone_id, UnansweredSaves};
 use crate::state::ZoneSpec;
 
+/// `unanswered`: earlier attempts at the same change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ZoneChange {
-    /// `sent_unanswered`: what earlier attempts sent without getting an answer. Any may be stored.
-    Create { zone: ZoneSpec, sent_unanswered: Vec<ZoneSpec> },
+    Create { zone: ZoneSpec, unanswered: UnansweredSaves },
     /// `known_name` and `known_polygon` are what the person saw when they began.
-    Rename { zone_id: String, known_name: String, new_name: String },
-    Reshape { zone_id: String, known_polygon: Vec<Vec<f64>>, new_polygon: Vec<Vec<f64>> },
+    Rename { zone_id: String, known_name: String, new_name: String, unanswered: UnansweredSaves },
+    Reshape {
+        zone_id: String,
+        known_polygon: Vec<Vec<f64>>,
+        new_polygon: Vec<Vec<f64>>,
+        unanswered: UnansweredSaves,
+    },
+}
+
+/// What a plain "Save" must not do by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOffer {
+    SaveAsAnotherZone,
+    CreateAgain,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,9 +31,9 @@ pub enum ChangeProblem {
     /// Not sent, or refused by the server.
     NotSaved(String),
     /// Sent, and nobody knows whether it was carried out.
-    NotAnswered(String),
+    NotAnswered { reason: String, sent: Box<ZoneSpec> },
     /// Not sent: an unanswered attempt to create this zone seems to have been carried out.
-    MayBeStored(String),
+    AskFirst { reason: String, offer: SaveOffer },
     /// Someone else changed the same field. Nothing was sent.
     ChangedElsewhere { reason: String, stored: Box<ZoneSpec> },
 }
@@ -29,8 +42,8 @@ impl ChangeProblem {
     pub fn reason(&self) -> &str {
         match self {
             Self::NotSaved(reason)
-            | Self::NotAnswered(reason)
-            | Self::MayBeStored(reason)
+            | Self::NotAnswered { reason, .. }
+            | Self::AskFirst { reason, .. }
             | Self::ChangedElsewhere { reason, .. } => reason,
         }
     }
@@ -42,35 +55,35 @@ fn stored_zone(stored: &[ZoneSpec], zone_id: &str) -> Result<ZoneSpec, ChangePro
     })
 }
 
-/// Rules and camera settings compare ids without regard to case.
-pub fn is_same_zone_id(one: &str, other: &str) -> bool {
-    one.trim().eq_ignore_ascii_case(other.trim())
-}
-
-/// The server adds only the time.
-fn is_what_was_sent(sent: &ZoneSpec, stored: &ZoneSpec) -> bool {
-    *sent == ZoneSpec { created_ns: sent.created_ns, ..stored.clone() }
-}
-
 impl ZoneChange {
     /// The zone to send.
     pub fn applied_to(&self, stored: &[ZoneSpec]) -> Result<ZoneSpec, ChangeProblem> {
         match self {
-            Self::Create { zone, sent_unanswered } => {
-                let is_own = |other: &&ZoneSpec| sent_unanswered.iter().any(|sent| is_what_was_sent(sent, other));
-                if let Some(own) = stored.iter().filter(|other| other.id == zone.id).find(is_own) {
+            Self::Create { zone, unanswered } => {
+                let is_own = |other: &&ZoneSpec| other.id == zone.id && unanswered.has_sent_exactly(other);
+                if let Some(own) = stored.iter().find(is_own) {
                     return Ok(ZoneSpec { created_ns: own.created_ns, ..zone.clone() });
                 }
-                // Someone else may have changed it since, so nothing but the ID tells whose it is.
                 // Whatever ID is typed now: saving would make a second zone of the same drawing.
-                let may_be_own =
-                    |other: &&ZoneSpec| sent_unanswered.iter().any(|sent| is_same_zone_id(&sent.id, &other.id));
-                if let Some(other) = stored.iter().find(may_be_own) {
-                    return Err(ChangeProblem::MayBeStored(format!(
-                        "Not saved again. A zone with the ID {} is stored now: “{}”. It may be the one you just \
-                         saved. Look at it in the list of zones.",
-                        other.id, other.name
-                    )));
+                if let Some(other) = stored.iter().find(|other| unanswered.has_sent_id(&other.id)) {
+                    return Err(ChangeProblem::AskFirst {
+                        reason: format!(
+                            "Not saved again. A zone with the ID {} is stored now: “{}”. It may be the one you just \
+                             saved. Look at it in the list of zones.",
+                            other.id, other.name
+                        ),
+                        offer: SaveOffer::SaveAsAnotherZone,
+                    });
+                }
+                if let Some(deleted) = &unanswered.seen_stored {
+                    return Err(ChangeProblem::AskFirst {
+                        reason: format!(
+                            "Not saved again. The zone “{}” was stored, and has been deleted meanwhile. Create it \
+                             again only if it is still needed.",
+                            deleted.name
+                        ),
+                        offer: SaveOffer::CreateAgain,
+                    });
                 }
                 match stored.iter().find(|other| is_same_zone_id(&zone.id, &other.id)) {
                     Some(other) => Err(ChangeProblem::NotSaved(format!(
@@ -80,9 +93,10 @@ impl ZoneChange {
                     None => Ok(zone.clone()),
                 }
             }
-            Self::Rename { zone_id, known_name, new_name } => {
+            Self::Rename { zone_id, known_name, new_name, unanswered } => {
                 let zone = stored_zone(stored, zone_id)?;
-                if zone.name != *known_name && zone.name != *new_name {
+                let is_own = unanswered.sent.iter().any(|sent| sent.name == zone.name);
+                if zone.name != *known_name && zone.name != *new_name && !is_own {
                     return Err(ChangeProblem::ChangedElsewhere {
                         reason: format!(
                             "Not saved. Someone else has renamed this zone to “{}”. Save again to use your name.",
@@ -93,9 +107,10 @@ impl ZoneChange {
                 }
                 Ok(ZoneSpec { name: new_name.clone(), ..zone })
             }
-            Self::Reshape { zone_id, known_polygon, new_polygon } => {
+            Self::Reshape { zone_id, known_polygon, new_polygon, unanswered } => {
                 let zone = stored_zone(stored, zone_id)?;
-                if zone.polygon_geo != *known_polygon && zone.polygon_geo != *new_polygon {
+                let is_own = unanswered.sent.iter().any(|sent| sent.polygon_geo == zone.polygon_geo);
+                if zone.polygon_geo != *known_polygon && zone.polygon_geo != *new_polygon && !is_own {
                     return Err(ChangeProblem::ChangedElsewhere {
                         reason: "Not saved. Someone else has changed this outline meanwhile. Save again to replace \
                                  theirs, or cancel to keep it."
@@ -122,7 +137,12 @@ mod tests {
             zone_id: "zone-pond".to_string(),
             known_name: "Pond".to_string(),
             new_name: new_name.to_string(),
+            unanswered: UnansweredSaves::default(),
         }
+    }
+
+    fn unanswered(sent: &[ZoneSpec]) -> UnansweredSaves {
+        UnansweredSaves { sent: sent.to_vec(), seen_stored: None }
     }
 
     #[test]
@@ -140,8 +160,12 @@ mod tests {
         let known_polygon = stored[0].polygon_geo.clone();
         stored[0].name = "Lake".to_string();
         let new_polygon = known_polygon[1..].to_vec();
-        let reshape =
-            ZoneChange::Reshape { zone_id: "zone-pond".to_string(), known_polygon, new_polygon: new_polygon.clone() };
+        let reshape = ZoneChange::Reshape {
+            zone_id: "zone-pond".to_string(),
+            known_polygon,
+            new_polygon: new_polygon.clone(),
+            unanswered: UnansweredSaves::default(),
+        };
         let sent = reshape.applied_to(&stored).unwrap();
         assert_eq!((sent.name.as_str(), sent.polygon_geo), ("Lake", new_polygon));
         stored[0].polygon_geo[0][0] += 0.001;
@@ -167,8 +191,53 @@ mod tests {
         assert_eq!(create(&twin, &[]).applied_to(&stored()), Ok(twin));
     }
 
-    fn create(zone: &ZoneSpec, sent_unanswered: &[ZoneSpec]) -> ZoneChange {
-        ZoneChange::Create { zone: zone.clone(), sent_unanswered: sent_unanswered.to_vec() }
+    fn create(zone: &ZoneSpec, sent: &[ZoneSpec]) -> ZoneChange {
+        ZoneChange::Create { zone: zone.clone(), unanswered: unanswered(sent) }
+    }
+
+    #[test]
+    fn what_an_unanswered_attempt_stored_is_not_somebody_elses() {
+        let mut stored = stored();
+        let known = stored[0].clone();
+        stored[0].name = "Lake".to_string();
+        stored[0].polygon_geo[0][0] += 0.001;
+        let sent = unanswered(&stored[..1]);
+        let rename = ZoneChange::Rename {
+            zone_id: known.id.clone(),
+            known_name: known.name.clone(),
+            new_name: "Mere".to_string(),
+            unanswered: sent.clone(),
+        };
+        assert_eq!(rename.applied_to(&stored).unwrap().name, "Mere");
+        let new_polygon = known.polygon_geo[1..].to_vec();
+        let reshape = ZoneChange::Reshape {
+            zone_id: known.id,
+            known_polygon: known.polygon_geo,
+            new_polygon: new_polygon.clone(),
+            unanswered: sent,
+        };
+        assert_eq!(reshape.applied_to(&stored).unwrap().polygon_geo, new_polygon);
+        stored[0].name = "Theirs".to_string();
+        stored[0].polygon_geo[0][0] += 0.001;
+        for change in [rename, reshape] {
+            assert!(matches!(change.applied_to(&stored), Err(ChangeProblem::ChangedElsewhere { .. })));
+        }
+    }
+
+    #[test]
+    fn a_new_zone_that_was_stored_and_deleted_is_not_created_again_unasked() {
+        let own = stored().remove(0);
+        let sent = ZoneSpec { created_ns: None, ..own.clone() };
+        let after = |seen_stored| ZoneChange::Create {
+            zone: sent.clone(),
+            unanswered: UnansweredSaves { sent: vec![sent.clone()], seen_stored },
+        };
+        let others = &stored()[1..];
+        let problem = after(Some(own.clone())).applied_to(others).unwrap_err();
+        assert!(matches!(problem, ChangeProblem::AskFirst { offer: SaveOffer::CreateAgain, .. }), "{problem:?}");
+        assert!(problem.reason().contains("“Pond” was stored, and has been deleted"), "{problem:?}");
+        assert_eq!(after(None).applied_to(others), Ok(sent.clone()));
+        assert!(after(Some(own)).applied_to(&stored()).is_ok(), "still there");
     }
 
     #[test]
@@ -197,7 +266,7 @@ mod tests {
         ];
         for (zone, stored) in cases {
             let problem = create(zone, &[sent.clone()]).applied_to(&stored).unwrap_err();
-            assert!(matches!(problem, ChangeProblem::MayBeStored(_)), "{problem:?}");
+            assert!(matches!(problem, ChangeProblem::AskFirst { offer: SaveOffer::SaveAsAnotherZone, .. }), "{problem:?}");
             let reason = problem.reason();
             assert!(reason.contains("zone-pond") && reason.contains(&stored[0].name), "{reason}");
             assert!(!reason.contains("Choose"), "{reason}");
