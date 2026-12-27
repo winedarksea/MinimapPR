@@ -241,7 +241,6 @@ class TemporalAlarmClassifier(AudioClassifier):
         pulse_level_ratio: float = 0.4,
         gate_level_count: int = 3,
         followed_tone_count: int = 4,
-        min_followed_tone_spacing_hz: float = 150.0,
         min_tone_to_reference_ratio: float = 1.0,
         min_event_seconds: float = 0.12,
         pulse_groups: PulseGroupConfig = PulseGroupConfig(),
@@ -262,7 +261,6 @@ class TemporalAlarmClassifier(AudioClassifier):
         self.pulse_level_ratio = float(np.clip(pulse_level_ratio, 0.0, 1.0))
         self.gate_level_count = max(1, int(gate_level_count))
         self.followed_tone_count = max(1, int(followed_tone_count))
-        self.min_followed_tone_spacing_hz = max(0.0, float(min_followed_tone_spacing_hz))
         self.min_tone_to_reference_ratio = max(0.0, float(min_tone_to_reference_ratio))
         self.min_event_seconds = max(0.0, float(min_event_seconds))
         self.pulse_groups = pulse_groups
@@ -295,7 +293,6 @@ class TemporalAlarmClassifier(AudioClassifier):
             pulse_level_ratio=self.pulse_level_ratio,
             level_count=self.gate_level_count,
             followed_tone_count=self.followed_tone_count,
-            min_followed_tone_spacing_hz=self.min_followed_tone_spacing_hz,
         )
         band = band_energy(samples, sample_rate_hz, gate_config)
         if band is None:

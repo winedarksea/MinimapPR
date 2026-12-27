@@ -44,6 +44,23 @@ def test_chirps_at_another_pitch_do_not_hide_an_alarm(
         assert abs(result.features["tone_hz"] - ALARM_TONE_HZ) <= 50.0
 
 
+@pytest.mark.parametrize(("template", "label"), CADENCES)
+@pytest.mark.parametrize(
+    ("pitch_offset_hz", "chirp_level_above_alarm_db"),
+    [(-100.0, 0.0), (100.0, 0.0), (-150.0, 14.0), (150.0, 14.0)],
+)
+def test_a_sound_close_in_pitch_does_not_hide_an_alarm(
+    template, label, pitch_offset_hz, chirp_level_above_alarm_db
+) -> None:
+    """The closest pitches docs/classifier_routing.md calls safe, rounded up to whole tone bins."""
+    for seed in range(3):
+        audio = _white_noise(seed) + _alarm(template, tone_hz=ALARM_TONE_HZ, tone_to_noise_db=20.0)
+        audio += _irregular_chirps(
+            seed, tone_hz=ALARM_TONE_HZ + pitch_offset_hz, tone_to_noise_db=20.0 + chirp_level_above_alarm_db
+        )
+        assert _label(audio) == label
+
+
 def test_chirps_alone_are_not_an_alarm() -> None:
     for seed in range(10):
         chirps = sum(
