@@ -21,6 +21,7 @@ import httpx
 
 from minimappr.core.effectors.base import EffectorDriverError
 from minimappr.core.effectors.error_redaction import strip_url_queries_from_httpx_logs
+from minimappr.core.effectors.repeated_order import send_until_accepted
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +52,12 @@ class PtzDirection(str, Enum):
 @dataclass(frozen=True, slots=True)
 class ReolinkHttpConfig:
     request_timeout_seconds: float = 6.0
-    # Short, because Stop is what limits how far a runaway move gets.
-    stop_timeout_seconds: float = 1.5
+    # Short, because Stop is what limits how far a runaway move gets. The earlier ones are
+    # still listened to: a camera that needs 5 s to answer has stopped all the same.
+    stop_repeat_after_seconds: float = 1.5
     stop_attempts: int = 3
+    # For all of them together; below the limit of a status read, which repeats a failed Stop.
+    stop_answer_limit_seconds: float = 7.5
     # Renew before the lease ends, so a move never starts on a dying token.
     login_renewal_margin_seconds: float = 120.0
     # The camera locks the account after a few wrong passwords, and status polls and live
@@ -336,24 +340,28 @@ class ReolinkHttpClient:
         )
 
     async def stop(self, *, before_repeat: Callable[[], Awaitable[None]] | None = None) -> None:
-        """``before_repeat`` may raise to end the attempts."""
-        for attempt in range(1, self._config.stop_attempts + 1):
-            if attempt > 1 and before_repeat is not None:
-                await before_repeat()
-            try:
-                await self.command(
-                    "PtzCtrl",
-                    {"channel": self._channel, "op": "Stop"},
-                    timeout_seconds=self._config.stop_timeout_seconds,
-                    waits_for_login_renewal=False,
-                )
-                # Read before the camera came to rest, so status must ask again.
-                self._last_position = None
-                return
-            except ReolinkCameraError as exc:
-                if attempt == self._config.stop_attempts:
-                    logger.error("camera did not accept Stop after %d attempts: %s", attempt, exc)
-                    raise
+        """Until the camera accepts one of the attempts. ``before_repeat`` may raise to end them."""
+        try:
+            await send_until_accepted(
+                self._send_stop,
+                attempts=self._config.stop_attempts,
+                repeat_after_seconds=self._config.stop_repeat_after_seconds,
+                limit_seconds=self._config.stop_answer_limit_seconds,
+                before_repeat=before_repeat,
+            )
+        except TimeoutError:
+            logger.error("camera did not answer Stop within %.1f s", self._config.stop_answer_limit_seconds)
+            raise ReolinkCameraError("timeout") from None
+        # Read before the camera came to rest, so status must ask again.
+        self._last_position = None
+
+    async def _send_stop(self) -> None:
+        await self.command(
+            "PtzCtrl",
+            {"channel": self._channel, "op": "Stop"},
+            timeout_seconds=self._config.stop_answer_limit_seconds,
+            waits_for_login_renewal=False,
+        )
 
     async def center_on_picture_region(
         self, *, x: int, y: int, width: int, height: int, picture_width: int, picture_height: int, speed: int

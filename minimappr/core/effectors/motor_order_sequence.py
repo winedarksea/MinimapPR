@@ -16,6 +16,7 @@ class MotorOrderSequence:
     def __init__(self) -> None:
         self._last_order = 0
         self._last_accepted_start = 0
+        self._last_confirmed_stop = 0
         self._unanswered_start: tuple[int, asyncio.Event] | None = None
 
     def next_order(self) -> int:
@@ -34,6 +35,14 @@ class MotorOrderSequence:
             if self._unanswered_start == (order, answered):
                 self._unanswered_start = None
             answered.set()
+
+    def stop_confirmed(self, stop_order: int) -> None:
+        self._last_confirmed_stop = max(self._last_confirmed_stop, stop_order)
+
+    @property
+    def is_rest_confirmed(self) -> bool:
+        """Nothing was ordered after a Stop that the camera confirmed, whatever became of it."""
+        return self._last_confirmed_stop == self._last_order and not self.is_start_unanswered
 
     @property
     def is_start_unanswered(self) -> bool:
