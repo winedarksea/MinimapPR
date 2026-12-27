@@ -38,11 +38,16 @@ def _background_level_db(frequencies_hz: np.ndarray) -> np.ndarray:
     return np.interp(np.log(np.maximum(frequencies_hz, 1.0)), np.log(BACKGROUND_FREQUENCY_HZ), BACKGROUND_LEVEL_DB)
 
 
+def background_power(frequencies_hz: np.ndarray) -> np.ndarray:
+    """Median power spectrum of the recorded background."""
+    return _power(_background_level_db(frequencies_hz))
+
+
 def _coloured(shape: tuple[int, ...], amplitude: np.ndarray, samples: int, rng: np.random.Generator) -> np.ndarray:
     return np.fft.rfft(rng.standard_normal((*shape, samples)), axis=-1) * amplitude
 
 
-def _plane_waves(
+def plane_waves(
     waves: np.ndarray, directions: np.ndarray, positions_m: np.ndarray, frequencies_hz: np.ndarray, sound_speed_mps: float
 ) -> np.ndarray:
     delays_s = -(positions_m @ directions.T) / sound_speed_mps
@@ -65,7 +70,7 @@ def background(
 
     azimuths = rng.uniform(0.0, 2.0 * np.pi) + np.radians(ROAD_SECTOR_DEG) * rng.uniform(-0.5, 0.5, ROAD_WAVE_COUNT)
     road = np.column_stack((np.cos(azimuths), np.sin(azimuths), np.zeros(ROAD_WAVE_COUNT)))
-    spectrum = _plane_waves(
+    spectrum = plane_waves(
         _coloured((ROAD_WAVE_COUNT,), coherent / np.sqrt(ROAD_WAVE_COUNT), samples, rng),
         road, positions_m, frequencies_hz, sound_speed_mps,
     )
@@ -75,7 +80,7 @@ def background(
         directions = rng.standard_normal((DIFFUSE_WAVE_COUNT, 3))
         directions /= np.linalg.norm(directions, axis=1, keepdims=True)
         waves = _coloured((DIFFUSE_WAVE_COUNT,), diffuse_amplitude, samples, rng)
-        spectrum[members] += _plane_waves(waves, directions, positions_m[members], frequencies_hz, sound_speed_mps)
+        spectrum[members] += plane_waves(waves, directions, positions_m[members], frequencies_hz, sound_speed_mps)
 
     wind_db = (
         float(_background_level_db(np.array([WIND_REFERENCE_HZ]))[0])

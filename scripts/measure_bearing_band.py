@@ -14,13 +14,18 @@ both improve and no source type may get more than 10 % worse in either.
 
     python scripts/measure_bearing_band.py solve --seeds 40 --json dev.json
     python scripts/measure_bearing_band.py report dev.json
+
+``--today-only --noise recorded`` scores one build on real outdoor noise, in both channel readings, for
+``scripts/localization_change_gate.py``; that noise fits one tetra only.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
+import multiprocessing
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -37,8 +42,10 @@ from minimappr.core import localization, rust_tdoa_solve  # noqa: E402
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty  # noqa: E402
 from minimappr.core.pair_timing_uncertainty import pair_timing_uncertainty_seconds  # noqa: E402
 from scripts.measure_pair_timing_weights import all_pair_measurements, engine, score  # noqa: E402
+from tests import recorded_outdoor_noise  # noqa: E402
 from tests.outdoor_scene_sounds import NOISE_KINDS  # noqa: E402
 from tests.pair_weight_scenes import (  # noqa: E402
+    FIELD_NOISE_KINDS,
     HUMIDITY_FRACTION,
     LAYOUTS,
     SAMPLE_RATE_HZ,
@@ -60,6 +67,15 @@ LARGEST_ACCEPTED_LOSS = 1.10
 BOOTSTRAP_DRAWS = 1000
 
 Setting = tuple[float, float]
+
+
+def scene_digest(scene: PairWeightScene) -> str:
+    """Names the exact audio and geometry, so that two builds are only compared on the same scenes."""
+    digest = hashlib.blake2b(np.asarray(scene.source_m).tobytes(), digest_size=16)
+    for by_sensor in (scene.sensor_positions, scene.sensor_windows, scene.sensor_noise_history or {}):
+        for sensor_id in sorted(by_sensor):
+            digest.update(sensor_id.encode() + np.asarray(by_sensor[sensor_id]).tobytes())
+    return digest.hexdigest()
 
 
 def rust_solve(scene: PairWeightScene, setting: Setting) -> dict:
@@ -132,7 +148,7 @@ def solve_scene(task: tuple[SceneSpec, list[Setting]]) -> list[dict]:
             rust = rust_solve(scene, setting)
             results["sidecar"] = sidecar_solve(scene, solver, rust)
         base = {**asdict(spec), "echoes": scene.echoes, "clock": scene.clock_class, "aperture_m": scene.aperture_m(),
-                "setting": list(setting)}
+                "setting": list(setting), "recording": scene.noise_recording, "scene_digest": scene_digest(scene)}
         for path, result in results.items():
             row = {**base, "path": path}
             if result is not None:
@@ -161,7 +177,7 @@ def _paired_ratio(today: np.ndarray, other: np.ndarray, percentile: float) -> tu
 
 
 def _errors(rows: list[dict], key: str) -> dict[tuple, float]:
-    identity = ("layout", "range_band", "snr_band", "seed", "source_kind", "noise_kind")
+    identity = ("layout", "range_band", "snr_band", "seed", "source_kind", "noise_kind", "channel_reading")
     return {tuple(row[name] for name in identity): row[key] for row in rows if key in row}
 
 
@@ -230,6 +246,8 @@ def main() -> None:
     parser.add_argument("--settings", nargs="*", help="floor:beta pairs; default the full grid")
     parser.add_argument("--detail", nargs="*", default=(), help="report: floor:beta pairs to split by source")
     parser.add_argument("--range-bands", nargs="*", default=("mid",))
+    parser.add_argument("--noise", nargs="*", default=NOISE_KINDS, choices=(*NOISE_KINDS, *FIELD_NOISE_KINDS))
+    parser.add_argument("--today-only", action="store_true", help="only today's setting")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)
     arguments = parser.parse_args()
@@ -237,19 +255,23 @@ def main() -> None:
     if arguments.step == "report":
         report([row for path in arguments.inputs for row in json.loads(path.read_text())], [as_setting(t) for t in arguments.detail])
         return
-    settings = [as_setting(text) for text in arguments.settings or ()] or list(itertools.product(FLOORS_HZ, BETAS))
+    settings = [as_setting(text) for text in arguments.settings or ()] or ([] if arguments.today_only else list(itertools.product(FLOORS_HZ, BETAS)))
     if TODAY not in settings:
         settings.insert(0, TODAY)
     tasks = [
-        (SceneSpec(layout, range_band, snr_band, seed, kind, noise), settings)
+        (SceneSpec(layout, range_band, snr_band, seed, kind, noise, channel_reading=reading, capsule_errors=noise in FIELD_NOISE_KINDS), settings)
         for seed in range(arguments.first_seed, arguments.first_seed + arguments.seeds)
         for layout in arguments.layouts
         for range_band in arguments.range_bands
         for snr_band in SNR_BANDS_DB
         for kind in SOURCE_KINDS
-        for noise in NOISE_KINDS
+        for noise in arguments.noise
+        for reading in (recorded_outdoor_noise.CHANNEL_READINGS if noise in FIELD_NOISE_KINDS else ("as stored",))
     ]
-    with ProcessPoolExecutor(arguments.workers) as pool:
+    for noise in set(arguments.noise) & set(recorded_outdoor_noise.NOISE_SETS):
+        recorded_outdoor_noise.load_captures(noise)
+    # "fork" hands the loaded captures to the workers, which must not read them again.
+    with ProcessPoolExecutor(arguments.workers, mp_context=multiprocessing.get_context("fork")) as pool:
         rows = [row for batch in pool.map(solve_scene, tasks, chunksize=2) for row in batch]
     arguments.json.write_text(json.dumps(rows))
 
