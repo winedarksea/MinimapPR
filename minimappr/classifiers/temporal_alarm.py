@@ -29,14 +29,19 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, NewAudioClip
-from minimappr.classifiers.temporal_alarm_pulse_groups import PulseGroupConfig, find_pulse_group_alarm
+from minimappr.classifiers.temporal_alarm_pulse_groups import (
+    NewPulseGroupAlarmRule,
+    PulseGroupConfig,
+    find_pulse_group_alarm,
+)
 from minimappr.classifiers.temporal_alarm_tone_gate import (
     BandEnergy,
     FollowedTone,
     ToneGateConfig,
     band_energy,
-    follow_steady_tone,
+    follow_steady_tones,
     gate_states,
+    require_reference_below_band,
 )
 from minimappr.models import ClassificationResult
 
@@ -102,18 +107,9 @@ def _segment_runs(state: np.ndarray, hop_seconds: float) -> list[tuple[int, floa
     """Collapse a per-frame boolean state array into (state, duration_seconds) runs."""
     if state.size == 0:
         return []
-    runs: list[tuple[int, float]] = []
-    current = bool(state[0])
-    count = 1
-    for value in state[1:]:
-        if bool(value) == current:
-            count += 1
-        else:
-            runs.append((int(current), count * hop_seconds))
-            current = bool(value)
-            count = 1
-    runs.append((int(current), count * hop_seconds))
-    return runs
+    run_starts = np.concatenate([[0], np.flatnonzero(np.diff(state)) + 1])
+    frame_counts = np.diff(np.append(run_starts, state.size))
+    return [(int(state[start]), int(count) * hop_seconds) for start, count in zip(run_starts, frame_counts)]
 
 
 def _match_from(
@@ -244,12 +240,14 @@ class TemporalAlarmClassifier(AudioClassifier):
         hysteresis_lo_ratio: float = 2.5,
         pulse_level_ratio: float = 0.4,
         gate_level_count: int = 3,
+        followed_tone_count: int = 4,
         min_tone_to_reference_ratio: float = 1.0,
         min_event_seconds: float = 0.12,
         pulse_groups: PulseGroupConfig = PulseGroupConfig(),
     ) -> None:
         self.min_repeats = max(2, int(min_repeats))
         self.min_confidence = float(np.clip(min_confidence, 0.0, 1.0))
+        require_reference_below_band(tone_band_low_hz, tone_band_high_hz)
         self.tone_band_low_hz = float(tone_band_low_hz)
         self.tone_band_high_hz = float(tone_band_high_hz)
         self.frame_seconds = float(frame_seconds)
@@ -262,6 +260,7 @@ class TemporalAlarmClassifier(AudioClassifier):
         )
         self.pulse_level_ratio = float(np.clip(pulse_level_ratio, 0.0, 1.0))
         self.gate_level_count = max(1, int(gate_level_count))
+        self.followed_tone_count = max(1, int(followed_tone_count))
         self.min_tone_to_reference_ratio = max(0.0, float(min_tone_to_reference_ratio))
         self.min_event_seconds = max(0.0, float(min_event_seconds))
         self.pulse_groups = pulse_groups
@@ -293,35 +292,36 @@ class TemporalAlarmClassifier(AudioClassifier):
             hysteresis_lo_ratio=self.hysteresis_lo_ratio,
             pulse_level_ratio=self.pulse_level_ratio,
             level_count=self.gate_level_count,
+            followed_tone_count=self.followed_tone_count,
         )
         band = band_energy(samples, sample_rate_hz, gate_config)
         if band is None:
             return ClassificationResult(label="unknown", confidence=0.0, scores={}, features=empty_features)
-        tone = follow_steady_tone(band)
-        # A cadence found at any gate level counts; the clearest one is reported.
+        # A cadence found in any tone at any gate level counts; the clearest one is reported.
         results = [
             self._classify_gated_tone(tone, is_on, sample_rate_hz, sample_is_new)
+            for tone in follow_steady_tones(band, gate_config)
             for is_on in gate_states(tone, gate_config)
         ]
         carbon_monoxide_result = self._classify_pulse_groups(band, sample_rate_hz, sample_is_new)
         if carbon_monoxide_result is not None:
             results.append(carbon_monoxide_result)
-        return max(results, key=lambda result: (result.confidence, result.features["cycle_count"]))
+        return max(
+            results,
+            key=lambda result: (result.confidence, result.features["cycle_count"]),
+            # No tone can be followed through samples that are not numbers.
+            default=ClassificationResult(label="unknown", confidence=0.0, scores={}, features=empty_features),
+        )
 
     def _classify_pulse_groups(
         self, band: BandEnergy, sample_rate_hz: int, sample_is_new: np.ndarray | None
     ) -> ClassificationResult | None:
-        def holds_a_new_pulse(group_spans_seconds: list[tuple[float, float]]) -> bool:
-            min_new_samples = 0.5 * self.pulse_groups.pulse_seconds * sample_rate_hz
-            return any(
-                np.count_nonzero(sample_is_new[round(start * sample_rate_hz) : round(end * sample_rate_hz)])
-                >= min_new_samples
-                for start, end in group_spans_seconds
-            )
-
-        alarm = find_pulse_group_alarm(
-            band, self.min_repeats, self.pulse_groups, None if sample_is_new is None else holds_a_new_pulse
+        new_alarm_rule = (
+            None
+            if sample_is_new is None
+            else NewPulseGroupAlarmRule(band, self.min_repeats, self.pulse_groups, sample_is_new, sample_rate_hz)
         )
+        alarm = find_pulse_group_alarm(band, self.min_repeats, self.pulse_groups, new_alarm_rule)
         if alarm is None:
             return None
         # From 0.5 at the weakest accepted match, so the alert rule sees them all.

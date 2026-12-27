@@ -521,14 +521,14 @@ def test_per_class_split_gives_coyote_val_and_test():
     assert is_te[coy].any()
 
 
-def test_clip_stats_by_group_mean_and_fraction_vote():
-    from scripts.train_drone_head import _fraction_metrics, clip_stats_by_group
+def test_clip_stats_by_recording_mean_and_fraction_vote():
+    from scripts.train_drone_head import _fraction_metrics, clip_stats_by_recording
 
     # Two clips: "a" = 1 hot frame of 4 (fraction 0.25), "b" = all-cold negatives.
     frame_scores = np.asarray([0.9, 0.1, 0.1, 0.1, 0.2, 0.2], dtype=np.float64)
     groups = np.asarray(["a", "a", "a", "a", "b", "b"], dtype=object)
     y_pos = np.asarray([1, 1, 1, 1, 0, 0])
-    clip_means, clip_frames, clip_labels = clip_stats_by_group(frame_scores, groups, y_pos)
+    clip_means, clip_frames, clip_labels = clip_stats_by_recording(frame_scores, groups, y_pos)
     assert clip_means == pytest.approx([0.3, 0.2])
     assert list(clip_labels) == [1, 0]
 
@@ -537,3 +537,41 @@ def test_clip_stats_by_group_mean_and_fraction_vote():
     assert loose["tp"] == 1 and loose["fp"] == 0
     strict = _fraction_metrics(clip_frames, clip_labels, threshold=0.5, min_frame_fraction=0.5)
     assert strict["tp"] == 0 and strict["fn"] == 1
+
+
+def test_a_night_shared_by_two_labels_stays_in_one_fold():
+    from scripts.train_drone_head import per_class_group_split
+
+    y, groups = [], []
+    for night in range(12):
+        y += [0, 0, 2]
+        groups += [f"promoted-night:{night}"] * 3
+    for recording in range(6):
+        y.append(2)
+        groups.append(f"coyote-{recording}")
+    y, groups = np.asarray(y), np.asarray(groups, dtype=object)
+    for seed in range(20):
+        folds = np.column_stack(per_class_group_split(y, groups, np.zeros(len(y), bool), ["ambient", "drone", "coyote"], seed))
+        assert (folds.sum(axis=1) == 1).all() and folds[y == 2].any(axis=0).all()
+        for group in np.unique(groups):
+            assert folds[groups == group].any(axis=0).sum() == 1
+
+
+def test_reviewed_clips_of_one_night_are_scored_as_separate_recordings():
+    from scripts.train_drone_head import PlannedVariant, _recording_of
+
+    def planned(name, origin):
+        example = WavExample(Path(name), "ambient", "promoted-night:2026-12-11", 0.0, 0.0, origin)
+        return PlannedVariant(example=example, label="ambient", group=example.group, variant="orig")
+
+    assert _recording_of(planned("det-1.wav", "promoted")) != _recording_of(planned("det-2.wav", "promoted"))
+    assert _recording_of(planned("a.wav", "wav")) == "promoted-night:2026-12-11"
+
+
+@pytest.mark.parametrize("raw", ["coyote=16k", "coyotee=5", "coyote", "coyote=0", "coyote=-3"])
+def test_a_mistyped_count_stops_the_run(raw):
+    from scripts.train_drone_head import _parse_per_label
+
+    with pytest.raises(ValueError):
+        _parse_per_label(raw, ["ambient", "drone", "coyote"], minimum=1)
+    assert _parse_per_label(" Coyote = 5, drone=2 ", ["ambient", "drone", "coyote"], minimum=1) == {"coyote": 5, "drone": 2}
