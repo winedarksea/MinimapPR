@@ -9,9 +9,8 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import beta
 
-from scripts.coyote_review.common import write_json_atomically
+from scripts.coyote_review.common import load_page_items, write_json_atomically
 
-ROUND_NUMBERS = (1, 2)
 SPLIT_SEED = 20261225
 HELD_OUT_MIN_SHARE = 0.25
 HELD_OUT_MAX_SHARE = 0.5
@@ -35,16 +34,20 @@ class LabelledClip:
     selection_order: float | None
 
 
+def round_numbers(data_directory: Path) -> list[int]:
+    return sorted(int(path.name[5:]) for path in data_directory.glob("round*") if path.name[5:].isdigit())
+
+
 def load_labelled_clips(data_directory: Path) -> list[LabelledClip]:
     clips: list[LabelledClip] = []
-    for round_number in ROUND_NUMBERS:
+    for round_number in round_numbers(data_directory):
         round_directory = data_directory / f"round{round_number}"
         answers_path = round_directory / "answers.json"
         if not answers_path.exists():
             continue
         answers = json.loads(answers_path.read_text(encoding="utf-8"))
         # The page may have moved the excerpt back from the clip's end, so take what was heard.
-        page_items = {i["item"]: i for i in json.loads((round_directory / "page_items.json").read_text(encoding="utf-8"))}
+        page_items = {i["item"]: i for i in load_page_items(round_directory)}
         for entry in json.loads((round_directory / "selection.json").read_text(encoding="utf-8"))["items"]:
             answer = answers.get(entry["item"])
             if answer is None:

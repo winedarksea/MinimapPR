@@ -72,8 +72,10 @@ struct ConeSolve {
 }
 
 fn solve(cone_radial_std_floor_m: f32) -> ConeSolve {
-    // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
-    let mut config = SrpPhatConfig::default();
+    solve_with(cone_radial_std_floor_m, SrpPhatConfig::default())
+}
+
+fn solve_with(cone_radial_std_floor_m: f32, mut config: SrpPhatConfig) -> ConeSolve {
     config.grid_resolution_m = 0.05;
     config.search_padding_m = 0.3;
     // A tight prior, so only the fitted range and the floor can set the std.
@@ -115,4 +117,21 @@ fn the_configured_floor_sets_the_far_field_cone_radial_std() {
     // Above every possible range term, the floor alone sets the std.
     let floored_std_m = solve(floor_above_range_term_m).radial_std_m;
     assert!((floored_std_m - floor_above_range_term_m).abs() < 0.01 * floor_above_range_term_m, "floored std {floored_std_m}");
+}
+
+/// The noisy fitted range above can hide any floor below it. Capping the range at 5 m
+/// leaves the floor as the loosest term, so a lowered floor must lower the std.
+#[test]
+fn each_floor_sets_the_std_when_the_range_term_is_small() {
+    assert_eq!(SrpPhatConfig::default().cone_radial_std_floor_m, 200.0);
+    for floor_m in [30.0, 200.0, 1500.0] {
+        // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
+        let mut config = SrpPhatConfig::default();
+        // The larger of the two is the effective maximum.
+        config.far_field_default_range_m = 5.0;
+        config.far_field_max_range_m = 5.0;
+        let solved = solve_with(floor_m, config);
+        assert_eq!(solved.range_projection_mode.as_deref(), Some("range_asymptotic"));
+        assert!((solved.radial_std_m - floor_m).abs() < 0.01 * floor_m, "floor {floor_m} m: std {} m", solved.radial_std_m);
+    }
 }

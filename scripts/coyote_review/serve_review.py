@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from scripts.coyote_review.answers import AnswerConflictError, AnswerStore
-from scripts.coyote_review.common import DEFAULT_DATA_DIRECTORY
+from scripts.coyote_review.common import DEFAULT_DATA_DIRECTORY, load_page_items
 
 LOOPBACK_ADDRESS = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -27,7 +27,7 @@ _MEDIA_PATTERN = re.compile(r"/media/([a-z0-9-]+)\.(call\.wav|raw\.wav|png)")
 
 
 def make_server(round_directory: Path, answers_path: Path, port: int) -> ThreadingHTTPServer:
-    items = json.loads((round_directory / "page_items.json").read_text(encoding="utf-8"))
+    items = [{key: value for key, value in entry.items() if key != "detection_id"} for entry in load_page_items(round_directory)]
     store = AnswerStore(answers_path, {entry["item"]: entry["duration_seconds"] for entry in items})
     known_items = {entry["item"] for entry in items}
 

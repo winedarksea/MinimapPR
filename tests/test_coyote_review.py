@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -323,6 +324,48 @@ def test_a_drone_answer_becomes_a_drone_training_example(round1, monkeypatch):
     examples = {e.path.stem: e for e in load_promoted(round1 / "training_crops/all", ["ambient", "drone", "coyote"])}
     assert [name for name, example in examples.items() if example.label == "drone"] == [drone["detection_id"]]
     assert soundfile.info(examples[drone["detection_id"]].path).duration == pytest.approx(4.0, abs=0.01)
+
+
+def test_split_export_keeps_drones_and_leaves_out_unsure_clips(round1, monkeypatch):
+    selection = _answer_round1_truthfully(round1)
+    path = round1 / "round1/answers.json"
+    answers = json.loads(path.read_text())
+    drone, unsure = [entry for entry in selection if answers[entry["item"]]["answer"] == "no"][:2]
+    answers[drone["item"]].update(answer="drone", start_seconds=2.0, end_seconds=6.0, mark_source="hand")
+    answers[unsure["item"]].update(answer="unsure")
+    path.write_text(json.dumps(answers))
+    _run(export_training_crops, monkeypatch, "--data-dir", round1)
+    manifests = {p.stem: json.loads(p.read_text()) for p in (round1 / "training_crops").rglob("*.json")}
+    assert unsure["detection_id"] not in manifests
+    training = manifests[drone["detection_id"]]["training"]
+    assert (training["label"], training["label_category"]) == ("drone", "mechanical")
+    _run(export_training_crops, monkeypatch, "--data-dir", _moved_aside(round1), "--all-nights")
+    assert not list((round1 / "training_crops").rglob(f"{unsure['detection_id']}.*"))
+
+
+def _moved_aside(data_directory):
+    (data_directory / "training_crops").rename(data_directory / "earlier_training_crops")
+    return data_directory
+
+
+def test_media_built_for_another_selection_is_refused(round1):
+    _answer_round1_truthfully(round1)
+    path = round1 / "round1/selection.json"
+    selection = json.loads(path.read_text())
+    first, second = selection["items"][:2]
+    first["detection_id"], second["detection_id"] = second["detection_id"], first["detection_id"]
+    path.write_text(json.dumps(selection))
+    with pytest.raises(RuntimeError, match="another selection"):
+        make_server(round1 / "round1", round1 / "round1/answers.json", 0)
+    with pytest.raises(RuntimeError, match="another selection"):
+        load_labelled_clips(round1)
+
+
+def test_answers_of_a_third_round_count(round1):
+    _answer_round1_truthfully(round1)
+    first_round = load_labelled_clips(round1)
+    shutil.copytree(round1 / "round1", round1 / "round3")
+    assert len(load_labelled_clips(round1)) == 2 * len(first_round)
 
 
 def test_model_round_picks_unheard_clips_the_head_reacts_to(round1, monkeypatch, tmp_path_factory):

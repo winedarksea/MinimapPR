@@ -161,6 +161,9 @@ def main() -> None:
     }
     heard_ids = {clip.detection_id for clip in load_labelled_clips(arguments.data_dir)}
     heard = {index for index, clip in enumerate(clips) if clip.detection_id in heard_ids}
+    wanted = sum(GROUP_COUNTS.values())
+    if len(clips) - len(heard) < wanted:
+        raise SystemExit(f"only {len(clips) - len(heard)} unheard clips are left, and a round needs {wanted}")
     groups = choose_groups(clips, levels, np.stack([f.mean(axis=0) for f in frames]), heard)
 
     entries = []
