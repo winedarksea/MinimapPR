@@ -121,17 +121,37 @@ def test_silence_changes_nothing(is_failing: bool) -> None:
 
 
 @pytest.mark.parametrize("burst", [17, 30, 50, 200])
-@pytest.mark.parametrize("success_count", [1, 5, 12, 13])
-@pytest.mark.parametrize("silence_s", [40.0, 3600.0])
-def test_a_burst_that_was_never_reported_is_not_reported_after_the_repair(
-    burst: int, success_count: int, silence_s: float
+@pytest.mark.parametrize(("success_count", "failures_to_report"), [(8, 9), (12, 9), (13, 17)])
+@pytest.mark.parametrize("silence_s", [1.0, 20.0, 40.0, 3600.0])
+def test_a_burst_that_was_repaired_unreported_needs_new_failures(
+    burst: int, success_count: int, failures_to_report: int, silence_s: float
 ) -> None:
     stage = _Stage(0.1)
     assert stage.feed([True] * burst + [False] * success_count) == []
-    stage.second += silence_s
-    stage.period_s = 30.0
-    assert stage.feed([True] * 16) == []
-    assert stage.feed([True])[0][1] == "all", "but a new fault is"
+    stage.period_s = silence_s
+    assert stage.feed([True] * (failures_to_report - 1)) == []
+    stage.second += 60
+    # A short burst no longer counts for much; 17 are enough without any.
+    assert stage.feed([True] * (18 - failures_to_report))[0][1] is not None
+
+
+@pytest.mark.parametrize("pause_s", [31.0, 45.0, 600.0, 3600.0])
+@pytest.mark.parametrize("failures", [4, 8, 9, 12, 19, 39])
+@pytest.mark.parametrize("successes", [1, 2, 3])
+def test_traffic_in_bursts_that_end_with_successes_is_reported_and_stays(
+    failures: int, successes: int, pause_s: float
+) -> None:
+    if failures / (failures + successes) < 0.7:
+        pytest.skip("in the grey zone")
+    stage = _Stage(0.25)
+    changes, number_before = [], 0
+    for _burst in range(100):
+        stage.second += pause_s
+        changes += [(number_before + number, state) for number, state in stage.feed([True] * failures + [False] * successes)]
+        number_before += failures + successes
+    # Two bursts of the longest, or as many sounds as a steady stage with that share needs.
+    assert changes[0][0] <= 85, changes
+    assert all(state is not None for _number, state in changes), changes
 
 
 def test_a_burst_that_goes_on_is_reported_after_a_minute() -> None:

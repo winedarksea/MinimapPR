@@ -13,10 +13,14 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
+from itertools import islice
 
 _NANOSECONDS_PER_SECOND = 1_000_000_000
 # A stage that fails at 70 % needs about 80 results to be told from one that fails at 40 %.
 MAX_REMEMBERED_RESULTS = 250
+# In a row, before a fault is reported. Fewer than end a report (13), but a stage that fails at
+# 70 % has them once in 20,000 sounds. Bursts that end with a few successes are no repair.
+REPAIR_LIKE_SUCCESSES = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,15 +52,16 @@ class StageFailureWatch:
         # What that many failures in a row amount to; other mixes must amount to as much.
         self._enough_evidence = limits.failures_in_a_row * math.log(1.0 / limits.working_share) - 1e-9
         self._fault_began_ns: int | None = None
-        self._last_failure_ns: int | None = None
+        self._successes_in_a_row = 0
+        # Counted from the first failure after what looked like a repair; None: no such one.
+        self._results_since_relapse: int | None = None
         self._has_had_success_in_fault = False
         self.is_failing = False
 
     def item_finished(self, *, started_ns: int, finished_ns: int, has_failed: bool) -> None:
         self._last_results.append((started_ns, has_failed))
+        self._note_relapse(has_failed)
         if has_failed:
-            self._drop_repaired_suspicion(finished_ns)
-            self._last_failure_ns = finished_ns
             self._look_for_fault(finished_ns)
         elif self._fault_began_ns is not None:
             self._has_had_success_in_fault = True
@@ -66,16 +71,24 @@ class StageFailureWatch:
                 self._fault_began_ns = None
                 self.is_failing = False
 
-    def _drop_repaired_suspicion(self, now_ns: int) -> None:
-        """A burst that was over before it was reported must not be reported by its age, with the
-        first failure long after the successes that followed it."""
-        if self.is_failing or self._fault_began_ns is None or self._last_failure_ns is None:
+    def _note_relapse(self, has_failed: bool) -> None:
+        """A burst of failures that was repaired before it was reported must not be reported,
+        by its age alone, with the next single failure."""
+        if self._results_since_relapse is not None:
+            self._results_since_relapse += 1
+        if not has_failed:
+            self._successes_in_a_row += 1
             return
-        had_success_since_last_failure = len(self._last_results) > 1 and not self._last_results[-2][1]
-        half_of_stall_ns = self.limits.stall_seconds * _NANOSECONDS_PER_SECOND / 2
-        if had_success_since_last_failure and now_ns - self._last_failure_ns > half_of_stall_ns:
-            self._forget_results_before(len(self._last_results) - 1)
-            self._fault_began_ns = None
+        if self._successes_in_a_row >= REPAIR_LIKE_SUCCESSES:
+            self._results_since_relapse = 1
+        self._successes_in_a_row = 0
+
+    def _fails_again_since_relapse(self) -> bool:
+        """Half the evidence is enough, as there is the burst as well."""
+        if self._results_since_relapse is None:
+            return True
+        evidence, _count = self._most_telling_results(True, self.limits.working_share, self._results_since_relapse)
+        return evidence >= self._enough_evidence / 2
 
     def _look_for_fault(self, now_ns: int) -> None:
         if self.is_failing:
@@ -85,10 +98,12 @@ class StageFailureWatch:
             return
         if self._fault_began_ns is None:
             self._forget_results_before(first)
+            self._results_since_relapse = None
             self._fault_began_ns = self._last_results[0][0]
             self._has_had_success_in_fault = any(not has_failed for _started_ns, has_failed in self._last_results)
         # Shorter than that it may be a hiccup.
-        self.is_failing = now_ns - self._fault_began_ns >= self.limits.stall_seconds * _NANOSECONDS_PER_SECOND
+        has_lasted = now_ns - self._fault_began_ns >= self.limits.stall_seconds * _NANOSECONDS_PER_SECOND
+        self.is_failing = has_lasted and self._fails_again_since_relapse()
 
     def _forget_results_before(self, first: int) -> None:
         """At each change: old results would count against the new state, and it would flicker."""
@@ -97,16 +112,21 @@ class StageFailureWatch:
 
     def _first_of_telling_results(self, wanted: bool, assumed_share: float) -> int | None:
         """Index of the first of the newest results that hold enough evidence, and most of it."""
-        best_evidence, best_index = self._enough_evidence, None
+        evidence, count = self._most_telling_results(wanted, assumed_share, len(self._last_results))
+        return len(self._last_results) - count if evidence >= self._enough_evidence else None
+
+    def _most_telling_results(self, wanted: bool, assumed_share: float, among_newest: int) -> tuple[float, int]:
+        """(evidence, how many of the newest results hold it)."""
+        best_evidence, best_count = 0.0, 0
         wanted_count = 0
-        for total, (_started_ns, has_failed) in enumerate(reversed(self._last_results), start=1):
+        for total, (_started_ns, has_failed) in enumerate(islice(reversed(self._last_results), among_newest), start=1):
             if has_failed is not wanted:
                 continue
             wanted_count += 1
             evidence = _evidence_against(assumed_share, wanted_count, total)
             if evidence >= best_evidence:
-                best_evidence, best_index = evidence, len(self._last_results) - total
-        return best_index
+                best_evidence, best_count = evidence, total
+        return best_evidence, best_count
 
     @property
     def has_only_failures(self) -> bool:
