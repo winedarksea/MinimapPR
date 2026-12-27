@@ -307,7 +307,9 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   api.override("GET /api/v1/nodes/:id/effector/snapshot.jpg", { status: 503, json: { detail: "No picture" } });
   api.override("GET /api/v1/nodes/:id/effector/calibration", { status: 404, json: { detail: "No camera" } });
   api.override("POST /api/v1/nodes/:id/effector/move", { json: { status: "COMPLETED" } });
-  api.override(STOP, { delayMs: 60_000, json: { status: "COMPLETED" } });
+  const hung = { delayMs: 60_000, json: { status: "COMPLETED" } };
+  let stopAnswer = hung;
+  api.override(STOP, () => stopAnswer);
   api.override("GET /api/v1/pipeline/nodes", { json: { active_pipeline: "python", nodes: [] } });
   api.override("GET /api/v1/nodes/:id/safety", { status: 503, json: { detail: "Not part of this test" } });
   await open(`/settings/nodes/${camera.id}`);
@@ -319,6 +321,9 @@ test("the Stop of the camera panel is repeated and reported too", async ({ page,
   // The other half: letting go of a move button.
   const releases = () => api.requestsTo(STOP).filter((request) => request.body.hold_id);
   const up = page.locator(".ptz-pad").getByRole("button", { name: "Look up" });
+  stopAnswer = { json: { status: "COMPLETED" } };
+  await expect(stopButton(page, camera.id)).toHaveCount(0);
+  stopAnswer = hung;
   await up.hover();
   await page.mouse.down();
   await expect.poll(() => api.requestsTo("POST /api/v1/nodes/:id/effector/move").length).toBeGreaterThan(0);

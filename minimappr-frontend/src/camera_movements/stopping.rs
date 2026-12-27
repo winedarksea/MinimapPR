@@ -3,7 +3,7 @@
 use super::board::{CameraLine, CameraMovement, MovementBoard, StopState};
 use super::known_cameras::{with_known_cameras, KnownCameras};
 use crate::api::{hold_back_other_requests, stop_ptz_node};
-use futures::future::{AbortHandle, Abortable};
+use futures::future::{select, select_all, AbortHandle, Abortable, Either, LocalBoxFuture};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -11,13 +11,16 @@ use std::collections::HashMap;
 
 /// A Stop can reach the server before the movement it is meant for, or get lost.
 const STOP_REPEAT_MS: u32 = 1_000;
-/// The server gives the camera 1.5 s. The first Stop may be lost, so the second follows soon; after
-/// each one without an answer the page waits longer, or it would never hear from a slow server.
-const STOP_ANSWER_LIMITS_MS: [u32; 3] = [1_800, 3_600, 7_000];
+/// The rule for a Stop without an answer: the next one follows after 1.8 s, then every 4 s in case
+/// none has reached the server, while the oldest is listened to for 8 s, because the server says
+/// after 7.5 s at the latest whether the camera has stopped.
+const FIRST_REPEAT_UNANSWERED_MS: u32 = 1_800;
+const NEXT_REPEAT_UNANSWERED_MS: u32 = 4_000;
+const STOP_ANSWER_LIMIT_MS: u32 = 8_000;
+/// To one camera. A browser has few connections, and one that hangs keeps its own.
+const MAX_OPEN_STOPS: usize = 2;
 /// With `STOP_REPEAT_MS`, longer than an action can take (`ACTION_TIMEOUT_MS` in `api/alert_actions.rs`).
 pub(super) const MAX_STOP_ATTEMPTS: u32 = 180;
-/// Browsers may end a wait a little early.
-const TIMER_TOLERANCE_MS: u32 = 20;
 /// Between the answer to a Stop and the next Stop, for the server to accept a held move.
 const TIME_FOR_WAITING_MOVE_MS: u32 = 600;
 /// A line does not vanish at once, or a further press on Stop would hit what lies below it.
@@ -25,11 +28,33 @@ const LINGER_MS: u32 = 1_500;
 /// Long enough to read "Stop confirmed" where no movement ends to show that Stop worked.
 const CONFIRMED_SHOWN_MS: u32 = 5_000;
 
+/// A Stop whose answer is still waited for. Dropping it gives it up; if the server has it, it stops
+/// the camera all the same.
+struct OpenStop {
+    sent_ms: f64,
+    answer: LocalBoxFuture<'static, Result<(), String>>,
+}
+
+/// None: there was no answer until then.
+async fn next_answer_until(due_ms: f64, open_stops: &mut Vec<OpenStop>) -> Option<Result<(), String>> {
+    let is_due = TimeoutFuture::new((due_ms - monotonic_ms()).max(0.0) as u32);
+    if open_stops.is_empty() {
+        is_due.await;
+        return None;
+    }
+    let (answer, answered) = match select(select_all(open_stops.iter_mut().map(|stop| &mut stop.answer)), is_due).await {
+        Either::Left(((answer, answered, _), _)) => (answer, answered),
+        Either::Right(_) => return None,
+    };
+    open_stops.remove(answered);
+    Some(answer)
+}
+
 /// The Stop requests to one camera.
 #[derive(Default)]
 pub(super) struct StopRequests {
     pub sent_count: u32,
-    /// The last one has no answer yet.
+    /// At least one has no answer yet.
     pub is_open: bool,
     /// A held move wants to be sent as soon as none is open.
     pub is_move_waiting: bool,
@@ -169,38 +194,47 @@ impl CameraMovements {
         });
     }
 
-    /// One request at a time: a browser has few connections, and one that hangs keeps its own.
-    /// An unanswered one is given up, but if the server has it, it stops the camera all the same.
+    /// Sends Stop again until it is confirmed and nothing is left to stop; see the rule above.
     async fn send_until_stopped(self, camera_id: String, number: u32, hold_id: Option<String>, max_attempts: u32) {
         let needs_another = || self.board.with_untracked(|board| board.needs_another_stop(&camera_id, number));
-        let mut unanswered_count = 0;
-        for attempt in 1..=max_attempts {
+        let mut open_stops: Vec<OpenStop> = Vec::new();
+        'sending: for attempt in 1..=max_attempts {
             if attempt > 1 {
                 self.with_requests(&camera_id, StopRequests::begin);
             }
+            // The oldest is the nearest to its answer.
+            open_stops.truncate(MAX_OPEN_STOPS - 1);
             let sent_ms = monotonic_ms();
-            let limit_ms = STOP_ANSWER_LIMITS_MS[unanswered_count.min(STOP_ANSWER_LIMITS_MS.len() - 1)];
-            let answer = stop_ptz_node(&camera_id, hold_id.as_deref(), limit_ms).await;
-            let answered_after_ms = (monotonic_ms() - sent_ms) as u32;
-            // Not for an error or a refused connection: those come at once.
-            if answered_after_ms + TIMER_TOLERANCE_MS >= limit_ms {
-                unanswered_count += 1;
-            }
-            let is_move_waiting = self.with_requests(&camera_id, |requests| {
-                requests.is_open = false;
-                requests.is_move_waiting
-            });
-            for key in self.change(|board| board.stop_answered(&camera_id, number, answer)) {
-                self.end(&key);
+            let (id, hold_id) = (camera_id.clone(), hold_id.clone());
+            let answer = async move { stop_ptz_node(&id, hold_id.as_deref(), STOP_ANSWER_LIMIT_MS).await };
+            open_stops.push(OpenStop { sent_ms, answer: Box::pin(answer) });
+            let unanswered_ms = if attempt == 1 { FIRST_REPEAT_UNANSWERED_MS } else { NEXT_REPEAT_UNANSWERED_MS };
+            let mut due_ms = sent_ms + f64::from(unanswered_ms);
+
+            while let Some(answer) = next_answer_until(due_ms, &mut open_stops).await {
+                if answer.is_ok() {
+                    open_stops.clear();
+                }
+                let is_move_waiting = self.with_requests(&camera_id, |requests| {
+                    requests.is_open = !open_stops.is_empty();
+                    requests.is_move_waiting && !requests.is_open
+                });
+                for key in self.change(|board| board.stop_answered(&camera_id, number, answer)) {
+                    self.end(&key);
+                }
+                if !needs_another() {
+                    break 'sending;
+                }
+                let least_ms = if is_move_waiting { TIME_FOR_WAITING_MOVE_MS } else { 0 };
+                let repeat_ms = (sent_ms + f64::from(STOP_REPEAT_MS)).max(monotonic_ms() + f64::from(least_ms));
+                due_ms = due_ms.min(repeat_ms);
             }
             if !needs_another() {
                 break;
             }
-            let until_repeat_ms = STOP_REPEAT_MS.saturating_sub(answered_after_ms);
-            let least_ms = if is_move_waiting { TIME_FOR_WAITING_MOVE_MS } else { 0 };
-            TimeoutFuture::new(until_repeat_ms.max(least_ms)).await;
-            if !needs_another() {
-                break;
+            if let Some(oldest) = open_stops.first() {
+                let waited_s = ((monotonic_ms() - oldest.sent_ms) / 100.0).round() / 10.0;
+                self.change(|board| board.stop_answered(&camera_id, number, Err(format!("no answer within {waited_s} s"))));
             }
         }
         self.change(|board| board.end_stop(&camera_id, number));
@@ -226,6 +260,6 @@ impl CameraMovements {
 }
 
 /// The page's own clock can be set back.
-fn monotonic_ms() -> f64 {
+pub(super) fn monotonic_ms() -> f64 {
     web_sys::window().and_then(|window| window.performance()).expect("a browser has a performance clock").now()
 }
