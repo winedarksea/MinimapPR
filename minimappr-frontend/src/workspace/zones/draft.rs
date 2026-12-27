@@ -3,9 +3,12 @@
 
 use super::outline::{open_outline, outline_problem, square_around, values_after_position, OutlinePoint, MIN_OUTLINE_POINTS};
 use super::usage::UsageSentence;
-use crate::api::ZoneChange;
+use super::zone_id::zone_id_problem;
+use crate::api::{SaveOffer, UnansweredSaves, ZoneChange};
 use crate::state::ZoneSpec;
 use serde_json::json;
+
+mod saving;
 
 pub const DEFAULT_ZONE_TYPE: &str = "interest_zone";
 /// Wire value, name, and what the server does with it.
@@ -86,8 +89,9 @@ pub struct ZoneDraft {
     step: SaveStep,
     /// Why the last save did not happen.
     problem: Option<String>,
-    /// New zones that were sent; the answer to one may have been lost.
-    sent_new_zones: Vec<ZoneSpec>,
+    /// What the person can choose with `problem` in view.
+    offer: Option<SaveOffer>,
+    unanswered: UnansweredSaves,
 }
 
 impl ZoneDraft {
@@ -102,7 +106,8 @@ impl ZoneDraft {
             square_size_problem: None,
             step: SaveStep::Editing,
             problem: None,
-            sent_new_zones: vec![],
+            offer: None,
+            unanswered: UnansweredSaves::default(),
         }
     }
 
@@ -147,6 +152,27 @@ impl ZoneDraft {
         self.problem.as_deref()
     }
 
+    pub fn offer(&self) -> Option<SaveOffer> {
+        self.offer
+    }
+
+    fn clear_problem(&mut self) {
+        self.problem = None;
+        self.offer = None;
+    }
+
+    /// Closing the page now would lose something.
+    pub fn has_changes(&self) -> bool {
+        match &self.purpose {
+            ZoneDraftPurpose::NewZone(details) => {
+                !self.points.is_empty() || !details.name.trim().is_empty() || details.zone_type != DEFAULT_ZONE_TYPE
+            }
+            ZoneDraftPurpose::Reshape { known_polygon, .. } => {
+                self.points != open_outline(known_polygon) || !self.unanswered.sent.is_empty()
+            }
+        }
+    }
+
     pub fn new_zone_details(&self) -> Option<&NewZoneDetails> {
         match &self.purpose {
             ZoneDraftPurpose::NewZone(details) => Some(details),
@@ -161,7 +187,7 @@ impl ZoneDraft {
         }
         if let ZoneDraftPurpose::NewZone(details) = &mut self.purpose {
             edit(details);
-            self.problem = None;
+            self.clear_problem();
         }
     }
 
@@ -205,7 +231,7 @@ impl ZoneDraft {
         self.square = None;
         self.square_size_problem = None;
         self.step = SaveStep::Editing;
-        self.problem = None;
+        self.clear_problem();
     }
 
     /// Events that do not fit the points are ignored, and all while a save runs.
@@ -242,7 +268,8 @@ impl ZoneDraft {
     /// `None`: nothing was changed, so there is nothing to send.
     pub fn change_to_save(&self) -> Result<Option<ZoneChange>, String> {
         if let ZoneDraftPurpose::Reshape { known_polygon, .. } = &self.purpose {
-            if self.points == open_outline(known_polygon) {
+            // After a save without an answer the server may hold another outline.
+            if self.points == open_outline(known_polygon) && self.unanswered.sent.is_empty() {
                 return Ok(None);
             }
         }
@@ -273,63 +300,28 @@ impl ZoneDraft {
                     properties: json!({}),
                     created_ns: None,
                 },
-                sent_before: self.sent_new_zones.clone(),
+                unanswered: self.unanswered.clone(),
             },
             ZoneDraftPurpose::Reshape { zone_id, known_polygon, .. } => ZoneChange::Reshape {
                 zone_id: zone_id.clone(),
                 known_polygon: known_polygon.clone(),
                 new_polygon: polygon,
+                unanswered: self.unanswered.clone(),
             },
         }))
     }
-
-    /// From here on nothing changes until `save_failed`, `ask_for_confirmation` or the end of the draft.
-    pub fn begin_save(&mut self, change: &ZoneChange) {
-        self.problem = None;
-        self.step = SaveStep::Saving;
-        if let ZoneChange::Create { zone, .. } = change {
-            self.sent_new_zones.push(zone.clone());
-        }
-    }
-
-    pub fn ask_for_confirmation(&mut self, sentences: Vec<UsageSentence>) {
-        self.step = SaveStep::NeedsConfirmation(sentences);
-    }
-
-    pub fn save_failed(&mut self, reason: String) {
-        self.step = SaveStep::Editing;
-        self.problem = Some(reason);
-    }
-
-    /// Someone else changed the outline meanwhile. After the warning, saving again replaces theirs.
-    pub fn outline_changed_elsewhere(&mut self, stored: &ZoneSpec, reason: String) {
-        if let ZoneDraftPurpose::Reshape { known_polygon, .. } = &mut self.purpose {
-            *known_polygon = stored.polygon_geo.clone();
-        }
-        self.save_failed(reason);
-    }
-}
-
-/// Speech settings list ids with commas, and an id is part of an address.
-fn zone_id_problem(id: &str) -> Option<String> {
-    let id = id.trim();
-    let is_allowed = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.');
-    if id.is_empty() || !id.chars().all(is_allowed) || !id.contains(|letter: char| letter.is_ascii_alphanumeric()) {
-        return Some("The ID may hold letters A to Z, digits, “-”, “_” and “.” only.".to_string());
-    }
-    None
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn pond() -> ZoneSpec {
+    pub(super) fn pond() -> ZoneSpec {
         let zones: Vec<ZoneSpec> = serde_json::from_str(include_str!("../../../tests/ux/fixtures/zones.json")).unwrap();
         zones.into_iter().find(|zone| zone.id == "zone-pond").unwrap()
     }
 
-    fn named_square() -> ZoneDraft {
+    pub(super) fn named_square() -> ZoneDraft {
         let mut draft = ZoneDraft::new_zone("zone-1".to_string());
         draft.edit_details(|details| details.name = " Yard ".to_string());
         draft.place_square(StarterSquare { center: [40.0, -88.0], half_width_m: 25.0 });
@@ -407,61 +399,9 @@ mod tests {
     }
 
     #[test]
-    fn a_new_zone_remembers_what_it_sent() {
-        let mut draft = named_square();
-        let change = draft.change_to_save().unwrap().unwrap();
-        draft.begin_save(&change);
-        draft.save_failed("no answer".to_string());
-        let (Ok(Some(ZoneChange::Create { sent_before, .. })), ZoneChange::Create { zone, .. }) =
-            (draft.change_to_save(), change)
-        else {
-            panic!("expected new zones")
-        };
-        assert_eq!(sent_before, [zone]);
-    }
-
-    #[test]
     fn a_zone_stored_without_an_outline_can_be_drawn() {
         let mut draft = ZoneDraft::reshape(&ZoneSpec { polygon_geo: vec![], ..pond() });
         draft.apply(OutlineEvent::Add([40.0, -88.0]));
         assert_eq!(draft.points.len(), 1);
-    }
-
-    #[test]
-    fn nothing_changes_the_draft_during_a_save_and_a_failed_one_keeps_it() {
-        let mut draft = named_square();
-        let before = draft.clone();
-        let change = draft.change_to_save().unwrap().unwrap();
-        draft.begin_save(&change);
-        let saving = draft.clone();
-        for event in [
-            OutlineEvent::Add([1.0, 1.0]),
-            OutlineEvent::Insert(1, [1.0, 1.0]),
-            OutlineEvent::Move(0, [1.0, 1.0]),
-            OutlineEvent::Select(2),
-            OutlineEvent::Remove(0),
-        ] {
-            draft.apply(event);
-        }
-        draft.place_square(StarterSquare { center: [40.0, -88.0], half_width_m: 200.0 });
-        draft.set_square_size_problem(Some("Half-width: enter a number".to_string()));
-        draft.edit_details(|details| details.name = "Other".to_string());
-        draft.back_to_drawing();
-        assert_eq!(draft, saving);
-        draft.save_failed("HTTP 500".to_string());
-        assert_eq!((&draft.points, &draft.purpose, draft.square), (&before.points, &before.purpose, before.square));
-        assert!(!draft.is_saving());
-        assert_eq!(draft.problem.as_deref(), Some("HTTP 500"));
-        draft.step = SaveStep::NeedsConfirmation(vec![]);
-        draft.apply(OutlineEvent::Move(0, [39.9, -88.1]));
-        assert_eq!(draft.step, SaveStep::Editing, "another outline needs another confirmation");
-    }
-
-    #[test]
-    fn an_id_that_no_setting_could_name_is_refused() {
-        for id in ["", " ", "a,b", "a/b", "..", "yard 1", "héron"] {
-            assert!(zone_id_problem(id).is_some(), "{id}");
-        }
-        assert_eq!(zone_id_problem("zone-1.b_C"), None);
     }
 }
