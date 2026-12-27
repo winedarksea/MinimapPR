@@ -154,7 +154,7 @@ private fun LiveSpeciesCard.newestPlaceText(): String {
 }
 
 /** One line per drawn bird or call: two robins are two lines, each with its own time. */
-private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.text() } + callCountText() + LiveUserFacingText.score(confidenceText())
+private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.detailText() } + callCountText() + LiveUserFacingText.score(confidenceText())
 
 private fun LiveSpeciesCard.spokenText(withDetail: Boolean): String =
     spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), regionalMark)

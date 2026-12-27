@@ -17,7 +17,7 @@ import com.minimappr.field.ui.components.FieldCard
  */
 internal fun FieldSessionPicture.headlineWhere(headline: LiveHeadlineCall, scene: LiveSceneModel): LiveSoundWhere =
     positionOfItsOneBird(headline, scene)?.takeIf { it.placement.callId == headline.callId }?.let(scene::wherePositioned)
-        ?: headline.bearingText?.let { LiveSoundWhere.Direction(it, headline.bearingFitsEitherSide) }
+        ?: headline.direction?.let(LiveSoundWhere::Direction)
         ?: LiveSoundWhere.HeardNearby(headline.heardBy)
 
 /** Where an earlier call placed the headline's bird; null unless that call is known to be the earlier one. */

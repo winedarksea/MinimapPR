@@ -30,7 +30,8 @@ object FieldPermissionText {
         FieldRuntimePermission.NOTIFICATIONS ->
             "Shows the latest sound, alerts for drones and gunshots, and a Stop button while the screen is off. Listening works without it."
         FieldRuntimePermission.LOCATION ->
-            "Marks birds that are unusual where you are, and places the phones of a session on the map. Approximate is enough to mark birds. Listening works without it."
+            "Marks birds that are unusual where you are. In a session, the host also gets this phone's position and works out where the group is. " +
+                "Approximate is enough to mark birds. Listening works without it."
         FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a $WI_FI session."
         FieldRuntimePermission.MOTION ->
             "Lets a session tell walking from handling the phone, so it knows when a phone has moved. The session works without it."

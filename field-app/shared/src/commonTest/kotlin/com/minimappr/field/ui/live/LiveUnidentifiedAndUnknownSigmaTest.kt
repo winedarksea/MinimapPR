@@ -69,8 +69,7 @@ class LiveUnidentifiedAndUnknownSigmaTest {
         val p = picture(emptyList(), emptyList())
         for (sigmaRad in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
             val couple = bearing(0.5, partnerId, 95 * SECOND_NS, sigmaRad = sigmaRad)
-            assertEquals("direction unclear", p.coupleBearingText(couple, liveViewConfiguration))
-            assertEquals("direction unclear", p.shortCoupleBearingText(couple, liveViewConfiguration))
+            assertEquals(LiveDirectionText("direction unclear", numbers = null), p.coupleDirectionText(couple, liveViewConfiguration))
             assertTrue(couple.hasLargeSigma(liveViewConfiguration))
         }
     }
