@@ -13,9 +13,10 @@ from fastapi.testclient import TestClient
 
 from minimappr.api.effector_routes import effector_router
 from minimappr.core.effectors.base import ExecutionResult
-from minimappr.core.effectors.ptz_movement import MovementOwner, MovementState
+from minimappr.core.effectors.follow_session import FollowSubject
+from minimappr.core.effectors.ptz_movement import MovementOwner, MovementState, NewerMove
 from minimappr.core.effectors.reolink_http import PtzDirection
-from minimappr.core.effectors.requesting_page import requesting_page
+from minimappr.core.effectors.requesting_page import UNNAMED_PROGRAM, requesting_page
 from minimappr.core.effectors.stop_presses import StopPresses, StopPressConfig
 from tests.effector_test_helpers import reolink_camera_manager
 from tests.reolink_order_link import ReolinkOrderLink, wait_until
@@ -64,7 +65,7 @@ def _stop_count(link: ReolinkOrderLink) -> int:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("newer_page", [B, None], ids=["another page", "another program"])
+@pytest.mark.parametrize("newer_page", [B, UNNAMED_PROGRAM], ids=["another page", "another program"])
 @pytest.mark.parametrize("had_moved", [True, False])
 async def test_a_repeat_does_not_end_a_newer_hold(tmp_path, monkeypatch, had_moved: bool, newer_page) -> None:
     manager, link = await _camera(tmp_path, monkeypatch)
@@ -77,7 +78,8 @@ async def test_a_repeat_does_not_end_a_newer_hold(tmp_path, monkeypatch, had_mov
     holding = _from(None, _keep_holding(manager, newer_page, "b", PtzDirection.RIGHT, 2.5))
     await asyncio.sleep(0.1)
     for _ in range(3):
-        repeat = await asyncio.wait_for(_stop(manager, A, "press-1"), 0.2)
+        # The first waits until the new movement begins.
+        repeat = await asyncio.wait_for(_stop(manager, A, "press-1"), 2.0)
         assert (repeat.status, repeat.failure_class) == ("REJECTED", "superseded")
         await asyncio.sleep(0.3)
     assert await holding == {None}
@@ -141,6 +143,114 @@ async def test_a_stop_that_the_camera_refused_is_repeated(tmp_path, monkeypatch,
     await manager.stop()
 
 
+def _follow(manager, *, locate_answer, locate_seconds: float = 0.0) -> Any:
+    async def _locate() -> Any:
+        await asyncio.sleep(locate_seconds)
+        return locate_answer
+
+    return manager.start_follow(
+        "cam-1", permit=manager.movement_permit("cam-1"), subject=FollowSubject("trk-1"), locate=_locate
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_center_that_never_starts_supersedes_nothing(tmp_path, monkeypatch) -> None:
+    manager, link = await _camera(tmp_path, monkeypatch, is_refusing=True)
+    movement = manager._runtimes["cam-1"].movement
+    await _stop(manager, A, "press-1")
+
+    async def _no_answer(*_: Any) -> ExecutionResult:
+        await asyncio.sleep(0.5)
+        return ExecutionResult(status="FAILED", failure_class="timeout")
+
+    monkeypatch.setattr(manager._runtimes["cam-1"].driver, "center_on_picture_point", _no_answer)
+    centering = _from(B, manager.center_on_picture_point("cam-1", 0.5, 0.5))
+    await asyncio.sleep(0.05)
+    stop_count = movement.stop_count
+    assert (await _stop(manager, A, "press-1")).failure_class != "superseded"
+    assert movement.stop_count > stop_count
+    # The repeat waited for it.
+    assert (await centering).failure_class == "timeout"
+    await link.settle(0.0)
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_hold_whose_start_the_camera_does_not_answer_supersedes_nothing(tmp_path, monkeypatch) -> None:
+    manager, link = await _camera(tmp_path, monkeypatch, is_refusing=True)
+    movement = manager._runtimes["cam-1"].movement
+    await _stop(manager, A, "press-1")
+    link.fate = lambda kind, _: (0.0, 0.0, True) if kind == "Stop" else (None, 0.0, False)
+    await _hold(manager, B, "b", PtzDirection.RIGHT)
+    await wait_until(lambda: "Right" in [operation for operation, _ in link.sent])
+    stop_count = movement.stop_count
+    assert (await _stop(manager, A, "press-1")).failure_class != "superseded"
+    assert movement.stop_count > stop_count
+    await link.settle(0.0)
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_follow_that_is_refused_before_its_first_aim_supersedes_nothing(tmp_path, monkeypatch) -> None:
+    manager, link = await _camera(tmp_path, monkeypatch, is_refusing=True)
+    movement = manager._runtimes["cam-1"].movement
+    await _stop(manager, A, "press-1")
+
+    async def _ask() -> Any:
+        return _follow(manager, locate_answer="track_lost", locate_seconds=0.5)
+
+    session = await _from(B, _ask())
+    await asyncio.sleep(0.05)
+    stop_count = movement.stop_count
+    assert (await _stop(manager, A, "press-1")).failure_class != "superseded"
+    assert movement.stop_count > stop_count
+    assert (await session.ended).failure_class == "track_lost"
+    await link.settle(0.0)
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_move_that_waits_too_long_does_not_hold_up_the_repeat(tmp_path, monkeypatch) -> None:
+    manager, link = await _camera(tmp_path, monkeypatch)
+    manager._stop_presses = StopPresses(StopPressConfig(newer_move_wait_seconds=0.2))
+
+    async def _never(*_: Any) -> ExecutionResult:
+        await asyncio.sleep(60.0)
+
+    monkeypatch.setattr(manager._runtimes["cam-1"].driver, "center_on_picture_point", _never)
+    await _stop(manager, A, "press-1")
+    centering = _from(B, manager.center_on_picture_point("cam-1", 0.5, 0.5))
+    await asyncio.sleep(0.05)
+    assert (await _stop(manager, A, "press-1")).status == "COMPLETED"
+    assert (await centering).failure_class == "stopped"
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_what_a_rule_begins_is_no_persons_newer_request(tmp_path, monkeypatch) -> None:
+    manager, _ = await _camera(tmp_path, monkeypatch)
+    await _stop(manager, A, "press-1")
+    # Outside of any request.
+    session = _follow(manager, locate_answer=(0.0, 5.0, 0.0))
+    manager._runtimes["cam-1"].movement.motor_was_started()
+    assert (await _stop(manager, A, "press-1")).status == "COMPLETED"
+    assert (await session.ended).failure_class == "stopped"
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_goes_on_with_a_press_ends_its_own_hold_only(tmp_path, monkeypatch) -> None:
+    manager, link = await _camera(tmp_path, monkeypatch)
+    await _stop(manager, A, "press-1")
+    await _turned_by_b(manager, link)
+    release = await _from(A, manager.stop_movement("cam-1", hold_id="a", press_id="press-1"))
+    assert release.failure_class == "superseded"
+    # The hold that the release overtook.
+    assert (await _hold(manager, A, "a", PtzDirection.LEFT)).status == "REJECTED"
+    assert (await _hold(manager, B, "b", PtzDirection.RIGHT)).status == "COMPLETED"
+    await manager.stop()
+
+
 def test_follow_counts_between_two_of_its_aims() -> None:
     class _Follow:
         def end(self, reason: str) -> None: ...
@@ -148,11 +258,13 @@ def test_follow_counts_between_two_of_its_aims() -> None:
     state = MovementState()
     state.take(2, MovementOwner.MANUAL, "follow", page=B)
     state.accept_newest_request()
-    assert not state.is_moved_for_another_page(since_arrival=1, page=A)
+    assert state.newer_move_of_another_page(since_arrival=1, page=A) == NewerMove.NONE
     state.follow = _Follow()
-    assert state.is_moved_for_another_page(since_arrival=1, page=A)
-    assert not state.is_moved_for_another_page(since_arrival=3, page=A)
-    assert not state.is_moved_for_another_page(since_arrival=1, page=B)
+    assert state.newer_move_of_another_page(since_arrival=1, page=A) == NewerMove.WAITS
+    state.motor_was_started()
+    assert state.newer_move_of_another_page(since_arrival=1, page=A) == NewerMove.HOLDS_CAMERA
+    assert state.newer_move_of_another_page(since_arrival=3, page=A) == NewerMove.NONE
+    assert state.newer_move_of_another_page(since_arrival=1, page=B) == NewerMove.NONE
 
 
 def test_presses_are_remembered_for_a_limited_time_and_number() -> None:
@@ -184,4 +296,4 @@ def test_the_routes_tell_which_page_asks_and_which_press_it_is() -> None:
     assert client.post(url, json={"press_id": "p1"}, headers={"X-Minimappr-Page": A}).status_code == 200
     assert client.post(url, json={"hold_id": "h1"}).status_code == 200
     assert client.post(url, json={"press_id": "x" * 65}).status_code == 422
-    assert seen == [("cam-1", None, "p1", A), ("cam-1", "h1", None, None)]
+    assert seen == [("cam-1", None, "p1", A), ("cam-1", "h1", None, UNNAMED_PROGRAM)]

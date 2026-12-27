@@ -98,6 +98,7 @@ class PtzConnectionKeeper:
         runtime.movement.end_follow(CAMERA_RECONNECTED)
         # The settings may have changed while it was connecting.
         runtime.apply_settings_to(driver)
+        driver.on_motor_started = runtime.movement.motor_was_started
         runtime.driver = driver
         runtime.connect_failure_reason = None
         runtime.connect_retry_delay_seconds = 0.0
