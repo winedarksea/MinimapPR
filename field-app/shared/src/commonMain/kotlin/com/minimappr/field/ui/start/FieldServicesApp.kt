@@ -62,8 +62,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
     val navigateTo: (FieldAppRouteStack) -> Unit = { savedRouteStack = it.toSavedState() }
     val push: (FieldAppRoute) -> Unit = { route -> navigateTo(FieldAppRouteStack.fromSavedState(savedRouteStack).push(route)) }
     val pop: () -> Unit = { FieldAppRouteStack.fromSavedState(savedRouteStack).pop()?.let(navigateTo) }
-    // Not saveable (requests are not Parcelable); after process death Failed simply offers no Try again.
-    var lastRequest by remember { mutableStateOf<SessionEntryRequest?>(null) }
+    var lastRequest by rememberSaveable(stateSaver = RepeatableEntryRequestSaver) { mutableStateOf<SessionEntryRequest?>(null) }
     val startRequest: (SessionEntryRequest) -> Unit = { request ->
         inputs.actions.onEnsurePermissionsForSessionEntry(request) {
             lastRequest = request
@@ -77,8 +76,11 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
     val unreadHeardSession by services.heardSessions.unread.collectAsState()
     val screen = resolveFieldAppScreen(routeStack, entryState, inputs.serviceStatus, unreadHeardSession)
     val currentRouteStack by rememberUpdatedState(routeStack)
-    LaunchedEffect(screen == FieldAppScreen.Live) {
-        if (screen == FieldAppScreen.Live) {
+    // A cancelled join is Idle a moment before its service has stopped: Join and what was typed there must stay.
+    val isStoppingSession = entryState == SessionEntryState.Idle && inputs.serviceStatus.mode == FieldServiceMode.SESSION
+    val runHasBegun = screen == FieldAppScreen.Live && !isStoppingSession
+    LaunchedEffect(runHasBegun) {
+        if (runHasBegun) {
             navigateTo(currentRouteStack.afterRunStarted())
             joinDraft = JoinEntryDraft()
         }
@@ -114,7 +116,9 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
         is FieldAppScreen.Preparing -> SessionEntryPreparingScreen(screen.step, screen.transport, onCancel = sessionEntry::cancel)
         is FieldAppScreen.Failed -> SessionEntryFailedScreen(
             reason = screen.reason,
-            onRetry = lastRequest?.takeIf { screen.reason.retryingSameRequestCanHelp }?.let { request -> { startRequest(request) } },
+            onRetry = lastRequest?.takeIf { screen.reason.retryingSameRequestCanHelp }
+                ?.withCodeFrom(joinDraft, JoinCodeInputFormatter(inputs.configuration))
+                ?.let { request -> { startRequest(request) } },
             onBack = sessionEntry::cancel,
         )
         FieldAppScreen.Live -> FieldServicesLive(

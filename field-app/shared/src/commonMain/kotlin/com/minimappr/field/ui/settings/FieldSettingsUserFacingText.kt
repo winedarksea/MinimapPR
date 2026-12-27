@@ -1,6 +1,7 @@
 package com.minimappr.field.ui.settings
 
 import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
 
 /**
  * Fixed Settings-screen copy in one place (the project has no Compose
@@ -81,10 +82,10 @@ object FieldSettingsUserFacingText {
     // Connection
     const val CONNECTION_SECTION = "Connection"
     const val MOBILE_DATA_DOWNLOADS = "Download models on mobile data"
-    const val MOBILE_DATA_DOWNLOADS_SUPPORTING = "Off: model downloads wait for Wi-Fi"
+    const val MOBILE_DATA_DOWNLOADS_SUPPORTING = "Off: model downloads wait for $WI_FI"
     const val RELAY_ADDRESS_LABEL = "Relay address (cellular sessions)"
     const val RELAY_ADDRESS_PLACEHOLDER = "https://relay.example.org"
-    const val RELAY_ADDRESS_SUPPORTING = "Needed to host or join over cellular; there is no built-in relay. Leave empty for Wi-Fi sessions only."
+    const val RELAY_ADDRESS_SUPPORTING = "Needed to host or join over cellular; there is no built-in relay. Leave empty for $WI_FI sessions only."
 
     // About
     const val ABOUT_SECTION = "About"

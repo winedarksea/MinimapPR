@@ -4,6 +4,7 @@ import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelFileSource
 import com.minimappr.field.models.FieldModelFileState
 import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
 import com.minimappr.field.ui.theme.FieldStatusTone
 import kotlin.math.roundToLong
 
@@ -59,7 +60,7 @@ object FieldModelStateLabels {
 
     private fun downloadingLabel(state: FieldModelFileState.Downloading): FieldModelStateLabel {
         state.waitingFor?.let { reason ->
-            return FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, reason.replaceFirstChar { it.uppercaseChar() }, FieldStatusTone.WARNING)
+            return FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, reason.replaceFirstChar { it.uppercaseChar() }.replace("Wi-Fi", WI_FI), FieldStatusTone.WARNING)
         }
         val totalBytes = state.totalBytes
         val text = if (totalBytes != null && totalBytes > 0) {

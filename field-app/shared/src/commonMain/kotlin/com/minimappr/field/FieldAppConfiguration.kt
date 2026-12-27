@@ -138,6 +138,12 @@ data class FieldSessionConfiguration(
     val defaultAirTemperatureC: Double = 20.0,
     /** A join with no typed address waits this long for an NSD host. */
     val nsdAutoJoinTimeoutMilliseconds: Long = 30_000,
+    /**
+     * A Wi-Fi join fails when nothing at the host's address has answered for
+     * this long. Several connection attempts fit in it, also over a Wi-Fi
+     * that is slow to wake up. Once a host has answered it no longer applies.
+     */
+    val lanHostFirstAnswerTimeoutMilliseconds: Long = 25_000,
 )
 
 /**

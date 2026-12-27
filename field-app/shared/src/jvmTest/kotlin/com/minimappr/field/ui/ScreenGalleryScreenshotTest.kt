@@ -139,6 +139,7 @@ class ScreenGalleryScreenshotTest {
         // One long text of each; the other steps and reasons only change the words.
         draw("preparing", SessionEntryState.Preparing(SessionEntryPreparationStep.EXCHANGING_JOIN_CODE_KEYS, SessionTransportKind.CLOUD_RELAY))
         draw("failed", SessionEntryState.Failed(SessionEntryFailure.NoHostFound, SessionTransportKind.LOCAL_WIFI))
+        draw("failed-address", SessionEntryState.Failed(SessionEntryFailure.NoHostAtAddress("192.168.100.200:47480"), SessionTransportKind.LOCAL_WIFI))
     }
 
     @Test

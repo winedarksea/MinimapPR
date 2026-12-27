@@ -68,7 +68,7 @@ class FieldModelStateLabelsTest {
     @Test
     fun queuedDownloadSaysWhatItWaitsFor() {
         val label = FieldModelStateLabels.stateLabel(birdnet(FieldModelFileState.Downloading(0, null, "waiting for Wi-Fi")))
-        assertEquals(FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, "Waiting for Wi-Fi", FieldStatusTone.WARNING), label)
+        assertEquals(FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, "Waiting for Wi\u2011Fi", FieldStatusTone.WARNING), label)
     }
 
     @Test

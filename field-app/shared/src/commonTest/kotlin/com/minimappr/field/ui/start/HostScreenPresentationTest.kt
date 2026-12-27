@@ -16,8 +16,8 @@ class HostScreenPresentationTest {
     fun cardsCarryThePlansReasonsIncludingTheEarshotCaveat() {
         val (wifi, cellular) = hostChoiceCards(HostingReadinessByChoice(HostingReadiness.Ready, HostingReadiness.Ready))
         assertEquals(HostingChoice.Wifi, wifi.choice)
-        assertEquals("Over Wi-Fi", wifi.title)
-        assertEquals(listOf("No mobile data, works with no cell signal.", "Everyone must be on the same Wi-Fi or hotspot."), wifi.reasons)
+        assertEquals("Over Wi\u2011Fi", wifi.title)
+        assertEquals(listOf("No mobile data, works with no cell signal.", "Everyone must be on the same Wi\u2011Fi or hotspot."), wifi.reasons)
         assertEquals("Over cellular", cellular.title)
         assertTrue("Phones still need to be within earshot of each other to locate sounds." in cellular.reasons)
         assertTrue(wifi.canStart && cellular.canStart)

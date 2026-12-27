@@ -78,6 +78,9 @@ internal class StartFlowUiHarness(
         test.waitForIdle()
     }
 
+    /** Everything Android would keep for a new activity. */
+    fun savedStateText(): String = test.runOnIdle { savedState.performSave() }.toString()
+
     fun rotate() {
         val saved = test.runOnIdle { savedState.performSave() }
         isShown = false

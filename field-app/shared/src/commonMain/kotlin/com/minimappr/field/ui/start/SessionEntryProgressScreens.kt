@@ -17,6 +17,7 @@ import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldScreenScaffold
 import com.minimappr.field.ui.components.FieldTopBarBack
+import com.minimappr.field.ui.components.FieldWholeWordText
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** While the coordinator prepares a host / join: what it is doing, and Cancel. */
@@ -58,7 +59,8 @@ fun SessionEntryFailedScreen(
         modifier = modifier,
         back = FieldTopBarBack(onBack, StartFlowTestTags.FAILED_BACK),
     ) {
-        Text(reason.userFacingExplanation, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(StartFlowTestTags.FAILED_REASON))
+        // It may hold an address, which must not be broken in two.
+        FieldWholeWordText(reason.userFacingExplanation, MaterialTheme.typography.bodyLarge, textModifier = Modifier.testTag(StartFlowTestTags.FAILED_REASON))
         onRetry?.let {
             FieldButton(StartFlowCommonText.TRY_AGAIN, FieldButtonRole.MAIN, it, Modifier.fillMaxWidth().testTag(StartFlowTestTags.FAILED_RETRY))
         }

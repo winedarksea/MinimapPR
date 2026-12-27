@@ -2,6 +2,7 @@ package com.minimappr.field.ui.live
 
 import com.minimappr.field.classify.FieldRegionalMark
 import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
 
 import kotlin.math.roundToLong
 
@@ -44,7 +45,7 @@ object LiveUserFacingText {
     const val STARTING_TITLE = "Starting…"
     const val HOSTING_ROLE = "Hosting"
     const val JOINING_ROLE = "Joining"
-    const val WIFI_TRANSPORT = "Wi-Fi"
+    const val WIFI_TRANSPORT = WI_FI
     const val CELLULAR_TRANSPORT = "Cellular"
     const val TRANSPORT_SEPARATOR = "${NO_BREAK_SPACE}· "
     const val THIS_PHONE = "this phone"
@@ -158,7 +159,7 @@ object LiveUserFacingText {
     const val NEW_CODE = "New code"
     const val CODE_EXPIRED = "Code expired"
     const val WIFI_JOIN_ADDRESSES_INTRO = "If it doesn't appear, they can open Join → Advanced → Enter address and type:"
-    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this Wi-Fi will see '$sessionName' under Join."
+    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this $WI_FI will see '$sessionName' under Join."
     fun codeExpiresIn(minutes: Long, paddedSeconds: String) = "Expires in $minutes:$paddedSeconds"
     fun wrongAttempts(failedAttempts: Int, maximumFailedAttempts: Int) =
         "$failedAttempts of $maximumFailedAttempts wrong ${if (maximumFailedAttempts == 1) "attempt" else "attempts"}"

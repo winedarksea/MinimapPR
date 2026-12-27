@@ -72,7 +72,7 @@ class SessionEntryStatusJsonTest {
             SessionEntryFailure.WrongJoinCode(2), SessionEntryFailure.JoinCodeMalformed, SessionEntryFailure.JoinCodeExpired,
             SessionEntryFailure.JoinCodeExhausted, SessionEntryFailure.RelayNotConfigured, SessionEntryFailure.RelayUnreachable(null),
             SessionEntryFailure.NoInternetConnection, SessionEntryFailure.NoWifiNetwork, SessionEntryFailure.NoHostFound,
-            SessionEntryFailure.HostUnreachable(null), SessionEntryFailure.NeedsAppUpdate, SessionEntryFailure.HostEndedSession,
+            SessionEntryFailure.HostUnreachable(null), SessionEntryFailure.NoHostAtAddress("192.0.2.7:9"), SessionEntryFailure.NeedsAppUpdate, SessionEntryFailure.HostEndedSession,
             SessionEntryFailure.PermissionDenied(SessionEntryPermission.MICROPHONE), SessionEntryFailure.AudioStartFailed(null),
             SessionEntryFailure.Unexpected("x"),
         )
