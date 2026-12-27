@@ -26,18 +26,21 @@
 
   function createRequestGuard(sendRequest, pageAddress, countLoadingPictures = () => 0) {
     let isStopping = false;
-    /** By the address of their Stop: how many are open, and whether the last one was answered, if only with an error. */
+    /**
+     * By the address of their Stop: how many are open, how many connections are kept for them, and
+     * whether the last one was answered, if only with an error.
+     */
     const stoppedCameras = new Map();
     /** The oldest first. */
     const openReads = new Set();
     const waitingReads = [];
     let openWriteCount = 0;
 
-    function placesForReads() {
-      if (!isStopping) return Infinity;
-      const forStops = [...stoppedCameras.values()].reduce((sum, { openCount }) => sum + Math.max(1, openCount), 0);
-      return Math.max(1, CONNECTIONS - Math.max(1, forStops) - openWriteCount - countLoadingPictures());
+    function freeConnections() {
+      const forStops = [...stoppedCameras.values()].reduce((sum, { keptCount }) => sum + keptCount, 0);
+      return CONNECTIONS - Math.max(1, forStops) - openWriteCount - countLoadingPictures();
     }
+    const placesForReads = () => (isStopping ? Math.max(1, freeConnections()) : Infinity);
     function placesBesidesSpare() {
       const places = placesForReads();
       return places > READS_BEFORE_SPARE ? places - SPARE_CONNECTIONS : places;
@@ -128,16 +131,20 @@
     }
 
     async function sendStop(address, input, init) {
-      const camera = stoppedCameras.get(address) ?? { openCount: 0, isLastAnswered: false };
+      const camera = stoppedCameras.get(address) ?? { openCount: 0, keptCount: 1, isLastAnswered: false };
       stoppedCameras.set(address, camera);
       // One that is still open has its connection.
       const isSpareNeeded = !camera.isLastAnswered && camera.openCount === 0;
       camera.openCount += 1;
+      // Kept until there is an answer, or each repeat would put another read aside.
+      camera.keptCount = Math.max(camera.keptCount, camera.openCount);
       camera.isLastAnswered = false;
-      keepReads(isSpareNeeded ? placesBesidesSpare() : placesForReads());
+      // Not even the last read stays if Stop has no other connection.
+      keepReads(Math.max(0, Math.min(freeConnections(), isSpareNeeded ? placesBesidesSpare() : Infinity)));
       try {
         const answer = await sendRequest(input, { ...init, priority: "high" });
         camera.isLastAnswered = true;
+        camera.keptCount = 1;
         return answer;
       } finally {
         camera.openCount -= 1;

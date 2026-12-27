@@ -71,6 +71,20 @@ test("reads leave room for the Stop of each camera, the writes and the pictures"
   assert.equal(openReadCount(), 1);
 });
 
+test("two Stops of each of two cameras and two writes get all six connections", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { guard, open } = hungServer();
+  guard.setStopping(true);
+  for (let i = 0; i < 2; i += 1) guard.fetch("/api/v1/alerts/a/actions", { method: "POST" });
+  guard.fetch("/api/v1/read-0");
+  for (const camera of ["cam-1", "cam-2", "cam-1", "cam-2"]) {
+    await settle();
+    guard.fetch(STOP.replace("cam-1", camera), { method: "POST" });
+    // At once: the read may be sent again after it, and waits in the browser.
+    assert.ok(open().length <= 6, `${open().length} open`);
+  }
+});
+
 test("a Stop frees the spare connection too, unless the last one was answered", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { guard, sent, open } = hungServer();
