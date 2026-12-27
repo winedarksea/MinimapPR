@@ -113,6 +113,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "panTo")]
     pub fn pan_to(lat: f64, lon: f64);
 
+    /// Whether the live map was moved to something since the app was opened.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapHasItsPlace")]
+    pub fn live_map_has_its_place() -> bool;
+
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "flyTo")]
     pub fn fly_to(lat: f64, lon: f64, zoom: Option<f64>);
 
