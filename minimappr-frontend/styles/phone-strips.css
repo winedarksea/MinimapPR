@@ -84,8 +84,9 @@
   .camera-strip.has-hidden-lines > .camera-strip-lines {
     max-height: 114px;
     overflow-y: auto;
-    /* A press on a button stops its camera at once: a finger scrolls here. */
-    padding-right: 32px;
+    /* A press on a button stops its camera at once: a finger scrolls in the outer 32 px. The other
+       16 px keep the buttons away: Chromium gives them touches that miss them by up to that much. */
+    padding-right: 48px;
     background: linear-gradient(var(--md-sys-color-outline-variant), var(--md-sys-color-outline-variant)) right 13px top / 6px 100% no-repeat;
   }
 }

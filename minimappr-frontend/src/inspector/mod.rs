@@ -2,6 +2,7 @@
 //! polls renew the record, and after the record has left the live lists.
 
 mod linked_call;
+pub mod one_line;
 mod page_links;
 mod parts;
 mod place;
@@ -19,9 +20,11 @@ use crate::panels::live_row::row_record_memo;
 use crate::state::{AppState, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
 use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
+use crate::workspace::live_map_panels::use_shown_live_map_panel;
 use crate::workspace::registry::DrawerId;
 use leptos::prelude::*;
 use leptos::task::{spawn_local, tick};
+use one_line::DetailsButton;
 use page_links::ReviewLink;
 use selected_alert::SelectedAlert;
 use selected_bird::SelectedBird;
@@ -70,7 +73,7 @@ fn map_label_selector(selection: &CopSelection) -> Option<String> {
 }
 
 /// Without this the keyboard starts at the top of the page again.
-fn return_focus_from(selection: &CopSelection) {
+pub fn return_focus_from(selection: &CopSelection) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else { return };
     let find = |selector: String| {
         document.query_selector(&selector).ok().flatten()?.dyn_into::<web_sys::HtmlElement>().ok()
@@ -81,12 +84,16 @@ fn return_focus_from(selection: &CopSelection) {
         find(list_heading_selector(selection.kind)),
     ];
     for candidate in candidates.into_iter().flatten() {
-        let _ = candidate.focus();
-        // One that is not displayed does not take it.
-        if document.active_element().as_ref() == Some(candidate.as_ref()) {
+        if takes_focus(&candidate) {
             return;
         }
     }
+}
+
+/// One that is not displayed, or no longer in the page, does not take it.
+pub fn takes_focus(element: &web_sys::HtmlElement) -> bool {
+    let _ = element.focus();
+    document().active_element().as_ref() == Some(element.as_ref())
 }
 
 /// The section takes room from the lists, which can push the chosen row out of view.
@@ -107,6 +114,7 @@ fn keep_selected_row_in_view(selection: CopSelection) {
 pub fn SelectedItemSection() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let selected_item = state.selected_item;
+    let one_line = use_shown_live_map_panel().selected_item_one_line;
     // Rebuilt for another selection, or when its record arrives; not when it changes.
     let shown = Memo::new(move |_| {
         selected_item.with(|item| item.as_ref().map(|item| (item.selection.clone(), item.record.is_some())))
@@ -136,9 +144,14 @@ pub fn SelectedItemSection() -> impl IntoView {
             }
         };
         Some(view! {
-            <section class="selected-item" aria-label="Selected entity inspector">
+            <section
+                class="selected-item"
+                class:is-one-line=move || one_line.get()
+                aria-label="Selected entity inspector"
+            >
                 <header class="selected-item-header">
                     <span class="selected-item-kind">{format!("Selected {}", kind.as_label().to_lowercase())}</span>
+                    <DetailsButton one_line />
                     <button type="button" class="topbar-iconbtn" title="Close inspector" on:click=close>
                         <span class="material-symbols-rounded" aria-hidden="true">"close"</span>
                     </button>

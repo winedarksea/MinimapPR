@@ -135,8 +135,51 @@
     flex: 0 1 auto;
     min-height: 120px;
     max-height: 45%;
+    position: relative;
     border-width: 2px 0 0;
     border-radius: 0;
+  }
+  /* In a list opened for something else: one line, all of which opens it (`inspector/one_line.rs`). */
+  .cop-workspace:is([data-live-map-panel="alerts"], [data-live-map-panel="nodes"]) .selected-item-details {
+    display: inline-flex;
+    margin-left: auto;
+  }
+  .selected-item.is-one-line {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--mmp-density-gap-sm);
+    min-height: 0;
+    padding-inline: var(--mmp-density-pad-panel) var(--mmp-density-gap-xs);
+  }
+  .is-one-line > .selected-item-header { display: contents; }
+  /* The name has the room first. */
+  .is-one-line .selected-item-kind {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .is-one-line > .selected-item-body {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 0;
+  }
+  .is-one-line > .selected-item-body > :not(.selected-item-name) { display: none; }
+  .is-one-line .selected-item-name {
+    overflow: hidden;
+    font-size: var(--md-sys-typescale-body-medium-size);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .is-one-line .topbar-iconbtn { order: 1; }
+  .is-one-line .selected-item-details::after {
+    content: "";
+    position: absolute;
+    /* Up to Close. */
+    inset: 0 52px 0 0;
   }
 
   /* The buttons stand beside each other: a column would hide a low map. */
@@ -260,6 +303,7 @@
   }
   /* What is scrolled to stops above it. */
   .cop-workspace:has(.selected-item) { scroll-padding-bottom: 50%; }
+  .cop-workspace:has(.selected-item.is-one-line) { scroll-padding-bottom: 50px; }
   .cop-workspace[data-live-map-panel="map"] .selected-item { max-height: 40%; }
   .map-context-menu {
     order: 8;

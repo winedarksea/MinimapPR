@@ -29,6 +29,11 @@
   font-weight: 700;
 }
 
+/* For phones (`phone-live-map.css`). */
+.selected-item-details {
+  display: none;
+}
+
 .selected-item-body {
   min-height: 0;
   overflow-y: auto;
