@@ -14,8 +14,27 @@ const HELD_MOVE_TIMEOUT_MS: u32 = 10_000;
 pub enum MoveFailure {
     /// The server said so.
     NotDone(String),
-    /// No answer, or none that tells: the camera may still turn.
+    /// No answer, none that tells, or a fault of the camera: it may still turn.
     OutcomeUnknown(String),
+}
+
+/// Failures after which the camera is known to rest, from `minimappr/core/effectors`: found before
+/// any motor order, or given only after the final Stop was confirmed; `superseded` has a newer move,
+/// with a Stop of its own. Every other one can come from a motor order or from that Stop itself.
+const FAILURES_WITH_CAMERA_AT_REST: [&str; 8] = [
+    "not_found",
+    "not_connected",
+    "no_movement_strategy",
+    "target_out_of_range",
+    "position_jumped",
+    "stalled",
+    "did_not_converge",
+    "superseded",
+];
+
+/// `REJECTED` is always decided by the server itself; `FAILED` is mostly a fault on the way to the camera.
+pub fn is_camera_state_unknown_after(status: &str, failure_class: Option<&str>) -> bool {
+    status == "FAILED" && !failure_class.is_some_and(|class| FAILURES_WITH_CAMERA_AT_REST.contains(&class))
 }
 
 /// Slew a registered camera at a track's current position.
@@ -147,10 +166,12 @@ async fn request_move(url: &str, body: &serde_json::Value) -> Result<(), MoveFai
 
 fn read_move_answer(answer: &Answer) -> Result<(), MoveFailure> {
     let Err(reason) = completed_action(answer) else { return Ok(()) };
-    let status = serde_json::from_str::<serde_json::Value>(&answer.body)
-        .ok()
-        .and_then(|result| result.get("status")?.as_str().map(str::to_string));
-    let is_told = matches!(status.as_deref(), Some("REJECTED" | "FAILED")) || (400..500).contains(&answer.status);
+    let result = serde_json::from_str::<serde_json::Value>(&answer.body).unwrap_or_default();
+    let text_of = |key: &str| result.get(key).and_then(|value| value.as_str());
+    let is_told = match text_of("status") {
+        Some(status @ ("REJECTED" | "FAILED")) => !is_camera_state_unknown_after(status, text_of("failure_class")),
+        _ => (400..500).contains(&answer.status),
+    };
     // A server or proxy fault can come after the camera began to turn.
     Err(if is_told { MoveFailure::NotDone(reason) } else { MoveFailure::OutcomeUnknown(reason) })
 }
@@ -176,6 +197,13 @@ mod tests {
             read(409, r#"{"status":"REJECTED","failure_class":"superseded"}"#),
             Err(MoveFailure::NotDone("Replaced by another move.".into()))
         );
+        let failed = |class: &str| read(409, &format!(r#"{{"status":"FAILED","failure_class":"{class}"}}"#));
+        for class in ["timeout", "unreachable", "command_refused", "camera_busy", "not_settled", "SomeNewError"] {
+            assert!(matches!(failed(class), Err(MoveFailure::OutcomeUnknown(_))), "{class}");
+        }
+        for class in FAILURES_WITH_CAMERA_AT_REST {
+            assert!(matches!(failed(class), Err(MoveFailure::NotDone(_))), "{class}");
+        }
         assert!(matches!(read(404, r#"{"detail":"Track not found"}"#), Err(MoveFailure::NotDone(_))));
         assert!(matches!(read(502, "<html>"), Err(MoveFailure::OutcomeUnknown(_))));
         assert!(matches!(read(200, "{}"), Err(MoveFailure::OutcomeUnknown(_))));

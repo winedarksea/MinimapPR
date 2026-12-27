@@ -80,6 +80,11 @@ pub struct CameraLine {
 }
 
 impl CameraLine {
+    /// Such a camera does not move, so "Stop all" is not for it.
+    pub fn has_only_a_refusal(&self) -> bool {
+        self.refusal.is_some() && self.movement_texts.is_empty() && self.stop.is_none()
+    }
+
     /// For the narrow buttons of a phone.
     pub fn short_text(&self) -> Option<&'static str> {
         self.stop.as_ref().map(StopState::short_text).or(self.refusal.as_ref().map(|_| "Not done"))
@@ -402,10 +407,12 @@ mod tests {
         board.show_refusal(1, "cam", "Not done: x.".into());
         assert_eq!(board.lines().len(), 1);
         assert_eq!(board.lines()[0].short_text(), Some("Not done"));
+        assert!(!board.lines()[0].has_only_a_refusal(), "its movement still lingers");
         board.show_refusal(2, "cam", "Not done: y.".into());
         board.forget_refusal("cam", Some(1));
         board.drop_ended("a");
         assert_eq!(board.lines()[0].refusal.as_deref(), Some("Not done: y."));
+        assert!(board.lines()[0].has_only_a_refusal());
         board.forget_refusal("cam", Some(2));
         assert!(board.lines().is_empty());
         board.show_refusal(3, "cam", "Not done: z.".into());

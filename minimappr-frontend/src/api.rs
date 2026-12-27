@@ -49,6 +49,7 @@ pub use overlays::{
 pub use polling::{refresh_nodes, refresh_overlays, refresh_zones, start_polling};
 pub use ptz::{
     aim_ptz_node_at_ground, aim_ptz_node_at_track, arm_ptz_node, center_ptz_node, disarm_ptz_node,
+    is_camera_state_unknown_after,
     move_ptz_node, ptz_has_manual_controls, snapshot_ptz_node, stop_ptz_node, MoveFailure, StopOutcome, StopReason,
 };
 pub use config_save::{patch_config, ConfigSaveProblem};

@@ -76,7 +76,13 @@ pub(super) fn with_known_cameras(lines: Vec<CameraLine>, known: BTreeMap<String,
             (camera_id.clone(), CameraLine { camera_id, camera_name, movement_texts, ..Default::default() })
         })
         .collect();
-    by_id.extend(lines.into_iter().map(|line| (line.camera_id.clone(), line)));
+    for mut line in lines {
+        // A refusal does not say whether the camera moves for somebody else.
+        if line.has_only_a_refusal() {
+            line.movement_texts.push(STATE_NOT_KNOWN.to_string());
+        }
+        by_id.insert(line.camera_id.clone(), line);
+    }
     by_id.into_values().collect()
 }
 

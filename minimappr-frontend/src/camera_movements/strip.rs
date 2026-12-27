@@ -27,11 +27,12 @@ pub fn CameraStrip() -> impl IntoView {
     let lines = movements.lines(Memo::new(move |_| missing_list.with(Option::is_some)));
     let line_count = Memo::new(move |_| lines.with(Vec::len));
     let stop_all = Callback::new(move |()| {
-        for line in lines.get_untracked() {
+        for line in lines.get_untracked().iter().filter(|line| !line.has_only_a_refusal()) {
             movements.stop_with_all(&line.camera_id, &line.camera_name);
         }
     });
-    let has_stop_all = Memo::new(move |_| line_count.get() > 1);
+    let stoppable_count = Memo::new(move |_| lines.with(|lines| lines.iter().filter(|line| !line.has_only_a_refusal()).count()));
+    let has_stop_all = Memo::new(move |_| stoppable_count.get() > 1);
     view! {
         <Show when=move || missing_list.with(Option::is_some) || lines.with(|lines| !lines.is_empty())>
             <section
@@ -46,7 +47,7 @@ pub fn CameraStrip() -> impl IntoView {
                         <StopButton
                             on_press=stop_all
                             title="Stop all cameras now"
-                            text=Signal::derive(move || format!("Stop all {} cameras", line_count.get()))
+                            text=Signal::derive(move || format!("Stop all {} cameras", stoppable_count.get()))
                         />
                     </div>
                 </Show>

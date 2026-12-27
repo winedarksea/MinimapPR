@@ -175,3 +175,83 @@ test("a click into the picture has its Stop; the one it replaced does not speak 
   await expect(liveView(page)).toContainText("Stopped.");
   await expect(strip(page)).toHaveCount(0);
 });
+
+// The server's own final Stop may be what failed.
+for (const failureClass of ["timeout", "unreachable", "command_refused", "camera_busy", "SomeNewError"]) {
+  test(`after the camera fault ${failureClass} the camera keeps its Stop until one is confirmed`, async ({ page, open, api, scene, map }) => {
+    const camera = serveCamera(api, scene);
+    await open("/cop");
+    await openMenuAt(page, map, 0.4, 0.35);
+    await aimHere(page).click();
+    await camera.answer({ status: 409, json: { status: "FAILED", failure_class: failureClass } });
+    await expect(menu(page)).toContainText(/Outcome unknown: .+\. The camera may still turn\./);
+    await page.waitForTimeout(3_000);
+    await expect(strip(page)).toContainText("Outcome unknown, it may still turn: Aim at map point");
+    await stopButton(page).click();
+    await expect(strip(page)).toHaveCount(0);
+  });
+}
+
+test("a fault of an alert's camera action keeps the Stop too", async ({ page, open, api, scene }) => {
+  serveCamera(api, scene);
+  const offer = {
+    action: "point_camera", destination: "camera", label: "Point to where it was heard", target_id: "cam-1", target_name: "cam-1",
+    available: true, failure_class: null, reason: null, aimed_at: null,
+  };
+  const row = {
+    id: "act-1", alert_id: "alert-open", action: "point_camera", destination: "camera", target_id: "cam-1", requested_ns: 1, finished_ns: 2,
+    status: "FAILED", execution_id: "x", failure_class: "unreachable", detail: null, result_refs: [], aimed_at: null,
+    reason: "The camera cannot be reached on the network.", recorded: true, running: false,
+  };
+  api.override("GET /api/v1/alerts/:id/actions", { json: { alert_id: "alert-open", actions: [offer], history: [] } });
+  api.override("POST /api/v1/alerts/:id/actions", { status: 409, json: row });
+  await open("/cop");
+  const alert = page.locator("#cop-alert-alert-open");
+  await alert.getByRole("button", { name: "Actions" }).click();
+  await alert.getByRole("button", { name: /^Point to where it was heard/ }).click();
+  await expect(alert).toContainText("The camera cannot be reached on the network.");
+  await page.waitForTimeout(3_000);
+  await expect(strip(page)).toContainText("Outcome unknown, it may still turn: Point to where it was heard");
+  await stopButton(page).click();
+  await expect(strip(page)).toHaveCount(0);
+});
+
+/** Cameras that follow a track, next to cam-1, which rests. */
+function addFollowingCameras(scene, ids) {
+  const [camera] = scene.nodes;
+  const follow = {
+    active: true, track_id: "trk-1", label: "Coyote", alert_id: "alert-open", started_ns: 1, until_ns: 2, ended_ns: null, ended_reason: null, ended_reason_text: null,
+  };
+  for (const id of ids) scene.nodes.push({ ...structuredClone(camera), id, ptz_status: { ...camera.ptz_status, follow } });
+}
+
+test("Stop all leaves out a camera that has only a refusal", async ({ page, open, api, scene, map }) => {
+  const camera = serveCamera(api, scene);
+  const following = ["cam-2", "cam-3", "cam-4", "cam-5"];
+  addFollowingCameras(scene, following);
+  await open("/cop");
+  await openMenuAt(page, map, 0.4, 0.35);
+  await aimHere(page).click();
+  await expect(strip(page).getByRole("button", { name: "Stop all 5 cameras" })).toBeVisible();
+  await menu(page).getByRole("button", { name: "Close context menu" }).click();
+  await camera.answer(DISARMED);
+  await expect(strip(page)).toContainText("Not done: Aim at map point");
+  await strip(page).getByRole("button", { name: "Stop all 4 cameras" }).click();
+  await expect.poll(() => new Set(api.requestsTo(STOP).map(({ params }) => params.id)).size).toBe(4);
+  expect(api.requestsTo(STOP).map(({ params }) => params.id)).not.toContain("cam-1");
+});
+
+test("a strip of many cameras leaves the camera buttons of a map menu in reach", async ({ page, open, api, scene, map }) => {
+  serveCamera(api, scene);
+  addFollowingCameras(scene, ["cam-2", "cam-3", "cam-4", "cam-5", "cam-6", "cam-7", "cam-8"]);
+  await open("/cop");
+  await expect(strip(page).getByRole("button", { name: "Stop all 7 cameras" })).toBeInViewport({ ratio: 1 });
+  await openMenuAt(page, map, 0.4, 0.35);
+  const buttons = menu(page).locator(".map-context-effector-list button");
+  await expect(buttons).toHaveCount(4);
+  for (const button of await buttons.all()) await button.click({ trial: true, timeout: 5_000 });
+  const last = strip(page).getByRole("button", { name: "Stop cam-8", exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await last.click({ trial: true });
+  await expect(strip(page).getByRole("button", { name: "Stop all 7 cameras" })).toBeInViewport({ ratio: 1 });
+});

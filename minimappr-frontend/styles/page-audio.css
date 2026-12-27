@@ -271,6 +271,10 @@
 @media (min-height: 700.02px) {
   .camera-strip:not(.has-many-lines) > .camera-strip-all { display: none; }
 }
+/* A long list would lie over the map and its menus. "Stop all" stays above the lines that scroll. */
+@media (min-width: 1024px) {
+  .camera-strip.has-many-lines { max-height: min(50vh, 190px); }
+}
 .camera-strip-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .camera-strip-text { display: grid; min-width: 0; overflow-wrap: anywhere; font-size: var(--md-sys-typescale-label-medium-size); }
 .camera-strip-stop-state { color: var(--mmp-sys-color-warn); }
