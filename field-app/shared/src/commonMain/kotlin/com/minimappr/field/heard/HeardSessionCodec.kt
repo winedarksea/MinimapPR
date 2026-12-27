@@ -2,9 +2,9 @@ package com.minimappr.field.heard
 
 import com.minimappr.field.classify.FieldRegionalMark
 
-private const val FORMAT_LINE = "heard-session 1"
+private const val FORMAT_LINE = "heard-session 2"
 private const val FIELD_SEPARATOR = "\t"
-private const val HEADER_FIELD_COUNT = 3
+private const val HEADER_FIELD_COUNT = 4
 private const val CALL_FIELD_COUNT = 4
 private val MARK_WORDS = mapOf(FieldRegionalMark.NONE to "", FieldRegionalMark.UNUSUAL to "unusual", FieldRegionalMark.UNCERTAIN to "uncertain")
 
@@ -12,7 +12,7 @@ private val MARK_WORDS = mapOf(FieldRegionalMark.NONE to "", FieldRegionalMark.U
 object HeardSessionCodec {
     fun encode(session: HeardSession): String = buildString {
         appendLine(FORMAT_LINE)
-        appendLine(listOf(session.startedAtUnixMs, session.endedAtUnixMs, session.leftOutCallCount).joinToString(FIELD_SEPARATOR))
+        appendLine(listOf(session.startedAtUnixMs, session.endedAtUnixMs, session.leftOutCallCount, session.countsOtherSoundsThanBirds).joinToString(FIELD_SEPARATOR))
         for (call in session.calls) {
             val mark = MARK_WORDS.getValue(call.regionalMark)
             appendLine(listOf(call.capturedAtUnixMs?.toString().orEmpty(), mark, call.commonName.oneField(), call.whereText.oneField()).joinToString(FIELD_SEPARATOR))
@@ -29,6 +29,7 @@ object HeardSessionCodec {
             startedAtUnixMs = header[0].toLong(),
             endedAtUnixMs = header[1].toLong(),
             leftOutCallCount = header[2].toInt(),
+            countsOtherSoundsThanBirds = header[3].toBooleanStrict(),
             calls = lines.drop(2).map(::decodeCall),
         )
     }

@@ -123,7 +123,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
             entryState.liveInviteCard(advertisedPhoneName = settings.device.phoneName),
             onOpenSettings = { push(FieldAppRoute.SETTINGS) },
         )
-        is FieldAppScreen.HeardThisSession -> HeardSessionScreen(screen.heard, services.clockText, onDone = services.heardSessions::dismiss)
+        is FieldAppScreen.HeardThisSession -> HeardSessionScreen(screen.heard, services.clockText, onBack = services.heardSessions::dismiss)
         FieldAppScreen.ChirpLabRun -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = null)
         is FieldAppScreen.Route -> when (screen.route) {
             FieldAppRoute.START -> FieldStartDestination(services, inputs.configuration, push, startRequest)

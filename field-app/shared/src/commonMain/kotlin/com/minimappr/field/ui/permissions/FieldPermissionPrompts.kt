@@ -4,14 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.minimappr.field.permissions.FieldPermissionFeatureUse
@@ -127,26 +126,29 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
     Column(modifier = modifier.testTag(FieldPermissionTestTags.SETTINGS_SECTION)) {
         FieldSectionHeader(title = FieldPermissionText.SETTINGS_SECTION)
         FieldCard {
-            shown.forEach { (permission, standing) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${FieldPermissionText.name(permission)}: ${FieldPermissionText.standingLabel(standing)}", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            FieldPermissionText.purpose(permission),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (!standing.isUsable) {
-                        FieldButton(
-                            allowLabel(standing), FieldButtonRole.SECONDARY,
-                            onClick = { permissions.askForOptional(permission) },
-                            modifier = Modifier.testTag(FieldPermissionTestTags.settingsAction(permission)),
-                        )
-                    }
-                }
-                AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.settingsOpenSettings(permission)) { permissions.openSystemSettings(permission) }
+            shown.entries.forEachIndexed { index, (permission, standing) ->
+                if (index > 0) HorizontalDivider()
+                PermissionStandingRow(permission, standing, permissions)
             }
+        }
+    }
+}
+
+/** The buttons go under the text, which keeps the full width for large text. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PermissionStandingRow(permission: FieldRuntimePermission, standing: FieldPermissionStanding, permissions: FieldPermissionFlow) {
+    Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
+        Text("${FieldPermissionText.name(permission)}: ${FieldPermissionText.standingLabel(standing)}", style = MaterialTheme.typography.bodyLarge)
+        Text(FieldPermissionText.purpose(permission), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (standing.isUsable) return@Column
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+            FieldButton(
+                allowLabel(standing), FieldButtonRole.SECONDARY,
+                onClick = { permissions.askForOptional(permission) },
+                modifier = Modifier.testTag(FieldPermissionTestTags.settingsAction(permission)),
+            )
+            AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.settingsOpenSettings(permission)) { permissions.openSystemSettings(permission) }
         }
     }
 }

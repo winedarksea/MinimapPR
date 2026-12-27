@@ -46,7 +46,7 @@ class LiveUnidentifiedAndUnknownSigmaTest {
 
         val cards = cardsOf(p, scene)
         assertEquals(listOf<LiveSoundKey>(secondKey, firstKey), cards.map { it.soundKey }, "newest first, one card per bird")
-        assertTrue(cards.all { it.commonName == LiveUserFacingText.UNIDENTIFIED_BIRD })
+        assertTrue(cards.all { it.commonName == "Unidentified sound" }, "nobody knows that it is a bird")
         assertEquals(listOf<LiveShapeId?>(LiveShapeId.BirdEntity(2u)), cards.first().locations.map { it.shapeId })
         assertEquals(listOf(1, 1), cards.map { it.callCount })
         assertEquals(0.5f, cards.first().latestConfidence)

@@ -1,6 +1,7 @@
 package com.minimappr.field.ui.start
 
 import com.minimappr.field.ffi.FieldReportableSoundCategory
+import com.minimappr.field.ui.settings.FieldSettingsUserFacingText
 
 /*
  * Every fixed piece of Start / Join / Host / session-entry copy in one file.
@@ -16,9 +17,9 @@ object StartScreenCopy {
     const val JOIN_TITLE = "Join a session"
     const val HOST_TITLE = "Host a session"
     const val TOGETHER_HEADER = "Listen with other phones"
-    const val TOGETHER_EXPLANATION = "Several phones can tell where a sound is."
+    const val TOGETHER_EXPLANATION = "Several phones can locate a sound."
     const val LISTEN_TITLE = "Start listening"
-    const val LISTEN_EXPLANATION = "On this phone. Starts right away."
+    const val LISTEN_EXPLANATION = "On this phone only."
     const val LISTEN_WITHOUT_NAMES_TITLE = "Listen without names"
 
     /** A run looks for its models only when it starts. */
@@ -30,11 +31,11 @@ object StartScreenCopy {
         FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> "gunshots"
     }
 
-    /** "Naming: birds, drones and gunshots"; [notReady] lack a model. */
-    fun chosenSounds(naming: List<String>, notReady: List<String>): String = when {
-        naming.isEmpty() -> "Chosen: ${inWords(notReady)}"
-        notReady.isEmpty() -> "Naming: ${inWords(naming)}"
-        else -> "Naming: ${inWords(naming)}. Not ready: ${inWords(notReady)}"
+    /** "Sounds to report: birds, drones and gunshots", titled like the screen that a tap opens; [notReady] lack a model. */
+    fun chosenSounds(naming: List<String>, notReady: List<String>): String = FieldSettingsUserFacingText.SOUND_CATEGORIES_SECTION + ": " + when {
+        naming.isEmpty() -> "${inWords(notReady)} (not ready)"
+        notReady.isEmpty() -> inWords(naming)
+        else -> "${inWords(naming)}. Not ready: ${inWords(notReady)}"
     }
 
     private fun inWords(soundNouns: List<String>): String =
@@ -67,7 +68,7 @@ object JoinScreenCopy {
 object JoinEmptyStateText {
     const val TITLE = "No sessions on this Wi-Fi yet"
     const val MESSAGE =
-        "Ask the host to tap Host a session → Over Wi-Fi on the same Wi-Fi or hotspot. " +
+        "Ask the host to tap Host a session → Host over Wi-Fi, on the same Wi-Fi or hotspot. " +
             "It appears here by the host's phone name. For a cellular session, enter the host's code below."
 }
 
@@ -78,7 +79,9 @@ object HostChoiceCopy {
         "No mobile data, works with no cell signal.",
         "Everyone must be on the same Wi-Fi or hotspot.",
     )
+    const val WIFI_ACTION = "Host over Wi-Fi"
     const val CELLULAR_TITLE = "Over cellular"
+    const val CELLULAR_ACTION = "Host over cellular"
     val cellularReasons = listOf(
         "No shared Wi-Fi needed, works anywhere with signal.",
         "Uses a little mobile data.",

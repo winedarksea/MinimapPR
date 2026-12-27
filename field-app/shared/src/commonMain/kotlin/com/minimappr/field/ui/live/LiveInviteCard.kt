@@ -116,10 +116,14 @@ private fun WifiSessionBody(state: LiveInviteCardState.WifiSession, sessionNameM
     if (state.joinAddresses.isEmpty()) return
     // Small and secondary: most joiners see the session by name; this is the fallback for NSD-blocking networks.
     Text(
-        LiveUserFacingText.WIFI_JOIN_ADDRESSES_INTRO + " " + state.joinAddresses.joinToString(),
+        LiveUserFacingText.WIFI_JOIN_ADDRESSES_INTRO,
         style = MaterialTheme.typography.bodySmall,
-        fontFamily = FontFamily.Monospace,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        state.joinAddresses.joinToString("\n"),
+        style = MaterialTheme.typography.bodyMedium,
+        fontFamily = FontFamily.Monospace,
         modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_ADDRESSES),
     )
 }

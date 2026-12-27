@@ -19,6 +19,8 @@ data class HeardSession(
     val calls: List<HeardCall>,
     /** Older calls dropped at [HeardSessionConfiguration.maximumCallCount]; the list says so when not 0. */
     val leftOutCallCount: Int = 0,
+    /** Also when only a left-out one was a drone or a gunshot. */
+    val countsOtherSoundsThanBirds: Boolean = false,
 )
 
 data class HeardSessionConfiguration(

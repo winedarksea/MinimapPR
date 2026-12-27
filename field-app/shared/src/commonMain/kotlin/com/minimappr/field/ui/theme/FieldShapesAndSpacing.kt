@@ -37,14 +37,14 @@ object FieldSpacing {
     val screenGutter = 16.dp
     /** Vertical gap between stacked cards / sections on a screen. */
     val sectionGap = 16.dp
+    /** Between a heading or label and the text that explains it. */
+    val headingToDescription = 4.dp
     /** Padding inside a card. */
     val cardContentPadding = 16.dp
     /** Accessibility floor for anything tappable (Material / Android guidance). */
     val minimumTouchTarget = 48.dp
     /** Title bar with the back arrow. */
     val topBarMinimumHeight = 56.dp
-    /** Start-screen choice cards: tall enough for a title + one explanation line at 1.3x font scale. */
-    val choiceCardMinimumHeight = 88.dp
     /** The one main action of a screen (Start's Listen), found without looking for it. */
     val primaryActionMinimumHeight = 120.dp
     /** Diameter of the per-phone sync dot. */

@@ -40,6 +40,18 @@ class HostScreenPresentationTest {
     }
 
     @Test
+    fun theCardsButtonSolvesWhatItsTextSays() {
+        fun cellularBlockedBy(vararg blockers: HostingBlocker) =
+            hostChoiceCards(HostingReadinessByChoice(HostingReadiness.Ready, HostingReadiness.Blocked(blockers.toList())))[1]
+        val noAddress = cellularBlockedBy(HostingBlocker.RELAY_NOT_CONFIGURED, HostingBlocker.NO_INTERNET_CONNECTION)
+        assertEquals("No relay address is set." to "Set up relay", noAddress.blockedExplanation to noAddress.relaySetupLabel)
+        assertEquals("Change relay address", cellularBlockedBy(HostingBlocker.RELAY_UNREACHABLE).relaySetupLabel)
+        val noInternet = cellularBlockedBy(HostingBlocker.NO_INTERNET_CONNECTION, HostingBlocker.RELAY_UNREACHABLE)
+        assertNull(noInternet.relaySetupLabel, "a new address does not bring the internet back")
+        assertEquals("Host over cellular", noInternet.hostLabel)
+    }
+
+    @Test
     fun aRelayCheckInFlightReadsAsCheckingNotAProblem() {
         val readiness = HostingReadinessByChoice(HostingReadiness.Ready, HostingReadiness.Blocked(listOf(HostingBlocker.RELAY_CHECK_IN_PROGRESS)))
         val cellular = hostChoiceCards(readiness)[1]
