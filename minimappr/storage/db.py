@@ -422,8 +422,6 @@ class Storage(
                 ON large_artifacts(retention_tier, expires_ns, created_ns DESC);
             CREATE INDEX IF NOT EXISTS ix_large_artifacts_retention_tier_created
                 ON large_artifacts(retention_tier, created_ns);
-            CREATE INDEX IF NOT EXISTS ix_large_artifacts_source_detection
-                ON large_artifacts(source_detection_id);
 
             CREATE TABLE IF NOT EXISTS transcripts (
                 id TEXT PRIMARY KEY,
