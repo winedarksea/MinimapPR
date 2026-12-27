@@ -95,10 +95,24 @@ test("pointing sends one request, shows it as running with Stop, and its result 
   expect(api.requestsTo(STOP)[0].params.id).toBe("cam-1");
   await expect(alert).toContainText("Running");
   await actionsButton(alert).click();
-  finish();
-  // A press meant for Stop, which has just gone, starts nothing.
-  await expect(alert).toContainText("Done");
+  // Later than the pause after an answer: while the first one runs, a click sends nothing.
+  await page.waitForTimeout(2_000);
   await point.dispatchEvent("click", { detail: 1 });
+  // A press meant for Stop, which has just gone, starts nothing. Pressed by the page itself when
+  // the result appears: on a busy computer a press from here comes after the pause, as a new wish.
+  const pressed = page.evaluate(() => new Promise((resolve) => {
+    const card = document.querySelector("#cop-alert-alert-open");
+    const observer = new MutationObserver(() => {
+      if (!card.textContent.includes("Done")) return;
+      observer.disconnect();
+      const button = [...card.querySelectorAll(".alert-action-list button")].find((item) => item.textContent.includes("Point to where it was heard"));
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      resolve(true);
+    });
+    observer.observe(card, { childList: true, subtree: true, characterData: true });
+  }));
+  finish();
+  expect(await pressed).toBe(true);
   await expect(alert).toContainText("Done: Point to where it was heard: Barn camera");
   await expect(strip(page)).toHaveCount(0);
   await nextPolls(page, api);

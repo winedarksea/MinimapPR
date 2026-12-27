@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
-from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras
+from minimappr.core.alert_actions.camera_choice import chosen_camera, ptz_cameras, take_meant_camera
 from minimappr.core.alert_actions.camera_target import CameraTarget, live_track_target
 from minimappr.core.alert_actions.contract import (
     ActionOffer,
@@ -14,7 +14,7 @@ from minimappr.core.alert_actions.contract import (
     OngoingAction,
     refused,
 )
-from minimappr.core.effectors.follow_endings import TRACK_NOT_MEASURED
+from minimappr.core.effectors.follow_endings import REPLACED_BY_FOLLOW, TRACK_NOT_MEASURED
 from minimappr.core.effectors.follow_session import FollowSubject
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.core.effectors.registry import EffectorManager
@@ -44,8 +44,13 @@ class CameraFollowAction:
             offers.append(self._offer(camera=camera, target=target, failure_class=failure_class))
         return offers
 
-    def state_at_arrival(self) -> dict[str, MovementPermit]:
-        return self._manager().movement_permits()
+    def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> dict[str, MovementPermit]:
+        manager = self._manager()
+        camera_id = manager.meant_camera_id(target_id)
+        if camera_id is not None and manager.follows_for_alert(camera_id, alert_id):
+            # Asked for again: the session that runs must not be ended by it.
+            return manager.movement_permits()
+        return take_meant_camera(manager, target_id, reason=REPLACED_BY_FOLLOW)
 
     async def run(
         self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: dict[str, MovementPermit]
@@ -55,7 +60,6 @@ class CameraFollowAction:
         if isinstance(camera_id, ActionOutcome):
             return camera_id
         target = await self._locate(alert)
-        # Refused here, a session that already runs goes on.
         refusal = await self._refusal(camera_id, target)
         if refusal is not None or isinstance(target, str):
             return ActionOutcome(refused(refusal or target), target_id=camera_id)

@@ -116,8 +116,8 @@ fn unknown(why: &str, is_camera: bool) -> OutcomeText {
     OutcomeText { tone: OutcomeTone::Unknown, verdict: "Outcome unknown", explanation: format!("{why}{consequence}") }
 }
 
-/// Endings that say nothing against the request, only that it is over.
-const FOLLOW_ENDED_FROM_OUTSIDE: [&str; 9] = [
+/// Endings that say nothing against the request, only that something came between.
+const ENDED_FROM_OUTSIDE: [&str; 9] = [
     "manual_move", "calibration", "disarmed", "camera_reconnected", "camera_replaced", "camera_removed",
     "server_shutdown", "replaced_by_follow", "follow_time_limit",
 ];
@@ -133,7 +133,7 @@ fn follow_ending(record: &ActionRecord) -> Option<(OutcomeTone, &'static str)> {
         "REJECTED" | "FAILED" if record.detail.as_deref() == Some("followed_until_refused") => {
             Some((OutcomeTone::Bad, "The next aim was not possible. "))
         }
-        "REJECTED" if FOLLOW_ENDED_FROM_OUTSIDE.contains(&failure_class) => {
+        "REJECTED" if ENDED_FROM_OUTSIDE.contains(&failure_class) => {
             Some((OutcomeTone::Bad, "It had not aimed yet. "))
         }
         _ => None,
@@ -164,7 +164,8 @@ pub fn record_text(record: &ActionRecord) -> OutcomeText {
             };
             // The camera may have turned part of the way, so "refused" would be wrong.
             let verdict = match (record.failure_class.as_deref(), record.status.as_str()) {
-                (Some("stopped"), _) => "Stopped",
+                (Some("stopped" | "superseded"), _) => "Stopped",
+                (Some(reason), _) if ENDED_FROM_OUTSIDE.contains(&reason) => "Stopped",
                 (_, "REJECTED") => "Refused",
                 _ => "Failed",
             };
@@ -207,6 +208,7 @@ mod tests {
         assert_eq!(said(json!({"recorded": false})), "Done|The server could not store this result.");
         assert_eq!(said(json!({"status": "REJECTED", "reason": "Disarmed."})), "Refused|Disarmed.");
         assert_eq!(said(json!({"status": "REJECTED", "failure_class": "stopped", "reason": "It was stopped."})), "Stopped|It was stopped.");
+        assert_eq!(said(json!({"status": "REJECTED", "failure_class": "manual_move", "reason": "Someone."})), "Stopped|Someone.");
         assert_eq!(said(json!({"status": "FAILED", "failure_class": "new"})), "Failed|new");
         assert_eq!(said(json!({"status": "UNFINISHED", "running": true})), "Still running|");
         assert!(said(json!({"status": "UNFINISHED"})).starts_with("Outcome unknown|"));

@@ -23,24 +23,24 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0E | done | checked |
 | 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
-| 1C | done | rechecked; the scroll fault was fixed in 1H's work, test unchanged |
-| 1D | done | checked; small defects fixed |
-| 1E | done | checked; small defects fixed |
-| 1F | fix round 4 | stage stops found and rechecked. Open: "mostly failing" must not flicker; sparse sites; a dismissed alert must not come back |
+| 1C | fixes in recheck | checked; its later fixes (a7bea54f3, 7a5902b9d, f008998e0) were not. The scroll fault was fixed in 1H's work and rechecked there |
+| 1D | fixes in recheck | checked; later fixes aa9b29127, b5b28e0f5 were not |
+| 1E | fixes in recheck | checked; later fixes 692671c9c, 199c0c785, c933354b4, b302731d0 were not |
+| 1F | fixes in recheck | rounds 4 and 5 (2dd370ce2..3160ef61b) |
 | 1G | done | checked |
-| 1H | in recheck | round 5 stacked: read pool, requests end with their client, quick shutdown, index race. Known limit: a call relabelled into the filter while its time moves can be left out of the list being paged |
+| 1H | fix round 6 | round 5 checked. Open: shutdown must not cut a write; trigger race at start-up. Known limit: a call relabelled into the filter while its time moves can be left out of the list being paged |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | done | checked; nothing run on the phone |
+| 1L | fixes in recheck | checked; 51450919b was not |
 | 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
-| 2A | in recheck | round 3 stacked: a decided call needs "Change decision"; 12 conditions pass |
-| 2B | done | checked, 11 conditions pass; rounds 2 and 3 stacked (Back, exact periods, focus, 60 s limit with abort) |
+| 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
+| 2B | done | checked at c339fedd8, rounds 2 and 3 reviewed at 57b22485f; small round 4: focus after Back in the other lists |
 | 2C | fix round 3 | open: a hold press must not cancel an unconfirmed Stop; the browser must not hold a Stop back |
-| 2D | fix round 3 | rechecked, all pass; two small leftovers. The lost tap after a fast drag also happens on a blank page in Chromium; not tried on a real phone |
+| 2D | fixes in recheck | rechecked at a281bec00, all pass; d9ff7f124 was not. The lost tap after a fast drag also happens on a blank page in Chromium; not tried on a real phone |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
-| 2F | done | rechecked in round 4 with 18 device tests; round 5 small. Not verified: two phones, no doubles on the phone with real calls |
-| 2G | fix round 2 | 9 of 10 conditions pass. Open: a Follow request still being checked must give way to a later manual move |
+| 2F | fix round 6 | rechecked at 53d9511d7 with 18 device tests. Open: a phone without the model must keep uncertain calls apart. Not verified: two phones, no doubles on the phone with real calls |
+| 2G | in recheck | round 2 stacked: the newest request of a person wins |
 | 3 | in work | branch `ux/3` |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
@@ -78,6 +78,9 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - "Uncertain" means classifier probability plus how unlikely the species is at that place. Loudness, level or SNR alone never makes a call uncertain.
 - The old debug app on the Pixel was replaced; its data is not restored.
 - Relay tokens may be readable in `wrangler tail` for now.
+- Safari/WebKit is not tested, by choice. Firefox is used: run the UX specs in it in wave 4. It delays no fix or promotion unless it shows a real fault.
+- The smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) and its tests belong to a separate task; not touched here.
+- `main` stays unpushed for now.
 
 **Release notes**
 
@@ -87,7 +90,7 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - Analysis totals rise: counts now include calls below `detection_min_confidence`.
 - Fusion Workers is limited to 1-64.
 
-**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower. The server has no location-unlikeliness marking; only the Field app has.
+**Found, not changed:** the smoke/CO alarm classifier (`classifiers/temporal_alarm.py`) takes 45 % of its score from tone-to-noise ratio, so a distant alarm scores lower (now a separate task). The server has no location-unlikeliness marking; only the Field app has.
 
 **Choices in the approved plan. A checker must not report these as faults.**
 
@@ -105,7 +108,7 @@ Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review"
 - Sensor-activity heatmap. Resizable label column. "3 new" in Field. A guaranteed five-minute Field history (the session picture keeps 50 calls).
 
 **Not covered anywhere:** outdoor readability, real multi-phone sessions, the lock screen on other phones, iOS, the mini250 server,
-WebKit (its system libraries are missing here), a real camera. A browser joining a phone by code only checks that the phone counts a peer;
+Safari/WebKit (by the user's choice), a real camera. A browser joining a phone by code only checks that the phone counts a peer;
 they use different relay lanes and exchange no calls. 360 × 740 dp is simulated.
 
 ## Files with several owners

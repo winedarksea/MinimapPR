@@ -144,12 +144,21 @@ fn ActionOfferRow(
 ) -> impl IntoView {
     let work = use_alert_work();
     let is_blocked = work.part(&alert_id, |work| work.running.is_some() || work.is_settling);
+    let running_offers = work.part(&alert_id, |work| {
+        let offers = work.offered.iter().flat_map(|offered| &offered.actions);
+        offers.filter(|offer| work.runs_already(offer)).map(|offer| (offer.action.clone(), offer.target_id.clone())).collect::<Vec<_>>()
+    });
     let key = (offer.action.clone(), offer.target_id.clone());
     let offer = Memo::new(move |previous: Option<&ActionOffer>| {
         offers
             .with(|offers| offers.iter().find(|offer| (&offer.action, &offer.target_id) == (&key.0, &key.1)).cloned())
             .or_else(|| previous.cloned())
             .unwrap_or_else(|| offer.clone())
+    });
+    let runs_already = Memo::new(move |_| {
+        offer.with(|offer| {
+            running_offers.with(|running| running.iter().any(|(action, target_id)| (action, target_id) == (&offer.action, &offer.target_id)))
+        })
     });
     let cameras = use_camera_movements();
     // An action now would undo the Stop, or be ended by it.
@@ -162,6 +171,8 @@ fn ActionOfferRow(
         offer.with(|offer| {
             if offer.available && is_being_stopped.get() {
                 "Not now: this camera is being stopped.".to_string()
+            } else if offer.available && runs_already.get() {
+                "Not now: this runs already.".to_string()
             } else if offer.available {
                 offer_effect(offer, now_ms.get()).unwrap_or_default()
             } else {
@@ -182,7 +193,7 @@ fn ActionOfferRow(
                 class="btn-sm"
                 disabled=move || offer.with(|offer| !offer.available)
                 // Not `disabled` while one runs: that would drop the keyboard focus.
-                aria-disabled=move || (is_blocked.get() || is_being_stopped.get()).then_some("true")
+                aria-disabled=move || (is_blocked.get() || is_being_stopped.get() || runs_already.get()).then_some("true")
                 on:click=run
             >
                 {move || offer.with(offer_name)}

@@ -87,10 +87,12 @@ class AlertActionHandler(Protocol):
         """At least one offer per action, also when it is unavailable."""
         ...
 
-    def state_at_arrival(self) -> Any:
+    def state_at_arrival(self, alert_id: str, action: str, target_id: str | None) -> Any:
         """What ``run`` must find unchanged; None if nothing.
 
         Called when the request arrives, before anything is awaited: later a Stop would be missed.
+        What may be used by one person at a time is taken here, so that an earlier request ends.
+        Not called for a request that already runs.
         """
         ...
 

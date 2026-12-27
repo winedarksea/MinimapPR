@@ -19,6 +19,8 @@ from minimappr.core.effectors.ptz_movement import MovementOwner
 from minimappr.core.effectors.ptz_movement_permit import MovementPermit
 from minimappr.models import Vec3
 
+ALREADY_RUNNING = "already_running"
+
 
 class PtzFollowControlMixin:
     """Uses the manager's runtimes, permits and ``slew_to_target`` with its interlocks."""
@@ -26,6 +28,11 @@ class PtzFollowControlMixin:
     @property
     def follow_config(self) -> FollowConfig:
         return self._config.follow
+
+    def follows_for_alert(self, node_id: str, alert_id: str) -> bool:
+        runtime = self._runtimes.get(node_id)
+        running = runtime.movement.follow if runtime is not None else None
+        return running is not None and running.subject.alert_id == alert_id
 
     def start_follow(
         self, node_id: str, *, permit: MovementPermit, subject: FollowSubject, locate: LocateTrack
@@ -37,6 +44,9 @@ class PtzFollowControlMixin:
         refusal = self._permit_refusal(runtime, permit)
         if refusal is not None:
             return refusal
+        if subject.alert_id is not None and self.follows_for_alert(node_id, subject.alert_id):
+            # A second click, or one by somebody who does not know that it runs. It is no new wish.
+            return ALREADY_RUNNING
 
         async def _aim(target_m: Vec3) -> ExecutionResult:
             return await self.slew_to_target(
@@ -47,7 +57,7 @@ class PtzFollowControlMixin:
                 owner=MovementOwner.MANUAL,
                 # The stops as they were when the person asked. Arming only adds permission,
                 # and a disarm counts as a stop.
-                permit=MovementPermit(runtime, permit.stop_count, runtime.armed),
+                permit=MovementPermit(runtime, permit.stop_count, runtime.armed, permit.arrival),
                 follow=session,
             )
 
@@ -57,7 +67,7 @@ class PtzFollowControlMixin:
             if not runtime.shut_down:
                 self._refresh_status_in_background(runtime)
 
-        runtime.movement.end_follow(REPLACED_BY_FOLLOW)
+        self.take_camera(node_id, permit, owner=MovementOwner.MANUAL, reason=REPLACED_BY_FOLLOW)
         session = FollowSession(
             subject=subject,
             camera=FollowedCamera(
@@ -72,8 +82,3 @@ class PtzFollowControlMixin:
         runtime.movement.follow = runtime.latest_follow = session
         self._refresh_status_in_background(runtime)
         return session
-
-    def end_follow(self, node_id: str, reason: str) -> None:
-        runtime = self._runtimes.get(node_id)
-        if runtime is not None:
-            runtime.movement.end_follow(reason)

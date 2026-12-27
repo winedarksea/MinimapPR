@@ -57,6 +57,17 @@ impl ZoneChange {
                     }
                     None => {}
                 }
+                let was_own = |other: &&ZoneSpec| {
+                    sent_before.iter().any(|sent| sent.id == other.id && sent.polygon_geo == other.polygon_geo)
+                };
+                // Whatever ID is typed now, saving would make a second zone of the same drawing.
+                if let Some(changed) = stored.iter().find(was_own) {
+                    return Err(ChangeProblem::NotSaved(format!(
+                        "Not saved again. This zone is stored already, now named “{}”: someone else has changed it \
+                         since. Cancel, and edit it in the list of zones.",
+                        changed.name
+                    )));
+                }
                 // Rules and camera settings compare ids without regard to case.
                 match stored.iter().find(|other| other.id.trim().eq_ignore_ascii_case(&zone.id)) {
                     Some(other) => Err(ChangeProblem::NotSaved(format!(
@@ -168,8 +179,22 @@ mod tests {
         let other_id = ZoneSpec { id: "zone-lake".to_string(), ..sent.clone() };
         let problem = create(&other_id, &[sent.clone()]).applied_to(&stored).unwrap_err();
         assert!(problem.reason().contains("zone-pond"), "a second copy: {problem:?}");
-        // Someone else's zone, or changed by someone else since.
-        assert!(create(&sent, &[renamed]).applied_to(&stored).is_err());
+    }
+
+    #[test]
+    fn an_own_zone_changed_by_someone_else_is_not_created_again() {
+        let sent = ZoneSpec { created_ns: None, ..stored().remove(0) };
+        let mut stored = stored();
+        stored[0].name = "Theirs".to_string();
+        let other_id = ZoneSpec { id: "zone-lake".to_string(), ..sent.clone() };
+        for zone in [&sent, &other_id] {
+            let problem = create(zone, &[sent.clone()]).applied_to(&stored).unwrap_err();
+            assert!(problem.reason().contains("stored already, now named “Theirs”"), "{problem:?}");
+            assert!(!problem.reason().contains("Choose another"), "{problem:?}");
+        }
+        // Another outline: that is someone else's zone.
+        stored[0].polygon_geo.pop();
+        assert!(create(&sent, &[sent.clone()]).applied_to(&stored).unwrap_err().reason().contains("Choose another"));
     }
 
     #[test]

@@ -100,4 +100,4 @@ async def test_a_hold_refused_during_calibration_stays_refused(tmp_path: Path, m
     assert outcomes == ["held_by_calibration", "hold_ended"]
     assert not calibration.done()
     await manager.stop()
-    assert (await calibration).failure_class == "stopped"
+    assert (await calibration).failure_class == "server_shutdown"

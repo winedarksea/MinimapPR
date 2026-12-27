@@ -1,6 +1,7 @@
 //! Sends Stop, and keeps sending it.
 
 use super::board::{CameraLine, CameraMovement, MovementBoard, StopState};
+use super::known_cameras::{with_known_cameras, KnownCameras};
 use crate::api::{hold_back_other_requests, stop_ptz_node};
 use futures::future::{AbortHandle, Abortable};
 use gloo_timers::future::TimeoutFuture;
@@ -21,6 +22,8 @@ const TIMER_TOLERANCE_MS: u32 = 20;
 const TIME_FOR_WAITING_MOVE_MS: u32 = 600;
 /// A line does not vanish at once, or a further press on Stop would hit what lies below it.
 const LINGER_MS: u32 = 1_500;
+/// Long enough to read "Stop confirmed" where no movement ends to show that Stop worked.
+const CONFIRMED_SHOWN_MS: u32 = 5_000;
 
 /// The Stop requests to one camera.
 #[derive(Default)]
@@ -52,6 +55,7 @@ pub struct CameraMovements {
     pub(super) board: RwSignal<MovementBoard>,
     press_count: StoredValue<u32>,
     requests: StoredValue<HashMap<String, StopRequests>>,
+    pub(super) known_cameras: KnownCameras,
 }
 
 /// Call once in the app; views get it with `use_camera_movements`.
@@ -60,6 +64,7 @@ pub fn provide_camera_movements() {
         board: RwSignal::new(MovementBoard::default()),
         press_count: StoredValue::new(0),
         requests: StoredValue::new(HashMap::new()),
+        known_cameras: KnownCameras::load(),
     });
 }
 
@@ -72,8 +77,24 @@ impl CameraMovements {
         self.board.try_update(change).expect("the board lives as long as the page")
     }
 
-    pub(super) fn lines(self) -> Memo<Vec<CameraLine>> {
-        Memo::new(move |_| self.board.with(MovementBoard::lines))
+    /// While `is_state_unknown` also the cameras of which nothing is known but the name.
+    pub(super) fn lines(self, is_state_unknown: Memo<bool>) -> Memo<Vec<CameraLine>> {
+        Memo::new(move |_| {
+            let lines = self.board.with(MovementBoard::lines);
+            if !is_state_unknown.get() {
+                return lines;
+            }
+            let mut lines = with_known_cameras(lines, self.known_cameras.names());
+            for line in lines.iter_mut().filter(|line| line.stop.is_none()) {
+                line.stop = self.board.with(|board| board.stop_state_or_last_confirmed(&line.camera_id));
+            }
+            lines
+        })
+    }
+
+    /// For its Stop while the list of devices is missing.
+    pub fn remember_camera(self, camera_id: &str, camera_name: &str) {
+        self.known_cameras.remember(camera_id, camera_name);
     }
 
     pub fn show(self, movement: CameraMovement) {
@@ -184,6 +205,11 @@ impl CameraMovements {
         }
         self.change(|board| board.end_stop(&camera_id, number));
         self.let_other_requests_go_on();
+        // On its own: this repeat is aborted by the next press.
+        spawn_local(async move {
+            TimeoutFuture::new(CONFIRMED_SHOWN_MS).await;
+            self.change(|board| board.forget_confirmed_press(&camera_id, number));
+        });
     }
 
     pub(super) fn let_other_requests_go_on(self) {

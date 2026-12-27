@@ -71,14 +71,30 @@ class AlertActionService:
 
         For an action that goes on, returns when it has started and records its ending later.
         """
-        state_at_arrival = self._handler_by_action[action].state_at_arrival()
-        alert = await self._alert(alert_id)
-        if alert is None:
-            return None
-        # A task of its own: a browser that goes away must not leave a move without its outcome.
-        return await asyncio.shield(
-            self._keep(self._run_and_record(alert, action, target_id, state_at_arrival), f"alert-action-{action}")
-        )
+        request = (alert_id, action, target_id)
+        # Decided on arrival: a second click must not take the camera from the first.
+        is_duplicate = request in self._running_requests
+        self._running_requests.add(request)
+        is_kept = False
+        try:
+            state_at_arrival = (
+                None if is_duplicate else self._handler_by_action[action].state_at_arrival(alert_id, action, target_id)
+            )
+            alert = await self._alert(alert_id)
+            if alert is None:
+                return None
+            # A task of its own: a browser that goes away must not leave a move without its outcome.
+            work = self._keep(
+                self._run_and_record(alert, action, target_id, state_at_arrival, is_duplicate=is_duplicate),
+                f"alert-action-{action}",
+            )
+            is_kept = True
+        finally:
+            if not is_kept and not is_duplicate:
+                self._running_requests.discard(request)
+        if not is_duplicate:
+            work.add_done_callback(lambda _: self._running_requests.discard(request))
+        return await asyncio.shield(work)
 
     async def finish(self) -> None:
         """At shutdown, after the cameras were let go: wait until the outcomes are stored."""
@@ -95,13 +111,10 @@ class AlertActionService:
         return task
 
     async def _run_and_record(
-        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any
+        self, alert: AlertSubject, action: str, target_id: str | None, state_at_arrival: Any, *, is_duplicate: bool
     ) -> dict[str, Any]:
         handler = self._handler_by_action[action]
         action_id = f"act-{uuid.uuid4().hex[:16]}"
-        request = (alert.id, action, target_id)
-        is_duplicate = request in self._running_requests
-        self._running_requests.add(request)
         self._running_action_ids.add(action_id)
         goes_on = False
         try:
@@ -126,8 +139,6 @@ class AlertActionService:
         finally:
             if not goes_on:
                 self._running_action_ids.discard(action_id)
-            if not is_duplicate:
-                self._running_requests.discard(request)
 
     async def _record_ending(self, row: dict[str, Any], action: OngoingAction) -> None:
         try:
