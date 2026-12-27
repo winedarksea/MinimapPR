@@ -78,6 +78,8 @@ stt = []
 train = [
     "tf2onnx>=1.16",
     "onnx>=1.16",
+    # onnxruntime needs it to prepare the model for int8 quantization, the last step of a long training run.
+    "sympy>=1.12",
     # Fetch script only (scripts/fetch_drone_audio.py); the trainer itself needs
     # nothing beyond the core deps.
     "huggingface-hub>=0.30,<1.0",

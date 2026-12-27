@@ -266,6 +266,16 @@ def test_exported_crops_load_as_training_examples_and_test_nights_stay_apart(rou
         _run(export_training_crops, monkeypatch, "--data-dir", round1)
 
 
+def test_all_nights_export_keeps_only_fully_heard_no_clips_whole():
+    def clip(answer, heard):
+        return LabelledClip("det", 1, "2026-12-11", "top", answer, 2.0, 5.0, "hand", 6.0, 0, heard, 1.0)
+
+    bounds = export_training_crops.crop_bounds
+    assert bounds(clip("no", True), 30.0, whole_negatives=True) == (0.0, 30.0)
+    assert bounds(clip("no", False), 30.0, whole_negatives=True) == (6.0, 12.0)
+    assert bounds(clip("yes", True), 30.0, whole_negatives=True) == (2.0, 5.0)
+
+
 def test_round2_uses_new_bouts_and_never_the_test_nights(round1, monkeypatch):
     _answer_round1_truthfully(round1)
     monkeypatch.setattr(select_round2, "UNCERTAIN_CLIP_COUNT", 5)

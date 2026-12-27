@@ -195,7 +195,9 @@ def load_promoted(
         example_id = manifest_path.stem
         wav_path = manifest_path.with_suffix(".wav")
         npy_path = manifest_path.with_suffix(".npy")
-        group = f"promoted:{example_id}"
+        # Clips of one night share animals, weather and traffic, so a reviewed night stays in one fold.
+        night = str((manifest.get("crop") or {}).get("night") or "").strip()
+        group = f"promoted-night:{night}" if night else f"promoted:{example_id}"
         if wav_path.exists():
             examples.append(
                 WavExample(
