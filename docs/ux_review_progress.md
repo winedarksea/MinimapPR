@@ -784,7 +784,7 @@ Owns: `kt/ui/components/FieldButton.kt` and `FieldTopBar.kt`, the texts of the n
 6. Every button is a `FieldButton` with a role: main (filled, at most one per screen), secondary (tonal), minor (text), stop (red, only for ending a run), destructive. On a coloured message a main action keeps the app's green, a secondary one is an outline in the message's text colour. `SharedButtonUseTest` fails when a screen draws its own.
 7. Text on every role has a contrast of at least 4.5:1 in both themes; the five roles look different.
 8. Nothing is cut off and no word is broken inside at 360 × 740 dp and font sizes 1.0 to 2.0 (the gallery test checks the words), and every target is at least 48 dp. Stop stays reachable and asks only when hosting others (2F).
-9. A Wi-Fi join that nobody answers fails after 25 s (`lanHostFirstAnswerTimeoutMilliseconds`) and names the address; a link lost later is retried for ever. Try again survives a new activity. The join code is in saved state only as what was typed on Join, as before.
+9. A Wi-Fi join that nobody answers fails after 25 s (`lanHostFirstAnswerTimeoutMilliseconds`). Only somebody who typed the address is shown it and told to check it. A link lost later is retried for ever. Try again survives a new activity. The join code is in saved state only as what was typed on Join, as before.
 10. Cancelling a join returns to Join with what was typed. A start that never got as far as Live shows "Heard this session" only if something was heard.
 
 `ScreenGalleryScreenshotTest` draws every screen in both themes and three text sizes to `field-app/shared/build/ui-gallery/`.

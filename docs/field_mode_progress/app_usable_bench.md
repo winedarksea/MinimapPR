@@ -53,7 +53,7 @@ ONNX Runtime is 34.2 MB of that; a slimmed ORT build is the next saving (out of 
    `scripts/field_app/relay_session_e2e.py --relay-url http://<lan-ip>:8787 --all-joiners --duration-s 120 --relay-restart-check`;
    confirm no cloud session appears in any Join list (by hand).
 4. Bench 4.4: change chirp interval/schedule on the host, confirm joiners adopt (SYNC_STATUS notices
-   `SESSION_SETTINGS_APPLIED`); enable drone detection and record per-model timing + thermal on the A03s.
+   `SESSION_SETTINGS_APPLIED`); choose Drones under "Sounds to report" and record per-model timing + thermal on the A03s.
 5. Bench 4.5: clear models on one phone, in-app BirdNET download (DownloadManager on the Samsung A03s is the risk),
    hash check, classifier ready; confirm a pushed file is still accepted.
 6. Bench 4.6/4.7: release build on the A03s and 3a (needs a real keystore in `field-app/keystore.properties`, or
