@@ -2,7 +2,7 @@
 
 use crate::node_health::camera_state_is_an_answer;
 use crate::api::move_ptz_node;
-use crate::audio::clip_name::local_time_text;
+use crate::shown_time::local_clock_text;
 use crate::camera_movements::{use_camera_movements, CameraMovements, StopCameraButton, StopState};
 use crate::ptz_messages::describe_ptz_failure;
 use crate::state::{AppState, PtzFollowData};
@@ -222,7 +222,7 @@ pub fn PtzFollowState(node_id: String) -> impl IntoView {
         <Show when=move || follow.with(Option::is_some)>
             <div class="ptz-follow-state">
                 <span role="status">
-                    {move || follow.with(|follow| follow.as_ref().map(|follow| follow_state_text(follow, local_time_text)))}
+                    {move || follow.with(|follow| follow.as_ref().map(|follow| follow_state_text(follow, local_clock_text)))}
                 </span>
                 {
                     let node_id = node_id.clone();

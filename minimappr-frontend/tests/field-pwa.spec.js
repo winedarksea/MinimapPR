@@ -27,6 +27,7 @@ const {
   hostSession,
   labelName,
   openLoadedPage,
+  sendHeartbeat,
   typeCodeAndJoin,
   waitForModelLoaded,
   withWrongSecret,
@@ -141,11 +142,11 @@ test("two tabs join one relay session by code and exchange sealed messages", asy
   await expect(joinerPage.getByTestId("session-key-state")).toHaveText("installed", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
   await expect(hostPage.getByTestId("relay-log")).toContainText("joined by code", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
 
-  await joinerPage.getByTestId("send-heartbeat").click();
+  await sendHeartbeat(joinerPage);
   await expect(hostPage.getByTestId("relay-log")).toContainText(/sealed from \d+: Heartbeat/, {
     timeout: RELAY_STEP_TIMEOUT_MILLISECONDS,
   });
-  await hostPage.getByTestId("send-heartbeat").click();
+  await sendHeartbeat(hostPage);
   await expect(joinerPage.getByTestId("relay-log")).toContainText("sealed from 1: Heartbeat", {
     timeout: RELAY_STEP_TIMEOUT_MILLISECONDS,
   });
@@ -257,11 +258,11 @@ test("a peer's call is listed as received; malformed ones are only logged", asyn
   const joinerPage = await openLoadedPage(context, stack.pageOrigin);
   const callName = await labelName(hostPage, REPORTED_CLASS_INDEX);
   const joinCode = await hostSession(hostPage);
-  await expect(hostPage.getByTestId("group-coverage")).toContainText("0 peers");
+  await expect(hostPage.getByTestId("group-coverage")).toContainText("Nobody has joined");
   await typeCodeAndJoin(joinerPage, joinCode);
   await expect(joinerPage.getByTestId("session-key-state")).toHaveText("installed", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  await expect(hostPage.getByTestId("group-coverage")).toContainText("1 peer");
-  await expect(joinerPage.getByTestId("group-coverage")).toContainText("the host only");
+  await expect(hostPage.getByTestId("group-coverage")).toContainText("1 phone has joined", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
+  await expect(joinerPage.getByTestId("group-coverage")).toContainText("with the host only");
 
   await answerEveryWindowWith(joinerPage, REPORTED_CLASS_INDEX, 7.5);
   await joinerPage.getByTestId("mic-toggle").click();
@@ -285,7 +286,7 @@ test("a peer's call is listed as received; malformed ones are only logged", asyn
   }
   await joinerPage.getByTestId("leave-session").click();
   await expect(joinerPage.getByTestId("connection-badge")).toHaveText("Solo");
-  await expect(hostPage.getByTestId("group-coverage")).toContainText("0 peers", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
+  await expect(hostPage.getByTestId("group-coverage")).toContainText("Nobody has joined", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
 });
 
 test("a refused code fails visibly; Retry with the corrected code joins; Leave returns to solo", async ({ context }) => {
@@ -342,7 +343,7 @@ test("a join whose host is gone never says joined and times out", async ({ conte
   const joinerPage = await context.newPage();
   await joinerPage.goto(`${stack.pageOrigin}/`);
   await typeCodeAndJoin(joinerPage, joinCode);
-  await expect(joinerPage.getByTestId("relay-status")).toContainText("Waiting for the host", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
+  await expect(joinerPage.getByTestId("session-progress")).toHaveText("Waiting for the host", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
   await expect(joinerPage.getByTestId("connection-badge")).toHaveText("Joining");
   await expect(joinerPage.getByTestId("relay-role")).not.toContainText(/joined/i);
   await expectFailedJoin(joinerPage, "host");

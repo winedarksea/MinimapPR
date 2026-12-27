@@ -9,8 +9,18 @@
 .audio-header {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 8px 12px;
+}
+.audio-header h2 { margin: 0; }
+.audio-header-time {
+  margin-left: 8px;
+  white-space: nowrap;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .audio-canvases { display: flex; flex-direction: column; gap: 12px; }
 .audio-canvas-row {
@@ -71,8 +81,7 @@
 }
 
 .detection-review-header,
-.detection-review-actions,
-.review-training-toggle {
+.detection-review-actions {
   display: flex;
   align-items: center;
   gap: 0.55rem;
@@ -97,25 +106,22 @@
   font-weight: 700;
 }
 
-.detection-review-grid input[type="text"],
-.detection-review-grid textarea {
-  width: 100%;
-}
-
 .detection-review-notes textarea {
   min-height: 5rem;
   resize: vertical;
 }
 
-.review-training-toggle {
-  flex-direction: row !important;
-  color: var(--md-sys-color-on-surface);
-  font-size: var(--md-sys-typescale-label-medium-size);
+@media (pointer: coarse) {
+  .detection-review-grid :is(input, select, textarea) { min-height: 44px; }
 }
 
-.detection-review-actions {
-  justify-content: flex-start;
+/* The buttons and what became of the last press. Below them, so that they stay where they are. */
+.detection-review-decision {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
+.detection-review-decision:not(:has(.detection-review-outcome > *)) { gap: 0; }
 
 .review-status-ok {
   color: var(--mmp-sys-color-ok);
@@ -198,35 +204,6 @@
 
 /* ═══ Muted text utility (used site-wide) ═══════════════════════ */
 .muted { color: var(--md-sys-color-on-surface-variant); }
-
-/* Anchor buttons: strip underline, match button layout */
-a.btn-sm {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.btn-sm .material-symbols-rounded {
-  font-size: 14px;
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
-  vertical-align: -2px;
-}
-/* A router link takes no class of its own, so the button is inside it. */
-a:has(> .btn-sm) { text-decoration: none; }
-.btn-sm--danger {
-  border-color: color-mix(in srgb, var(--mmp-sys-color-danger) 45%, var(--md-sys-color-outline));
-  color: var(--mmp-sys-color-danger);
-}
-.btn-sm--danger:hover {
-  background: color-mix(in srgb, var(--mmp-sys-color-danger-container) 50%, transparent);
-  border-color: var(--mmp-sys-color-danger);
-  color: var(--mmp-sys-color-on-danger-container);
-}
-.btn-sm:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  pointer-events: none;
-}
 
 /* ─── Format / status badges ─────────────────────────────────── */
 .badge {

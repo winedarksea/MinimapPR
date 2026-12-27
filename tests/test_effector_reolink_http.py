@@ -193,3 +193,29 @@ def test_redaction_removes_urls_encoded_passwords_and_parameters() -> None:
         secrets=[FAKE_CAMERA_PASSWORD],
     )
     assert text == "GET <url> failed for <redacted>, password=<redacted>"
+
+
+@pytest.mark.asyncio
+async def test_a_position_asked_for_before_the_stop_is_not_taken_for_the_resting_one() -> None:
+    camera = FakeReolinkCamera()
+    client = _client(camera)
+    await client.login()
+    is_asked, may_answer = asyncio.Event(), asyncio.Event()
+    command = client.command
+
+    async def _command(name: str, *args, **kwargs):
+        answer = await command(name, *args, **kwargs)
+        if name == "GetPtzCurPos":
+            is_asked.set()
+            await may_answer.wait()
+        return answer
+
+    client.command = _command
+    reading = asyncio.create_task(client.position())
+    await is_asked.wait()
+    await client.stop()
+    may_answer.set()
+    await reading
+    assert client.recent_position(60.0) is None
+    await client.position()
+    assert client.recent_position(60.0) is not None

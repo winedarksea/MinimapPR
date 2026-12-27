@@ -76,6 +76,16 @@ async function typeCodeAndJoin(page, code) {
   await page.getByTestId("join-session").click();
 }
 
+async function openDiagnostics(page) {
+  const diagnostics = page.getByTestId("field-diagnostics");
+  if (!(await diagnostics.evaluate((details) => details.open))) await diagnostics.locator("summary").click();
+}
+
+async function sendHeartbeat(page) {
+  await openDiagnostics(page);
+  await page.getByTestId("send-heartbeat").click();
+}
+
 const withWrongSecret = (joinCode) =>
   joinCode.replace(/\d{6}$/, (secret) => String((Number(secret) + 1) % 1_000_000).padStart(6, "0"));
 
@@ -89,7 +99,9 @@ module.exports = {
   fakeMicrophoneOptions,
   hostSession,
   labelName,
+  openDiagnostics,
   openLoadedPage,
+  sendHeartbeat,
   startMicrophone,
   stopMicrophone,
   typeCodeAndJoin,

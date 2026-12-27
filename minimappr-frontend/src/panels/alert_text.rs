@@ -45,6 +45,7 @@ pub fn rule_outcome_text(alert: &Alert) -> Option<String> {
     }
     let reason = camera_outcome
         .or_else(|| error.map(str::to_string))
+        .or_else(|| payload_text(alert, "detail").map(str::to_string))
         .or_else(|| payload_text(alert, "failure_class").map(describe_ptz_failure))
         .unwrap_or_else(|| "no reason was recorded".to_string());
     Some(format!("The rule's own action failed: {reason}"))
@@ -74,6 +75,9 @@ mod tests {
         let camera = json!({"status": "action_failed", "destination": "effector",
             "payload": {"status": "REJECTED", "failure_class": "interlock:disarmed"}});
         assert!(outcome(camera).unwrap().contains("Camera: The camera is disarmed"));
+        let home_assistant = json!({"status": "action_failed", "destination": "hass",
+            "payload": {"failure_class": "queue_full", "detail": "the outbound publish queue is full"}});
+        assert!(outcome(home_assistant).unwrap().ends_with("the outbound publish queue is full"));
         assert!(outcome(json!({"status": "action_failed"})).unwrap().contains("no reason was recorded"));
         assert_eq!(outcome(json!({"status": "sent", "payload": {"message": "x"}})), None);
         // An ordinary skip of the camera is no failure.

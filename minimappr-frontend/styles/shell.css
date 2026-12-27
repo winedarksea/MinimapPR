@@ -113,8 +113,8 @@
   line-height: 1.1;
   text-align: right;
 }
-.topbar-clock .utc { color: var(--md-sys-color-on-surface); font-weight: 600; }
-.topbar-clock .local { font-size: 10px; }
+.topbar-clock .local { color: var(--md-sys-color-on-surface); font-weight: 600; }
+.topbar-clock .utc { font-size: 10px; }
 
 .topbar-nav .material-symbols-rounded {
   font-size: 16px;

@@ -336,7 +336,7 @@ async function selectBirdWithStoredCall({ page, open, api, scene }) {
   api.override("GET /api/v1/detections/:id", ({ params }) => (params.id === "call-1" ? { json: linked } : null));
   await open("/cop");
   await tray(page).getByRole("button", { name: /American Robin/ }).click();
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(selectedBird(page).getByRole("button", { name: "Open clip" })).toBeVisible();
   return linked;
 }
 
@@ -353,7 +353,7 @@ test("a review made in the analysis drawer shows in the bird at once and later",
     return { json: linked };
   });
   await expect(selectedBird(page)).toContainText("Unreviewed");
-  await selectedBird(page).getByRole("button", { name: "Analyze" }).click();
+  await selectedBird(page).getByRole("button", { name: "Open clip" }).click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await drawer.getByRole("button", { name: /confirm/i }).first().click();
   await expect(selectedBird(page)).toContainText("Confirmed");
@@ -367,7 +367,7 @@ test("a review somebody else made later replaces the one loaded here", async ({ 
   await open("/cop");
   await tray(page).getByRole("button", { name: /American Robin/ }).click();
   // Loads the review into this browser's store.
-  await selectedBird(page).getByRole("button", { name: "Analyze" }).click();
+  await selectedBird(page).getByRole("button", { name: "Open clip" }).click();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer.getByRole("button", { name: /confirm/i }).first()).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -382,11 +382,11 @@ test("a review somebody else made later replaces the one loaded here", async ({ 
 test("a later review by somebody else also reaches a call outside the live list", async ({ page, open, api, scene, clock }) => {
   const linked = await selectBirdWithStoredCall({ page, open, api, scene });
   await expect(selectedBird(page)).toContainText("Unreviewed");
-  await selectedBird(page).getByRole("button", { name: "Analyze" }).focus();
+  await selectedBird(page).getByRole("button", { name: "Open clip" }).focus();
   Object.assign(linked, { review_state: "confirmed", review_updated_ns: secondsAgoNs(0) });
   await clock.advance(31_000);
   await expect(selectedBird(page)).toContainText("Confirmed");
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toBeFocused();
+  await expect(selectedBird(page).getByRole("button", { name: "Open clip" })).toBeFocused();
 });
 
 test("a linked call deleted since the last look has no buttons", async ({ page, open, api, scene }) => {
@@ -394,7 +394,7 @@ test("a linked call deleted since the last look has no buttons", async ({ page, 
   api.override("GET /api/v1/detections/:id", { status: 404, json: { detail: "not found" } });
   await selectAgain(page);
   await expect(selectedBird(page)).toContainText("no longer stored");
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toHaveCount(0);
+  await expect(selectedBird(page).getByRole("button", { name: /^Open (clip|call)$/ })).toHaveCount(0);
 });
 
 test("the buttons keep the focus when the linked call leaves the live list", async ({ page, open, api, scene }) => {
@@ -402,7 +402,7 @@ test("the buttons keep the focus when the linked call leaves the live list", asy
   api.override("GET /api/v1/detections/:id", ({ params }) => ({ json: all.find((call) => call.id === params.id), delayMs: 1_000 }));
   await open("/cop");
   await tray(page).getByRole("button", { name: /American Robin/ }).click();
-  const analyze = selectedBird(page).getByRole("button", { name: "Analyze" });
+  const analyze = selectedBird(page).getByRole("button", { name: "Open clip" });
   await analyze.focus();
   await analyze.evaluate((element) => { element.dataset.mark = "same element"; });
   scene.detections = all.filter((call) => call.id !== "call-1");

@@ -23,8 +23,10 @@ sounds and opens the choice; a new install reports birds only. "Join a session" 
   if it has one. The lock-screen notification shows the same call. Voices and sounds without a name are never there.
 - "Recent calls" lists the birds by species; drones and gunshots have their own lists above it and raise an alert.
 - "Other sounds" is a closed list of sounds that were named but belong to no kind you can choose, such as a dog or a frog.
-- One phone names sounds but cannot tell where they are, two show directions (on both sides of the line between them),
-  three can locate.
+- One phone names sounds but cannot tell where they are. Two tell which of them the sound is nearer,
+  such as "nearer Sam's phone than this one, either side of the line": that is all two phones can know. Three can locate.
+  The degrees and their uncertainty are in a species' details.
+- Phones are called by the name set in Settings, else by their model.
 
 **Unusual and uncertain.** Both marks are for birds that the range model says are rare at this place and time of year.
 "Unusual" means the classifier is sure all the same; "uncertain" means its score is low too (below
@@ -54,7 +56,8 @@ The phones chirp to measure their distances and keep their clocks in step, so th
   (`FieldSessionConfiguration.lanHostFirstAnswerTimeoutMilliseconds`) and offers "Try again". A connection lost later is
   retried until you stop. Cancel returns to Join with what you typed.
 - **Relay.** The app has no relay built in. "Set up relay" on Host and Join, or Settings, takes the address of a
-  [field-relay-worker](../field-relay-worker/). For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
+  [field-relay-worker](../field-relay-worker/). Going back saves what you typed, or says why it cannot.
+  For tests, `scripts/field_app/run_local_relay.sh` runs one on a computer.
 
 ## Permissions
 
@@ -62,7 +65,7 @@ The phones chirp to measure their distances and keep their clocks in step, so th
 | --- | --- | --- |
 | Microphone | Listening; required | Explained, then asked at the first start |
 | Notifications | Latest sound, alerts and Stop while the screen is off | Offered once while listening |
-| Location | Marking unusual birds, and the position of a session | Offered once while listening, when one of these is in use |
+| Location | Marking unusual birds; in a session, telling the host where the group is | Offered once while listening, when one of these is in use |
 | Physical activity | Telling walking from handling the phone | Offered once in a session |
 | Local network | Wi-Fi sessions; required for them | Only on Android 17 or later, once the app targets it (not yet) |
 
@@ -75,6 +78,7 @@ Needs JDK 21, the Android SDK and NDK, and Rust. Run from `field-app/`; `scripts
 
 ```sh
 ./gradlew :shared:jvmTest :shared:testDebugUnitTest   # tests, no phone needed
+./gradlew :androidApp:testDebugUnitTest :androidApp:testReleaseUnitTest   # what other apps can reach, per build type
 ./gradlew :androidApp:assembleDebug                   # APK for arm64 phones, Android 12 or later
 scripts/push_birdnet_model.sh <serial>                # optional: copy BirdNET over USB instead of downloading it
 ```
@@ -83,5 +87,7 @@ scripts/push_birdnet_model.sh <serial>                # optional: copy BirdNET o
 - `androidApp/`: activity, foreground service, notifications and permissions.
 - Detection, clock sync and localization are Rust, in `minimappr-core` through `minimappr-ffi`.
 - Release signing reads `keystore.properties` (not in git).
+- Test scripts start runs with launch extras: `adb shell am start -n com.minimappr.field/.android.debug.ScriptLaunchActivity
+  --es mode capture`. That screen is in debug builds only and opens for adb alone. The launcher screen ignores extras.
 - Every text a user reads is in a `*UserFacingText.kt` file or beside the state it describes. `ScreenGalleryScreenshotTest`
   draws every screen in both themes and three text sizes to `shared/build/ui-gallery/`.

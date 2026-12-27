@@ -74,6 +74,8 @@
     font-variant-numeric: tabular-nums;
   }
 
+  :root { --mmp-button-height: 44px; }
+
   /* Five destinations across the whole width, each with its name under its sign. */
   .topbar {
     height: auto;

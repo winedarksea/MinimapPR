@@ -30,6 +30,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import firwin
 
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
+
 SILERO_VAD_MODEL_PATH_ENVIRONMENT_VARIABLE = "MINIMAPPR_SPEECH_VAD_MODEL_PATH"
 SILERO_VAD_MODEL_FILE_NAME = "silero_vad.onnx"
 SILERO_VAD_DEFAULT_CONFIGURED_PATH = Path("data/models") / SILERO_VAD_MODEL_FILE_NAME
@@ -216,8 +218,7 @@ class SileroVadModel:
     per stream: feed one stream from one thread at a time."""
 
     def __init__(self, model_path: Path, config: SileroVadInferenceConfig | None = None) -> None:
-        import onnxruntime as ort
-
+        ort = import_onnxruntime()
         self.config = config or SileroVadInferenceConfig()
         self.model_path = Path(model_path)
         options = ort.SessionOptions()

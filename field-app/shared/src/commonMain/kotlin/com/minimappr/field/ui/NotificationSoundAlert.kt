@@ -49,7 +49,7 @@ fun FieldSessionPicture.soundAlerts(
         NotificationSoundAlert(
             category = category,
             title = row.commonName + (score?.let { " $it" } ?: ""),
-            text = row.shortBearingText ?: "heard by ${row.heardBy.joinToString()}",
+            text = row.direction?.words ?: "heard by ${row.heardBy.joinToString()}",
             // Calls are oldest first, so the last one with this label is its newest.
             newestCallId = calls.lastOrNull { it.labelId == row.labelId }?.callId,
         )

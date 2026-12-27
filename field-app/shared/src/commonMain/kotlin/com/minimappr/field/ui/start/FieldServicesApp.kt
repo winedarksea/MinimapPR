@@ -30,6 +30,7 @@ import com.minimappr.field.ui.FieldScreen
 import com.minimappr.field.ui.heard.HeardSessionScreen
 import com.minimappr.field.ui.live.LiveInviteCardState
 import com.minimappr.field.ui.live.LiveScreen
+import com.minimappr.field.ui.live.headlineSoundCategories
 import com.minimappr.field.ui.permissions.FieldEntryPermissionScreen
 import com.minimappr.field.ui.permissions.FieldNearbySessionsPermission
 import com.minimappr.field.ui.permissions.FieldOptionalPermissionOffer
@@ -103,7 +104,9 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
         return
     }
     val backAction = fieldAppBackAction(screen, routeStack)
-    inputs.platformBackHandler(backAction != FieldAppBackAction.NotHandled) {
+    // Settings saves what was typed before it leaves, so it handles Back itself.
+    val screenHandlesBack = screen is FieldAppScreen.Route && screen.route == FieldAppRoute.SETTINGS
+    if (!screenHandlesBack) inputs.platformBackHandler(backAction != FieldAppBackAction.NotHandled) {
         when (backAction) {
             is FieldAppBackAction.PopRoute -> navigateTo(backAction.remaining)
             FieldAppBackAction.CancelSessionEntry -> sessionEntry.cancel()
@@ -157,6 +160,7 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
             )
             FieldAppRoute.SETTINGS -> FieldSettingsDestination(
                 services,
+                inputs.platformBackHandler,
                 onBack = pop,
                 onOpenChirpLab = { push(FieldAppRoute.DEVELOPER_CHIRP_LAB) },
                 onOpenSyncStatus = { push(FieldAppRoute.DEVELOPER_SYNC_STATUS) },
@@ -241,6 +245,7 @@ private fun FieldServicesLive(
                         withOtherPhones = inputs.serviceStatus.mode == FieldServiceMode.SESSION,
                         flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies,
                     ),
+                    reportedSounds = inputs.serviceStatus.headlineSoundCategories(),
                 )
             },
         )

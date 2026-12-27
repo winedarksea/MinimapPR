@@ -67,7 +67,7 @@ class SmallPhoneScreenshotTest {
 
     @Test
     fun heardThisSession() {
-        val calls = (12 downTo 1).map { HeardCall(if (it % 3 == 0) "House Wren" else "American Robin", it * 600_000L, "heard near this phone", when (it) { 11 -> FieldRegionalMark.UNUSUAL; 9 -> FieldRegionalMark.UNCERTAIN; else -> FieldRegionalMark.NONE }) }
+        val calls = (12 downTo 1).map { HeardCall(if (it % 3 == 0) "House Wren" else "American Robin", it * 600_000L, "heard by this phone", when (it) { 11 -> FieldRegionalMark.UNUSUAL; 9 -> FieldRegionalMark.UNCERTAIN; else -> FieldRegionalMark.NONE }) }
         for ((name, session) in mapOf("heard-calls" to HeardSession(0, 7_200_000, calls, leftOutCallCount = 40), "heard-nothing" to HeardSession(0, 7_200_000, emptyList()))) {
             draw(name, heardSessions = HeardSessionKeeper().apply { onRunEnded(session) })
         }

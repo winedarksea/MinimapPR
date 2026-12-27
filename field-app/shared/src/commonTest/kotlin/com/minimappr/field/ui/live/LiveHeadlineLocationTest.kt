@@ -47,16 +47,33 @@ class LiveHeadlineLocationTest {
 
     @Test
     fun aLocatedCallSaysHowFarFromTheNearestPhone() {
-        assertEquals("about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", whereOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u))))
+        assertEquals("about 4.5\u00A0m from Pixel 3a, toward this phone", whereOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u))))
+    }
+
+    /** Seen from the nearest phone, by the phones it is toward or away from; none when it is beside them or could be anywhere around. */
+    @Test
+    fun aPositionIsSaidByThePhonesItIsTowardOrAwayFrom() {
+        val phones = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 20.0, 0.0, displayName = "Sam's phone"), node(thirdId, false, 50.0, -60.0))
+        fun whereAt(east: Double, north: Double, sigmaM: Double = 0.2): String? {
+            val bird = entity(5u, east, north, relativeSigmaM = sigmaM, lastHeardSessionNs = 95 * SECOND_NS, positionCallId = 1u)
+            val calls = listOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), birdEntityIds = listOf(5u)))
+            return modelOf(picture(emptyList(), emptyList(), calls, nodes = phones, entities = listOf(bird))).headlineWhere?.text()
+        }
+        assertEquals("about 5.0\u00A0m from this phone, toward Sam's phone", whereAt(4.0, 3.0))
+        assertEquals("about 5.0\u00A0m from this phone, away from Sam's phone", whereAt(-4.0, -3.0))
+        assertEquals("about 5.0\u00A0m from this phone", whereAt(3.0, 4.0))
+        assertEquals("about 1.0\u00A0m from this phone", whereAt(0.8, 0.6, sigmaM = 2.0))
+        assertEquals("about 5.0\u00A0m from this phone", whereAt(4.0, 3.0, sigmaM = 1.0), "2 m to the side it would be beside the phones")
+        assertEquals("about 5.0\u00A0m from Sam's phone, away from this phone", whereAt(24.0, 3.0))
     }
 
     @Test
     fun onlyAPositionOfThisVeryCallIsItsPosition() {
         val heardBy = listOf(selfId)
         val fed = listOf(5uL)
-        assertEquals("heard near this phone", whereOf(call(2u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), "another call's position, however close in time")
-        assertEquals("heard near this phone", modelOf(listOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), robin.copy(positionCallId = null)).headlineWhere?.text(), "not known whose position it is")
-        assertEquals("heard near this phone", whereOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = listOf(5u, 6u))), "two birds: not known which")
+        assertEquals("heard by this phone", whereOf(call(2u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), "another call's position, however close in time")
+        assertEquals("heard by this phone", modelOf(listOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = fed)), robin.copy(positionCallId = null)).headlineWhere?.text(), "not known whose position it is")
+        assertEquals("heard by this phone", whereOf(call(1u, 95 * SECOND_NS, 0.9f, heardBy, birdEntityIds = listOf(5u, 6u))), "two birds: not known which")
     }
 
     /** Located at 40 s; heard again at 98 s by one phone. The host logs the old position with the new "last heard". */
@@ -66,11 +83,11 @@ class LiveHeadlineLocationTest {
         val secondCall = call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))
         val model = modelOf(listOf(firstCall, secondCall), robin.copy(lastHeardSessionTimeNs = 98 * SECOND_NS, positionSessionTimeNs = 40 * SECOND_NS))
         assertEquals("2\u00A0s ago", model.headlineCall?.timeText())
-        assertEquals("heard near Pixel 3a", model.headlineWhere?.text())
-        assertEquals("last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", model.headlineLastPlaced?.text())
+        assertEquals("heard by Pixel 3a", model.headlineWhere?.text())
+        assertEquals("last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a, toward this phone", model.headlineLastPlaced?.text())
         val row = model.birdCards.single()
         assertEquals("2\u00A0s ago", row.lastHeardText())
-        assertEquals(listOf("heard near Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)"), row.locations.map { it.text() })
+        assertEquals(listOf("heard by Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a, toward this phone"), row.locations.map { it.text() })
         assertEquals("Last call 2\u00A0s ago: heard only", model.statusDetails.single { it.kind == LiveStatusDetailKind.LAST_CALL }.text)
         assertTrue(LiveUserFacingText.HEARD_AGAIN_WITHOUT_POSITION_HINT in model.sceneHints, "the map still shows the old place")
     }
@@ -82,16 +99,16 @@ class LiveHeadlineLocationTest {
         val unnamed = call(2u, 97 * SECOND_NS, 0.9f, listOf(selfId, partnerId, thirdId), label = null, birdEntityIds = listOf(5u))
         val model = modelOf(listOf(named, unnamed), robin.copy(positionCallId = 2u, lastHeardSessionTimeNs = 97 * SECOND_NS, positionSessionTimeNs = 97 * SECOND_NS))
         assertEquals(1uL, model.headlineCall?.callId)
-        assertEquals("heard near this phone", model.headlineWhere?.text())
+        assertEquals("heard by this phone", model.headlineWhere?.text())
         assertNull(model.headlineLastPlaced, "placed after this call, not before it")
-        assertEquals(listOf("heard near this phone · 10\u00A0s ago", "about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m) · 3\u00A0s ago"), model.birdCards.first { it.commonName == "American Robin" }.locations.map { it.text() })
+        assertEquals(listOf("heard by this phone · 10\u00A0s ago", "about 4.5\u00A0m from Pixel 3a, toward this phone · 3\u00A0s ago"), model.birdCards.first { it.commonName == "American Robin" }.locations.map { it.text() })
     }
 
     @Test
     fun aPositionOfAnUnknownCallSaysItsTimeIsUnknown() {
         val model = modelOf(listOf(call(2u, 98 * SECOND_NS, 0.9f, listOf(thirdId), birdEntityIds = listOf(5u))), robin.copy(positionCallId = null, positionSessionTimeNs = null))
         assertNull(model.headlineLastPlaced)
-        assertEquals("last placed, time unknown, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)", model.birdCards.single().locations.last().text())
+        assertEquals("last placed, time unknown, about 4.5\u00A0m from Pixel 3a, toward this phone", model.birdCards.single().locations.last().text())
     }
 
     @Test
@@ -103,7 +120,7 @@ class LiveHeadlineLocationTest {
         val unidentified = entity(5u, 3.0, 4.0, label = null, relativeSigmaM = 1.0, lastHeardSessionNs = 98 * SECOND_NS, positionCallId = 1u, positionSessionNs = 40 * SECOND_NS)
         val row = modelOf(calls, unidentified).birdCards.single()
         assertEquals("2\u00A0s ago", row.lastHeardText())
-        assertEquals(listOf("heard near Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a (±1.0\u00A0m)"), row.locations.map { it.text() })
+        assertEquals(listOf("heard by Pixel 3a · 2\u00A0s ago", "last placed 1\u00A0min ago, about 4.5\u00A0m from Pixel 3a, toward this phone"), row.locations.map { it.text() })
     }
 
     @Test
@@ -114,9 +131,9 @@ class LiveHeadlineLocationTest {
                 listOf(call(1u, 95 * SECOND_NS, 0.9f, listOf(selfId, partnerId), bearingCallId = 1u)),
             ),
         ).headlineWhere?.text()
-        assertEquals("40° off the line, SM-A037F's end (±3°), either side", whereAt(40.0, partnerId))
-        assertEquals("broadside to the line (±3°), either side", whereAt(90.0, null))
-        assertEquals("along the line, past SM-A037F (±3°)", whereAt(4.0, partnerId))
+        assertEquals("nearer SM-A037F than this one, either side of the line", whereAt(40.0, partnerId))
+        assertEquals("roughly as near to SM-A037F as to this one, either side of the line", whereAt(90.0, null))
+        assertEquals("at or beyond SM-A037F, straight along the line from this one", whereAt(4.0, partnerId))
     }
 
     @Test

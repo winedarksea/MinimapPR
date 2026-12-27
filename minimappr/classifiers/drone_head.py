@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from minimappr.classifiers.base import EmbeddingClassifier
+from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
 from minimappr.models import ClassificationResult
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class DroneHeadClassifier(EmbeddingClassifier):
         expected_preprocessing_fingerprint: str | None = None,
     ) -> None:
         try:
-            import onnxruntime as ort  # noqa: PLC0415
+            ort = import_onnxruntime()
         except Exception as exc:  # pragma: no cover - optional dependency
             raise RuntimeError("Drone head requires onnxruntime") from exc
 

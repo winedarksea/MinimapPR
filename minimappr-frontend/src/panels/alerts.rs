@@ -29,8 +29,8 @@ fn alert_severity(alert: &Alert) -> &str {
 
 fn alert_sort_rank(alert: &Alert) -> (u8, u8, i64) {
     let status_rank = match alert_status(alert) {
-        "sent" => 0,
-        "action_failed" => 1,
+        // A failed action of the rule makes the alert no less urgent.
+        _ if is_open_alert(alert) => 0,
         "acknowledged" => 2,
         "dismissed" => 3,
         _ => 4,
@@ -429,6 +429,20 @@ mod tests {
             "id": id, "rule_id": "robin", "timestamp_ns": triggered_ns, "status": status,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn open_alerts_rank_by_severity_then_age_whatever_became_of_the_rules_action() {
+        let ranked = |id, triggered_ns, status, severity: &str| Alert { severity: Some(severity.into()), ..alert(id, triggered_ns, status) };
+        let alerts = VecDeque::from([
+            ranked("handled", 9, "acknowledged", "critical"),
+            ranked("new", 8, "sent", "normal"),
+            ranked("newer-failed", 9, "action_failed", "normal"),
+            ranked("critical-failed", 1, "action_failed", "critical"),
+            ranked("high", 5, "sent", "high"),
+        ]);
+        let ids: Vec<String> = alert_rows(&alerts, AlertFilter::All).into_iter().map(|(_, alert)| alert.alert_id).collect();
+        assert_eq!(ids, ["critical-failed", "high", "newer-failed", "new", "handled"]);
     }
 
     #[test]

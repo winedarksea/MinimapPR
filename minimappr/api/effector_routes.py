@@ -144,15 +144,17 @@ async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/aim")
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
+    target_position = payload.target
+    if target_position is None and payload.ground_target is not None:
+        ground = _require_storage_state(request).effector_manager.ground_target(node_id, *payload.ground_target)
+        if isinstance(ground, str):
+            # Known at once, so the camera is not taken from whoever uses it now.
+            await require_ptz_manager(request, node_id)
+            return _execution_response(ExecutionResult(status="REJECTED", failure_class=ground))
+        target_position = ground
     manager, permit = await require_ptz_manager_to_move(
         request, node_id, owner=MovementOwner.MANUAL, reason=MANUAL_MOVE
     )
-    target_position = payload.target
-    if target_position is None and payload.ground_target is not None:
-        ground = manager.ground_target(node_id, *payload.ground_target)
-        if isinstance(ground, str):
-            return _execution_response(ExecutionResult(status="REJECTED", failure_class=ground))
-        target_position = ground
     if target_position is None:
         tracks = await request.app.state.storage.list_tracks(limit=_TRACK_LOOKUP_LIMIT)
         track = next((row for row in tracks if row["id"] == payload.track_id), None)

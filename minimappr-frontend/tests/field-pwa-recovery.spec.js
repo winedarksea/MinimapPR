@@ -21,6 +21,8 @@ const {
 } = require("./field/field-page-steps.cjs");
 
 const WRONG_CODES_BEFORE_A_CODE_IS_USED_UP = 5;
+// Above MODEL_LOAD_IS_SLOW_AFTER_MILLISECONDS plus one check of it.
+const SLOW_LOAD_NOTICE_TIMEOUT_MILLISECONDS = 60_000;
 const REFUSED_ROLE_TOKEN = "feedfacefeedfacefeedfacefeedface";
 
 test.setTimeout(300_000);
@@ -63,6 +65,25 @@ test("the missing-model banner stays while the model loads again, and goes only 
   await page.getByTestId("retry-model").click();
   await waitForModelLoaded(page);
   await expect(problem).toHaveCount(0);
+  await context.close();
+});
+
+test("a load that takes unusually long says so, and what it is still doing", async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  let releaseHeldModel;
+  await page.route("**/*.onnx", (route) => {
+    releaseHeldModel = () => route.continue();
+  });
+  await page.goto(`${stack.pageOrigin}/`);
+  const notice = page.getByTestId("slow-model-load");
+  await expect.poll(() => Boolean(releaseHeldModel)).toBe(true);
+  await expect(notice).toHaveCount(0);
+  await expect(notice).toContainText("still downloading", { timeout: SLOW_LOAD_NOTICE_TIMEOUT_MILLISECONDS });
+  await expect(notice).toContainText("cannot identify sounds");
+  await releaseHeldModel();
+  await waitForModelLoaded(page);
+  await expect(notice).toHaveCount(0);
   await context.close();
 });
 

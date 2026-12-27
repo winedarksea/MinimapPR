@@ -75,7 +75,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1920, height: 108
         const first = [
           item.getByRole("heading", { name }), item.getByText(/^Heard .* ago$/), item.getByText("Unreviewed"),
           item.locator(".selected-item-place"),
-          item.getByRole("button", { name: "Analyze" }),
+          item.getByRole("button", { name: hasAudio ? "Open clip" : "Open call" }),
           ...(hasAudio ? [item.getByTitle("Play detection audio")] : []),
         ];
         for (const part of first) expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
@@ -132,7 +132,7 @@ test("what was opened in the selected item stays open and focused through polls"
   await select(page, "detection", "call-0");
   const technical = selectedItem(page).locator("details");
   await technical.locator("summary").click();
-  const analyze = selectedItem(page).getByRole("button", { name: "Analyze" });
+  const analyze = selectedItem(page).getByRole("button", { name: "Open clip" });
   await analyze.focus();
   scene.detections.find((detection) => detection.id === "call-0").review_state = "confirmed";
   await expect(selectedItem(page)).toContainText("Confirmed");
@@ -417,11 +417,11 @@ test("at 960 × 540 a selected call leaves the open alerts' count and its action
   for (const id of ["call-0", "call-3"]) {
     await select(page, "detection", id);
     const item = selectedItem(page);
-    await expect(item.getByRole("button", { name: "Analyze" })).toBeVisible();
+    await expect(item.getByRole("button", { name: "Open clip" })).toBeVisible();
     await page.waitForTimeout(300);
     for (const part of [
       headingButton(page, "Alerts"), item.locator(".selected-item-name"),
-      item.getByRole("button", { name: "Analyze" }), row(page, "detection", id).locator("summary").first(),
+      item.getByRole("button", { name: "Open clip" }), row(page, "detection", id).locator("summary").first(),
     ]) expect(await isWhollyVisible(part), `${id}: ${part}`).toBe(true);
     for (const part of [".workspace-drawer-title", ".workspace-drawer-badge"]) {
       expect(await isUncovered(headingButton(page, "Alerts").locator(part)), `${id}: ${part}`).toBe(true);
@@ -435,7 +435,7 @@ test("at 720 × 450 a selected call leaves the open alerts' count in view and th
   await page.setViewportSize({ width: 720, height: 450 });
   await open("/cop");
   const item = selectedItem(page);
-  const analyze = item.getByRole("button", { name: "Analyze" });
+  const analyze = item.getByRole("button", { name: "Open clip" });
   const alerts = panelButton(page, "Alerts");
   for (const id of ["call-0", "call-3"]) {
     await showPanel(page, "Sounds");

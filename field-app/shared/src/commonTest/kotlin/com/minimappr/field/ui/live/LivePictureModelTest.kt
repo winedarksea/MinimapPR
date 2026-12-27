@@ -21,6 +21,7 @@ import com.minimappr.field.ui.live.LiveTestPictures.partnerId
 import com.minimappr.field.ui.live.LiveTestPictures.picture
 import com.minimappr.field.ui.live.LiveTestPictures.sceneOf
 import com.minimappr.field.ui.live.LiveTestPictures.selfId
+import com.minimappr.field.ui.live.LiveTestPictures.thirdId
 import com.minimappr.field.ui.live.LiveTestPictures.syncStatus
 import com.minimappr.field.ui.phoneName
 import com.minimappr.field.ui.theme.FieldStatusTone
@@ -44,14 +45,28 @@ class LivePictureModelTest {
     private fun unlaidPair() = listOf(node(selfId, true, null), node(partnerId, false, null))
 
     @Test
-    fun bearingTextNamesTheNearerEndAndTheOffLineAngle() {
-        val p = picture(emptyList(), emptyList())
-        assertEquals("40° off the line, SM-A037F's end (±3°)", p.coupleBearingText(bearing(40 * PI / 180, partnerId, null), configuration))
-        assertEquals("30° off the line, this phone's end (±3°)", p.coupleBearingText(bearing(150 * PI / 180, selfId, null), configuration))
-        assertEquals("broadside to the line (±3°)", p.coupleBearingText(bearing(PI / 2, null, null), configuration))
-        // At or below the along-the-line threshold the angle is not quoted.
-        assertEquals("along the line, past SM-A037F (±3°)", p.coupleBearingText(bearing(4 * PI / 180, partnerId, null), configuration))
-        assertEquals("along the line past this phone (±3°)", p.shortCoupleBearingText(bearing(178 * PI / 180, selfId, null), configuration))
+    fun aDirectionIsSaidByThePhonesPeopleSeeWithTheAngleApart() {
+        val p = picture(emptyList(), emptyList(), partnerDisplayName = "Sam's phone")
+        fun direction(degrees: Double, nearer: UInt?) = p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null), configuration)
+        assertEquals(LiveDirectionText("nearer Sam's phone than this one, either side of the line", "40° off the line, ±3°"), direction(40.0, partnerId))
+        assertEquals(LiveDirectionText("nearer this phone than Sam's phone, either side of the line", "30° off the line, ±3°"), direction(150.0, selfId))
+        assertEquals(LiveDirectionText("roughly as near to Sam's phone as to this one, either side of the line", "90° off the line, ±3°"), direction(90.0, null))
+        // At or below the along-the-line threshold there are no two sides.
+        assertEquals("at or beyond Sam's phone, straight along the line from this one", direction(4.0, partnerId).words)
+        assertEquals("at or beyond this phone, straight along the line from Sam's phone", direction(178.0, selfId).words)
+    }
+
+    @Test
+    fun aThirdPhoneHearsWhichPairADirectionIsFrom() {
+        val p = picture(
+            emptyList(), emptyList(),
+            nodes = listOf(node(selfId, true, 0.0, 5.0), node(partnerId, false, 1.5, 0.0, displayName = "Sam's phone"), node(thirdId, false, 0.0, 0.0)),
+        )
+        fun words(degrees: Double, nearer: UInt?) =
+            p.coupleDirectionText(bearing(degrees * PI / 180, nearer, null, nodeA = thirdId, nodeB = partnerId), configuration).words
+        assertEquals("nearer Sam's phone than Pixel 3a, either side of the line", words(40.0, partnerId))
+        assertEquals("at or beyond Pixel 3a, straight along the line from Sam's phone", words(178.0, thirdId))
+        assertEquals("roughly as near to Pixel 3a as to Sam's phone, either side of the line", words(90.0, null))
     }
 
     @Test
@@ -69,14 +84,14 @@ class LivePictureModelTest {
         assertEquals(listOf(partnerId), row.newestCallHeardByNodeIds)
         assertEquals(4.0, row.ageSeconds)
         assertEquals(0.8f, row.bestScore)
-        assertNotNull(row.bearingText)
-        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)", callId = 2u, newestCallSessionTimeNs = 96 * SECOND_NS), p.notificationSpecies(names, configuration))
+        assertNotNull(row.direction)
+        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "nearer SM-A037F than this one, either side of the line", callId = 2u, newestCallSessionTimeNs = 96 * SECOND_NS), p.notificationSpecies(names, configuration))
         val stale = picture(
             listOf(bearing(0.7, partnerId, 10 * SECOND_NS)),
             emptyList(),
             listOf(call(1u, 10 * SECOND_NS, 0.6f, listOf(selfId), bearingCallId = 1u), call(2u, 96 * SECOND_NS, 0.6f, listOf(selfId))),
         )
-        assertNull(stale.speciesRows(names, configuration).single().bearingText, "a bearing outside the match window is not this call's")
+        assertNull(stale.speciesRows(names, configuration).single().direction, "a bearing outside the match window is not this call's")
     }
 
     @Test
@@ -99,8 +114,8 @@ class LivePictureModelTest {
         assertEquals(1, row.callCount)
         assertEquals("1 call", row.callCountText())
         assertEquals(listOf("this phone", "SM-A037F"), row.heardBy)
-        assertEquals(p.coupleBearingText(ownBearing, configuration), row.bearingText)
-        assertTrue(row.bearingText!!.contains("±6°"))
+        assertEquals(p.coupleDirectionText(ownBearing, configuration), row.direction)
+        assertTrue("±6°" in row.direction!!.numbers!!)
     }
 
     @Test
@@ -185,8 +200,7 @@ class LivePictureModelTest {
         val wide = bearing(40 * PI / 180, partnerId, null, sigmaRad = 40 * PI / 180)
         assertTrue(wide.hasLargeSigma(configuration))
         assertFalse(bearing(0.7, partnerId, null, sigmaRad = 30 * PI / 180).hasLargeSigma(configuration))
-        assertEquals("direction unclear (±40°)", p.coupleBearingText(wide, configuration))
-        assertEquals("direction unclear (±40°)", p.shortCoupleBearingText(wide, configuration))
+        assertEquals(LiveDirectionText("direction unclear", "±40°"), p.coupleDirectionText(wide, configuration))
         val direction = sceneOf(picture(listOf(wide), emptyList(), nodes = unlaidPair())).directions.single()
         assertTrue(direction.isUnclear)
         assertTrue(direction.nearFieldCurves.isEmpty(), "no near-field curve on an unclear bearing")
