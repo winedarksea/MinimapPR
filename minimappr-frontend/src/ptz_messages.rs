@@ -55,7 +55,7 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "stop_unsupported" => "This camera cannot be stopped from here.",
         "superseded" => "Replaced by another move.",
         "stopped" => "Stopped.",
-        "manual_move" => "Someone took the camera for another move.",
+        "manual_move" => "Someone asked the camera for another move.",
         "calibration" => "Someone calibrated or checked the camera.",
         "replaced_by_follow" => "Someone asked the camera to follow something.",
         "disarmed" => "The camera was disarmed.",
@@ -70,7 +70,19 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "unreachable" => "The camera cannot be reached on the network.",
         "login_rejected" => "The camera refused the username or password.",
         "not_found" => "The camera is not connected.",
-        other => other,
+        "no_sender" | "no_camera" => "No camera is set up on the server.",
+        "command_refused" => "The camera refused the command.",
+        "bad_response" => "The camera's answer could not be read.",
+        "camera_busy" => "The camera was busy. Try again.",
+        "driver_refused" => "The camera's driver refused it.",
+        "not_connected" => "The camera is not connected.",
+        "no_movement_strategy" => "The camera offers no way to move it from here.",
+        "snapshot_unsupported" => "This camera cannot save stills from here.",
+        "rtsp_frame_grab_failed" => "No picture came from the camera's video.",
+        "onvif_package_missing" => "The server lacks the ONVIF package. Install the effector extra.",
+        // Not a code but a sentence, such as the detail of a request error.
+        sentence if sentence.contains(char::is_whitespace) => sentence,
+        code => return format!("It did not work ({}).", code.replace('_', " ")),
     }
     .to_string()
 }
@@ -106,7 +118,9 @@ mod tests {
         assert!(describe_ptz_failure("camera_moves_itself:smart_tracking").contains("smart_tracking"));
         assert!(describe_ptz_failure("calibration_outdated:camera_position").starts_with("The camera position changed"));
         assert!(describe_ptz_failure("measurements_disagree:3").contains("tag 3"));
-        assert_eq!(describe_ptz_failure("command_refused"), "command_refused");
+        assert_eq!(describe_ptz_failure("command_refused"), "The camera refused the command.");
+        assert_eq!(describe_ptz_failure("some_new_reason"), "It did not work (some new reason).");
+        assert_eq!(describe_ptz_failure("Node not found"), "Node not found");
     }
 
     #[test]
@@ -118,6 +132,8 @@ mod tests {
         assert!(describe(skipped.clone()).contains("could not be located"));
         let no_still = serde_json::json!({"status": "FAILED", "failure_class": "timeout", "detail": "aimed_without_still"});
         assert!(describe(no_still).contains("no still"));
+        let no_camera = serde_json::json!({"delivered": false, "failure_class": "no_sender", "error": "no effector sender is set up"});
+        assert_eq!(describe(no_camera), "Camera: No camera is set up on the server.");
         assert_eq!(describe_camera_alert("cop", &skipped), None);
         assert_eq!(describe_camera_alert("effector", &serde_json::json!({})), None);
     }

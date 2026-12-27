@@ -116,6 +116,15 @@ impl SessionPhase {
         }
     }
 
+    /// For the person waiting: only while hosting or joining is under way.
+    pub fn progress_text(self) -> String {
+        match self {
+            Self::Entering { .. } => self.status_text(),
+            _ => String::new(),
+        }
+    }
+
+    /// For Diagnostics.
     pub fn status_text(self) -> String {
         match self {
             Self::Solo => "Not connected".to_string(),

@@ -14,6 +14,8 @@ import com.minimappr.field.settings.FieldUserSettings
 data class FieldSettingsLocalUiState(
     val phoneNameDraft: String? = null,
     val relayAddressDraft: String? = null,
+    /** The typed values that could not be saved when the user wanted to leave; leaving again gives them up. */
+    val draftsRefusedOnLeaving: FieldSettingsTextDrafts? = null,
     val chirpAdvancedExpanded: Boolean = false,
     val connectionAdvancedExpanded: Boolean = false,
     val problems: Map<FieldSettingsInlineProblemKey, String> = emptyMap(),
@@ -26,6 +28,13 @@ data class FieldSettingsScreenInputs(
     val authority: FieldSettingsSessionAuthority,
     val local: FieldSettingsLocalUiState,
 )
+
+/** Text typed but not saved. */
+data class FieldSettingsTextDrafts(val phoneName: String?, val relayAddress: String?) {
+    val isEmpty: Boolean get() = phoneName == null && relayAddress == null
+}
+
+fun FieldSettingsLocalUiState.textDrafts() = FieldSettingsTextDrafts(phoneNameDraft, relayAddressDraft)
 
 /** Pure: inputs in, [FieldSettingsScreenState] out. */
 class FieldSettingsScreenStateBuilder(
@@ -52,7 +61,16 @@ class FieldSettingsScreenStateBuilder(
             connection = connectionSection(inputs),
             about = aboutSection(inputs),
             sessionSettingsAreHostControlled = hostControlled,
+            notSavedOnLeaving = notSavedOnLeaving(inputs.local),
         )
+    }
+
+    /** Gone once the refused text is edited. */
+    private fun notSavedOnLeaving(local: FieldSettingsLocalUiState): String? {
+        if (local.draftsRefusedOnLeaving == null || local.draftsRefusedOnLeaving != local.textDrafts()) return null
+        val reasons = listOf(FieldSettingField.PHONE_NAME, FieldSettingField.RELAY_URL)
+            .mapNotNull { local.problems[FieldSettingsInlineProblemKey.Setting(it)] }
+        return FieldSettingsUserFacingText.notSavedOnLeaving(reasons)
     }
 
     private fun phoneSection(inputs: FieldSettingsScreenInputs) = FieldSettingsPhoneSectionState(

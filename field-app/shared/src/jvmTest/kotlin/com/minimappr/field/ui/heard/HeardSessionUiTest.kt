@@ -40,7 +40,7 @@ class HeardSessionUiTest {
     private fun heard(callCount: Int, leftOut: Int = 0) = HeardSession(
         startedAtUnixMs = 0L,
         endedAtUnixMs = 7_200_000L,
-        calls = (callCount downTo 1).map { HeardCall(if (it % 2 == 0) "House Wren" else "American Robin", it * 60_000L, "heard near this phone", when (it) { 1 -> FieldRegionalMark.UNUSUAL; 2 -> FieldRegionalMark.UNCERTAIN; else -> FieldRegionalMark.NONE }) },
+        calls = (callCount downTo 1).map { HeardCall(if (it % 2 == 0) "House Wren" else "American Robin", it * 60_000L, "heard by this phone", when (it) { 1 -> FieldRegionalMark.UNUSUAL; 2 -> FieldRegionalMark.UNCERTAIN; else -> FieldRegionalMark.NONE }) },
         leftOutCallCount = leftOut,
     )
 
@@ -64,9 +64,9 @@ class HeardSessionUiTest {
         waitForIdle()
         onNodeWithTag(HeardSessionTestTags.SCREEN).assertIsDisplayed()
         onNodeWithTag(HeardSessionTestTags.SUMMARY).assertTextEquals("75 calls")
-        assertEquals("American Robin, 01:15 UTC, heard near this phone", spoken(0))
-        assertEquals("American Robin, 00:01 UTC, heard near this phone, Unusual here: check before trusting", spoken(74))
-        assertEquals("House Wren, 00:02 UTC, heard near this phone, Uncertain: low score, and rare here at this time of year", spoken(73))
+        assertEquals("American Robin, 01:15 UTC, heard by this phone", spoken(0))
+        assertEquals("American Robin, 00:01 UTC, heard by this phone, Unusual here: check before trusting", spoken(74))
+        assertEquals("House Wren, 00:02 UTC, heard by this phone, Uncertain: low score, and rare here at this time of year", spoken(73))
         harness.rotate()
         onNodeWithTag(HeardSessionTestTags.BACK).assertIsDisplayed().performClick()
         waitForIdle()

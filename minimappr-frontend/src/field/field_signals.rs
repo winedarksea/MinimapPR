@@ -47,6 +47,8 @@ pub struct LatestClassification {
 #[derive(Clone, Copy)]
 pub struct FieldSignals {
     pub capture_status: RwSignal<String>,
+    /// Why the last tap on Start did not open the microphone.
+    pub microphone_failure: RwSignal<Option<String>>,
     pub capture_running: RwSignal<bool>,
     /// Between a tap on Start or Stop and its end.
     pub capture_changing: RwSignal<bool>,
@@ -66,6 +68,7 @@ pub struct FieldSignals {
     pub birdnet_label_count: RwSignal<Option<u32>>,
     pub identification_problem: RwSignal<Option<IdentificationProblem>>,
     pub model_loading: RwSignal<bool>,
+    pub slow_model_load: RwSignal<Option<String>>,
     pub latest_classification: RwSignal<Option<LatestClassification>>,
     pub classification_count: RwSignal<u64>,
     pub last_clip_bytes: RwSignal<Option<usize>>,
@@ -80,6 +83,7 @@ impl FieldSignals {
     pub fn new() -> Self {
         Self {
             capture_status: RwSignal::new("Microphone off".to_string()),
+            microphone_failure: RwSignal::new(None),
             capture_running: RwSignal::new(false),
             capture_changing: RwSignal::new(false),
             listening_run: RwSignal::new(0),
@@ -97,6 +101,7 @@ impl FieldSignals {
             birdnet_label_count: RwSignal::new(None),
             identification_problem: RwSignal::new(None),
             model_loading: RwSignal::new(false),
+            slow_model_load: RwSignal::new(None),
             latest_classification: RwSignal::new(None),
             classification_count: RwSignal::new(0),
             last_clip_bytes: RwSignal::new(None),

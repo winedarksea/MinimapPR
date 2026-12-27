@@ -253,6 +253,40 @@ class FieldSettingsControllerTest {
     }
 
     @Test
+    fun leavingSavesWhatWasTyped() = runTest(UnconfinedTestDispatcher()) {
+        val harness = harness()
+        var left = 0
+        harness.controller.onIntent(FieldSettingsIntent.EditPhoneName(" Attic "))
+        harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("https://relay.example"))
+        harness.controller.leave { left++ }
+        advanceUntilIdle()
+        assertEquals("Attic" to "https://relay.example", harness.saved.device.phoneName to harness.saved.device.relayUrl)
+        harness.controller.leave { left++ }
+        assertEquals(1, left, "a second tap must not leave the screen below too")
+    }
+
+    @Test
+    fun leavingWithAValueThatCannotBeSavedSaysWhyAndASecondBackGivesItUp() = runTest(UnconfinedTestDispatcher()) {
+        val harness = harness()
+        validator.rule = { settings ->
+            if (settings.device.relayUrl == "relay") listOf(FieldSettingViolation(FieldSettingField.RELAY_URL, "relay address must start with https://")) else emptyList()
+        }
+        var left = 0
+        harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay"))
+        harness.controller.leave { left++ }
+        advanceUntilIdle()
+        assertEquals(0, left)
+        assertTrue("must start with https://" in harness.state.notSavedOnLeaving.orEmpty(), harness.state.notSavedOnLeaving)
+        assertEquals("relay", harness.state.connection.relayAddressText)
+        harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay2"))
+        assertNull(harness.state.notSavedOnLeaving, "being corrected")
+        harness.controller.onIntent(FieldSettingsIntent.EditRelayAddress("relay"))
+        harness.controller.leave { left++ }
+        assertEquals(1, left)
+        assertNull(harness.saved.device.relayUrl)
+    }
+
+    @Test
     fun unreadableChainIsReportedNotHidden() = runTest(UnconfinedTestDispatcher()) {
         val section = harness(FieldSettingsTestFixtures.settings(chain = "not a chain")).state.soundCategories
         assertTrue(section.categories.all { it.members.isEmpty() })

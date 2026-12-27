@@ -118,6 +118,11 @@ test.describe("touch", () => {
     // The finger rests before it lifts. Else Chromium takes the drag for a fling, and the next tap only stops that.
     await page.waitForTimeout(FINGER_REST_MS);
     await touch("touchMove", { x: 60, y: below + 230 });
+    // The point follows the finger before it lifts.
+    await expect.poll(async () => {
+      const { x, y } = await centerOf(points(page).nth(0));
+      return Math.hypot(x - 60, y - (below + 230));
+    }).toBeLessThan(1);
     await touch("touchEnd");
     await expect(points(page)).toHaveCount(3);
     await editor(page).getByLabel("Name", { exact: true }).fill("Gate");

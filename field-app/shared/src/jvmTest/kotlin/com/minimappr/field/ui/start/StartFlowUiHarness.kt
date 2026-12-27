@@ -33,8 +33,8 @@ internal fun startFlowTestServices(
     coordinator: FakeSessionEntryCoordinator,
     relayUrl: String?,
     heardSessions: HeardSessionKeeper = HeardSessionKeeper(),
+    validator: FakeFieldSettingsValidator = FakeFieldSettingsValidator(),
 ): FieldAppServices {
-    val validator = FakeFieldSettingsValidator()
     return FieldAppServices(
         sessionEntry = coordinator,
         settingsStore = FakeFieldUserSettingsStore(settingsWithRelay(relayUrl), validator),

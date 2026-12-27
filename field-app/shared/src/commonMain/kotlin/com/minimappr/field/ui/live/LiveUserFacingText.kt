@@ -57,7 +57,6 @@ object LiveUserFacingText {
     const val NO_SOUND_NAMED_YET = "No sound named yet."
 
     // Species cards
-    const val EITHER_SIDE_SUFFIX = ", either side"
     fun lastPlaced(age: String?, where: String) = "last placed${if (age == null) ", time unknown" else " $age"}, $where"
     fun morePlaces(count: Int) = if (count == 1) "and 1 more place" else "and $count more places"
     const val DETAIL_SHOWN = "Details shown"

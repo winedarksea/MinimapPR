@@ -76,10 +76,10 @@ class LiveSceneIdentityTest {
             "newest first",
         )
         assertEquals(listOf(3.0, 10.0, 20.0), robinCard.locations.map { it.ageSeconds })
-        val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.text() }
-        assertEquals("heard near Pixel 3a · 3\u00A0s ago", unlocated)
+        val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.detailText() }
+        assertEquals("heard by Pixel 3a · 3\u00A0s ago", unlocated)
         assertTrue(pinnedLine.startsWith("about ") && pinnedLine.contains("(±0.8\u00A0m)") && pinnedLine.endsWith("· 10\u00A0s ago"), pinnedLine)
-        assertEquals("direction from this phone (±6°) · 20\u00A0s ago", fanLine)
+        assertEquals("in the direction drawn from this phone (±6°) · 20\u00A0s ago", fanLine)
     }
 
     @Test
@@ -143,6 +143,14 @@ class LiveSceneIdentityTest {
         val calls = listOf(call(1u, 80 * SECOND_NS, 0.6f, listOf(thirdId))) + unplacedCalls
         val p = triangle(emptyList(), calls).let { it.copy(nodes = it.nodes + node(unplacedId, false, null)) }
         assertEquals(listOf(LiveShapeId.Call(1u)), sceneOf(p).heardNearby.map { it.shapeId })
+    }
+
+    /** The phone alone, or phones without a direction: that they heard it again is no other place. */
+    @Test
+    fun callsThatWereOnlyHeardAreNotCountedAsMorePlaces() {
+        val heardThrice = (1u..3u).map { call(it.toULong(), (90L + it.toLong()) * SECOND_NS, 0.6f, listOf(selfId)) }
+        val alone = triangle(emptyList(), heardThrice)
+        assertEquals("heard by this phone", cardsOf(alone, sceneOf(alone)).single().newestPlaceText())
     }
 
     @Test

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS
@@ -69,6 +70,8 @@ class ReolinkMotorOrdersMixin:
 
     def _init_motor_orders(self) -> None:
         self._orders = MotorOrderSequence()
+        # Called when the camera has accepted a start.
+        self.on_motor_started: Callable[[], None] = lambda: None
         self._given_up_starts = GivenUpStarts()
         # Repeated by the next status poll, unless the camera was started anew since.
         self._failed_stop_order: int | None = None
@@ -91,6 +94,7 @@ class ReolinkMotorOrdersMixin:
         try:
             with self._orders.start():
                 await self._client.start_moving(direction, speed=speed, send=self._given_up_starts.send)
+            self.on_motor_started()
         finally:
             if self._given_up_starts.may_land and self._late_start_watch is None and not self._closing.is_set():
                 self._late_start_watch = asyncio.create_task(

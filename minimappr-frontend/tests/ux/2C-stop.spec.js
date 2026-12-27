@@ -24,7 +24,7 @@ async function openCamera({ page, open, api, scene }, { stop = COMPLETED, move =
   camera.capabilities = [...camera.capabilities, "ptz_camera"];
   const server = { stop, move, requests: [] };
   const answer = (kind) => async ({ body }) => {
-    server.requests.push({ kind, holdId: body.hold_id, atMs: Date.now() });
+    server.requests.push({ kind, holdId: body.hold_id, pressId: body.press_id, atMs: Date.now() });
     return server[kind];
   };
   api.override("GET /api/v1/nodes/:id/effector/status", { json: { capabilities: { extra: { manual_controls: true } }, status: { state: "idle" } } });
@@ -334,4 +334,18 @@ test("a repeat says which press it belongs to, and the server can end the repeat
   // So that the server can tell this page's own movements from those of other people.
   expect(new Set(sent.map((request) => request.page)).size).toBe(1);
   expect(sent[0].page).toBeTruthy();
+});
+
+test("letting go goes on with the press on Stop that was still unconfirmed", async ({ page, open, api, scene }) => {
+  const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: UNANSWERED });
+  await panelStop(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Stop not confirmed" })).toBeVisible();
+  await lookUp(page).hover();
+  await page.mouse.down();
+  await expect.poll(() => server.count("move")).toBe(1);
+  await page.mouse.up();
+  await expect.poll(() => server.requests.filter((request) => request.holdId && request.kind === "stop").length).toBeGreaterThan(1);
+  const stops = server.requests.filter((request) => request.kind === "stop");
+  expect(stops[0].pressId).toBeTruthy();
+  expect(new Set(stops.map((request) => request.pressId)).size).toBe(1);
 });
