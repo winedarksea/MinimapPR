@@ -53,6 +53,7 @@ fn App() -> impl IntoView {
     camera_movements::provide_camera_movements();
     panels::alert_actions::provide_alert_work();
     shell::unsaved_reviews::ask_before_losing_reviews(state.review_drafts);
+    workspace::zones::draft_watch::watch_zone_draft(&state);
 
     // Bootstrap WS + polling — live data flows regardless of which page is active.
     ws::start_ws(state.clone());
