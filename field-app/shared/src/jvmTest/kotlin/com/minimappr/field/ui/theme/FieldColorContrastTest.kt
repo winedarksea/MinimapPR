@@ -66,11 +66,15 @@ class FieldColorContrastTest {
             val toneColors = statusPalette.colorsFor(tone)
             val textRatio = contrastRatio(toneColors.container, toneColors.content)
             assertTrue(textRatio >= normalTextMinimumContrast, "$name $tone chip text contrast $textRatio")
-            val buttonOnMessage = FieldButtonRole.SECONDARY.colorsOn(toneColors)
-            val buttonRatio = contrastRatio(buttonOnMessage.container, buttonOnMessage.content)
-            assertTrue(buttonRatio >= normalTextMinimumContrast, "$name $tone banner button text contrast $buttonRatio")
-            val standsOut = contrastRatio(buttonOnMessage.container, toneColors.container)
-            assertTrue(standsOut >= nonTextComponentMinimumContrast, "$name $tone banner button against its banner $standsOut")
+            FieldButtonRole.entries.forEach { role ->
+                val button = role.colorsOn(toneColors, scheme)
+                val buttonFill = button.container.takeIf { it != Color.Transparent } ?: toneColors.container
+                val buttonRatio = contrastRatio(buttonFill, button.content)
+                assertTrue(buttonRatio >= normalTextMinimumContrast, "$name $role button text on a $tone message: $buttonRatio")
+            }
+            val mainFill = FieldButtonRole.MAIN.colorsOn(toneColors, scheme).container
+            val standsOut = contrastRatio(mainFill, toneColors.container)
+            assertTrue(standsOut >= nonTextComponentMinimumContrast, "$name main button against a $tone message: $standsOut")
             listOf(scheme.surface, scheme.surfaceContainerLow, scheme.surfaceContainerHigh).forEach { background ->
                 val indicatorRatio = contrastRatio(toneColors.indicator, background)
                 assertTrue(
@@ -99,6 +103,17 @@ class FieldColorContrastTest {
     fun everyButtonRoleLooksDifferent() {
         listOf(FieldLightColorScheme, FieldDarkColorScheme).forEach { scheme ->
             assertEquals(FieldButtonRole.entries.size, FieldButtonRole.entries.map { it.colorsIn(scheme) }.toSet().size)
+        }
+    }
+
+    @Test
+    fun onAColouredMessageTheMainActionKeepsItsColourAndOnlyItIsFilled() {
+        listOf(FieldLightColorScheme to FieldLightStatusPalette, FieldDarkColorScheme to FieldDarkStatusPalette).forEach { (scheme, palette) ->
+            FieldStatusTone.entries.map(palette::colorsFor).forEach { message ->
+                assertEquals(FieldButtonRole.MAIN.colorsIn(scheme), FieldButtonRole.MAIN.colorsOn(message, scheme))
+                assertEquals(Color.Transparent, FieldButtonRole.SECONDARY.colorsOn(message, scheme).container)
+                assertEquals(FieldButtonRole.entries.size, FieldButtonRole.entries.map { it.colorsOn(message, scheme) }.toSet().size)
+            }
         }
     }
 
