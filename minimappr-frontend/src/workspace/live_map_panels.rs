@@ -49,14 +49,25 @@ impl LiveMapPanel {
 
 /// The panel in view. It belongs to the app, not to the page: links on other pages choose it too.
 #[derive(Clone, Copy)]
-pub struct ShownLiveMapPanel(RwSignal<LiveMapPanel>);
+pub struct ShownLiveMapPanel {
+    panel: RwSignal<LiveMapPanel>,
+    /// How far each panel was scrolled, where a low window scrolls the page as one.
+    scrolled_px: StoredValue<[i32; LiveMapPanel::ALL.len()]>,
+}
 
 pub fn provide_shown_live_map_panel() {
-    provide_context(ShownLiveMapPanel(RwSignal::new(LiveMapPanel::default())));
+    provide_context(ShownLiveMapPanel {
+        panel: RwSignal::new(LiveMapPanel::default()),
+        scrolled_px: StoredValue::new([0; LiveMapPanel::ALL.len()]),
+    });
 }
 
 pub fn use_shown_live_map_panel() -> ShownLiveMapPanel {
     use_context::<ShownLiveMapPanel>().expect("ShownLiveMapPanel")
+}
+
+fn live_map_page() -> Option<web_sys::Element> {
+    document().query_selector(".cop-workspace").ok().flatten()
 }
 
 /// `(panel to show now, panel to return to when the drawing ends)`.
@@ -76,13 +87,24 @@ fn panels_around_drawing(
 
 impl ShownLiveMapPanel {
     pub fn get(self) -> LiveMapPanel {
-        self.0.get()
+        self.panel.get()
     }
 
     pub fn show(self, panel: LiveMapPanel) {
-        if self.0.get_untracked() != panel {
-            self.0.set(panel);
+        let shown_before = self.panel.get_untracked();
+        if shown_before == panel {
+            return;
         }
+        if let Some(page) = live_map_page() {
+            self.scrolled_px.update_value(|scrolled| scrolled[shown_before as usize] = page.scroll_top());
+        }
+        self.panel.set(panel);
+        // The new panel has its size only after the styles have seen the change.
+        request_animation_frame(move || {
+            if let Some(page) = live_map_page() {
+                page.set_scroll_top(self.scrolled_px.with_value(|scrolled| scrolled[panel as usize]));
+            }
+        });
     }
 
     /// An outline is drawn on the map; afterwards the zone's list is back.
@@ -90,7 +112,7 @@ impl ShownLiveMapPanel {
         let is_drawing = Memo::new(move |_| draft.with(Option::is_some));
         Effect::new(move |return_to: Option<Option<LiveMapPanel>>| {
             let (panel, return_to) =
-                panels_around_drawing(self.0.get_untracked(), return_to.flatten(), is_drawing.get());
+                panels_around_drawing(self.panel.get_untracked(), return_to.flatten(), is_drawing.get());
             self.show(panel);
             return_to
         });
