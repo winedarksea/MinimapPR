@@ -42,7 +42,14 @@ class HeardSessionKeeper(
     /** Reads what an earlier process left. Does nothing once a run has started: that text is older. */
     fun restore() = synchronized(lock) {
         if (runHasStarted || mutableUnread.value != null) return@synchronized
-        attempt("read") { store.load()?.let(HeardSessionCodec::decode) }?.let { mutableUnread.value = it }
+        runCatching { store.load()?.let(HeardSessionCodec::decode) }
+            .onSuccess { mutableUnread.value = it }
+            .onFailure { failure ->
+                reportFailure("heard-session read failed: $failure")
+                // An unreadable file never becomes readable: kept, it would fail again at every start.
+                forget()
+            }
+        Unit
     }
 
     fun onRunStarted() = synchronized(lock) {

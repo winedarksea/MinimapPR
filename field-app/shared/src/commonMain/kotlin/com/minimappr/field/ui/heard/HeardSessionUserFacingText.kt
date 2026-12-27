@@ -27,7 +27,7 @@ object HeardSessionUserFacingText {
     const val TIME_UNKNOWN = "time unknown"
     const val NOTHING_HEARD_TITLE = "No sounds named"
     const val NOTHING_HEARD_MESSAGE = "None of the chosen sounds was recognized in this session."
-    const val TEXT_ONLY = "This list is text only and goes away when you close it or listen again."
+    const val TEXT_ONLY = "This list is text only and goes away when you go back or listen again."
 
     /** "Calls" is a word for birds; with a drone or a gunshot among them they are sounds. */
     fun callCount(session: HeardSession): String {

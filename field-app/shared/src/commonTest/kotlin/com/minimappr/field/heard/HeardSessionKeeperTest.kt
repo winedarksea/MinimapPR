@@ -61,10 +61,11 @@ class HeardSessionKeeperTest {
     }
 
     @Test
-    fun anUnreadableFileIsReportedAndNotShown() {
+    fun anUnreadableFileIsReportedAndDeleted() {
         store.text = "something else"
         assertNull(keeperInANewProcess().apply { restore() }.unread.value)
         assertEquals(1, failures.size)
+        assertNull(store.text)
     }
 
     @Test
