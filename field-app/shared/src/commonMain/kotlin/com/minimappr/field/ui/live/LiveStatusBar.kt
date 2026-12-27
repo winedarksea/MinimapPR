@@ -2,15 +2,12 @@ package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +21,9 @@ import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
+import com.minimappr.field.ui.components.FieldIconButton
+import com.minimappr.field.ui.components.FieldIcons
+import com.minimappr.field.ui.components.FieldWholeWordText
 import com.minimappr.field.ui.components.minorButtonTextAtStart
 import com.minimappr.field.ui.theme.FieldSpacing
 
@@ -61,7 +61,6 @@ internal data class LiveStatusBarActions(
  * they are the part that shows even where large text on a short (landscape)
  * window makes the bar reach [maximumHeightFractionOfWindow] and scroll.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarActions, maximumHeightFractionOfWindow: Float, modifier: Modifier = Modifier) {
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -78,28 +77,21 @@ internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarAction
             horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
+                FieldWholeWordText(
                     bar.stateText,
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.semantics { heading() }.testTag(LiveScreenTestTags.HEADER_TITLE),
+                    textModifier = Modifier.semantics { heading() }.testTag(LiveScreenTestTags.HEADER_TITLE),
                 )
-                bar.phonesText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(LiveScreenTestTags.PHONE_COUNT)) }
+                bar.phonesText?.let { FieldWholeWordText(it, MaterialTheme.typography.bodyLarge, textModifier = Modifier.testTag(LiveScreenTestTags.PHONE_COUNT)) }
             }
+            actions.onOpenSettings?.let { FieldIconButton(FieldIcons.SettingsGear, LiveUserFacingText.SETTINGS, it, testTag = LiveScreenTestTags.SETTINGS) }
             FieldButton(LiveUserFacingText.STOP, FieldButtonRole.STOP, actions.onStop, Modifier.testTag(LiveScreenTestTags.STOP))
         }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().minorButtonTextAtStart(),
-            horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
-        ) {
-            actions.onToggleInvite?.let { toggle ->
-                BarTextButton(if (actions.inviteIsOpen) LiveUserFacingText.HIDE_INVITE else LiveUserFacingText.INVITE, toggle, LiveScreenTestTags.INVITE_TOGGLE)
-            }
-            actions.onOpenSettings?.let { BarTextButton(LiveUserFacingText.SETTINGS, it, LiveScreenTestTags.SETTINGS) }
+        actions.onToggleInvite?.let { toggle ->
+            FieldButton(
+                if (actions.inviteIsOpen) LiveUserFacingText.HIDE_INVITE else LiveUserFacingText.INVITE, FieldButtonRole.MINOR, toggle,
+                Modifier.minorButtonTextAtStart().testTag(LiveScreenTestTags.INVITE_TOGGLE),
+            )
         }
     }
-}
-
-@Composable
-private fun BarTextButton(label: String, onClick: () -> Unit, testTag: String) {
-    FieldButton(label, FieldButtonRole.MINOR, onClick, Modifier.testTag(testTag))
 }

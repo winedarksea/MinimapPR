@@ -17,7 +17,7 @@ class SharedButtonUseTest {
     @Test
     fun onlyTheSharedComponentsDrawButtons() {
         assertTrue(uiSources.isDirectory, "${uiSources.absolutePath} is not the UI source")
-        assertEquals(listOf("FieldButton.kt", "FieldTopBar.kt"), filesMatching(materialButton))
+        assertEquals(listOf("FieldButton.kt", "FieldIconButton.kt"), filesMatching(materialButton))
     }
 
     @Test

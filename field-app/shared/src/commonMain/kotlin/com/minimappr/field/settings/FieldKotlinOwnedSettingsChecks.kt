@@ -21,7 +21,7 @@ object FieldKotlinOwnedSettingsChecks {
                 add(violation(FieldSettingField.CLASSIFIER_CHAIN_JSON, "classifier chain JSON is empty"))
             }
             if (session.reportableSoundCategories.isEmpty()) {
-                add(violation(FieldSettingField.REPORTABLE_SOUND_CATEGORIES, "choose at least one kind of sound to report"))
+                add(violation(FieldSettingField.REPORTABLE_SOUND_CATEGORIES, "Choose at least one kind of sound to report."))
             }
             if (device.phoneName.length > identityConfiguration.phoneNameMaximumCharacters) {
                 add(violation(FieldSettingField.PHONE_NAME, "longer than ${identityConfiguration.phoneNameMaximumCharacters} characters"))
