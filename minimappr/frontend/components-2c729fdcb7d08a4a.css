@@ -97,30 +97,6 @@
   align-self: center;
 }
 
-/* ═══ Buttons (MD3 outlined / text, C2-tight) ═══════════════════ */
-.btn-sm {
-  font-size: var(--md-sys-typescale-label-medium-size);
-  padding: 3px 10px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: 1px solid var(--md-sys-color-outline);
-  background: transparent;
-  color: var(--md-sys-color-on-surface);
-  cursor: pointer;
-  white-space: nowrap;
-  font-weight: 600;
-  line-height: 1.5;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-.btn-sm:hover {
-  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent);
-  border-color: var(--md-sys-color-primary);
-  color: var(--md-sys-color-primary);
-}
-.btn-sm:focus-visible {
-  outline: 2px solid var(--md-sys-color-primary);
-  outline-offset: 2px;
-}
-
 .node-details {
   margin-top: var(--mmp-density-gap-xs);
   border-top: 1px solid var(--md-sys-color-outline-variant);

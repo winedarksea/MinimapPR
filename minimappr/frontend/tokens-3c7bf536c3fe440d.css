@@ -194,6 +194,7 @@
   /* ═══ Density — comfortable default ═══ */
   --mmp-density-row-h:        36px;
   --mmp-density-chip-h:       24px;
+  --mmp-button-height:        28px;
   --mmp-density-header-h:     48px;
   --mmp-density-strip-h:      36px;
   --mmp-density-gap-xs:       4px;
