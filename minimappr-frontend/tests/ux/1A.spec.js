@@ -113,7 +113,8 @@ test("browser Back also leaves one form", async ({ page, open }) => {
   await page.getByRole("row").filter({ hasText: "American Robin" }).getByRole("link", { name: /Detail/ }).click();
   const drawer = await analyze(page);
   await expect(labelField(drawer)).toHaveValue("American Robin");
-  await page.evaluate(() => history.go(-3));
+  // Labels, its call list and Analysis lie between, and the open drawer has an entry of its own.
+  await page.evaluate(() => history.go(-4));
   await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
   await expect(reviewForms(page)).toHaveCount(1);
   await expect(drawer).toHaveCount(0);

@@ -36,13 +36,13 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 1M | done | recheck passed on local wrangler dev. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
 | 2B | done | round 4 checked. Alt+Left not verified |
-| 2C | fix round 3 | open: a hold press must not cancel an unconfirmed Stop; the browser must not hold a Stop back |
-| 2D | done | round 5 checked; round 6: wording after lost answers. The lost tap after a fast drag also happens on a blank page in Chromium |
+| 2C | done | round 5 checked, ready. Known limits: a Stop cannot leave the browser while 4 pictures, 5 downloads or 6 writes hang; a Stop repeated before `superseded` arrives can end a newer hold (round 8 of 2G) |
+| 2D | done | round 6 checked. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
 | 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
-| 2G | in recheck | round 2 stacked: the newest request of a person wins |
-| 3 | in work | branch `ux/3` |
-| 4 | to check | branch `ux/4`, from 2F |
+| 2G | done | round 7 checked: safe to merge together with 2C round 5. Round 8 in work: a repeated Stop must not end a newer hold. Limits (late landings, motor-count shifts) in `docs/effectors.md`. Never tried on the real camera |
+| 3 | done | round 2 checked; the blank map after the heatmap page is fixed after it (f2ac06421). Round 3 in work: marker for a warning off screen, Stops in low mouse windows, scroll place |
+| 4 | done | round 4 checked; round 5 (texts, Field documentation) read by the lead |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
