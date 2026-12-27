@@ -55,7 +55,7 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "stop_unsupported" => "This camera cannot be stopped from here.",
         "superseded" => "Replaced by another move.",
         "stopped" => "Stopped.",
-        "manual_move" => "Someone took the camera for another move.",
+        "manual_move" => "Someone asked the camera for another move.",
         "calibration" => "Someone calibrated or checked the camera.",
         "replaced_by_follow" => "Someone asked the camera to follow something.",
         "disarmed" => "The camera was disarmed.",
