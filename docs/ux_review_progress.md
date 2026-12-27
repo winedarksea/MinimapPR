@@ -21,7 +21,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
+| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category). Wave 4 (e2cbe848f, checked): one look for buttons, times with offset, Show on map; follow-ups in work |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
 | 1C | done | rechecked in round 3 |
 | 1D | done | rechecked in round 3; `1D.spec.js` at 720×450 adapted to the phone layout by package 3 |
@@ -32,7 +32,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
 | 1K | done | cold starts no longer lose audio (dd6cfef30: 0 gaps in 11 starts on the Pixel, 260-300 ms before); condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
-| 1L | done | rechecked |
+| 1L | done | rechecked. Wave 4 (eb519d705, checked on the Pixel): only adb can start a run from outside, no onnxruntime telemetry in the app |
 | 1M | done | join of a phone-hosted session (host id is not 1) checked on the Pixel, 3 of 3. Phone app and page cannot read each other's sounds; the page says so, the phone app does not yet (round w4b). Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
 | 2B | done | round 4 checked. Alt+Left not verified |
@@ -40,12 +40,12 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 2D | done | round 6 checked. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
 | 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
-| 2G | done | round 8 checked and merged. Round 9 checked, 10 (order of failed alerts) in work; then `ux/2G-up`: Look up on the real camera (short taps did nothing, slow holds ended early). Limits in `docs/effectors.md` |
-| 3 | done | round 3 checked. Wave 4 round (`ux/3` 30b9b0639: selected item as one line, wider swipe lane, map place kept, drawer focus) in check |
-| 4 | done | rounds 5 and 6 checked: direction words, page in light and dark, Settings keeps typed text |
+| 2G | done | rounds 9 (checked) and 10 (read by the lead) merged. `ux/2G-up`: Look up on the real camera, 53bc231df checked and partly tried on the real one, not merged yet. Open, older fault: click-to-center in the upper part of the picture can flip the camera when tilt is already high (above about 200); fix in work. Limits in `docs/effectors.md` |
+| 3 | done | round 3 checked. Wave 4 round (`ux/3` 1af5507f7: selected item as one line, wider swipe lane, map place kept, drawer focus) in recheck |
+| 4 | done | rounds 5 and 6 and the Settings round (b688cd54a) checked. `ux/4` 0e4ff4579 (a long session log no longer holds up capture) checked, not merged yet |
 
-Wave 4 rounds not merged yet: `ux/1A` (e2cbe848f, look of buttons, times, Show on map), `ux/1D`, `ux/2B` (990cffd1e checked, follow-ups in work),
-`ux/1L` (script entry only for adb, no onnxruntime telemetry), `ux/ort-telemetry` (server). Still to do: Firefox run, code review of the branch, findings table.
+Wave 4 rounds not merged yet: `ux/1A` follow-ups, `ux/1D`, `ux/1M` (w4c), `ux/2B` (853d2bd20), `ux/2C` (Stop for every kind of aim), `ux/2G-up`, `ux/3`, `ux/4`.
+The server's own onnxruntime telemetry is off (`ux/ort-telemetry`, merged). Still to do: Firefox run, findings table.
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
@@ -771,6 +771,11 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 17. A warning that is not on the screen has a mark on the panel switcher, with a text for screen readers; nothing moves when it comes. A tap on the shown panel brings the warning into view.
 18. In a low window with a mouse (844 × 390) "Stop all" is in view from two moving cameras on. A finger can scroll the Stop buttons at their right edge without stopping a camera.
 19. A panel is found where it was left also after a visit to another page.
+20. On a phone the item selected before is one line on Alerts and Nodes. A tap on it opens the details, the arrow closes them again; an item chosen there shows its details at once. The line names every kind of item (call, track, bird, alert, node, camera, zone, one that is not in the lists) and has a mark when it is not updating.
+21. A finger that starts within 38 px of the window's edge scrolls the Stop buttons and stops nothing, whatever its size (Chromium gives a button touches that miss it by up to 16 px). The same distance is kept beside "Stop all".
+22. The live map centres itself only on the first visit. After Review and the heatmap page it has the place and zoom it was left with. A map that somebody has moved never centres itself, also when the first record comes later.
+23. A panel is found where it was left after the phone was turned and back, from either position.
+24. Closing the audio drawer (Escape, Close, browser Back) returns the focus to the button that opened it, or to the row of the call when that button is gone. A panel chosen over the open drawer keeps the focus.
 
 **What it provides.** A phone is a window under 820 px, or a phone on its side: under 1024 px wide, at most 500 px high, with a coarse pointer.
 `src/shell/phone_window.rs` has the condition and `is_phone_window()`; its tests compare it with the styles. (A tablet with its keyboard open
@@ -784,10 +789,14 @@ All panels stay in the page; `data-live-map-panel` on `.cop-workspace` says whic
 | `workspace/live_map_panels.rs` | `use_shown_live_map_panel().show(LiveMapPanel::Map)`: call it where something on the map, or in a list, is to be seen next. Wider windows ignore it. |
 | `workspace/panel_switcher.rs` | The bar at the bottom of `/cop`. The strips with Stop lie above it, and both take room of their own below the page. |
 | `map/map_point_button.rs` | "Map point", then a tap: the menu that a right click opens. |
+| `inspector/one_line.rs` | Whether the selected item is one line on a phone. Any new selection opens it. |
+| `audio/drawer_focus.rs` | Where the focus goes when the audio drawer closes. |
 | `audio/drawer_history.rs` | `close_with_browser_back(is_open)`: gives something that covers the page a history entry of its own, so that Back closes it. |
 
 In a spec: `showPanel(page, "Alerts")` from `tests/ux/support/live-map-panels.js` before using a panel; it does nothing in a wide window.
 `tests/ux/support/phone-page.js` has `expectReachable`, `smallTargets` and cameras that follow a track.
+Known limit of condition 17: the mark knows only whether the warning is scrolled away, not whether the Layers panel or the selected item covers it.
+The browser tells a page what is out of view, not what is covered; the page would have to test points of the warning again and again.
 At exactly 820 px the older layout with the centre over the docks remains, because condition 7 asks for no change there.
 
 ## Wave 4

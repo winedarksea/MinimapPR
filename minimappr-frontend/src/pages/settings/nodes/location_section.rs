@@ -71,7 +71,7 @@ pub fn LocationSection(node_id: String, store: NodeDetailStore) -> impl IntoView
                 drafts=[("x (m)", 0), ("y (m)", 1), ("z (m)", 2)].map(|(label, axis)| {
                     // Blank when the node has no position: 0 would claim it stands at the site origin.
                     let stored = store.part(move |node| {
-                        number_text(node.position_m.as_ref().and_then(|position| position.get(axis).copied()))
+                        number_text(node.position_m.as_ref().and_then(|position| position.get(axis).copied()).map(to_whole_micrometres))
                     });
                     NumberDraft::of(label, COORDINATE, stored)
                 })
@@ -240,9 +240,23 @@ fn PositionProcessingBlock(node_id: String, store: NodeDetailStore) -> impl Into
     }
 }
 
+/// Computed positions carry rounding noise: -7.97e-12 m is 0.
+fn to_whole_micrometres(metres: f64) -> f64 {
+    const MICROMETRES_PER_METRE: f64 = 1e6;
+    // Adding 0 turns -0 into 0.
+    (metres * MICROMETRES_PER_METRE).round() / MICROMETRES_PER_METRE + 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_position_is_shown_without_rounding_noise() {
+        let shown = |metres| number_text(Some(to_whole_micrometres(metres)));
+        assert_eq!(shown(-0.000000000007973917605699706), "0");
+        assert_eq!(shown(-12.345678), "-12.345678");
+    }
 
     #[test]
     fn coordinates_are_sent_as_typed_and_never_filled_in() {

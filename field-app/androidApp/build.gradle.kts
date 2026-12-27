@@ -67,6 +67,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // ExportedComponentsTest reads the variant's merged manifest.
+    testOptions.unitTests.isIncludeAndroidResources = true
     // The repo's tagged field-audio fixtures (48 kHz WAVs) as test-APK assets
     // for the on-device BirdNET test; never in the app APK.
     sourceSets.getByName("androidTest").assets.srcDir("../../tests/fixtures/field_audio")
@@ -97,6 +99,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation(libs.junit)
 
     androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.runner)

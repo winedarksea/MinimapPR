@@ -38,8 +38,11 @@ impl PictureNodeClock {
 pub(crate) struct SessionPictureBuilder {
     pub(super) limits: SessionPictureLimits,
     pub(crate) regionally_uncertain_labels: RegionallyUncertainLabels,
+    /// Entries read for marks and settings; never fewer than are folded.
+    observed_entries: usize,
+    /// Sequence and host term of the last of them.
+    last_observed: Option<(u64, u32)>,
     consumed_entries: usize,
-    last_consumed: Option<(u64, u32)>,
     pub(super) members: BTreeMap<NodeId, SessionMemberRecord>,
     pub(super) layouts: BTreeMap<u32, LayoutModel>,
     /// Each node's mapping from the latest clock model listing it.
@@ -92,34 +95,68 @@ impl SessionPictureBuilder {
     }
 
     fn forget_folded_entries(&mut self) {
-        *self = Self { limits: self.limits.clone(), regionally_uncertain_labels: self.regionally_uncertain_labels.clone(), ..Self::default() };
+        *self = Self {
+            limits: self.limits.clone(),
+            regionally_uncertain_labels: self.regionally_uncertain_labels.clone(),
+            observed_entries: self.observed_entries,
+            last_observed: self.last_observed,
+            ..Self::default()
+        };
     }
 
+    /// Folds the whole log at once. Only where nobody waits for the lock.
+    #[cfg(test)]
     pub fn absorb(&mut self, entries: &[EventLogEntry]) {
-        let tail_rewritten = self.consumed_entries > entries.len()
-            || self.last_consumed.is_some_and(|(sequence, term)| {
-                entries.get(self.consumed_entries - 1).is_none_or(|entry| entry.sequence != sequence || entry.host_term != term)
-            });
+        while !self.absorb_slice(entries) {}
+    }
+
+    /// Reads on in the log for at most `entries_read_per_slice` entries; true
+    /// once all of it is folded. The caller lets go of the device lock between
+    /// two slices: a night's log takes longer to fold than capture can wait.
+    pub fn absorb_slice(&mut self, entries: &[EventLogEntry]) -> bool {
+        let tail_rewritten = self.last_observed.is_some_and(|(sequence, term)| {
+            entries.get(self.observed_entries - 1).is_none_or(|entry| entry.sequence != sequence || entry.host_term != term)
+        });
         if tail_rewritten {
             self.forget_folded_entries();
+            self.observed_entries = 0;
+            self.last_observed = None;
         }
+        let slice_length = self.limits.entries_read_per_slice.max(1);
         // Marks first: a call reported before its species was marked is folded with the mark too.
-        let mut unfolded: Vec<_> = entries[self.consumed_entries..].iter().map(decode_entry).collect();
-        let mut marks_changed = false;
-        for message in unfolded.iter().flatten() {
-            marks_changed |= self.regionally_uncertain_labels.observe_logged_record(message);
+        if self.observed_entries < entries.len() {
+            let start = self.observed_entries;
+            let end = entries.len().min(start + slice_length);
+            let messages: Vec<_> = entries[start..end].iter().map(decode_entry).collect();
+            let mut marks_changed = false;
+            for message in messages.iter().flatten() {
+                marks_changed |= self.regionally_uncertain_labels.observe_logged_record(message);
+            }
+            if marks_changed && self.consumed_entries > 0 {
+                self.forget_folded_entries();
+            }
+            self.observed_entries = end;
+            self.last_observed = entries[start..end].last().map(|entry| (entry.sequence, entry.host_term));
+            // The usual poll: a few new entries, already decoded.
+            if end == entries.len() && self.consumed_entries == start {
+                self.fold(&entries[start..end], messages);
+                return true;
+            }
+            return false;
         }
-        if marks_changed && self.consumed_entries > 0 {
-            self.forget_folded_entries();
-            unfolded = entries.iter().map(decode_entry).collect();
-        }
-        for (entry, message) in entries[self.consumed_entries..].iter().zip(unfolded) {
+        let start = self.consumed_entries;
+        let end = entries.len().min(start + slice_length);
+        self.fold(&entries[start..end], entries[start..end].iter().map(decode_entry).collect());
+        end == entries.len()
+    }
+
+    fn fold(&mut self, entries: &[EventLogEntry], messages: Vec<Option<FieldMessage>>) {
+        for (entry, message) in entries.iter().zip(messages) {
             if let Some(message) = message {
                 self.apply(entry.sequence, message);
             }
-            self.last_consumed = Some((entry.sequence, entry.host_term));
         }
-        self.consumed_entries = entries.len();
+        self.consumed_entries += entries.len();
     }
 
     fn apply(&mut self, sequence: u64, message: FieldMessage) {

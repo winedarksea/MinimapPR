@@ -10,6 +10,7 @@ import com.minimappr.field.settings.FieldSettingsValidator
 import com.minimappr.field.settings.FieldUserSettings
 import com.minimappr.field.settings.FieldUserSettingsStore
 import com.minimappr.field.settings.orderedSoundCategories
+import com.minimappr.field.ui.start.relayAddressProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /**
  * State holder for the Settings screen. Every edit goes through
- * [FieldUserSettingsStore.update], so the store's validator is the one judge
+ * [FieldUserSettingsStore.update], so the store's validator is the judge
  * of validity; a rejection writes nothing and its violations are shown inline
  * next to the control that caused them until the next accepted edit of it.
  *
@@ -129,6 +130,11 @@ class FieldSettingsController(
         val draft = local.value.relayAddressDraft ?: return
         // Blank means "no relay", which the store holds as null (it rejects a blank string).
         val relayUrl = draft.trim().ifEmpty { null }
+        // Judged here, not by the store: a bad address saved earlier must not block every other edit.
+        relayUrl?.let(::relayAddressProblem)?.let { problem ->
+            local.update { it.copy(problems = it.problems + (FieldSettingsInlineProblemKey.Setting(FieldSettingField.RELAY_URL) to problem)) }
+            return
+        }
         saveTypedText(FieldSettingField.RELAY_URL, onApplied = { it.copy(relayAddressDraft = null) }) {
             it.copy(device = it.device.copy(relayUrl = relayUrl))
         }

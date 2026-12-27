@@ -99,6 +99,7 @@ impl StandIn {
                     self.forward(self.device.set_transport_link_up(self.now_nanoseconds(), ready))?;
                 }
                 FieldRelayLinkEvent::HostAdmittedJoinerByCode { peer_id } => say(&format!("ADMITTED {peer_id}")),
+                FieldRelayLinkEvent::BrowserPeerRecognised { peer_id } => say(&format!("BROWSER {peer_id}")),
                 FieldRelayLinkEvent::JoinCodeRejected { .. } => say("CODE_REJECTED"),
                 _ => {}
             }

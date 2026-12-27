@@ -40,35 +40,55 @@
       throw new Error("This browser does not support microphone capture.");
     }
     startInProgress = true;
-    let stream = null;
-    let context = null;
+    const attempt = { abandoned: false, stream: null, context: null };
+    let timeoutId;
+    // An unanswered permission question or a stuck audio device keeps these
+    // promises open for ever.
+    const timeLimit = new Promise((_resolve, reject) => {
+      timeoutId = setTimeout(
+        () => reject(new Error(`the browser did not open the microphone within ${options.startTimeoutMilliseconds / 1000} s`)),
+        options.startTimeoutMilliseconds,
+      );
+    });
     try {
-      return await buildCaptureGraph(options, onChunk, (createdStream, createdContext) => {
-        stream = createdStream;
-        context = createdContext;
-      });
+      return await Promise.race([buildCaptureGraph(options, onChunk, attempt), timeLimit]);
     } catch (error) {
-      // Release the mic and audio hardware on a half-built graph.
-      if (stream) stream.getTracks().forEach((track) => track.stop());
-      if (context) context.close().catch(() => undefined);
+      attempt.abandoned = true;
+      releaseHardware(attempt);
       throw error;
     } finally {
+      clearTimeout(timeoutId);
       startInProgress = false;
     }
   }
 
-  async function buildCaptureGraph(options, onChunk, recordResources) {
+  // Release the mic and audio hardware of a half-built graph.
+  function releaseHardware(attempt) {
+    if (attempt.stream) attempt.stream.getTracks().forEach((track) => track.stop());
+    if (attempt.context && attempt.context.state !== "closed") attempt.context.close().catch(() => undefined);
+  }
+
+  // After every wait: what arrives once start() gave up must not stay open.
+  function stopIfAbandoned(attempt) {
+    if (!attempt.abandoned) return;
+    releaseHardware(attempt);
+    throw new Error("the microphone answered after the time limit");
+  }
+
+  async function buildCaptureGraph(options, onChunk, attempt) {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: captureConstraints(options.deviceId || ""),
       video: false,
     });
-    recordResources(stream, null);
+    attempt.stream = stream;
+    stopIfAbandoned(attempt);
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     const context = new AudioContextClass({ sampleRate: options.requestedSampleRateHz });
-    recordResources(stream, context);
+    attempt.context = context;
     // iOS Safari starts the context suspended; resume within the user gesture.
     if (context.state === "suspended" && context.resume) await context.resume();
     await context.audioWorklet.addModule(options.workletUrl);
+    stopIfAbandoned(attempt);
     const source = context.createMediaStreamSource(stream);
     const captureNode = new AudioWorkletNode(context, "field-mic-capture", {
       numberOfInputs: 1,

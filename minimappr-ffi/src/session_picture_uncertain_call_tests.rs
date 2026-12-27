@@ -96,3 +96,30 @@ fn an_uncertain_label_never_takes_a_calls_headline_from_a_likely_one() {
         assert_eq!(call_ids(&builder, ROBIN), vec![1]);
     }
 }
+
+/// Slices of any length, also with marks and a rewritten tail between them, end in the same calls as one read.
+#[test]
+fn a_log_folded_in_slices_gives_the_same_picture() {
+    let heard: Vec<(u32, f32)> = (0..300).map(|index| if index % 6 == 0 { (ROBIN, 0.8) } else { (VAGRANT, 0.4) }).collect();
+    let log = log_of(&heard);
+    let summary = |builder: &SessionPictureBuilder| format!("{:?} {:?}", builder.calls, builder.detections);
+    let mut whole = SessionPictureBuilder::default();
+    whole.limits.entries_read_per_slice = usize::MAX / 2;
+    whole.set_regionally_uncertain_labels(labels());
+    whole.absorb(log.entries());
+    for slice in [1, 7, 256] {
+        let mut sliced = SessionPictureBuilder::default();
+        sliced.limits.entries_read_per_slice = slice;
+        assert!(!sliced.absorb_slice(&log.entries()[..400]), "slice {slice}");
+        sliced.absorb(&log.entries()[..400]);
+        sliced.set_regionally_uncertain_labels(labels());
+        assert!(!sliced.absorb_slice(log.entries()));
+        sliced.absorb(log.entries());
+        assert_eq!(summary(&sliced), summary(&whole), "slice {slice}");
+        let mut rewritten = log.entries()[..500].to_vec();
+        rewritten.extend(log.entries()[500..].iter().map(|entry| minimappr_core::protocol::mesh_messages::EventLogEntry { host_term: 2, ..entry.clone() }));
+        sliced.absorb_slice(&rewritten);
+        sliced.absorb(&rewritten);
+        assert_eq!(summary(&sliced), summary(&whole), "slice {slice}, tail rewritten");
+    }
+}

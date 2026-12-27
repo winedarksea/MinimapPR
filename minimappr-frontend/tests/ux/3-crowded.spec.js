@@ -3,7 +3,7 @@
 const { expect, test } = require("./support/harness");
 const { panelButton, switcher } = require("./support/live-map-panels");
 const {
-  BUSY, ON_ITS_SIDE, PANELS, PHONE, SMALL_PHONE, WITH_KEYBOARD, expectReachable, followingCameras, holdClips, isUncovered,
+  BUSY, ON_ITS_SIDE, PANELS, PHONE, SMALL_PHONE, WITH_KEYBOARD, analyze, expectReachable, followingCameras, holdClips, isUncovered,
   row, selectedItem, serveFollowingCameras, show, smallTargets, startPlayer, stopOf, strips,
 } = require("./support/phone-page");
 const { button, serveZones, waitForStillMap, zonesSection } = require("./support/zones-page");
@@ -163,6 +163,64 @@ for (const [viewport, cameras] of [[WITH_KEYBOARD, 3], [ON_ITS_SIDE, 3], [SHORTE
   });
 }
 
+for (const viewport of [PHONE, WITH_KEYBOARD, ON_ITS_SIDE]) {
+  test(`the selected item is one line on Alerts and Nodes, and a tap opens it, at ${inWords(viewport)}`, async ({ page, open }) => {
+    test.slow();
+    await page.setViewportSize(viewport);
+    await open("/cop");
+    await show(page, "Birds & calls");
+    const call = row(page, "detection", "call-2");
+    await call.locator("summary").first().tap();
+    const item = selectedItem(page);
+    const facts = item.locator(".selected-item-facts");
+    await expect(facts).toBeVisible();
+    const height = async () => (await item.boundingBox()).height;
+    for (const name of ["Alerts", "Nodes"]) {
+      await show(page, name);
+      await expect(item.getByText("Song Sparrow").filter({ visible: true })).toBeVisible();
+      await expect(facts).toBeHidden();
+      expect(await height()).toBeLessThan(56);
+      await expectReachable(item.getByRole("button", { name: "Close inspector" }));
+      const details = item.getByRole("button", { name: "Details", exact: true });
+      await expect(details).toHaveAttribute("aria-expanded", "false");
+      await item.getByText("Song Sparrow").filter({ visible: true }).tap({ force: true }); // The button lies over the whole line.
+      await expect(facts).toBeVisible();
+      await expect(details).toHaveAttribute("aria-expanded", "true");
+      await details.tap();
+      await expect(facts).toBeHidden();
+    }
+    await show(page, "Alerts");
+    await row(page, "alert", "alert-open").locator(".alert-card-select").tap();
+    await expect(item).toContainText("Selected alert");
+    await expect(facts, "chosen here, so it is what the reader wants to see").toBeVisible();
+    await show(page, "Birds & calls");
+    await expect(facts).toBeVisible();
+  });
+}
+
+const TURNED = { width: PHONE.height, height: PHONE.width };
+for (const [held, turned] of [[PHONE, TURNED], [TURNED, PHONE]]) {
+  test(`a panel is where it was left after the phone was turned from ${inWords(held)} and back`, async ({ page, open }) => {
+    await page.setViewportSize(held);
+    await open("/cop");
+    await show(page, "Birds & calls");
+    // Upright the list scrolls, on its side the page.
+    const scrolled = page.locator(held === PHONE ? ".workspace-dock-right > .workspace-dock-sections" : ".cop-workspace");
+    const place = () => scrolled.evaluate((element) => element.scrollTop);
+    await expect(row(page, "detection", "call-0")).toBeAttached();
+    await page.locator(".workspace-dock-right .workspace-drawer-header").last().scrollIntoViewIfNeeded();
+    const before = await place();
+    expect(before).toBeGreaterThan(50);
+    const nextFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await nextFrames(); // Its scroll event comes with one of them.
+    await page.setViewportSize(turned);
+    await expect.poll(place).toBe(0);
+    await nextFrames();
+    await page.setViewportSize(held);
+    await expect.poll(async () => Math.abs((await place()) - before)).toBeLessThan(3);
+  });
+}
+
 test("a warning that comes while the list is scrolled has a mark on the switcher", async ({ page, open, api }) => {
   test.slow();
   await page.setViewportSize(ON_ITS_SIDE);
@@ -211,21 +269,44 @@ for (const viewport of [WITH_KEYBOARD, PHONE]) {
   });
 }
 
-test("a finger can scroll the Stop buttons without stopping a camera", async ({ page, open, api, scene, context }) => {
-  serveFollowingCameras(api, scene, 12);
-  await open("/cop");
-  const lines = page.locator(".camera-strip-lines");
-  await expect(lines).toBeVisible();
-  const box = await lines.boundingBox();
-  const finger = await context.newCDPSession(page);
-  const x = box.x + box.width - 14;
-  const touch = (type, y) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x, y }] });
-  await touch("touchStart", box.y + box.height - 10);
-  for (const part of [0.75, 0.5, 0.25, 0.1]) await touch("touchMove", box.y + box.height * part);
-  await touch("touchEnd");
-  await expect.poll(() => lines.evaluate((element) => element.scrollTop)).toBeGreaterThan(20);
-  expect(stoppedCameras(api)).toEqual([]);
-});
+// Chromium gives a finger's touch to the nearest button up to a finger's radius away.
+for (const [fromTheEdgePx, radiusX] of [[14, 1], [28, 1], [31, 1], [31, 12], [38, 20]]) {
+  test(`a finger of ${radiusX} px radius scrolls the Stop buttons ${fromTheEdgePx} px from the edge without stopping a camera`, async ({ page, open, api, scene, context }) => {
+    serveFollowingCameras(api, scene, 12);
+    await open("/cop");
+    const lines = page.locator(".camera-strip-lines");
+    await expect(lines).toBeVisible();
+    const box = await lines.boundingBox();
+    const finger = await context.newCDPSession(page);
+    const x = PHONE.width - fromTheEdgePx;
+    const touch = (type, y) =>
+      finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x, y, radiusX, radiusY: radiusX }] });
+    await touch("touchStart", box.y + box.height - 10);
+    for (const part of [0.75, 0.5, 0.25, 0.1]) await touch("touchMove", box.y + box.height * part);
+    await touch("touchEnd");
+    await expect.poll(() => lines.evaluate((element) => element.scrollTop)).toBeGreaterThan(20);
+    expect(stoppedCameras(api)).toEqual([]);
+  });
+}
+
+for (const [fromTheEdgePx, radiusX] of [[31, 20], [38, 20]]) {
+  test(`a swipe from just below "Stop all" ${fromTheEdgePx} px from the edge stops no camera`, async ({ page, open, api, scene, context }) => {
+    serveFollowingCameras(api, scene, 8);
+    await open("/cop");
+    const box = await page.locator(".camera-strip-lines").boundingBox();
+    const finger = await context.newCDPSession(page);
+    const touch = (type, y) => finger.send("Input.dispatchTouchEvent", {
+      type, touchPoints: y === undefined ? [] : [{ x: PHONE.width - fromTheEdgePx, y, radiusX, radiusY: radiusX }],
+    });
+    await touch("touchStart", box.y + 8);
+    for (const moved of [18, 36, 54]) await touch("touchMove", box.y + 8 + moved);
+    await touch("touchEnd");
+    // A Stop would be sent by the press, so before the answer to this one.
+    await page.getByRole("button", { name: "Stop cam-1", exact: true }).tap();
+    await expect.poll(() => stoppedCameras(api)).toContain("cam-1");
+    expect(stoppedCameras(api)).toEqual(["cam-1"]);
+  });
+}
 
 test("the menu of a place opens on a phone on its side with three cameras", async ({ page, open, api, scene }) => {
   test.slow();
@@ -320,44 +401,6 @@ test.describe("with a mouse", () => {
     await expect(page.getByRole("region", { name: "Detections", exact: true })).toBeVisible();
     await expect(switcher(page)).toBeHidden();
   });
-});
-
-const analyze = async (page) => {
-  await show(page, "Birds & calls");
-  const call = row(page, "detection", "call-0");
-  if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
-  await call.getByRole("button", { name: "Open clip" }).tap();
-  const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
-  await expect(drawer).toBeVisible();
-  return drawer;
-};
-
-test("Back closes the audio drawer and stays on the page", async ({ page, open }) => {
-  test.slow();
-  await open("/analysis/daily");
-  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: /Live/ }).tap();
-  const drawer = await analyze(page);
-  await page.goBack();
-  await expect(drawer).toHaveCount(0);
-  await expect(panelButton(page, "Birds & calls")).toHaveAttribute("aria-current", "true");
-  // Closed by its own button, it leaves nothing behind in the history.
-  await analyze(page);
-  await drawer.getByRole("button", { name: /close/i }).first().tap();
-  await expect(drawer).toHaveCount(0);
-  await page.waitForTimeout(500);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/analysis\/daily/);
-});
-
-test("after Expand one Back returns to the live map", async ({ page, open }) => {
-  test.slow();
-  await open("/cop");
-  const drawer = await analyze(page);
-  await drawer.getByRole("link", { name: "Full page" }).tap();
-  await expect(page).not.toHaveURL(/\/cop/);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/cop/);
-  await expect(switcher(page)).toBeVisible();
 });
 
 test("lesser buttons and links are large enough for a finger too", async ({ page, open, api }) => {

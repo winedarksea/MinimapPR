@@ -147,6 +147,26 @@ for (const [stopText, stop] of [["refused", REFUSED], ["not answered", UNANSWERE
   }
 }
 
+for (const [failureClass, text] of [
+  ["near_the_top", "Not moved. The camera is near the top, where it would flip over."],
+  ["position_unknown", "Not moved. The camera did not tell in time where it points, so it was not moved up."],
+]) {
+  test(`a tap that the camera could not follow says why, also after letting go: ${failureClass}`, async ({ page, open, api, scene }) => {
+    const refusal = { status: 409, json: { status: "REJECTED", failure_class: failureClass }, delayMs: 700 };
+    const server = await openCamera({ page, open, api, scene }, { move: refusal });
+    await lookUp(page).hover();
+    await page.mouse.down();
+    await expect.poll(() => server.count("move")).toBe(1);
+    await page.mouse.up();
+    await expect(page.getByText(text)).toBeVisible();
+    // The next press starts afresh.
+    server.move = COMPLETED;
+    await page.mouse.down();
+    await expect(page.getByText(text)).toHaveCount(0);
+    await page.mouse.up();
+  });
+}
+
 test("a move without an answer before the next Stop is stopped", async ({ page, open, api, scene }) => {
   const server = await openCamera({ page, open, api, scene }, { stop: REFUSED, move: { ...COMPLETED, delayMs: 2_500 } });
   await panelStop(page).click();

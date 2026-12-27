@@ -3,6 +3,16 @@
      Guarded by DUMP, which `adb shell` holds and no installable app can get. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- `am start` with mode extras. A task of its own: in the launcher
+             screen's task, Android gives a second start to whichever screen is
+             on top, and that one ignores extras. The empty affinity keeps
+             other apps' screens out of this task. -->
+        <activity
+            android:name=".debug.ScriptLaunchActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:permission="android.permission.DUMP"
+            android:taskAffinity="" />
         <receiver
             android:name=".debug.ChirpLabDebugReceiver"
             android:exported="true"

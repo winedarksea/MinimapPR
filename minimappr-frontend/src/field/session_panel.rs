@@ -7,6 +7,7 @@ use super::field_configuration::JOIN_CODE_INPUT_MAXIMUM_LENGTH;
 use super::field_signals::FieldSignals;
 use super::join_code_state::JoinCodeState;
 use super::relay_session_controller::{host_new_session, join_session_by_code, renew_join_code, leave_session};
+use super::session_notice::session_notice_texts;
 use super::session_phase::{SessionPhase, SessionRole};
 use crate::state::AppState;
 
@@ -14,6 +15,25 @@ use crate::state::AppState;
 pub fn ConnectionBadge() -> impl IntoView {
     let signals = expect_context::<FieldSignals>();
     view! { <span class="field-badge" data-testid="connection-badge">{move || signals.session_phase.get().badge_text()}</span> }
+}
+
+#[component]
+pub fn SessionNotice() -> impl IntoView {
+    let signals = expect_context::<FieldSignals>();
+    // A memo, so that an unrelated change does not announce it again.
+    let texts = Memo::new(move |_| {
+        signals.join_code.with(|code| session_notice_texts(signals.session_phase.get(), code, signals.unsent_sounds.get()))
+    });
+    move || {
+        let texts = texts.get();
+        (!texts.is_empty()).then(|| {
+            view! {
+                <section class="field-problem" role="status" data-testid="session-notice">
+                    {texts.into_iter().map(|text| view! { <p>{text}</p> }).collect_view()}
+                </section>
+            }
+        })
+    }
 }
 
 #[component]
@@ -41,12 +61,12 @@ pub fn SessionPanel() -> impl IntoView {
             }
         })
     };
-    let used_up_code = move || {
+    let ended_code = move || {
         let code = signals.join_code.get();
-        let renewing = matches!(code, JoinCodeState::UsedUp { renewing: true, .. });
-        code.used_up_text().map(|text| {
+        let renewing = matches!(code, JoinCodeState::Ended { renewing: true, .. });
+        code.ended_text().map(|text| {
             view! {
-                <div class="field-problem" role="alert" data-testid="join-code-used-up">
+                <div class="field-problem" role="alert" data-testid="join-code-ended">
                     <p>{text}</p>
                     <button data-testid="new-join-code" prop:disabled=renewing on:click=move |_| spawn_local(renew_join_code(signals))>
                         "Make a new code"
@@ -85,7 +105,7 @@ pub fn SessionPanel() -> impl IntoView {
                 <button data-testid="join-session" prop:disabled=entry_closed on:click=move |_| enter(SessionRole::Joiner)>"Join"</button>
             </div>
             <p prop:hidden=move || signals.join_code.with(|code| code.usable_code().is_none())>"Join code: " <strong data-testid="join-code">{move || signals.join_code.with(|code| code.usable_code().unwrap_or_default().to_string())}</strong></p>
-            {used_up_code}
+            {ended_code}
             <p data-testid="relay-role">{move || signals.session_phase.get().role_text()}</p>
             <p data-testid="session-progress" aria-live="polite">{move || signals.session_phase.get().progress_text()}</p>
             <div class="field-row">{leave_running_session}</div>

@@ -302,7 +302,7 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
     StoredValue::new_local(Interval::new(DIAGNOSTICS_REFRESH_INTERVAL_MS, fetch));
 
     view! {
-        <div class="page-stub">
+        <div class="settings-page">
             <div class="daily-toolbar">
                 <h2 style="margin:0">"Server diagnostics"</h2>
                 <span class="daily-error">{move || error.get().unwrap_or_default()}</span>
@@ -311,6 +311,7 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
             {move || {
                 let d = data.get();
                 match d {
+                    None if error.with(Option::is_some) => ().into_any(),
                     None => view! { <div class="muted">"Loading…"</div> }.into_any(),
                     Some(d) => {
                         let uptime = d.uptime_ns.map(fmt_uptime).unwrap_or_else(|| "—".into());

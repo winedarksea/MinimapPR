@@ -60,7 +60,7 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
     } else {
         NARROWEST_HOUR_COLUMN
     };
-    let columns = format!("var(--daily-label-column) repeat({}, minmax({narrowest_column}, 1fr))", headings.len());
+    let hour_count = headings.len().to_string();
     let highest_hour_total = data.bucket_totals.iter().copied().max().unwrap_or(0).max(1);
     let highest_count = data.counts.iter().flatten().copied().max().unwrap_or(0);
     let dates = date_spans(&data.bucket_starts);
@@ -72,8 +72,13 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
 
     view! {
         <div class="daily-card card" node_ref=card>
-            <div class="daily-grid-wrap" node_ref=grid>
-                <div class="daily-grid-row daily-histogram" style:grid-template-columns=columns.clone()>
+            <div
+                class="daily-grid-wrap"
+                node_ref=grid
+                style=("--hour-count", hour_count)
+                style=("--narrowest-hour-column", narrowest_column)
+            >
+                <div class="daily-grid-row daily-histogram">
                     <span></span>
                     {data.bucket_totals.iter().zip(&headings).map(|(&total, heading)| {
                         let share = f64::from(total) / f64::from(highest_hour_total);
@@ -89,7 +94,7 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
                 <div class="daily-axis">
                     // One date is named above the matrix already.
                     {(dates.len() > 1).then(|| view! {
-                        <div class="daily-grid-row daily-date-axis" style:grid-template-columns=columns.clone()>
+                        <div class="daily-grid-row daily-date-axis">
                             <span></span>
                             {dates.iter().map(|(date, hours)| {
                                 let has_room = *hours >= FEWEST_HOURS_FOR_A_FULL_DATE;
@@ -102,7 +107,7 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
                             }).collect_view()}
                         </div>
                     })}
-                    <div class="daily-grid-row daily-hour-axis" style:grid-template-columns=columns.clone()>
+                    <div class="daily-grid-row daily-hour-axis">
                         <span></span>
                         {headings.iter().map(|heading| view! {
                             <span class="hour-tick" class:new-day=heading.starts_new_day title=heading.full.clone()>
@@ -117,7 +122,7 @@ pub fn DailyMatrix(filters: AnalysisFilters, values: AnalysisFilterValues, data:
                     let label_text = label.clone();
                     let total = data.label_totals.get(row).copied().unwrap_or(0);
                     view! {
-                        <div class="daily-grid-row daily-matrix-row" style:grid-template-columns=columns.clone()>
+                        <div class="daily-grid-row daily-matrix-row">
                             <div class="daily-label-cell">
                                 <AddressLink
                                     filters

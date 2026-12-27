@@ -1,6 +1,6 @@
 {
   "package": "com.minimappr.field",
-  "activity": "com.minimappr.field.android.FieldMainActivity",
+  "script_launch_activity": "com.minimappr.field.android.debug.ScriptLaunchActivity",
   "service": "com.minimappr.field.android.FieldCaptureForegroundService",
   "debug_receiver": "com.minimappr.field.android.debug.ChirpLabDebugReceiver",
   "adb": "~/Library/Android/sdk/platform-tools/adb",

@@ -36,6 +36,7 @@ pub struct CaptureStartOptions {
     pub requested_sample_rate_hz: u32,
     pub chunk_sample_count: u32,
     pub worklet_url: String,
+    pub start_timeout_milliseconds: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -190,4 +191,11 @@ pub fn publish_diagnostic<T: Serialize>(key: &str, value: &T) {
     if let Ok(serialized) = to_js(value) {
         let _ = js_sys::Reflect::set(&diagnostics, &JsValue::from_str(key), &serialized);
     }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()`: never set, but may stand still in sleep.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub fn page_clock_milliseconds() -> f64;
 }

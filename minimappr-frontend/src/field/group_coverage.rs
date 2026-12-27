@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::session_phase::{SessionPhase, SessionRole};
 
-const NO_CALLS_WITH_THE_PHONE_APP: &str = "This page does not exchange calls with the phone app yet.";
+const NOTHING_SHARED_WITH_THE_PHONE_APP: &str = "This page does not share identified sounds with the phone app yet.";
 
 /// What a peer's first message showed. Until then it may be either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +78,15 @@ impl GroupMembers {
         self.host_peer_id.and_then(|host| self.peer_programs.get(&host).copied())
     }
 
-    fn host_is_connected(&self) -> bool {
+    pub fn host_is_connected(&self) -> bool {
         self.host_peer_id.is_some_and(|host| self.connected_peer_ids.contains(&host))
+    }
+
+    /// A joiner that has not seen yet whether its host is this page or the app.
+    pub fn awaits_what_the_host_runs(&self, phase: SessionPhase) -> bool {
+        matches!(phase, SessionPhase::InSession { role: SessionRole::Joiner, relay_connected: true, .. })
+            && self.host_is_connected()
+            && self.host_program().is_none()
     }
 
     /// Peers this phone exchanges calls with now, for Diagnostics.
@@ -95,19 +102,19 @@ impl GroupMembers {
 
     pub fn coverage_text(&self, phase: SessionPhase) -> String {
         match phase {
-            SessionPhase::Solo => "On your own. Host a session or join one to share calls with other phones that have this page open.".to_string(),
-            SessionPhase::Entering { .. } | SessionPhase::Failed { .. } => "No calls are shared with other phones yet.".to_string(),
+            SessionPhase::Solo => "On your own. Host a session or join one to share identified sounds with other phones that have this page open.".to_string(),
+            SessionPhase::Entering { .. } | SessionPhase::Failed { .. } => "Nothing is shared with other phones yet.".to_string(),
             SessionPhase::InSession { relay_connected: false, .. } => {
-                "The connection is lost, so no calls are shared now. Reconnecting.".to_string()
+                "The connection is lost, so nothing is shared now. Reconnecting.".to_string()
             }
             SessionPhase::InSession { role: SessionRole::Host, .. } => self.host_coverage_text(),
             SessionPhase::InSession { role: SessionRole::Joiner, .. } if self.host_is_connected() => match self.host_program() {
-                Some(PeerProgram::ThisPage) => "You share calls with the host only, not with others who joined.".to_string(),
-                Some(PeerProgram::PhoneApp) => format!("You have joined. The host uses the phone app. {NO_CALLS_WITH_THE_PHONE_APP}"),
-                None => format!("You have joined, but no calls are shared with the host so far. {NO_CALLS_WITH_THE_PHONE_APP}"),
+                Some(PeerProgram::ThisPage) => "You share identified sounds with the host only, not with others who joined.".to_string(),
+                Some(PeerProgram::PhoneApp) => format!("You have joined. The host uses the phone app. {NOTHING_SHARED_WITH_THE_PHONE_APP}"),
+                None => format!("You have joined, but nothing is shared with the host so far. {NOTHING_SHARED_WITH_THE_PHONE_APP}"),
             },
             SessionPhase::InSession { role: SessionRole::Joiner, .. } => {
-                "The host is not connected, so no calls are shared now.".to_string()
+                "The host is not connected, so nothing is shared now.".to_string()
             }
         }
     }
@@ -120,15 +127,15 @@ impl GroupMembers {
         if joined == 0 {
             "Nobody has joined with the code, or they are not connected.".to_string()
         } else if with_the_phone_app == joined {
-            format!("{have_joined} with the phone app. {NO_CALLS_WITH_THE_PHONE_APP}")
+            format!("{have_joined} with the phone app. {NOTHING_SHARED_WITH_THE_PHONE_APP}")
         } else if with_this_page == 0 {
-            format!("{have_joined}, but no calls are shared so far.")
+            format!("{have_joined}, but nothing is shared so far.")
         } else if with_this_page < joined {
-            format!("{have_joined}. You share calls with {with_this_page} of them. {NO_CALLS_WITH_THE_PHONE_APP}")
+            format!("{have_joined}. You share identified sounds with {with_this_page} of them. {NOTHING_SHARED_WITH_THE_PHONE_APP}")
         } else if joined == 1 {
-            format!("{have_joined}. You get its calls, and it gets yours.")
+            format!("{have_joined}. You get the sounds it identifies, and it gets yours.")
         } else {
-            format!("{have_joined}. You get the calls of all of them, and they get yours, but not each other's.")
+            format!("{have_joined}. You get the sounds all of them identify, and they get yours, but not each other's.")
         }
     }
 }
@@ -178,24 +185,26 @@ mod tests {
         hosting.on_connected(&[50], Some(1));
         hosting.on_peer_received_session_key(50);
         let not_known_yet = hosting.coverage_text(HOSTING);
-        assert!(not_known_yet.contains("no calls are shared so far"), "{not_known_yet}");
+        assert!(not_known_yet.contains("nothing is shared so far"), "{not_known_yet}");
         assert!(hosting.on_peer_program_known(50, PeerProgram::PhoneApp));
         assert!(!hosting.on_peer_program_known(50, PeerProgram::PhoneApp));
         let app_only = hosting.coverage_text(HOSTING);
-        assert!(app_only.contains(NO_CALLS_WITH_THE_PHONE_APP) && !app_only.contains("You"), "{app_only}");
+        assert!(app_only.contains(NOTHING_SHARED_WITH_THE_PHONE_APP) && !app_only.contains("You"), "{app_only}");
         assert_eq!(hosting.reachable_peer_count(HOSTING), 0);
         hosting.on_peer_joined(51, false);
         hosting.on_peer_received_session_key(51);
         hosting.on_peer_program_known(51, PeerProgram::ThisPage);
         let mixed = hosting.coverage_text(HOSTING);
-        assert!(mixed.contains("You share calls with 1 of them") && mixed.contains(NO_CALLS_WITH_THE_PHONE_APP), "{mixed}");
+        assert!(mixed.contains("You share identified sounds with 1 of them") && mixed.contains(NOTHING_SHARED_WITH_THE_PHONE_APP), "{mixed}");
 
         let mut joined = GroupMembers::default();
         joined.on_connected(&[], Some(APP_HOST));
         assert!(joined.is_host(APP_HOST) && !joined.is_host(1));
         for _ in 0..2 {
             let text = joined.coverage_text(JOINED);
-            assert!(text.contains(NO_CALLS_WITH_THE_PHONE_APP) && !text.contains("You share"), "{text}");
+            assert_eq!(joined.awaits_what_the_host_runs(JOINED), joined.host_program().is_none());
+            assert!(!joined.awaits_what_the_host_runs(HOSTING));
+            assert!(text.contains(NOTHING_SHARED_WITH_THE_PHONE_APP) && !text.contains("You share"), "{text}");
             assert_eq!(joined.reachable_peer_count(JOINED), 0);
             joined.on_peer_program_known(APP_HOST, PeerProgram::PhoneApp);
         }

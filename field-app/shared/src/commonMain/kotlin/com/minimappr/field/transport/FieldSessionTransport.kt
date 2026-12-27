@@ -21,7 +21,10 @@ interface FieldSessionTransportListener {
  * (the UI tests build it by this name); it counts any session transport.
  */
 data class FieldLanTransportCounters(
+    /** Phones running the app; a browser is not one of them. */
     val connectedPeerCount: Int = 0,
+    /** Cloud host: web pages that joined by code. No sounds are shared with them. */
+    val connectedBrowserCount: Int = 0,
     val envelopesSent: Long = 0,
     val envelopesReceived: Long = 0,
     val envelopesDroppedQueueFull: Long = 0,

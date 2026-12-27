@@ -54,7 +54,7 @@ class DirectionWordsAreTrueTest {
         val names = places.keys.joinToString("|") { Regex.escape(it) }
         fun namesIn(pattern: String) = Regex(pattern.replace("X", "($names)")).matchEntire(words)?.groupValues?.drop(1)?.map(places::getValue)
         namesIn("nearer X than X$EITHER_SIDE")?.let { (near, far) -> return assertTrue(sound.to(near) < sound.to(far), context) }
-        namesIn("about as near to X as to X$EITHER_SIDE")?.let { (one, other) ->
+        namesIn("roughly as near to X as to X$EITHER_SIDE")?.let { (one, other) ->
             return assertTrue(abs(sound.to(one) - sound.to(other)) <= 0.35 * one.to(other), context)
         }
         namesIn("at or beyond X, straight along the line from X")?.let { (near, far) ->
@@ -88,7 +88,7 @@ class DirectionWordsAreTrueTest {
         val seen = wordsForEverySound(picture, mapOf(selfId to here, partnerId to sam), mapOf("this phone" to here, "this one" to here, "Sam's phone" to sam))
         assertEquals(
             setOf(
-                "nearer this phone than Sam's phone$EITHER_SIDE", "nearer Sam's phone than this one$EITHER_SIDE", "about as near to Sam's phone as to this one$EITHER_SIDE",
+                "nearer this phone than Sam's phone$EITHER_SIDE", "nearer Sam's phone than this one$EITHER_SIDE", "roughly as near to Sam's phone as to this one$EITHER_SIDE",
                 "at or beyond Sam's phone, straight along the line from this one", "at or beyond this phone, straight along the line from Sam's phone", "direction unclear",
             ),
             seen,

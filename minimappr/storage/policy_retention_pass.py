@@ -55,6 +55,11 @@ class _ManagedFileTable:
             LIMIT ?
         """
 
+    def inputs_of_rows_sql(self, row_count: int, *, id_column: str | None = None) -> str:
+        columns = ", ".join(f"{sql} AS {name}" for name, sql in self.decision_inputs.items())
+        marks = ",".join("?" * row_count)
+        return f"SELECT {columns} FROM {self.source_table} {self.joins} WHERE {id_column or self.source_id} IN ({marks})"
+
     def release_sql(self, row_count: int) -> str:
         names = list(self.decision_inputs)
         values = ", ".join([f"({', '.join('?' * len(names))})"] * row_count)
@@ -99,6 +104,7 @@ _SNIPPETS = _ManagedFileTable(
 _ARTIFACTS = _ManagedFileTable(
     decision_inputs={
         "id": "la.id",
+        "source_detection_id": "la.source_detection_id",
         "path": "la.path",
         "recorded_ns": "la.created_ns",
         "label": "COALESCE(d.label, t.label)",
@@ -115,6 +121,9 @@ _ARTIFACTS = _ManagedFileTable(
     release_statement="DELETE FROM large_artifacts",
     max_age_field="artifact_max_age_seconds",
 )
+
+
+MANAGED_FILE_TABLES = {"detections": _SNIPPETS, "large_artifacts": _ARTIFACTS}
 
 
 @dataclass(slots=True)
@@ -163,6 +172,22 @@ def _expired_rows(rows: list[Any], table: _ManagedFileTable, policy: CleanupPoli
         if int(row["recorded_ns"]) <= now_ns - int(max_age_seconds * NANOSECONDS_PER_SECOND):
             expired.append(row)
     return expired
+
+
+def ids_kept_by_operator(
+    rows: list[Any], table: _ManagedFileTable, policy: CleanupPolicy, now_ns: int, *, id_name: str = "id"
+) -> set[str]:
+    """Of rows past their own age limit, those whose file a rule of the policy file still keeps."""
+    return {
+        str(row[id_name])
+        for row in rows
+        if row["path"]
+        and policy.operator_keeps_file(
+            _policy_match_context(row),
+            max_age_field=table.max_age_field,
+            age_seconds=(now_ns - int(row["recorded_ns"])) / NANOSECONDS_PER_SECOND,
+        )
+    }
 
 
 class PolicyRetentionPassMixin(RetentionWriteBatchMixin):

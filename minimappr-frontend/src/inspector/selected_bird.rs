@@ -70,7 +70,7 @@ pub fn SelectedBird(bird: Memo<BirdEntity>) -> impl IntoView {
 
     view! {
         <section class="selected-bird" aria-label="Selected bird">
-            <h3>{move || bird.with(|bird| bird.species_top_label.clone())}</h3>
+            <h3 class="stays-in-one-line">{move || bird.with(|bird| bird.species_top_label.clone())}</h3>
             <p class="selected-bird-evidence">
                 {move || view! {
                     <LocationCue evidence=evidence.get() />

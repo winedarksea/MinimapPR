@@ -123,7 +123,7 @@ impl InMemoryRelay {
             host_peer_id: if peer.role == RelayRole::Host { Some(peer_id) } else { host_peer_id },
             usage: self.usage,
             limits: self.limits,
-            connected_peer_ids,
+            connected_peer_ids: Some(connected_peer_ids),
         };
         let events = peer.link.on_text_frame(welcome.to_json());
         peer.events.extend(events);

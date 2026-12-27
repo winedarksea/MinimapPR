@@ -1,5 +1,6 @@
 // The live map when it is reached from another page of the app, not by loading its address.
 const { VIEWPORTS, expect, test } = require("./support/harness");
+const { waitForStillMap } = require("./support/zones-page");
 
 const linkTo = (page, name) => page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name });
 
@@ -80,6 +81,34 @@ for (const [size, viewport] of [["phone", VIEWPORTS.phone], ["laptop", VIEWPORTS
     expect(await map.sourceIds()).not.toContain("heatmap");
   });
 
+  test(`the live map keeps the place it was moved to after a visit to another page on a ${size}`, async ({ page, open, map, scene }) => {
+    test.slow();
+    await page.setViewportSize(viewport);
+    await open("/review");
+    const live = async () => {
+      await linkTo(page, /Live/).click();
+      await expect(page.locator("#mmp-map canvas.maplibregl-canvas")).toBeVisible();
+      await waitForStillMap(page);
+    };
+    const camera = () => page.evaluate(() => {
+      const liveMap = globalThis.__uxMaps.at(-1);
+      return [liveMap.getCenter().lng.toFixed(5), liveMap.getCenter().lat.toFixed(5), liveMap.getZoom().toFixed(3)];
+    });
+    await live();
+    await expectWholeMap(page, map, viewport); // The first visit goes to where something is.
+    await page.evaluate(() => globalThis.__uxMaps.at(-1).jumpTo({ center: [-88.004, 40.003], zoom: 15.5 }));
+    const moved = await camera();
+    await linkTo(page, /Review/).click();
+    await expect(page.locator("#mmp-map")).toHaveCount(0);
+    await live();
+    expect(await camera(), "after Review").toEqual(moved);
+    await linkTo(page, /Analysis/).click();
+    await page.getByRole("link", { name: "Heatmap", exact: true }).click();
+    await expect.poll(async () => (await map.sourceFeatures("heatmap")).length).toBe(scene.analytics_heatmap.bins.length);
+    await live();
+    expect(await camera(), "after the heatmap page").toEqual(moved);
+  });
+
   test(`there and back again keeps one map on a ${size}`, async ({ page, open, map }) => {
     test.slow();
     await page.setViewportSize(viewport);
@@ -93,3 +122,31 @@ for (const [size, viewport] of [["phone", VIEWPORTS.phone], ["laptop", VIEWPORTS
     }
   });
 }
+
+test("a map that somebody has moved never centres itself, also when the first record comes later", async ({ page, open, scene }) => {
+  const { nodes, detections, tracks } = scene;
+  Object.assign(scene, { nodes: [], detections: [], tracks: [] });
+  await open("/cop");
+  await waitForStillMap(page);
+  const center = () => page.evaluate(() => {
+    const { lng, lat } = globalThis.__uxMaps.at(-1).getCenter();
+    return [lng.toFixed(5), lat.toFixed(5)];
+  });
+  const box = await page.locator("#mmp-map").boundingBox();
+  const middle = [box.x + box.width / 2, box.y + box.height / 2];
+  const atFirst = await center();
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0] + 60, middle[1] + 40, { steps: 6 });
+  await page.mouse.up();
+  await waitForStillMap(page);
+  const moved = await center();
+  expect(moved).not.toEqual(atFirst);
+  await linkTo(page, /Review/).click();
+  await expect(page.locator("#mmp-map")).toHaveCount(0);
+  Object.assign(scene, { nodes, detections, tracks });
+  await linkTo(page, /Live/).click();
+  await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+  await waitForStillMap(page);
+  expect(await center()).toEqual(moved);
+});

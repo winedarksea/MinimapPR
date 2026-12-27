@@ -9,10 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import com.minimappr.field.settings.FieldSettingField
-import com.minimappr.field.settings.FieldSettingViolation
 import com.minimappr.field.ui.live.runSmallPhoneUiTest
-import com.minimappr.field.ui.settings.FakeFieldSettingsValidator
 import com.minimappr.field.ui.settings.FieldSettingsTestTags
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,10 +19,7 @@ private const val RELAY = "https://relay.example"
 
 /** The field still has the focus: Back is the first thing that can save it. */
 class SettingsBackSavesUiTest {
-    private val validator = FakeFieldSettingsValidator(rule = { settings ->
-        if (settings.device.relayUrl?.startsWith("https://") == false) listOf(FieldSettingViolation(FieldSettingField.RELAY_URL, "must start with https://")) else emptyList()
-    })
-    private val services = startFlowTestServices(FakeSessionEntryCoordinator(), relayUrl = null, validator = validator)
+    private val services = startFlowTestServices(FakeSessionEntryCoordinator(), relayUrl = null)
 
     private fun ComposeUiTest.typeRelayAddress(address: String): StartFlowUiHarness {
         val harness = StartFlowUiHarness(this, services)
@@ -50,6 +44,17 @@ class SettingsBackSavesUiTest {
     fun thePhonesOwnBackSavesItToo() = runSmallPhoneUiTest {
         typeRelayAddress(RELAY).systemBack()
         onNodeWithTag(StartFlowTestTags.START_SETTINGS).assertIsDisplayed()
+        assertEquals(RELAY, savedRelay())
+    }
+
+    @Test
+    fun openingADeveloperToolSavesItOrSaysWhyNotAsBackDoes() = runSmallPhoneUiTest {
+        typeRelayAddress("relay")
+        onNodeWithTag(FieldSettingsTestTags.DEVELOPER_CHIRP_LAB).performScrollTo().performClick()
+        onNodeWithTag(FieldSettingsTestTags.NOT_SAVED_ON_LEAVING).assertIsDisplayed()
+        onNodeWithTag(FieldSettingsTestTags.RELAY_ADDRESS_FIELD).performScrollTo().performClick().performTextReplacement(RELAY)
+        onNodeWithTag(FieldSettingsTestTags.DEVELOPER_SYNC_STATUS).performScrollTo().performClick()
+        onNodeWithTag(StartFlowTestTags.DEVELOPER_TOOLS_SCREEN).assertIsDisplayed()
         assertEquals(RELAY, savedRelay())
     }
 

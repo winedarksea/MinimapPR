@@ -186,7 +186,8 @@ class KtorRelaySessionTransport(
         val status = link.status()
         val current = mutableState.value
         return FieldLanTransportCounters(
-            connectedPeerCount = if (isHost) current.connectedPeerIds.size else if (current.linkReady) 1 else 0,
+            connectedPeerCount = if (isHost) current.connectedPhoneCount else if (current.linkReady) 1 else 0,
+            connectedBrowserCount = if (isHost) current.connectedBrowserCount else 0,
             envelopesSent = status.envelopesQueued.toLong(),
             envelopesReceived = status.envelopesReceived.toLong(),
             envelopesDroppedQueueFull = envelopesRejectedByLink.value,
@@ -290,6 +291,7 @@ class KtorRelaySessionTransport(
         is FieldRelayLinkEvent.LinkReadyChanged -> current.copy(linkReady = event.ready)
         is FieldRelayLinkEvent.PeerJoined -> current.copy(connectedPeerIds = current.connectedPeerIds + event.peerId)
         is FieldRelayLinkEvent.PeerLeft -> current.copy(connectedPeerIds = current.connectedPeerIds - event.peerId)
+        is FieldRelayLinkEvent.BrowserPeerRecognised -> current.copy(browserPeerIds = current.browserPeerIds + event.peerId)
         FieldRelayLinkEvent.JoinCodeExchangeStarted -> current.copy(joinerAdmission = RelayJoinerAdmission.EXCHANGING)
         FieldRelayLinkEvent.JoinCodeAccepted -> current.copy(joinerAdmission = RelayJoinerAdmission.ACCEPTED)
         is FieldRelayLinkEvent.JoinCodeRejected -> current.copy(joinerAdmission = RelayJoinerAdmission.REJECTED)

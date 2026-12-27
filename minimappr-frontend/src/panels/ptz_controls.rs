@@ -43,6 +43,8 @@ pub fn camera_is_answering(node_id: String) -> Memo<bool> {
 struct HeldMove {
     /// The button's direction and the id of this press.
     pressed: StoredValue<Option<(&'static str, String)>>,
+    /// The press that was let go last. Its answer may still tell that the camera did not move.
+    let_go: StoredValue<Option<String>>,
     message: RwSignal<Option<String>>,
     cameras: CameraMovements,
 }
@@ -58,11 +60,13 @@ impl HeldMove {
         let hold_id = format!("{:.0}-{:.0}", js_sys::Date::now(), js_sys::Math::random() * 1e9);
         self.release(node_id.clone());
         self.pressed.set_value(Some((direction, hold_id.clone())));
+        self.let_go.set_value(None);
         self.message.set(None);
         spawn_local(async move {
             let mut is_started = false;
             while self.is_held(&hold_id) {
                 let request = move_ptz_node(&node_id, direction, &speed, &hold_id);
+                let is_first = !is_started;
                 let answer = if is_started {
                     request.await
                 } else {
@@ -70,10 +74,11 @@ impl HeldMove {
                 };
                 is_started = true;
                 if let Err(reason) = answer {
-                    // After a release, "the move ended" is expected.
                     if self.is_held(&hold_id) {
                         self.pressed.set_value(None);
                         self.message.set(Some(reason));
+                    } else if is_first && self.was_let_go_last(&hold_id) {
+                        self.message.set(Some(format!("Not moved. {reason}")));
                     }
                     return;
                 }
@@ -87,6 +92,11 @@ impl HeldMove {
             return;
         };
         self.cameras.release_held_move(&node_id, &hold_id);
+        self.let_go.set_value(Some(hold_id));
+    }
+
+    fn was_let_go_last(&self, hold_id: &str) -> bool {
+        self.let_go.try_with_value(|let_go| let_go.as_deref() == Some(hold_id)).unwrap_or(false)
     }
 
     /// Release only this button's press. Pressing a button takes the focus from the one
@@ -105,7 +115,7 @@ impl HeldMove {
 #[component]
 pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> impl IntoView {
     let cameras = use_camera_movements();
-    let held = HeldMove { pressed: StoredValue::new(None), message, cameras };
+    let held = HeldMove { pressed: StoredValue::new(None), let_go: StoredValue::new(None), message, cameras };
     let stop_state = cameras.stop_state(&node_id);
     let stopped_camera_id = node_id.clone();
     let speed = RwSignal::new("normal".to_string());
@@ -119,6 +129,7 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
     // Stop also ends the hold here, or its next renewal would start the camera again.
     let forget_hold = move || {
         held.pressed.set_value(None);
+        held.let_go.set_value(None);
         message.set(None);
     };
 

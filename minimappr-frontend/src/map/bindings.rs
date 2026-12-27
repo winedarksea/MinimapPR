@@ -113,6 +113,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "panTo")]
     pub fn pan_to(lat: f64, lon: f64);
 
+    /// Whether the live map was moved, by a person or to something, since the app was opened.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapHasItsPlace")]
+    pub fn live_map_has_its_place() -> bool;
+
     /// GeoJSON text to draw as the highlight; an empty collection removes it.
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopHighlight")]
     pub fn set_cop_highlight(feature_collection: &str);

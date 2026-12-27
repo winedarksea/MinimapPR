@@ -219,6 +219,7 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_setup import application_logging
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
+from minimappr.core.retention_limits import long_tier_retention_seconds_in_force
 from minimappr.core.rule_upgrades import (
     candidate_score_errors,
     saved_rule_as_read_now,
@@ -460,17 +461,19 @@ async def _cleanup_loop(app: FastAPI) -> None:
         # (housekeeping_tick → tracker.snapshot → upsert_track). One uncaught
         # exception used to kill it silently for the life of the process, after
         # which no track was ever aged into storage again.
+        now_ns = time.time_ns()
         try:
-            now_ns = time.time_ns()
             cleanup_summary = await state.cleanup_service.run_housekeeping_cycle(now_ns=now_ns)
             removed_data = describe_removed_data(cleanup_summary)
             if removed_data is not None:
                 logger.info("Housekeeping removed %s", removed_data)
-            await state.fusion_node.housekeeping_tick(now_ns=now_ns)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("Cleanup cycle failed; continuing")
+        # On its own: tracks have to age also while the cleanup fails.
+        try:
+            await state.fusion_node.housekeeping_tick(now_ns=now_ns)
+        except Exception:
+            logger.exception("Track aging failed; continuing")
         await asyncio.sleep(settings.cleanup_interval_seconds)
 
 
@@ -2970,7 +2973,7 @@ async def get_config(request: Request) -> dict:
         "retention": {
             "ephemeral_seconds": settings.retention_ephemeral_seconds,
             "short_seconds": settings.retention_short_seconds,
-            "long_seconds": settings.retention_long_seconds,
+            "long_seconds": long_tier_retention_seconds_in_force(settings),
             "experiment_seconds": settings.retention_experiment_seconds,
             "track_updates_seconds": settings.retention_track_updates_seconds,
             "alerts_seconds": settings.retention_alerts_seconds,

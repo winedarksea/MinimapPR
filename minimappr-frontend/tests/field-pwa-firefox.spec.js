@@ -52,6 +52,6 @@ test("Firefox: two pages share a session", async () => {
   await typeCodeAndJoin(joinerPage, await hostSession(hostPage));
   const soon = { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS };
   await expect(joinerPage.getByTestId("group-coverage")).toContainText("with the host only", soon);
-  await expect(hostPage.getByTestId("group-coverage")).toContainText("You get its calls, and it gets yours", soon);
+  await expect(hostPage.getByTestId("group-coverage")).toContainText("You get the sounds it identifies, and it gets yours", soon);
   await context.close();
 });

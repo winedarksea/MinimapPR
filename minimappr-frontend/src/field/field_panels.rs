@@ -67,7 +67,7 @@ pub fn ListeningPanel() -> impl IntoView {
             view! {
                 <div class="field-problem" role="alert" data-testid="microphone-failure">
                     <p>"The microphone did not start: " {error}</p>
-                    <p>"Check that this page may use the microphone, then start it again."</p>
+                    <p>"If the browser asks for permission to use the microphone, allow it. Then start it again."</p>
                 </div>
             }
         })
@@ -99,7 +99,7 @@ fn ConnectionTestButton() -> impl IntoView {
             signals.capture_gap_count.get_untracked(),
         );
         match send_sealed_message(&message) {
-            Ok(()) => signals.log_relay(format!("sent sealed Heartbeat seq {}", heartbeat_sequence.get_untracked())),
+            Ok(_) => signals.log_relay(format!("sent sealed Heartbeat seq {}", heartbeat_sequence.get_untracked())),
             Err(error) => signals.log_relay(format!("send failed: {error}")),
         }
     };

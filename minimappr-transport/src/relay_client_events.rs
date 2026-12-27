@@ -19,7 +19,8 @@ pub enum RelayClientEvent {
         limits: SessionRelayLimits,
         resumed: bool,
         /// Every other peer connected when the relay welcomed this socket.
-        connected_peer_ids: Vec<u32>,
+        /// `None`: an older relay that does not say.
+        connected_peer_ids: Option<Vec<u32>>,
     },
     Disconnected {
         reconnect_at_milliseconds: u64,
@@ -36,6 +37,11 @@ pub enum RelayClientEvent {
     TunnelledEnvelopeReceived {
         sender: NodeId,
         envelope: Vec<u8>,
+    },
+    /// Tunnelled lane: the sender speaks `FieldMessage` frames, which only the
+    /// Field web page does. That lane cannot read or answer them.
+    FieldMessagePeerHeard {
+        sender: NodeId,
     },
     /// Authenticated message of a kind this build does not know.
     UnknownMessageKindReceived {
