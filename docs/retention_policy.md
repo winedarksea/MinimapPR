@@ -89,9 +89,12 @@ At least one of these other than `version` must be there. For no rules, write `{
 
 "Invalid" includes a known key without a value (`null`), the same key twice in one object, and a rule without actions.
 
-If a "keep nothing" may be wrong because of an ignored key (a rule that was meant to keep the call, or a
-misspelled `match`), the audio is saved. What was saved in doubt goes at the cleanup after the repair.
+As long as the file has any unknown key, no "keep nothing" counts: the ignored key may be the exception.
 Rules on speech, zones and `snippet_retention_seconds` = 0 do not depend on the file and always count.
+
+After the repair the cleanup judges what was saved in doubt by the repaired file. That takes several cycles:
+each one judges the next `retention_policy_rows_per_cycle` rows. Not everything goes: the audio of a detection
+that raised an alert stays for `retention_alert_audio_seconds`, unless a rule with a priority above 10000 says otherwise.
 
 While deletion is held back the disk fills. Alert recordings have two limits that go on working:
 
@@ -99,7 +102,11 @@ While deletion is held back the disk fills. Alert recordings have two limits tha
   score replaces the one with the lowest; one with the same or a lower score is not saved.
 - `evidence_clip_min_free_megabytes`: with less free space than this, new ones are not saved and old ones stay.
 
-Audio of ordinary detections has no such limit: it grows until the file is repaired.
+Known limits:
+
+- Audio of ordinary detections has neither: it grows until the file is repaired.
+- A label that the file excludes is saved while the file is broken. If it raises alerts with higher ID scores,
+  it can use up the day's number and replace other alert recordings, which are then lost for good.
 
 ## Changes since 63376bb66 (2026-12-26)
 
@@ -119,8 +126,16 @@ Compare an existing file with this list before a deploy:
 | Rule that keeps a file longer than the detection's row is kept | the file went with the row | row and file stay as long as the rule says |
 | `label` | only the model's label | also the label a person confirmed, to keep it longer |
 
-To check a file without deleting anything (it names every problem, or prints `ok`):
+To check a file without deleting anything:
 
 ```sh
-python -c "from pathlib import Path; from minimappr.cleanup_service import CleanupService; from minimappr.config import Settings; CleanupService(settings=Settings()).load_policy(Path('data/retention_policy.json')); print('ok')"
+python -c "
+import sys; from pathlib import Path; from minimappr.cleanup_policy import CleanupPolicy
+path = Path(sys.argv[1])
+if not path.exists(): sys.exit(f'there is no file {path}')
+CleanupPolicy.from_file(path, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1).require_no_ignored_keys(path)
+print('ok')" data/retention_policy.json
 ```
+
+It names all unknown keys at once, but of an invalid file only the first error: run it again after each repair.
+It judges the file alone, not the server's settings, and does not know whether a label or classifier exists.

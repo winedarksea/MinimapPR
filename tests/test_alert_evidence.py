@@ -190,7 +190,7 @@ async def test_a_retention_rule_that_keeps_no_audio_of_a_label_covers_evidence_w
         await scene.close()
 
 
-@pytest.mark.parametrize("trouble", ["{", '{"owner": "me", "rules": []}', '{"rules": [{"match": {"lable": "x"}, "actions": {"snippet_max_age_seconds": 0}}]}'])
+@pytest.mark.parametrize("trouble", ["{", '{"owner": "me", "rules": []}', '{"rules": [{"actions": {"snippet_max_age_seconds": 0}}], "keep_label": {"coyote": {"keep_snippets": true}}}'])
 @pytest.mark.parametrize("from_the_start", [True, False])
 async def test_trouble_with_the_policy_file_stops_no_new_recording(tmp_path: Path, trouble: str, from_the_start: bool) -> None:
     """The limits against a full disk still count: past the daily number the best stay, and some space stays free."""

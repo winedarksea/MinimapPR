@@ -212,8 +212,6 @@ class RetentionRule:
     is_set_by_operator: bool = False
     # As ``ignored_policy_keys`` names them.
     ignored_keys: tuple[str, ...] = ()
-    # An ignored key may be the one that keeps the audio, or that limits "keep nothing" to other calls.
-    may_be_meant_to_keep_snippets: bool = False
 
     def __post_init__(self) -> None:
         self.rule_id = self.rule_id.strip()
@@ -237,12 +235,10 @@ class RetentionRule:
             known_keys=frozenset(RetentionMatchCriteria.__dataclass_fields__),
             where=f"the match of rule {rule_id!r}",
         )
-        extent_is_unknown = bool(ignored_in_match or (ignored_in_rule and "match" not in payload))
         return cls._with_actions(
             actions_payload,
             where=f"the actions of rule {rule_id!r}",
             ignored_elsewhere=ignored_in_rule + ignored_in_match,
-            extent_is_unknown=extent_is_unknown,
             rule_id=rule_id,
             priority=int(payload.get("priority", 0)),
             match=RetentionMatchCriteria.from_dict(match_payload),
@@ -266,23 +262,13 @@ class RetentionRule:
         *,
         where: str,
         ignored_elsewhere: tuple[str, ...] = (),
-        extent_is_unknown: bool = False,
         **rule_fields: Any,
     ) -> "RetentionRule":
         known_keys = frozenset(RetentionActions.__dataclass_fields__)
         ignored_keys = ignored_elsewhere + ignored_policy_keys(payload, known_keys=known_keys, where=where)
         if not ignored_keys and not known_keys & payload.keys():
             raise ValueError(f"{where} say nothing")
-        actions = RetentionActions.from_dict(payload)
-        surely_keeps_nothing = (
-            actions.snippet_max_age_seconds == 0 and not actions.keep_snippets and not extent_is_unknown
-        )
-        return cls(
-            actions=actions,
-            ignored_keys=ignored_keys,
-            may_be_meant_to_keep_snippets=bool(ignored_keys) and not surely_keeps_nothing,
-            **rule_fields,
-        )
+        return cls(actions=RetentionActions.from_dict(payload), ignored_keys=ignored_keys, **rule_fields)
 
 
 @dataclass(slots=True)
@@ -432,8 +418,7 @@ class CleanupPolicy:
         keep_snippets = False
         keep_artifacts = False
 
-        rules = self.matching_rules(context)
-        for rule in rules:
+        for rule in self.matching_rules(context):
             if rule.actions.snippet_max_age_seconds is not None:
                 snippet_max_age_seconds = rule.actions.snippet_max_age_seconds
             if rule.actions.artifact_max_age_seconds is not None:
@@ -443,20 +428,12 @@ class CleanupPolicy:
             if rule.actions.keep_artifacts is not None:
                 keep_artifacts = rule.actions.keep_artifacts
 
-        if snippet_max_age_seconds == 0 and self._may_be_meant_to_keep_snippets(rules):
+        # An ignored key may be the exception from "keep nothing", and a lost recording cannot be brought back.
+        if snippet_max_age_seconds == 0 and self.ignored_keys:
             keep_snippets = True
         return CleanupDecision(
             snippet_max_age_seconds=None if keep_snippets else snippet_max_age_seconds,
             artifact_max_age_seconds=None if keep_artifacts else artifact_max_age_seconds,
-        )
-
-    def _may_be_meant_to_keep_snippets(self, matching_rules: list[RetentionRule]) -> bool:
-        """Whether "keep nothing" may be wrong because of an ignored key. A lost recording cannot be
-        brought back; one saved in doubt goes at the first cleanup after the file is repaired."""
-        if any(rule.may_be_meant_to_keep_snippets for rule in matching_rules):
-            return True
-        return bool(self.ignored_file_keys) and not any(
-            rule.is_set_by_operator and rule.actions.snippet_max_age_seconds == 0 for rule in matching_rules
         )
 
     @property
