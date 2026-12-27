@@ -221,6 +221,13 @@ pub fn session_label_id(classifier_model_id: u16, row: u32) -> Result<u32, Field
     chain::session_label_id(classifier_model_id, row).map_err(chain_error)
 }
 
+/// `session_label_id` of every row in one call: a phone needs about 0.1 ms
+/// for each call, so 0.8 s for the thousands of species unlikely in a region.
+#[uniffi::export]
+pub fn session_label_ids(classifier_model_id: u16, rows: Vec<u32>) -> Result<Vec<u32>, FieldFfiError> {
+    rows.into_iter().map(|row| session_label_id(classifier_model_id, row)).collect()
+}
+
 #[uniffi::export]
 pub fn decode_session_label_id(label_id: u32) -> Result<FieldDecodedSessionLabelId, FieldFfiError> {
     let decoded = chain::decode_session_label_id(label_id).map_err(chain_error)?;
@@ -265,6 +272,8 @@ mod tests {
         assert_eq!(id, (1 << 24) | 137);
         assert_eq!(decode_session_label_id(id).unwrap(), FieldDecodedSessionLabelId { classifier_model_id: 4, row: 137 });
         assert_eq!(session_label_id(3, 811).unwrap(), 811);
+        assert_eq!(session_label_ids(4, vec![137, 0]).unwrap(), vec![id, 1 << 24]);
+        assert!(session_label_ids(4, vec![137, 1 << 24]).is_err());
     }
 
     #[test]
