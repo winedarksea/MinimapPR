@@ -71,6 +71,15 @@ def test_other_groups_of_quick_beeps_are_not_a_co_alarm(template) -> None:
         assert _label(_window(template, tone_to_noise_db=tone_to_noise_db)) == "unknown"
 
 
+@pytest.mark.parametrize("pulses", [2, 3, 5, 6])
+def test_another_number_of_beeps_at_the_co_period_is_not_a_co_alarm(pulses) -> None:
+    same_period_pause = 5.0 + 0.2 * (4 - pulses)
+    for seed, tone_hz in enumerate(np.arange(2950.0, 3450.0, 50.0)):
+        audio = _window(_groups(pulses, pause=same_period_pause), tone_to_noise_db=20.0, tone_hz=tone_hz, seed=seed)
+        assert _label(audio) == "unknown", tone_hz
+        assert _label(_with_echo(audio, 0.8)) == "unknown", tone_hz
+
+
 def test_two_groups_are_not_enough() -> None:
     audio = _white_noise(4)
     two_groups = 0.01 * _pulse_train(CO_SIGNAL, reps=2, tone_hz=3150.0)
@@ -95,6 +104,41 @@ def test_only_a_new_beep_makes_a_co_alarm_news(new_from_seconds, label) -> None:
         clip=window[first_new:], window=window, window_sample_is_new=np.arange(window.size) >= first_new
     )
     assert TemporalAlarmClassifier().classify_new_audio(audio, SAMPLE_RATE_HZ).label == label
+
+
+def _beep_groups_starting_at(starts_seconds) -> np.ndarray:
+    audio = _white_noise(8)
+    group = 0.01 * _pulse_train(_groups(pause=0.1), reps=1, tone_hz=3150.0)
+    for start_seconds in starts_seconds:
+        first = round(start_seconds * SAMPLE_RATE_HZ)
+        audio[first : first + group.size] += group
+    return audio
+
+
+def test_unevenly_repeated_groups_are_not_a_co_alarm() -> None:
+    """A bird repeats a phrase less evenly than electronics."""
+    assert _label(_beep_groups_starting_at((1.0, 6.7, 12.4))) == "alarm_t4"
+    # 0.1 and 0.2 s are one beep and one beep with its gap: the shifted group still partly fits.
+    for middle_group_shift_seconds in (0.05, 0.1, 0.15, 0.2, 0.25):
+        for sign in (-1.0, 1.0):
+            audio = _beep_groups_starting_at((1.0, 6.7 + sign * middle_group_shift_seconds, 12.4))
+            assert _label(audio) == "unknown", sign * middle_group_shift_seconds
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_scan_after_last_beep_seconds", [-0.05, 0.0, 0.1, 0.3, 0.4, 0.45, 0.5, 0.6, 1.0])
+async def test_a_co_alarm_that_stops_around_the_end_of_a_scan_is_reported_once(
+    first_scan_after_last_beep_seconds,
+) -> None:
+    """A group counts only with the quiet after it, which the first scan may not hold yet."""
+    three_groups_seconds = 2 * 5.7 + 0.7
+    alarm_start_s = 30.0 - first_scan_after_last_beep_seconds - three_groups_seconds
+    stream = _stream_with_alarms((alarm_start_s, CO_SIGNAL, 3))
+    scanner, results, _bird = _alarm_scanner(stream)
+    for read_from_s, read_to_s in ((0, 30), (30, 33), (33, 36)):
+        await stream.send(read_from_s, read_to_s)
+        await scanner.scan_once()
+    assert [label for label, _ in _alarms(results)] == ["alarm_t4"]
 
 
 @pytest.mark.asyncio

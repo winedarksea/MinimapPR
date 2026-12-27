@@ -2819,6 +2819,12 @@ class Settings:
             raise ValueError("MINIMAPPR_T3T4_MIN_CONFIDENCE must be in [0, 1]")
         if self.t3t4_tone_band_low_hz <= 0.0 or self.t3t4_tone_band_high_hz <= self.t3t4_tone_band_low_hz:
             raise ValueError("MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ must be > MINIMAPPR_T3T4_TONE_BAND_LOW_HZ > 0")
+        # Same rule as temporal_alarm_tone_gate.require_reference_below_band.
+        if self.t3t4_tone_band_high_hz >= 3.0 * self.t3t4_tone_band_low_hz:
+            raise ValueError(
+                "MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ must be < 3 * MINIMAPPR_T3T4_TONE_BAND_LOW_HZ: "
+                "the alarm detector compares the band with a frequency below it"
+            )
         if not 0.0 < self.t3t4_tolerance <= 1.0:
             raise ValueError("MINIMAPPR_T3T4_TOLERANCE must be in (0, 1]")
         if self.t3t4_hysteresis_hi_ratio < 1.0:
