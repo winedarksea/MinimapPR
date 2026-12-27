@@ -127,7 +127,7 @@ class HeardSessionCollectorTest {
         val renamed = call(1u, 10 * SECOND_NS, 0.9f, listOf(selfId, partnerId), label = wrenId, windowCount = 2u)
         val only = collector.finishAt(90, poll(90, listOf(renamed))).calls.single()
         assertEquals("House Wren", only.commonName)
-        assertEquals("toward SM-A037F, left or right of the line", only.whereText)
+        assertEquals("nearer SM-A037F than this one, either side of the line", only.whereText)
         assertEquals(wallClock(10), only.capturedAtUnixMs)
     }
 
@@ -203,7 +203,7 @@ class HeardSessionCollectorTest {
         val heard = collector.finishAt(30, poll(30, (3..11).map { vagrant(it, startedAt = (10L + it) * SECOND_NS) } + late))
         assertEquals((21L downTo 12L).toList() + 10L, heard.capturedAtSeconds())
         assertEquals("House Wren", heard.calls.last().commonName)
-        assertTrue("toward SM-A037F" in heard.calls.last().whereText, heard.calls.last().whereText)
+        assertTrue("nearer SM-A037F" in heard.calls.last().whereText, heard.calls.last().whereText)
     }
 
     @Test

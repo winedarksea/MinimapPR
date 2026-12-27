@@ -25,13 +25,13 @@ class NotificationAgeTextTest {
 
     @Test
     fun summaryTextGainsTheAgeOrSaysTheTimeIsUnknown() {
-        val summary = NotificationSpeciesSummary("American Robin 0.82", "toward SM-A037F, left or right of the line", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
-        assertEquals("toward SM-A037F, left or right of the line · just now", summary.withAgeText(130 * secondNs).text)
-        assertEquals("toward SM-A037F, left or right of the line · 1\u00A0min ago", summary.withAgeText(175 * secondNs).text)
+        val summary = NotificationSpeciesSummary("American Robin 0.82", "nearer SM-A037F than this one, either side of the line", callId = 1u, newestCallSessionTimeNs = 100 * secondNs)
+        assertEquals("nearer SM-A037F than this one, either side of the line · just now", summary.withAgeText(130 * secondNs).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · 1\u00A0min ago", summary.withAgeText(175 * secondNs).text)
         assertEquals(summary.title, summary.withAgeText(175 * secondNs).title)
-        assertEquals("toward SM-A037F, left or right of the line · received, time unknown", summary.withAgeText(null).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · received, time unknown", summary.withAgeText(null).text)
         val untimed = summary.copy(newestCallSessionTimeNs = null)
-        assertEquals("toward SM-A037F, left or right of the line · received, time unknown", untimed.withAgeText(175 * secondNs).text)
+        assertEquals("nearer SM-A037F than this one, either side of the line · received, time unknown", untimed.withAgeText(175 * secondNs).text)
     }
 
     @Test
