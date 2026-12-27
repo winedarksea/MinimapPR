@@ -44,14 +44,23 @@ outage only the new part is scanned, in a clip of at least
 interval and half the window). `t3t4_alarm` needs 12-15 s, so it still gets the whole
 window, and reports an alarm only if new audio is part of it.
 
-`t3t4_alarm` follows the clearest steady tone between 2.8 and 3.5 kHz
-(`MINIMAPPR_T3T4_TONE_BAND_LOW_HZ` / `_HIGH_HZ`) and needs three cadence cycles in the
-window. Its on/off threshold is a share of the pulse energy, never below the noise floor
-bound (`MINIMAPPR_T3T4_PULSE_LEVEL_RATIO`, default `0.4`; a half and a quarter of it are
-tried too), so an echo or a background that gets louder does not hide the pauses.
-It does not hear 520 Hz sounders, or tones above about 3.55 kHz. Its T4 template has
-0.5 s pulses and a 5 s cycle. CO alarms built to UL 2034 give four 0.1 s pulses, then a
-5 s pause: these are **not detected**.
+`t3t4_alarm` listens for tones between 2.7 and 4 kHz
+(`MINIMAPPR_T3T4_TONE_BAND_LOW_HZ` / `_HIGH_HZ`) in three patterns, each of which must
+repeat three times in the window (`MINIMAPPR_T3T4_MIN_REPEATS`):
+
+| Label | Signal | Pattern |
+|---|---|---|
+| `alarm_t3` | smoke and fire (NFPA 72, ISO 8201) | three 0.5 s pulses, 0.5 s apart, then 1.5 s off |
+| `alarm_t4` | carbon monoxide (NFPA 72, UL 2034) | four 0.1 s pulses, 0.1 s apart, then 5 s off |
+| `alarm_t4` | slow T4, known only from a patent | four 0.5 s pulses, 0.5 s apart, then 1.5 s off |
+
+For the 0.5 s patterns the on/off threshold is a share of the pulse energy, never below the
+noise floor bound (`MINIMAPPR_T3T4_PULSE_LEVEL_RATIO`, default `0.4`; a half and a quarter
+of it are tried too), so an echo or a background that gets louder does not hide the pauses.
+Three carbon monoxide groups span 12.3 s, so they always fit the 21 s window.
+
+Not detected: 520 Hz sounders; a carbon monoxide alarm after its first four minutes, when
+the pause may grow to 60 s; a smoke alarm that sounds only three cycles and stops.
 
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —

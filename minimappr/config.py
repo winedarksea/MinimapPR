@@ -1439,8 +1439,9 @@ class Settings:
     t3t4_enabled: bool = True
     t3t4_min_confidence: float = 0.5
     t3t4_min_repeats: int = 3
-    t3t4_tone_band_low_hz: float = 2800.0
-    t3t4_tone_band_high_hz: float = 3500.0
+    # Alarm makers state 3.4 +-0.5 kHz sounders; most are near 3.1-3.2 kHz.
+    t3t4_tone_band_low_hz: float = 2700.0
+    t3t4_tone_band_high_hz: float = 4000.0
     t3t4_tolerance: float = 0.18
     t3t4_hysteresis_hi_ratio: float = 5.0
     t3t4_hysteresis_lo_ratio: float = 2.5
@@ -3719,8 +3720,8 @@ class Settings:
             t3t4_enabled=_env_bool("MINIMAPPR_T3T4_ENABLED", True),
             t3t4_min_confidence=_env_float("MINIMAPPR_T3T4_MIN_CONFIDENCE", 0.5),
             t3t4_min_repeats=_env_int("MINIMAPPR_T3T4_MIN_REPEATS", 3),
-            t3t4_tone_band_low_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_LOW_HZ", 2800.0),
-            t3t4_tone_band_high_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ", 3500.0),
+            t3t4_tone_band_low_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_LOW_HZ", 2700.0),
+            t3t4_tone_band_high_hz=_env_float("MINIMAPPR_T3T4_TONE_BAND_HIGH_HZ", 4000.0),
             t3t4_tolerance=_env_float("MINIMAPPR_T3T4_TOLERANCE", 0.18),
             t3t4_hysteresis_hi_ratio=_env_float("MINIMAPPR_T3T4_HYSTERESIS_HI_RATIO", 5.0),
             t3t4_hysteresis_lo_ratio=_env_float("MINIMAPPR_T3T4_HYSTERESIS_LO_RATIO", 2.5),

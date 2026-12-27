@@ -1,12 +1,12 @@
 """Classic-DSP T3/T4 temporal alarm cadence detector.
 
 Detects ISO 8201-1 "temporal-three" (T3, 3 pulses/cycle — fire evacuation
-signal) and a 0.5 s pulse "temporal-four" (T4, 4 pulses/cycle) audible alarm
-cadences. CO alarms built to UL 2034 are not detected: their temporal-four is
-four 0.1 s pulses, then a 5 s pause. Unlike the neural classifiers in this package, this is pure
-vectorized DSP: ``temporal_alarm_tone_gate`` follows one steady tone and says
-when it is on; that is segmented into pulse runs and matched against the two
-cadence templates.
+signal) and "temporal-four" (T4, 4 pulses/cycle — carbon monoxide) audible alarm
+cadences. The T4 of the standards has 0.1 s pulses and is found by
+``temporal_alarm_pulse_groups``; what follows here is about 0.5 s pulses. Unlike
+the neural classifiers in this package, this is pure vectorized DSP:
+``temporal_alarm_tone_gate`` follows one steady tone and says when it is on;
+that is segmented into pulse runs and matched against the two cadence templates.
 
 The primary discriminant is cadence, not tone — most piezo sounders share the
 same ~3 kHz tone for both patterns. The tone-band gate exists only to reject
@@ -29,9 +29,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, NewAudioClip
+from minimappr.classifiers.temporal_alarm_pulse_groups import PulseGroupConfig, find_pulse_group_alarm
 from minimappr.classifiers.temporal_alarm_tone_gate import (
+    BandEnergy,
     FollowedTone,
     ToneGateConfig,
+    band_energy,
     follow_steady_tone,
     gate_states,
 )
@@ -44,6 +47,8 @@ T3_TEMPLATE: tuple[tuple[int, float], ...] = (
     (1, 0.5), (0, 0.5),
     (1, 0.5), (0, 1.5),
 )
+# Not the CO signal of NFPA 72 / UL 2034 (see temporal_alarm_pulse_groups). Only
+# a patent (US 9,087,447) describes this slow T4; no product with it is known.
 T4_TEMPLATE: tuple[tuple[int, float], ...] = (
     (1, 0.5), (0, 0.5),
     (1, 0.5), (0, 0.5),
@@ -67,23 +72,30 @@ def _despeckle_runs(
     the dominant true-positive loss on real, noisy audio. Removing the shortest
     sub-threshold run merges its two same-state neighbours back together;
     repeating until none remain restores the clean on/off run structure. Total
-    signal duration is preserved. ``runs`` is small (tens of entries), so the
-    naive shortest-first loop is inexpensive.
+    signal duration is preserved.
     """
-    runs = list(runs)
-    while len(runs) > 1:
-        idx = min(range(len(runs)), key=lambda i: runs[i][1])
-        if runs[idx][1] >= min_event_seconds:
+    if not runs:
+        return []
+    # Runs alternate, so durations and the first state describe them. Noise can
+    # give hundreds of specks: a plain list keeps each search cheap.
+    first_state = runs[0][0]
+    durations = [duration for _, duration in runs]
+    while len(durations) > 1:
+        shortest = min(durations)
+        if shortest >= min_event_seconds:
             break
-        dur = runs[idx][1]
+        idx = durations.index(shortest)
         if idx == 0:
-            runs = [(runs[1][0], runs[1][1] + dur), *runs[2:]]
-        elif idx == len(runs) - 1:
-            runs = [*runs[:-2], (runs[-2][0], runs[-2][1] + dur)]
+            durations[1] += shortest
+            del durations[0]
+            first_state = 1 - first_state
+        elif idx == len(durations) - 1:
+            durations.pop()
+            durations[-1] += shortest
         else:
-            merged = (runs[idx - 1][0], runs[idx - 1][1] + dur + runs[idx + 1][1])
-            runs = [*runs[: idx - 1], merged, *runs[idx + 2 :]]
-    return runs
+            durations[idx - 1] = durations[idx - 1] + shortest + durations[idx + 1]
+            del durations[idx : idx + 2]
+    return [((first_state + i) % 2, duration) for i, duration in enumerate(durations)]
 
 
 def _segment_runs(state: np.ndarray, hop_seconds: float) -> list[tuple[int, float]]:
@@ -107,28 +119,35 @@ def _segment_runs(state: np.ndarray, hop_seconds: float) -> list[tuple[int, floa
 def _match_from(
     runs: list[tuple[int, float]], start: int, template: tuple[tuple[int, float], ...], tolerance: float
 ) -> tuple[int, float]:
+    """(cycles matched in a row from ``start``, mean relative timing error).
+
+    The closing pause of the last cycle may be longer than the template's: an
+    alarm that stops leaves silence, and its cycles were complete all the same.
+    """
     count = 0
     errors: list[float] = []
+    closing_pause = len(template) - 1
     idx = start
     while idx + len(template) <= len(runs):
         cycle_errors: list[float] = []
-        ok = True
-        for (t_state, t_dur), (r_state, r_dur) in zip(template, runs[idx : idx + len(template)]):
+        alarm_stopped = False
+        for position, (t_state, t_dur) in enumerate(template):
+            r_state, r_dur = runs[idx + position]
             if r_state != t_state:
-                ok = False
-                break
+                return count, float(np.mean(errors)) if errors else 1.0
             rel_err = abs(r_dur - t_dur) / t_dur
-            if rel_err > tolerance:
-                ok = False
-                break
-            cycle_errors.append(rel_err)
-        if not ok:
-            break
+            if rel_err <= tolerance:
+                cycle_errors.append(rel_err)
+            elif position == closing_pause and r_dur > t_dur:
+                alarm_stopped = True
+            else:
+                return count, float(np.mean(errors)) if errors else 1.0
         count += 1
         errors.extend(cycle_errors)
+        if alarm_stopped:
+            break
         idx += len(template)
-    mean_err = float(np.mean(errors)) if errors else 1.0
-    return count, mean_err
+    return count, float(np.mean(errors)) if errors else 1.0
 
 
 def _best_match(
@@ -217,8 +236,8 @@ class TemporalAlarmClassifier(AudioClassifier):
         *,
         min_repeats: int = 3,
         min_confidence: float = 0.5,
-        tone_band_low_hz: float = 2800.0,
-        tone_band_high_hz: float = 3500.0,
+        tone_band_low_hz: float = 2700.0,
+        tone_band_high_hz: float = 4000.0,
         frame_seconds: float = 0.02,
         tolerance: float = 0.18,
         hysteresis_hi_ratio: float = 5.0,
@@ -227,6 +246,7 @@ class TemporalAlarmClassifier(AudioClassifier):
         gate_level_count: int = 3,
         min_tone_to_reference_ratio: float = 1.0,
         min_event_seconds: float = 0.12,
+        pulse_groups: PulseGroupConfig = PulseGroupConfig(),
     ) -> None:
         self.min_repeats = max(2, int(min_repeats))
         self.min_confidence = float(np.clip(min_confidence, 0.0, 1.0))
@@ -244,6 +264,7 @@ class TemporalAlarmClassifier(AudioClassifier):
         self.gate_level_count = max(1, int(gate_level_count))
         self.min_tone_to_reference_ratio = max(0.0, float(min_tone_to_reference_ratio))
         self.min_event_seconds = max(0.0, float(min_event_seconds))
+        self.pulse_groups = pulse_groups
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         return self._classify(samples, sample_rate_hz)
@@ -273,16 +294,52 @@ class TemporalAlarmClassifier(AudioClassifier):
             pulse_level_ratio=self.pulse_level_ratio,
             level_count=self.gate_level_count,
         )
-        tone = follow_steady_tone(samples, sample_rate_hz, gate_config)
-        if tone is None:
+        band = band_energy(samples, sample_rate_hz, gate_config)
+        if band is None:
             return ClassificationResult(label="unknown", confidence=0.0, scores={}, features=empty_features)
+        tone = follow_steady_tone(band)
         # A cadence found at any gate level counts; the clearest one is reported.
-        return max(
-            (
-                self._classify_gated_tone(tone, is_on, sample_rate_hz, sample_is_new)
-                for is_on in gate_states(tone, gate_config)
-            ),
-            key=lambda result: (result.confidence, result.features["cycle_count"]),
+        results = [
+            self._classify_gated_tone(tone, is_on, sample_rate_hz, sample_is_new)
+            for is_on in gate_states(tone, gate_config)
+        ]
+        carbon_monoxide_result = self._classify_pulse_groups(band, sample_rate_hz, sample_is_new)
+        if carbon_monoxide_result is not None:
+            results.append(carbon_monoxide_result)
+        return max(results, key=lambda result: (result.confidence, result.features["cycle_count"]))
+
+    def _classify_pulse_groups(
+        self, band: BandEnergy, sample_rate_hz: int, sample_is_new: np.ndarray | None
+    ) -> ClassificationResult | None:
+        def holds_a_new_pulse(group_spans_seconds: list[tuple[float, float]]) -> bool:
+            min_new_samples = 0.5 * self.pulse_groups.pulse_seconds * sample_rate_hz
+            return any(
+                np.count_nonzero(sample_is_new[round(start * sample_rate_hz) : round(end * sample_rate_hz)])
+                >= min_new_samples
+                for start, end in group_spans_seconds
+            )
+
+        alarm = find_pulse_group_alarm(
+            band, self.min_repeats, self.pulse_groups, None if sample_is_new is None else holds_a_new_pulse
+        )
+        if alarm is None:
+            return None
+        # From 0.5 at the weakest accepted match, so the alert rule sees them all.
+        lowest_match = self.pulse_groups.min_group_match
+        confidence = float(np.clip(0.5 + 0.5 * (alarm.group_match - lowest_match) / (1.0 - lowest_match), 0.0, 0.98))
+        if confidence < self.min_confidence:
+            return None
+        return ClassificationResult(
+            label="alarm_t4",
+            confidence=confidence,
+            scores={"alarm_t3": 0.0, "alarm_t4": confidence, "unknown": 1.0 - confidence},
+            features={
+                "cycle_count": float(self.min_repeats),
+                "tone_hz": alarm.tone_hz,
+                "pattern_error": 1.0 - alarm.group_match,
+                "tone_snr": alarm.tone_to_reference_ratio,
+                "cycle_seconds": alarm.period_seconds,
+            },
         )
 
     def _classify_gated_tone(

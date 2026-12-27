@@ -48,6 +48,14 @@ class ToneGateConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class BandEnergy:
+    tone_energy: np.ndarray  # frame x tone bin
+    reference_energy: np.ndarray  # per frame, strongest reference bin
+    tone_hz: np.ndarray  # per tone bin
+    hop_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class FollowedTone:
     tone_energy: np.ndarray  # per frame, in the followed bin
     reference_energy: np.ndarray  # per frame, strongest reference bin
@@ -105,8 +113,8 @@ def _hysteresis_state(envelope: np.ndarray, turn_on_level: float, turn_off_level
     return state
 
 
-def follow_steady_tone(samples: np.ndarray, sample_rate_hz: int, config: ToneGateConfig) -> FollowedTone | None:
-    """Follow the band's clearest pulsing tone; None when shorter than one frame."""
+def band_energy(samples: np.ndarray, sample_rate_hz: int, config: ToneGateConfig) -> BandEnergy | None:
+    """Energy per frame in the tone and reference bins; None when shorter than one frame."""
     frame_len = max(8, int(round(config.frame_seconds * sample_rate_hz)))
     hop_len = max(1, frame_len // 2)
     if samples.size < frame_len:
@@ -116,18 +124,28 @@ def follow_steady_tone(samples: np.ndarray, sample_rate_hz: int, config: ToneGat
     energy = _energy_per_frame_and_bin(
         samples, sample_rate_hz, np.concatenate([tone_hz, reference_hz]), frame_len, hop_len
     )
+    return BandEnergy(
+        tone_energy=energy[:, : tone_hz.size],
+        # The strongest, not the mean: broadband bursts then stay below 1.
+        reference_energy=np.max(energy[:, tone_hz.size :], axis=1),
+        tone_hz=tone_hz,
+        hop_seconds=hop_len / sample_rate_hz,
+    )
+
+
+def follow_steady_tone(band: BandEnergy) -> FollowedTone:
+    """Follow the band's clearest pulsing tone."""
     background_levels, pulse_levels = (
-        np.percentile(energy[:, : tone_hz.size], [_BACKGROUND_PERCENTILE, _PULSE_PERCENTILE], axis=0) + _EPSILON
+        np.percentile(band.tone_energy, [_BACKGROUND_PERCENTILE, _PULSE_PERCENTILE], axis=0) + _EPSILON
     )
     followed_bin = int(np.argmax(pulse_levels / background_levels))
     return FollowedTone(
-        tone_energy=energy[:, followed_bin],
-        # The strongest, not the mean: broadband bursts then stay below 1.
-        reference_energy=np.max(energy[:, tone_hz.size :], axis=1),
+        tone_energy=band.tone_energy[:, followed_bin],
+        reference_energy=band.reference_energy,
         background_level=float(background_levels[followed_bin]),
         pulse_level=float(pulse_levels[followed_bin]),
-        tone_hz=float(tone_hz[followed_bin]),
-        hop_seconds=hop_len / sample_rate_hz,
+        tone_hz=float(band.tone_hz[followed_bin]),
+        hop_seconds=band.hop_seconds,
     )
 
 

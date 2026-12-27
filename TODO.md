@@ -165,7 +165,7 @@ Contract: `docs/localization_solve_contract.md`.
 ### Classification and alerting
 
 - [ ] **Coyotes the drone head misses** — a clip with a strong BirdNET coyote score but no `coyote` label from the drone head is stored as a candidate, but neither labelled nor alerted. Decide from the stored candidates whether the score alone should label.
-- [ ] **CO alarms built to UL 2034 are never detected** — they give four 0.1 s pulses, then 5 s of silence; `T4_TEMPLATE` has 0.5 s pulses and a 1.5 s pause. Three such cycles take 17.4 s of the 21 s scan window, so a new template also needs a longer window or a rule for two cycles. Also not heard: 520 Hz sounders and tones above about 3.55 kHz. Get recordings of real alarms first.
+- [ ] **Alarm sounds that are not detected** — 520 Hz sounders, and carbon monoxide alarms after four minutes, when the pause may grow to 60 s. The detector was tuned on simulated alarms: test it on recordings of real, distant ones.
 - [ ] **Smoke-alarm alert can be masked** — rules check only the composite winner's label, so a higher-confidence BirdNET label in the same window hides `t3t4_alarm` and `temporal_alarm_alert` never fires. Let the rule engine see per-member labels. Low probability, but safety-relevant.
 - [ ] **A second animal first heard during a rule's cooldown never alerts** — the cooldown uses up that rule for it.
 - [ ] **Alerts at shutdown** — alert outputs stop before the last held detections are released, so those alerts are lost.
