@@ -59,6 +59,8 @@ pub(super) struct StopRequests {
     /// A held move wants to be sent as soon as none is open.
     pub is_move_waiting: bool,
     repeats: Option<AbortHandle>,
+    /// Of the Stop that is repeated.
+    pub press_id: Option<String>,
 }
 
 impl StopRequests {
@@ -191,6 +193,7 @@ impl CameraMovements {
             if let Some(repeats_before) = requests.repeats.replace(repeats) {
                 repeats_before.abort();
             }
+            requests.press_id = reason.press_id.clone();
             requests.begin();
         });
         // Before the request: it frees the connection that the request needs.
