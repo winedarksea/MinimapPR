@@ -33,16 +33,22 @@ class RelaySessionHarness(baseUrl: RelayBaseUrl, configuration: RelayTransportCo
 
     fun currentJoinCode(): String = checkNotNull(host.joinCodes.display.value) { "host has no join code" }.displayText
 
-    /** Resolve → open → connect → admission, as the joiner runner will; throws on any entry failure. */
-    suspend fun joinWithCode(typedJoinCode: String): RelayTestJoiner {
+    /** Resolve → open; the caller connects and attaches the listener. */
+    suspend fun openJoinerWithoutListener(typedJoinCode: String): RelayTestJoiner {
         val resolved = opener.resolveJoinCode(typedJoinCode)
         val identity = FieldSessionIdentity.newJoiner(resolved.fieldSessionId)
         val transport = opener.openJoiner(identity.nodeId, resolved, typedJoinCode)
         val joiner = RelayTestJoiner(identity.nodeId, transport, RecordingTransportListener())
         joiners += joiner
-        transport.connect()
-        transport.awaitJoinerAdmission()
-        transport.start(joiner.listener)
+        return joiner
+    }
+
+    /** Resolve → open → connect → admission, as the joiner runner will; throws on any entry failure. */
+    suspend fun joinWithCode(typedJoinCode: String): RelayTestJoiner {
+        val joiner = openJoinerWithoutListener(typedJoinCode)
+        joiner.transport.connect()
+        joiner.transport.awaitJoinerAdmission()
+        joiner.transport.start(joiner.listener)
         return joiner
     }
 

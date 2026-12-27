@@ -39,8 +39,8 @@ class FieldModelStateLabelsTest {
         val member = birdnet(FieldModelFileState.Missing)
         val label = FieldModelStateLabels.stateLabel(member)
         assertEquals(FieldModelStateKind.DOWNLOAD_AVAILABLE, label.kind)
-        assertEquals("Not downloaded (80.3 MB)", label.text)
-        assertEquals("80.3 MB", FieldModelStateLabels.sizeText(member))
+        assertEquals("Not downloaded (80.3\u00A0MB)", label.text)
+        assertEquals("80.3\u00A0MB", FieldModelStateLabels.sizeText(member))
         assertEquals(setOf(FieldModelAction.DOWNLOAD), FieldModelStateLabels.availableActions(member))
     }
 
@@ -68,7 +68,7 @@ class FieldModelStateLabelsTest {
     @Test
     fun queuedDownloadSaysWhatItWaitsFor() {
         val label = FieldModelStateLabels.stateLabel(birdnet(FieldModelFileState.Downloading(0, null, "waiting for Wi-Fi")))
-        assertEquals(FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, "Waiting for Wi-Fi", FieldStatusTone.WARNING), label)
+        assertEquals(FieldModelStateLabel(FieldModelStateKind.WAITING_FOR_NETWORK, "Waiting for Wi\u2011Fi", FieldStatusTone.WARNING), label)
     }
 
     @Test
@@ -89,10 +89,10 @@ class FieldModelStateLabelsTest {
 
     @Test
     fun byteSizesUseDecimalUnits() {
-        assertEquals("512 B", FieldByteSizeText.format(512))
-        assertEquals("139.2 kB", FieldByteSizeText.format(139_214))
-        assertEquals("16.1 MB", FieldByteSizeText.format(16_052_327))
-        assertEquals("1.0 GB", FieldByteSizeText.format(1_000_000_000))
+        assertEquals("512\u00A0B", FieldByteSizeText.format(512))
+        assertEquals("139.2\u00A0kB", FieldByteSizeText.format(139_214))
+        assertEquals("16.1\u00A0MB", FieldByteSizeText.format(16_052_327))
+        assertEquals("1.0\u00A0GB", FieldByteSizeText.format(1_000_000_000))
     }
 
     @Test

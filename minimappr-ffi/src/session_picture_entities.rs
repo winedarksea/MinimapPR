@@ -12,6 +12,54 @@ use minimappr_core::protocol::detection_messages::BirdEntityUpdate;
 use super::FieldEntityState;
 use crate::mesh_device_classification::FieldSpeciesScore;
 
+/// The call an entity's current position was determined for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct EntityPlacement {
+    pub(super) call_id: u64,
+    /// When that call was heard, on the island's reference clock; `None`
+    /// when a later call had already been heard, which is all the update tells.
+    pub(super) heard_reference_sample_index: Option<u64>,
+    pub(super) logged_epoch: Option<u32>,
+}
+
+/// An entity's latest update, and what its position belongs to.
+#[derive(Debug)]
+pub(super) struct PictureEntityEntry {
+    pub(super) update: BirdEntityUpdate,
+    pub(super) logged_epoch: Option<u32>,
+    pub(super) placement: Option<EntityPlacement>,
+}
+
+impl PictureEntityEntry {
+    /// `update` as it follows `previous`. The host advances "last heard" for a
+    /// call it could not locate and logs the old position again, so only a
+    /// position that differs from the previous one belongs to the update's call.
+    /// A move without a call (maintenance) belongs to none this phone can name.
+    pub(super) fn following(previous: Option<&Self>, update: BirdEntityUpdate, logged_epoch: Option<u32>) -> Self {
+        let placement = update.position_east_north_up_m.and_then(|position| match previous {
+            Some(previous) if previous.update.position_east_north_up_m == Some(position) => previous.placement,
+            // The host names the update's own call last, after calls it re-attributed.
+            _ if update.just_sang => {
+                update.attributed_call_sources.last().map(|source| Self::placed_by(source.call_id, previous, &update, logged_epoch))
+            }
+            _ => None,
+        });
+        Self { update, logged_epoch, placement }
+    }
+
+    /// The update's "last heard" is its call's time only if the call advanced it
+    /// (or is a further source of the call that did).
+    fn placed_by(call_id: u64, previous: Option<&Self>, update: &BirdEntityUpdate, logged_epoch: Option<u32>) -> EntityPlacement {
+        let same_call = previous.and_then(|previous| previous.placement).filter(|placement| placement.call_id == call_id);
+        let advanced = previous.is_none_or(|previous| update.last_heard_reference_sample_index > previous.update.last_heard_reference_sample_index);
+        same_call.unwrap_or(EntityPlacement {
+            call_id,
+            heard_reference_sample_index: advanced.then_some(update.last_heard_reference_sample_index),
+            logged_epoch,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FieldPictureEntity {
     pub bird_entity_id: u64,
@@ -41,6 +89,13 @@ pub struct FieldPictureEntity {
     /// "pinpointed" gate should compare with a 1σ limit.
     #[uniffi(default = None)]
     pub relative_horizontal_sigma_m: Option<f64>,
+    /// The call the position was determined for, which can be older than the
+    /// entity's last call. `None`: not known; never assume it is the latest.
+    #[uniffi(default = None)]
+    pub position_call_id: Option<u64>,
+    /// When that call was heard, on the session clock; `None` when unknown.
+    #[uniffi(default = None)]
+    pub position_session_time_ns: Option<i64>,
 }
 
 /// The contour is the only covariance the log carries for an entity, so the

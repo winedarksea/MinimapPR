@@ -87,19 +87,17 @@ internal fun FieldSessionPicture.geometryState(configuration: LiveStatusConfigur
 
 /**
  * The newest call (latest onset; `calls` is in first-heard order, and only
- * without any onset time does that order decide) and its result from its own
- * fields: located when an entity it fed is pinpointed, a direction when it
- * has a couple bearing or fed a direction-known entity, otherwise heard
- * only. The entity state is the entity's current one (the picture has no
- * per-call fix), so it counts only for a localizable call: a call too weak
- * to localize that re-heard a pinpointed bird is heard only. A localizable
- * call re-hearing a pinpointed bird still reads as located.
+ * without any onset time does that order decide) and its own result: located
+ * when this call pinpointed a bird, a direction when it has a couple bearing
+ * or gave a bird its direction, otherwise heard only. A bird keeps the state
+ * an earlier call gave it, so that state alone says nothing about this call.
  */
 internal fun FieldSessionPicture.lastCall(): LiveLastCall? {
     val call = calls.filter { it.onsetSessionTimeNs != null }.maxByOrNull { it.onsetSessionTimeNs ?: Long.MIN_VALUE }
         ?: calls.lastOrNull()
         ?: return null
-    val entityStates = if (call.localizable) call.entityIds().mapNotNull { id -> entities.firstOrNull { it.birdEntityId == id }?.state } else emptyList()
+    val birdIds = call.entityIds()
+    val entityStates = entities.filter { it.birdEntityId in birdIds && it.positionCallId == call.callId }.map { it.state }
     val result = when {
         FieldEntityState.PINPOINTED in entityStates -> LiveLastCallResult.LOCATED
         call.coupleBearingCallId != null || FieldEntityState.DIRECTION_KNOWN in entityStates -> LiveLastCallResult.DIRECTION_ONLY

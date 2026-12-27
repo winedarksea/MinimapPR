@@ -1,5 +1,9 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.classify.FieldRegionalMark
+import com.minimappr.field.ui.NO_BREAK_SPACE
+import com.minimappr.field.ui.WI_FI
+
 import kotlin.math.roundToLong
 
 private const val SECONDS_PER_MINUTE = 60.0
@@ -17,28 +21,64 @@ private const val ONE_DECIMAL = 10.0
 object LiveUserFacingText {
     // Header
     const val STOP = "Stop"
+    const val STOP_QUESTION_TITLE = "Stop for everyone?"
+    const val STOP_FOR_EVERYONE = "Stop"
+    const val KEEP_LISTENING = "Keep listening"
+    fun stopQuestion(connectedPhoneCount: Int): String = when (connectedPhoneCount) {
+        1 -> "This phone hosts the session. If you stop, the other phone loses its connection to it."
+        else -> "This phone hosts the session. If you stop, the $connectedPhoneCount other phones lose their connection to it."
+    }
     const val SETTINGS = "Settings"
-    const val LISTENING_SOLO_TITLE = "Listening solo"
+    const val SOLO = "Solo"
+    const val INVITE = "Invite"
+    const val HIDE_INVITE = "Hide invite"
+
+    /** The run failed: whatever the title said before, no sound is coming in. */
+    const val NOT_LISTENING = "Not listening"
+
+    /** Connected to this phone right now, this phone not included. */
+    fun phonesConnected(connectedPeerCount: Int): String = when (connectedPeerCount) {
+        0 -> "No phones connected"
+        1 -> "1 phone connected"
+        else -> "$connectedPeerCount phones connected"
+    }
     const val STARTING_TITLE = "Starting…"
     const val HOSTING_ROLE = "Hosting"
     const val JOINING_ROLE = "Joining"
-    const val WIFI_TRANSPORT = "Wi-Fi"
+    const val WIFI_TRANSPORT = WI_FI
     const val CELLULAR_TRANSPORT = "Cellular"
-    const val TRANSPORT_SEPARATOR = " · "
+    const val TRANSPORT_SEPARATOR = "${NO_BREAK_SPACE}· "
     const val THIS_PHONE = "this phone"
     fun joinedRole(hostName: String) = "Joined $hostName"
     fun phoneSynced(name: String) = "$name synced"
     fun phoneNotSynced(name: String) = "$name not synced yet"
 
+    // Headline
+    const val NO_SOUND_NAMED_YET = "No sound named yet."
+
     // Species cards
+    const val EITHER_SIDE_SUFFIX = ", either side"
+    fun lastPlaced(age: String?, where: String) = "last placed${if (age == null) ", time unknown" else " $age"}, $where"
+    fun morePlaces(count: Int) = if (count == 1) "and 1 more place" else "and $count more places"
+    const val DETAIL_SHOWN = "Details shown"
+    const val DETAIL_HIDDEN = "Details hidden"
+    fun score(text: String) = "Score $text"
     const val UNUSUAL_HERE = "Unusual here: check before trusting"
-    const val UNIDENTIFIED_BIRD = "Unidentified bird"
+    const val UNCERTAIN_HERE = "Uncertain: low score, and rare here at this time of year"
+    /** Also for a located one: nobody knows that it is a bird. */
     const val UNIDENTIFIED_SOUND = "Unidentified sound"
     const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
+    const val UNCERTAIN_NOTIFICATION_SUFFIX = " (uncertain)"
+    /** The reasons go in the notification's text: its title is cut off first. */
+    const val UNCERTAIN_NOTIFICATION_REASONS = "low score, and rare here now"
     fun bestAndLastConfidence(best: String, last: String) = "$best best · $last last"
+
+    /** In place of an age when the call cannot be placed on the session clock. */
+    const val RECEIVED_TIME_UNKNOWN = "received, time unknown"
 
     // Status line
     const val LISTENING = "Listening"
+    const val ONE_PHONE_CANNOT_LOCATE = "One phone names sounds but can't tell where they are. Two show directions, three can locate."
     const val STARTING_SESSION = "Starting session…"
     const val TWO_PHONES_PLACED = "2 phones placed — showing directions. Add a third to locate sounds."
     const val WAITING_FOR_PHONES = "Listening. Waiting for phones to join."
@@ -56,9 +96,9 @@ object LiveUserFacingText {
     fun clocksNotSynced(phoneNames: List<String>) = "Clock not synced: ${phoneNames.joinToString(", ")}"
     fun clockSigma(sigmaSeconds: Double, microsecondDisplayBelowSeconds: Double): String =
         if (sigmaSeconds < microsecondDisplayBelowSeconds) {
-            "${(sigmaSeconds * MICROSECONDS_PER_SECOND).roundToLong()} µs"
+            "${(sigmaSeconds * MICROSECONDS_PER_SECOND).roundToLong()}${NO_BREAK_SPACE}µs"
         } else {
-            "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL} ms"
+            "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL}${NO_BREAK_SPACE}ms"
         }
     const val LAYOUT_NOT_RANGED = "Phone layout not ranged yet"
     const val THIS_PHONE_NOT_PLACED = "This phone is not placed yet: waiting for a chirp round"
@@ -75,9 +115,9 @@ object LiveUserFacingText {
     /** "just now", "12 s ago", "3 min ago", "2 h ago"; a negative age (clock just behind) reads "just now". */
     fun age(ageSeconds: Double): String = when {
         ageSeconds < 1.0 -> "just now"
-        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()} s ago"
-        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
-        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
+        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()}${NO_BREAK_SPACE}s ago"
+        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()}${NO_BREAK_SPACE}min ago"
+        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()}${NO_BREAK_SPACE}h ago"
     }
 
     // Problem chips
@@ -91,18 +131,26 @@ object LiveUserFacingText {
     fun sessionStopped(reason: String) = "Stopped: $reason"
 
     // Scene hints
-    const val MIRRORED_DIRECTION_HINT = "Each direction is drawn twice: two phones can't tell which side of their line a sound is on."
-    const val LAYOUT_NOT_COMPASS_ALIGNED_HINT = "Phone layout from chirp ranging; not aligned to north."
-    const val HEARD_NEARBY_HINT = "Sounds show as rings around the phone that heard them."
+    const val MIRRORED_DIRECTION_HINT = "A direction from two phones is drawn on both sides: they can't tell which side of their line a sound is on."
+    const val HEARD_NEARBY_HINT = "Rings mark phones that heard a sound with no direction."
+    const val HEARD_AGAIN_WITHOUT_POSITION_HINT = "A sound heard again without a new position stays where it was last placed."
+    const val RELATIVE_TO_PHONES = "Relative to phones"
+    const val RELATIVE_TO_PHONES_SUPPORTING = "Not a compass map: up is not north."
+
+    // Session details
+    const val SESSION_DETAILS_HEADER = "Session details"
+    const val PHONES_SEEN = "Phones seen this session:"
 
     // Species list
     const val DRONES_HEADER = "Drones"
     const val GUNSHOTS_EXPLOSIONS_HEADER = "Gunshots and explosions (experimental)"
-    const val BIRDS_HEADER = "Birds"
-    const val BIRDS_SUPPORTING = "Tap one to find it above"
-    const val NOTHING_HEARD_YET = "Nothing heard yet."
+    const val RECENT_CALLS_HEADER = "Recent calls"
+    const val RECENT_CALLS_SUPPORTING = "By species. Tap one for its details."
     const val SHOW = "Show"
     const val HIDE = "Hide"
+    /** [totalCount] is every row the picture still holds, not only the ones the cap hides. */
+    fun showAllRecent(totalCount: Int) = "Show all recent ($totalCount)"
+    const val SHOW_FEWER = "Show fewer"
     fun otherSoundsHeader(count: Int) = "Other sounds ($count)"
 
     // Invite card
@@ -111,8 +159,15 @@ object LiveUserFacingText {
     const val NEW_CODE = "New code"
     const val CODE_EXPIRED = "Code expired"
     const val WIFI_JOIN_ADDRESSES_INTRO = "If it doesn't appear, they can open Join → Advanced → Enter address and type:"
-    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this Wi-Fi will see '$sessionName' under Join."
+    fun wifiSessionVisibleUnderJoin(sessionName: String) = "Others on this $WI_FI will see '$sessionName' under Join."
     fun codeExpiresIn(minutes: Long, paddedSeconds: String) = "Expires in $minutes:$paddedSeconds"
     fun wrongAttempts(failedAttempts: Int, maximumFailedAttempts: Int) =
         "$failedAttempts of $maximumFailedAttempts wrong ${if (maximumFailedAttempts == 1) "attempt" else "attempts"}"
+}
+
+/** A mark in words, the same on every screen; null when there is nothing to say. */
+fun FieldRegionalMark.text(): String? = when (this) {
+    FieldRegionalMark.NONE -> null
+    FieldRegionalMark.UNUSUAL -> LiveUserFacingText.UNUSUAL_HERE
+    FieldRegionalMark.UNCERTAIN -> LiveUserFacingText.UNCERTAIN_HERE
 }

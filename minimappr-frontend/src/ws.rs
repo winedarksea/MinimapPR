@@ -1,8 +1,8 @@
-use crate::api::{list_overlays, upsert_transcript_line};
-use crate::map::bindings::{pulse_track_marker, trigger_node_omni_ripple};
+use crate::api::{refresh_nodes, refresh_overlays, upsert_transcript_line};
+use crate::map::bindings::{pulse_node_heard_only_chip, pulse_track_marker};
 use crate::state::track_live_merge::{apply_live_track_update, apply_track_removed};
-use crate::state::{AppState, LiveEvent, NodeStatus, WsStatus, MAX_FEED_LEN};
-use gloo_net::http::Request;
+use crate::state::alert_feed::show_live_alert;
+use crate::state::{upsert_newest, AppState, LiveEvent, WsStatus};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -75,39 +75,18 @@ fn handle_message(state: &AppState, text: &str) {
                     pulse_track_marker(track_id);
                 }
             }
-            // Spatial-only map in entity mode: no omni ripple on a node.
+            // In entity mode the tray lists these; the node has no chip.
             if det.spatial_display_mode() == "node_only" && !state.bird_entities_enabled.get_untracked() {
                 if let Some(node_id) = det.node_id.as_deref() {
-                    let node_geo = state.nodes.with(|nodes| {
-                        nodes
-                            .iter()
-                            .find(|node| node.node_id == node_id)
-                            .and_then(|node| node.position_geo.clone())
-                    });
-                    if let Some(geo) = node_geo {
-                        trigger_node_omni_ripple(
-                            node_id,
-                            geo.lat,
-                            geo.lon,
-                            det.label.as_deref().unwrap_or("omni detection"),
-                        );
-                    }
+                    pulse_node_heard_only_chip(node_id);
                 }
             }
-            state.detections.update(|d| {
-                d.push_front(det);
-                while d.len() > MAX_FEED_LEN {
-                    d.pop_back();
-                }
-            });
+            state
+                .detections
+                .update(|feed| upsert_newest(feed, det, |detection| &detection.event_id));
         }
         LiveEvent::Alert(alert) => {
-            state.alerts.update(|a| {
-                a.push_front(alert);
-                while a.len() > MAX_FEED_LEN {
-                    a.pop_back();
-                }
-            });
+            state.alerts.update(|feed| show_live_alert(feed, alert));
         }
         LiveEvent::TrackUpdate(track) => {
             let now_ms = js_sys::Date::now();
@@ -139,27 +118,9 @@ fn handle_message(state: &AppState, text: &str) {
             }
         }
         LiveEvent::NodeUpdated(update) => {
-            let nodes_signal = state.nodes;
-            spawn_local(async move {
-                match Request::get("/api/v1/nodes?limit=64").send().await {
-                    Ok(resp) if resp.ok() => match resp.json::<Vec<NodeStatus>>().await {
-                        Ok(nodes) => nodes_signal.set(nodes),
-                        Err(error) => log::warn!(
-                            "node refresh parse failed after websocket update for {}: {error}",
-                            update.node_id
-                        ),
-                    },
-                    Ok(resp) => log::warn!(
-                        "node refresh failed after websocket update for {}: HTTP {}",
-                        update.node_id,
-                        resp.status()
-                    ),
-                    Err(error) => log::warn!(
-                        "node refresh failed after websocket update for {}: {error}",
-                        update.node_id
-                    ),
-                }
-            });
+            log::debug!("node {} changed", update.node_id);
+            let state = state.clone();
+            spawn_local(async move { refresh_nodes(&state).await });
         }
         LiveEvent::RecordingStatus { session } => {
             if session.status.is_active() {
@@ -172,15 +133,8 @@ fn handle_message(state: &AppState, text: &str) {
             }
         }
         LiveEvent::OverlayUpdated { .. } => {
-            let overlays = state.overlays;
-            spawn_local(async move {
-                match list_overlays().await {
-                    Ok(items) => overlays.set(items),
-                    Err(error) => {
-                        log::warn!("overlay refresh failed after websocket update: {error}")
-                    }
-                }
-            });
+            let state = state.clone();
+            spawn_local(async move { refresh_overlays(&state).await });
         }
         LiveEvent::Transcript { transcript } => {
             upsert_transcript_line(
@@ -223,7 +177,6 @@ pub fn start_ws(state: AppState) {
     spawn_local(async move {
         let mut backoff_ms = 1_000u32;
         loop {
-            state.ws_status.set(WsStatus::Reconnecting);
             let ws = connect(state.clone());
 
             // Poll until closed
@@ -259,6 +212,7 @@ pub fn start_ws(state: AppState) {
             let _ = ws.close();
 
             TimeoutFuture::new(backoff_ms).await;
+            state.ws_status.set(WsStatus::Reconnecting);
             backoff_ms = (backoff_ms * 2).min(30_000);
         }
     });

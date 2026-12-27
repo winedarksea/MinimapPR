@@ -1,44 +1,31 @@
-use crate::api::{get_rules, put_rules, RuleAction, RuleCondition, RuleModel};
-use crate::components::form_row::FormRow;
+use crate::api::{get_rules, put_rules, readable_refusal, RuleCondition, RuleModel, RulesConfigResponse};
+use crate::components::draft::{not_saved, Draft};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 mod action_suggestions;
 mod candidate_score;
 mod localization_choice;
-use action_suggestions::{
-    CameraActionHint, RuleActionSuggestions, ACTION_TYPE_LIST_ID, DESTINATION_LIST_ID,
-};
-use candidate_score::{candidate_score_error, names_coyotes, MinCandidateScoreField};
-use localization_choice::LocalizationChoiceField;
+mod rule_editor;
+mod rule_rows;
+use action_suggestions::RuleActionSuggestions;
+use candidate_score::{candidate_score_error, names_coyotes};
+use rule_editor::RuleEditor;
+use rule_rows::{rows_of, rules_to_send, RuleRow};
 
-fn parse_csv(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(ToString::to_string)
-        .collect()
-}
-
-fn join_csv(values: &[String]) -> String {
-    values.join(", ")
-}
+/// What a new rule starts with; shown in its form.
+const NEW_RULE_MIN_CONFIDENCE: f64 = 0.5;
 
 fn pretty_rules_payload(rules: &[RuleModel]) -> String {
     serde_json::to_string_pretty(&serde_json::json!({ "rules": rules }))
         .unwrap_or_else(|_| "{\"rules\":[]}".to_string())
 }
 
-fn pretty_payload(payload: &serde_json::Value) -> String {
-    serde_json::to_string_pretty(payload).unwrap_or_else(|_| "{}".to_string())
-}
-
-fn next_rule_id(existing_rules: &[RuleModel]) -> String {
-    let mut index = existing_rules.len() + 1;
+fn next_rule_id(existing_ids: &[String]) -> String {
+    let mut index = existing_ids.len() + 1;
     loop {
         let candidate = format!("rule_{index}");
-        if !existing_rules.iter().any(|rule| rule.id == candidate) {
+        if !existing_ids.contains(&candidate) {
             return candidate;
         }
         index += 1;
@@ -123,14 +110,19 @@ fn validate_and_normalize_rules(input_rules: &[RuleModel]) -> Result<Vec<RuleMod
 
 #[component]
 pub fn RulesView() -> impl IntoView {
-    let rules = RwSignal::new(Vec::<RuleModel>::new());
-    let source = RwSignal::new("loading".to_string());
-    let path = RwSignal::new(String::new());
-    let raw_payload = RwSignal::new("{\"rules\":[]}".to_string());
-    let loading = RwSignal::new(true);
+    // `None` until the rules were loaded: saving an empty list would delete them all.
+    let stored: RwSignal<Option<RulesConfigResponse>> = RwSignal::new(None);
+    let rows: RwSignal<Vec<RuleRow>> = RwSignal::new(Vec::new());
+    let raw_json: Draft<String> = Draft::of(Signal::derive(move || {
+        stored.with(|stored| stored.as_ref().map(|stored| pretty_rules_payload(&stored.rules)).unwrap_or_default())
+    }));
+    let is_loaded = Memo::new(move |_| stored.with(Option::is_some));
+    let loading = RwSignal::new(false);
     let saving = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
     let notice: RwSignal<Option<String>> = RwSignal::new(None);
+    let is_busy = move || loading.get() || saving.get();
+    let is_locked = move || is_busy() || !is_loaded.get();
 
     let load_rules = move || {
         loading.set(true);
@@ -139,87 +131,91 @@ pub fn RulesView() -> impl IntoView {
         spawn_local(async move {
             match get_rules().await {
                 Ok(response) => {
-                    raw_payload.set(pretty_rules_payload(&response.rules));
-                    path.set(response.path);
-                    source.set(response.source);
-                    rules.set(response.rules);
+                    if stored.is_disposed() {
+                        return; // The page was left.
+                    }
+                    rows.set(rows_of(response.rules.clone()));
+                    stored.set(Some(response));
                 }
-                Err(message) => error.set(Some(message)),
+                Err(reason) => {
+                    let problem = format!("Could not load the rules: {}", readable_refusal(&reason));
+                    let _ = error.try_set(Some(problem));
+                }
             }
-            loading.set(false);
+            let _ = loading.try_set(false);
         });
     };
-
     load_rules();
+
+    // `show_answer` decides what of the form the server's answer replaces.
+    let send = move |rules: Vec<RuleModel>, done: &'static str, show_answer: Box<dyn FnOnce(&RulesConfigResponse)>| {
+        saving.set(true);
+        spawn_local(async move {
+            match put_rules(rules).await {
+                Ok(response) => {
+                    if stored.is_disposed() {
+                        return;
+                    }
+                    show_answer(&response);
+                    stored.set(Some(response));
+                    notice.set(Some(done.to_string()));
+                }
+                Err(reason) => {
+                    let _ = error.try_set(Some(not_saved(&[readable_refusal(&reason)])));
+                }
+            }
+            let _ = saving.try_set(false);
+        });
+    };
 
     let save_structured = move |_| {
         error.set(None);
         notice.set(None);
-        let next_rules = match rules.with(|items| validate_and_normalize_rules(items)) {
-            Ok(items) => items,
-            Err(message) => {
-                error.set(Some(message));
-                return;
-            }
+        let typed = match rules_to_send(&rows.get_untracked()) {
+            Ok(typed) => typed,
+            Err(problem) => return error.set(Some(problem)),
         };
-        saving.set(true);
-        spawn_local(async move {
-            match put_rules(next_rules).await {
-                Ok(response) => {
-                    raw_payload.set(pretty_rules_payload(&response.rules));
-                    path.set(response.path);
-                    source.set(response.source);
-                    rules.set(response.rules);
-                    notice.set(Some("Rules saved".to_string()));
+        match validate_and_normalize_rules(&typed) {
+            Ok(rules) => send(rules, "Rules saved", Box::new(move |response| {
+                // Typing that went on during the save stays.
+                if rules_to_send(&rows.get_untracked()).as_ref() == Ok(&typed) {
+                    rows.set(rows_of(response.rules.clone()));
                 }
-                Err(message) => error.set(Some(message)),
-            }
-            saving.set(false);
-        });
+            })),
+            Err(problem) => error.set(Some(not_saved(&[problem]))),
+        }
     };
 
     let save_raw = move |_| {
         error.set(None);
         notice.set(None);
-        let next_rules = match parse_raw_rules_config(&raw_payload.get_untracked()) {
-            Ok(items) => items,
-            Err(message) => {
-                error.set(Some(message));
-                return;
-            }
-        };
-        saving.set(true);
-        spawn_local(async move {
-            match put_rules(next_rules).await {
-                Ok(response) => {
-                    raw_payload.set(pretty_rules_payload(&response.rules));
-                    path.set(response.path);
-                    source.set(response.source);
-                    rules.set(response.rules);
-                    notice.set(Some("Rules saved from raw JSON".to_string()));
-                }
-                Err(message) => error.set(Some(message)),
-            }
-            saving.set(false);
-        });
+        let typed = raw_json.get_untracked();
+        match parse_raw_rules_config(&typed) {
+            Ok(rules) => send(rules, "Rules saved from raw JSON", Box::new(move |response| {
+                raw_json.saved(&typed);
+                rows.set(rows_of(response.rules.clone()));
+            })),
+            Err(problem) => error.set(Some(not_saved(&[problem]))),
+        }
     };
 
     let add_rule = move |_| {
-        rules.update(|items| {
-            let mut rule = RuleModel {
-                id: next_rule_id(items),
+        rows.update(|rows| {
+            let ids: Vec<String> = rows.iter().map(|row| row.rule.with_untracked(|rule| rule.id.clone())).collect();
+            rows.push(RuleRow::new(RuleModel {
+                id: next_rule_id(&ids),
+                when: RuleCondition { min_confidence: Some(NEW_RULE_MIN_CONFIDENCE), ..RuleCondition::default() },
                 ..RuleModel::default()
-            };
-            rule.when = RuleCondition {
-                min_confidence: Some(0.5),
-                ..RuleCondition::default()
-            };
-            items.push(rule);
+            }));
         });
     };
 
     let refresh_raw_from_form = move |_| {
-        raw_payload.set(rules.with(|items| pretty_rules_payload(items)));
+        error.set(None);
+        match rules_to_send(&rows.get_untracked()) {
+            Ok(rules) => raw_json.change(pretty_rules_payload(&rules)),
+            Err(problem) => error.set(Some(problem)),
+        }
     };
 
     view! {
@@ -232,441 +228,60 @@ pub fn RulesView() -> impl IntoView {
                         "Configure detection and track automation without touching the audio path."
                     </p>
                 </div>
-                <div class="rules-meta">
-                    <span class="tone-badge neutral">{move || source.get()}</span>
-                    <span class="muted rules-path">{move || path.get()}</span>
-                </div>
+                {move || stored.get().map(|stored| view! {
+                    <div class="rules-meta">
+                        <span class="tone-badge neutral">{stored.source}</span>
+                        <span class="muted rules-path">{stored.path}</span>
+                    </div>
+                })}
             </div>
 
             <div class="pipeline-save-row rules-toolbar">
-                <button class="btn-primary" disabled=move || loading.get() || saving.get() on:click=save_structured>
+                <button class="btn-primary" disabled=is_locked on:click=save_structured>
                     {move || if saving.get() { "Saving..." } else { "Save rules" }}
                 </button>
-                <button class="btn-sm" disabled=move || loading.get() || saving.get() on:click=add_rule>
-                    "+ Add rule"
-                </button>
-                <button class="btn-sm" disabled=move || loading.get() || saving.get() on:click=move |_| load_rules()>
-                    "Reload"
-                </button>
-                {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
+                <button class="btn-sm" disabled=is_locked on:click=add_rule>"+ Add rule"</button>
+                <button class="btn-sm" disabled=is_busy on:click=move |_| load_rules()>"Reload"</button>
+                {move || error.get().map(|message| view! { <span class="daily-error" role="alert">{message}</span> })}
                 {move || notice.get().map(|message| view! { <span class="tone-badge ok">{message}</span> })}
             </div>
 
-            {move || if loading.get() {
-                view! { <div class="empty-state"><p>"Loading rules..."</p></div> }.into_any()
-            } else if rules.get().is_empty() {
-                view! { <div class="empty-state"><p>"No rules configured."</p></div> }.into_any()
-            } else {
-                view! {
-                    <div class="rules-grid">
-                        {move || rules.get().into_iter().enumerate().map(|(index, _rule)| {
-                            view! { <RuleEditor rules=rules index=index /> }
-                        }).collect_view()}
-                    </div>
-                }.into_any()
-            }}
+            {move || (!is_loaded.get() && loading.get()).then(|| view! {
+                <div class="empty-state"><p>"Loading rules..."</p></div>
+            })}
+            {move || (is_loaded.get() && rows.with(Vec::is_empty)).then(|| view! {
+                <div class="empty-state"><p>"No rules configured."</p></div>
+            })}
+            <div class="rules-grid">
+                <For each=move || rows.get() key=|row| row.key let:row>
+                    <RuleEditor
+                        row=row
+                        on_remove=Callback::new(move |()| rows.update(|rows| rows.retain(|other| other.key != row.key)))
+                    />
+                </For>
+            </div>
 
             <details class="diag-card rules-raw-panel">
                 <summary>"Raw JSON"</summary>
                 <textarea
                     class="settings-field-textarea rules-json-editor"
                     spellcheck="false"
-                    prop:value=move || raw_payload.get()
-                    on:input=move |event| raw_payload.set(event_target_value(&event))
+                    aria-label="Rules as raw JSON"
+                    prop:value=move || raw_json.get()
+                    on:input=move |event| raw_json.change(event_target_value(&event))
                 />
                 <div class="pipeline-save-row">
-                    <button class="btn-sm" disabled=move || saving.get() on:click=refresh_raw_from_form>
-                        "Refresh from form"
-                    </button>
-                    <button class="btn-primary" disabled=move || saving.get() on:click=save_raw>
-                        "Save raw JSON"
-                    </button>
+                    <button class="btn-sm" disabled=is_locked on:click=refresh_raw_from_form>"Refresh from form"</button>
+                    <button class="btn-primary" disabled=is_locked on:click=save_raw>"Save raw JSON"</button>
                 </div>
             </details>
         </div>
     }
 }
 
-#[component]
-fn RuleEditor(rules: RwSignal<Vec<RuleModel>>, index: usize) -> impl IntoView {
-    let remove_rule = move |_| {
-        rules.update(|items| {
-            if index < items.len() {
-                items.remove(index);
-            }
-        });
-    };
-    let add_action = move |_| {
-        rules.update(|items| {
-            if let Some(rule) = items.get_mut(index) {
-                rule.actions.push(RuleAction::default());
-            }
-        });
-    };
-
-    view! {
-        <section class="diag-card rule-card">
-            <div class="rule-card-header">
-                <label class="rule-enabled-toggle">
-                    <input
-                        type="checkbox"
-                        prop:checked=move || {
-                            rules.with(|items| items.get(index).map(|rule| rule.enabled).unwrap_or(false))
-                        }
-                        on:change=move |event| {
-                            let checked = event_target_checked(&event);
-                            rules.update(|items| {
-                                if let Some(rule) = items.get_mut(index) {
-                                    rule.enabled = checked;
-                                }
-                            });
-                        }
-                    />
-                    <span>{move || if rules.with(|items| items.get(index).map(|rule| rule.enabled).unwrap_or(false)) { "Enabled" } else { "Disabled" }}</span>
-                </label>
-                <button class="btn-sm btn-sm--danger" on:click=remove_rule>"Remove"</button>
-            </div>
-
-            <div class="settings-field-rows">
-                <FormRow label="Rule ID">
-                    <input
-                        type="text"
-                        class="settings-field-input"
-                        prop:value=move || rules.with(|items| items.get(index).map(|rule| rule.id.clone()).unwrap_or_default())
-                        on:input=move |event| {
-                            let value = event_target_value(&event);
-                            rules.update(|items| {
-                                if let Some(rule) = items.get_mut(index) {
-                                    rule.id = value;
-                                }
-                            });
-                        }
-                    />
-                </FormRow>
-                <FormRow label="Scope">
-                    <select
-                        class="settings-field-input"
-                        on:change=move |event| {
-                            let value = event_target_value(&event);
-                            rules.update(|items| {
-                                if let Some(rule) = items.get_mut(index) {
-                                    rule.scope = value;
-                                }
-                            });
-                        }
-                    >
-                        <option
-                            value="detection"
-                            selected=move || rules.with(|items| items.get(index).map(|rule| rule.scope == "detection").unwrap_or(true))
-                        >
-                            "Detection"
-                        </option>
-                        <option
-                            value="track"
-                            selected=move || rules.with(|items| items.get(index).map(|rule| rule.scope == "track").unwrap_or(false))
-                        >
-                            "Track"
-                        </option>
-                        <option
-                            value="transcript"
-                            selected=move || rules.with(|items| items.get(index).map(|rule| rule.scope == "transcript").unwrap_or(false))
-                        >
-                            "Transcript"
-                        </option>
-                    </select>
-                </FormRow>
-                <FormRow label="Cooldown seconds">
-                    <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        class="settings-field-input"
-                        prop:value=move || rules.with(|items| {
-                            items
-                                .get(index)
-                                .map(|rule| rule.cooldown_seconds.to_string())
-                                .unwrap_or_else(|| "0".to_string())
-                        })
-                        on:input=move |event| {
-                            let parsed = event_target_value(&event).parse::<f64>().unwrap_or(0.0).max(0.0);
-                            rules.update(|items| {
-                                if let Some(rule) = items.get_mut(index) {
-                                    rule.cooldown_seconds = parsed;
-                                }
-                            });
-                        }
-                    />
-                </FormRow>
-                <FormRow label="Minimum confidence">
-                    <input
-                        type="number"
-                        min="0"
-                        max="1"
-                        step="0.01"
-                        class="settings-field-input"
-                        prop:value=move || rules.with(|items| {
-                            items
-                                .get(index)
-                                .and_then(|rule| rule.when.min_confidence)
-                                .map(|value| value.to_string())
-                                .unwrap_or_default()
-                        })
-                        on:input=move |event| {
-                            let value = event_target_value(&event);
-                            let parsed = if value.trim().is_empty() {
-                                None
-                            } else {
-                                value.parse::<f64>().ok()
-                            };
-                            rules.update(|items| {
-                                if let Some(rule) = items.get_mut(index) {
-                                    rule.when.min_confidence = parsed;
-                                }
-                            });
-                        }
-                    />
-                </FormRow>
-                <MinCandidateScoreField rules=rules index=index />
-            </div>
-
-            <div class="rules-section-label">"Match criteria"</div>
-            <div class="compact-form-grid rules-condition-grid">
-                <CsvField rules=rules index=index field="label_categories" label="Label categories" />
-                <CsvField rules=rules index=index field="labels" label="Labels" />
-                <LocalizationChoiceField rules=rules index=index />
-                <CsvField rules=rules index=index field="zone_ids" label="Zone IDs" />
-                <CsvField rules=rules index=index field="track_statuses" label="Track statuses" />
-                <CsvField rules=rules index=index field="source_types" label="Source types" />
-                <CsvField rules=rules index=index field="transcript_contains" label="Transcript contains" />
-            </div>
-
-            <div class="rules-section-row">
-                <div class="rules-section-label">"Actions"</div>
-                <button class="btn-sm" on:click=add_action>"+ Add action"</button>
-            </div>
-            <div class="rules-actions">
-                {move || {
-                    rules
-                        .with(|items| items.get(index).map(|rule| rule.actions.len()).unwrap_or(0))
-                        .checked_sub(0)
-                        .map(|action_count| {
-                            (0..action_count)
-                                .map(|action_index| view! {
-                                    <ActionEditor rules=rules index=index action_index=action_index />
-                                })
-                                .collect_view()
-                        })
-                }}
-            </div>
-        </section>
-    }
-}
-
-#[component]
-fn CsvField(
-    rules: RwSignal<Vec<RuleModel>>,
-    index: usize,
-    field: &'static str,
-    label: &'static str,
-) -> impl IntoView {
-    let read_value = move || {
-        rules.with(|items| {
-            let Some(rule) = items.get(index) else {
-                return String::new();
-            };
-            match field {
-                "label_categories" => join_csv(&rule.when.label_categories),
-                "labels" => join_csv(&rule.when.labels),
-                "zone_ids" => join_csv(&rule.when.zone_ids),
-                "track_statuses" => join_csv(&rule.when.track_statuses),
-                "source_types" => join_csv(&rule.when.source_types),
-                "transcript_contains" => join_csv(&rule.when.transcript_contains),
-                _ => String::new(),
-            }
-        })
-    };
-    let write_value = move |value: String| {
-        let parsed = parse_csv(&value);
-        rules.update(|items| {
-            if let Some(rule) = items.get_mut(index) {
-                match field {
-                    "label_categories" => rule.when.label_categories = parsed,
-                    "labels" => rule.when.labels = parsed,
-                    "zone_ids" => rule.when.zone_ids = parsed,
-                    "track_statuses" => rule.when.track_statuses = parsed,
-                    "source_types" => rule.when.source_types = parsed,
-                    "transcript_contains" => rule.when.transcript_contains = parsed,
-                    _ => {}
-                }
-            }
-        });
-    };
-
-    view! {
-        <label>{label}
-            <input
-                type="text"
-                class="settings-field-input"
-                prop:value=read_value
-                placeholder="comma-separated"
-                on:input=move |event| write_value(event_target_value(&event))
-            />
-        </label>
-    }
-}
-
-#[component]
-fn ActionEditor(
-    rules: RwSignal<Vec<RuleModel>>,
-    index: usize,
-    action_index: usize,
-) -> impl IntoView {
-    let payload_text = RwSignal::new(rules.with(|items| {
-        items
-            .get(index)
-            .and_then(|rule| rule.actions.get(action_index))
-            .map(|action| pretty_payload(&action.payload))
-            .unwrap_or_else(|| "{}".to_string())
-    }));
-    let remove_action = move |_| {
-        rules.update(|items| {
-            if let Some(rule) = items.get_mut(index) {
-                if rule.actions.len() > 1 && action_index < rule.actions.len() {
-                    rule.actions.remove(action_index);
-                }
-            }
-        });
-    };
-
-    view! {
-        <div class="rule-action-card">
-            <div class="compact-form-grid rules-action-grid">
-                <label>"Type"
-                    <input
-                        type="text"
-                        list=ACTION_TYPE_LIST_ID
-                        class="settings-field-input"
-                        prop:value=move || {
-                            rules.with(|items| {
-                                items
-                                    .get(index)
-                                    .and_then(|rule| rule.actions.get(action_index))
-                                    .map(|action| action.action_type.clone())
-                                    .unwrap_or_else(|| "alert".to_string())
-                            })
-                        }
-                        on:input=move |event| {
-                            let value = event_target_value(&event);
-                            rules.update(|items| {
-                                if let Some(action) = items
-                                    .get_mut(index)
-                                    .and_then(|rule| rule.actions.get_mut(action_index))
-                                {
-                                    action.action_type = value;
-                                }
-                            });
-                        }
-                    />
-                </label>
-                <label>"Destination"
-                    <input
-                        type="text"
-                        list=DESTINATION_LIST_ID
-                        class="settings-field-input"
-                        prop:value=move || {
-                            rules.with(|items| {
-                                items
-                                    .get(index)
-                                    .and_then(|rule| rule.actions.get(action_index))
-                                    .map(|action| action.destination.clone())
-                                    .unwrap_or_else(|| "cop".to_string())
-                            })
-                        }
-                        on:input=move |event| {
-                            let value = event_target_value(&event);
-                            rules.update(|items| {
-                                if let Some(action) = items
-                                    .get_mut(index)
-                                    .and_then(|rule| rule.actions.get_mut(action_index))
-                                {
-                                    action.destination = value;
-                                }
-                            });
-                        }
-                    />
-                </label>
-                <label>"Priority"
-                    <select
-                        class="settings-field-input"
-                        on:change=move |event| {
-                            let value = event_target_value(&event);
-                            rules.update(|items| {
-                                if let Some(action) = items
-                                    .get_mut(index)
-                                    .and_then(|rule| rule.actions.get_mut(action_index))
-                                {
-                                    action.priority = value;
-                                }
-                            });
-                        }
-                    >
-                        <option value="normal" selected=move || priority_matches(rules, index, action_index, "normal")>"Normal"</option>
-                        <option value="high" selected=move || priority_matches(rules, index, action_index, "high")>"High"</option>
-                        <option value="critical" selected=move || priority_matches(rules, index, action_index, "critical")>"Critical"</option>
-                    </select>
-                </label>
-                <button class="btn-sm btn-sm--danger" on:click=remove_action>"Remove action"</button>
-            </div>
-            <CameraActionHint rules=rules index=index action_index=action_index />
-            <label class="rules-payload-label">"Payload JSON"
-                <textarea
-                    class="settings-field-textarea rules-payload-editor"
-                    spellcheck="false"
-                    prop:value=move || payload_text.get()
-                    on:input=move |event| payload_text.set(event_target_value(&event))
-                    on:change=move |_| {
-                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload_text.get_untracked()) {
-                            if value.is_object() {
-                                rules.update(|items| {
-                                    if let Some(action) = items
-                                        .get_mut(index)
-                                        .and_then(|rule| rule.actions.get_mut(action_index))
-                                    {
-                                        action.payload = value;
-                                    }
-                                });
-                            }
-                        }
-                    }
-                />
-            </label>
-        </div>
-    }
-}
-
-fn priority_matches(
-    rules: RwSignal<Vec<RuleModel>>,
-    index: usize,
-    action_index: usize,
-    priority: &'static str,
-) -> bool {
-    rules.with(|items| {
-        items
-            .get(index)
-            .and_then(|rule| rule.actions.get(action_index))
-            .map(|action| action.priority == priority)
-            .unwrap_or(priority == "normal")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_csv_discards_empty_items() {
-        assert_eq!(parse_csv(" bird, , drone "), vec!["bird", "drone"]);
-    }
 
     #[test]
     fn parse_raw_rules_accepts_array_or_object() {

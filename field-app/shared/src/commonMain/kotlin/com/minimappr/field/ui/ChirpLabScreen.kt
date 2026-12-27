@@ -1,16 +1,17 @@
 package com.minimappr.field.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.minimappr.field.chirplab.ChirpLabRole
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 
 private const val SNR_DISPLAY_DECIMALS = 1
 private const val PEAK_DISPLAY_DECIMALS = 3
@@ -20,14 +21,15 @@ private const val PEAK_DISPLAY_DECIMALS = 3
  * laptop script uses `am start` extras instead), watch live self SNR and
  * peak fraction (clipping) per emission.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChirpLabScreen(serviceStatus: FieldServiceStatus, actions: FieldAppActions) {
     val running = serviceStatus.serviceState == FieldCaptureServiceState.RUNNING
-    Row(horizontalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ROW_SPACING), verticalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
         ChirpLabRole.entries.forEach { role ->
-            Button(onClick = { actions.onStartChirpLab(role) }, enabled = !running) { Text("Start role ${role.wireName}") }
+            FieldButton("Start role ${role.wireName}", FieldButtonRole.SECONDARY, onClick = { actions.onStartChirpLab(role) }, enabled = !running)
         }
-        OutlinedButton(onClick = actions.onStopService) { Text("Stop") }
+        FieldButton("Stop", FieldButtonRole.STOP, actions.onStopService)
     }
     val status = serviceStatus.chirpLab?.takeIf { serviceStatus.mode == FieldServiceMode.CHIRP_LAB } ?: run {
         Text("No chirp lab run.")
@@ -36,7 +38,7 @@ fun ChirpLabScreen(serviceStatus: FieldServiceStatus, actions: FieldAppActions) 
     Text("Run ${status.runId}, role ${status.role}${if (status.running) "" else " (stopped)"}")
     Text("Emissions: ${status.emissions} (skipped ${status.emissionsSkipped})")
     Text(
-        "Self chirp: SNR ${status.lastSelfSnrDb?.formatDecimals(SNR_DISPLAY_DECIMALS) ?: "-"} dB, " +
+        "Self chirp: SNR ${status.lastSelfSnrDb?.formatDecimals(SNR_DISPLAY_DECIMALS) ?: "-"}${NO_BREAK_SPACE}dB, " +
             "peak ${status.lastSelfPeakFraction?.toDouble()?.formatDecimals(PEAK_DISPLAY_DECIMALS) ?: "-"} FS",
         style = MaterialTheme.typography.titleMedium,
     )

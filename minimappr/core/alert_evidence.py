@@ -104,6 +104,8 @@ class AlertEvidenceRecorder:
             audio = self.hold_audio(product=product, classified=classified, audio_quality=audio_quality)
             withheld_reason = WITHHELD_MEMORY_LIMIT if audio is None else None
         located = reporting_modality == "localized"
+        branch = product.localization_branch
+        range_projection_mode = branch.localization_range_projection_mode if branch is not None else None
         event_time_ns = product.candidate.event_time_ns
         coyote_score = coyote_score_from_features(classification.features)
         return HeardCallEvidence(
@@ -117,6 +119,8 @@ class AlertEvidenceRecorder:
                 "source_node_id": source_node_id,
                 "reporting_modality": reporting_modality,
                 "spatial_display_mode": spatial_display_mode,
+                # Whether the distance was measured or assumed. None: not known.
+                "range_projection_mode": range_projection_mode if located else None,
                 "position_m": [round(float(value), 2) for value in position_m] if located else None,
                 "direction": self._direction(product, position_m) if located else None,
             },

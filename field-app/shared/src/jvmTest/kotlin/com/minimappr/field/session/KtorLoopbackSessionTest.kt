@@ -172,6 +172,10 @@ class KtorLoopbackSessionTest {
             assertTrue(robinRow.callCount <= callStartTimesAfterRangingS.size, "more calls than were played: $diagnostics")
             assertNotNull(robinRow.bearingText, "the row joins its call's bearing: $diagnostics")
             assertNotNull(picture.sessionTimeNs)
+            val joinerStatus = joinerController.status.value
+            val timedByThePicture = assertNotNull(joinerStatus.picture).callCaptureTimesNs()
+            assertTrue(timedByThePicture.isNotEmpty(), "a played call has a capture time: $diagnostics")
+            assertTrue(joinerStatus.callCaptureTimesNs.keys.containsAll(timedByThePicture.keys), "the controller publishes the calls' times: $diagnostics")
             val json = picture.toSessionPictureJson(joinerBridge.status.value, FieldSpeciesNameLookup.NONE)
             assertTrue(json.contains("\"couple_bearings\":[{") && json.contains("\"self_node_id\":${joiner.nodeId}"), json)
             assertTrue(json.contains("\"calls\":[{") && json.contains("\"bearing_call_id\":${bearing.callId}"), json)

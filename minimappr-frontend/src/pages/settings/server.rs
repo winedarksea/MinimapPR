@@ -1,10 +1,11 @@
 use crate::state::AppState;
-use futures::StreamExt;
 use gloo_net::http::Request;
-use gloo_timers::future::IntervalStream;
+use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Deserialize;
+
+const DIAGNOSTICS_REFRESH_INTERVAL_MS: u32 = 3_000;
 
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
 struct PyInfo {
@@ -297,15 +298,8 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
 
     Effect::new(move |_| fetch());
 
-    // Refresh every 3s while mounted.
-    Effect::new(move |_| {
-        spawn_local(async move {
-            let mut iv = IntervalStream::new(3_000);
-            while iv.next().await.is_some() {
-                fetch();
-            }
-        });
-    });
+    // Dropping the interval stops it; the owner drops the stored value with the page.
+    StoredValue::new_local(Interval::new(DIAGNOSTICS_REFRESH_INTERVAL_MS, fetch));
 
     view! {
         <div class="page-stub">
@@ -421,6 +415,9 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
                                         let drought = fusion.get()
                                             .and_then(|s| s.health.active_drought)
                                             .unwrap_or(false);
+                                        let mostly_fails = fusion.get().is_some_and(|status| {
+                                            status.health.detection_stop_reason.as_deref() == Some("processing_mostly_fails")
+                                        });
                                         let (status_label, status_class) = if lag.map(|s| s >= 30.0).unwrap_or(false) {
                                             ("Critical", "health-chip offline")
                                         } else if lag.map(|s| s >= 5.0).unwrap_or(false) || drought || total_drops > 0 {
@@ -441,7 +438,7 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
                                             <div class="diag-pipeline-health">
                                                 <span class=status_class>{status_label}</span>
                                                 {drought.then(|| view! {
-                                                    <span class="health-chip degraded" title="Pipeline is processing triggers but not emitting detections (>60 s gap)">"Active Drought"</span>
+                                                    <span class="health-chip degraded" title="The triggers are not processed, or processing them fails">{if mostly_fails { "Most sounds fail in processing" } else { "Detection has stopped" }}</span>
                                                 })}
                                                 {loc_rate.map(|r| view! {
                                                     <span class="muted">"Localization: " {r} " yield"</span>

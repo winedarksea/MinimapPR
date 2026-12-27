@@ -14,7 +14,7 @@ use crate::protocol::{FieldMessage, NodeId};
 use super::call_pipeline::{CallContext, CallPipeline, ClipSetLocalizer, LocalizedCallRecord};
 use super::call_solve::{CallSolveExecution, CallSolveJob, CallSolveOutcome};
 use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
-use super::event_log::SessionEventLog;
+use super::event_log::{decode_entry, SessionEventLog};
 use super::fix_contour::{published_contour, relative_horizontal_sigma_m};
 use super::host_classification_rota::HostClassificationRota;
 use super::host_entity_tracking::{node_set_is_collinear, ClusterReportingNode, EntityUpdateContext, HostEntityTracking};
@@ -156,6 +156,9 @@ impl FieldHostStateMachine {
         let term_id_floor = u64::from(host.host_term) << CALL_ID_TERM_SHIFT_BITS;
         host.next_bird_entity_id = restored.highest_bird_entity_id.max(term_id_floor);
         host.calls.matcher.reserve_call_ids_through(term_id_floor);
+        for record in mirror_entries.iter().filter_map(decode_entry) {
+            host.calls.regionally_uncertain_labels.observe_logged_record(&record);
+        }
         let term_message_id_floor = host.host_term.wrapping_shl(MESSAGE_ID_TERM_SHIFT_BITS);
         host.sync.reserve_round_ids_from(term_message_id_floor);
         host.calls.reserve_message_ids_from(term_message_id_floor);
@@ -175,6 +178,7 @@ impl FieldHostStateMachine {
     }
 
     pub(super) fn append(&mut self, record: &FieldMessage) -> Option<u64> {
+        self.calls.regionally_uncertain_labels.observe_logged_record(record);
         self.event_log.append(self.host_term, record)
     }
 

@@ -161,6 +161,23 @@ def test_patch_fusion_worker_count_zero_rejected(monkeypatch, tmp_path: Path) ->
         assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fusion_worker_count",
+        "hass_detection_off_delay_seconds",
+        "hass_mqtt_keepalive_seconds",
+        "hass_queue_size",
+    ],
+)
+def test_patch_rejects_whole_numbers_no_deployment_can_use(monkeypatch, tmp_path: Path, key: str) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json={key: 5_000_000_000})
+        assert resp.status_code == 422
+        assert key in str(resp.json()["detail"])
+
+
 def test_patch_beamformer_type_das_alias(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:

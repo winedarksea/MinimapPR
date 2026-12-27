@@ -1,12 +1,14 @@
 use crate::api::{center_ptz_node, ptz_has_manual_controls, snapshot_ptz_node};
-use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzMoveControls};
-use gloo_timers::callback::Timeout;
+use crate::panels::ptz_controls::{camera_is_answering, PtzAngleReadout, PtzFollowState, PtzMoveControls};
+use gloo_timers::callback::{Interval, Timeout};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 /// Pause between one frame arriving and the next request.
 const NEXT_FRAME_DELAY_MS: u32 = 100;
+/// A picture that does not come must not keep its connection. The server's own limit is shorter.
+const FRAME_TIMEOUT_MS: u32 = 20_000;
 /// Slower while the camera is not answering.
 const RETRY_AFTER_ERROR_DELAY_MS: u32 = 3_000;
 
@@ -68,15 +70,32 @@ pub fn PtzLiveView(
     let front_slot = RwSignal::new(0_usize);
 
     let pending_refresh: StoredValue<Option<Timeout>, LocalStorage> = StoredValue::new_local(None);
+    // Asks again for a picture that does not come; a new address ends the request before it.
+    let late_frame_check: StoredValue<Option<Interval>, LocalStorage> = StoredValue::new_local(None);
+    let expect_frame_in_slot = {
+        let next_frame_url = next_frame_url.clone();
+        move |slot: usize| {
+            let next_frame_url = next_frame_url.clone();
+            late_frame_check.set_value(Some(Interval::new(FRAME_TIMEOUT_MS, move || {
+                frame_failed.set(true);
+                slot_urls[slot].set(Some(next_frame_url()));
+            })));
+        }
+    };
+    expect_frame_in_slot(0);
     let load_frame_into_slot = move |slot: usize, delay_ms: u32| {
         let next_frame_url = next_frame_url.clone();
+        let expect_frame_in_slot = expect_frame_in_slot.clone();
+        late_frame_check.set_value(None);
         pending_refresh.set_value(Some(Timeout::new(delay_ms, move || {
             slot_urls[slot].set(Some(next_frame_url()));
+            expect_frame_in_slot(slot);
         })));
     };
     // Dropping a gloo Timeout cancels it.
     on_cleanup(move || {
         pending_refresh.try_set_value(None);
+        late_frame_check.try_set_value(None);
     });
 
     let frame_slots = [0_usize, 1].map(|slot| {
@@ -136,6 +155,7 @@ pub fn PtzLiveView(
         }
     };
     let controls_node_id = node_id.clone();
+    let followed_node_id = node_id.clone();
 
     let on_capture = {
         let node_id = node_id.clone();
@@ -178,6 +198,7 @@ pub fn PtzLiveView(
             {move || frame_failed.get().then(|| view! {
                 <span class="daily-error" role="status">"No picture from the camera. Retrying."</span>
             })}
+            <PtzFollowState node_id=followed_node_id />
             {move || manual_controls.get().then(|| view! {
                 <PtzMoveControls node_id=controls_node_id.clone() message=move_message />
             })}

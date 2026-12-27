@@ -90,7 +90,7 @@ fn a_phone_in_another_island_does_not_convert_this_islands_times() {
     assert!(!builder.clocks[&JOINER].holds_logged_frame(record.island_id, *epoch));
 }
 
-fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) -> FieldMessage {
+pub(super) fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) -> FieldMessage {
     FieldMessage::DetectionEvent(DetectionEvent {
         node_id,
         local_sequence,
@@ -102,10 +102,11 @@ fn detection(node_id: NodeId, local_sequence: u64, label_id: u32, score: f32) ->
         stage1_active_band: None,
         anchor_onset_device_sample_index: Some(24_000),
         onset_device_sample_indices: Some(vec![24_000]),
+        regionally_unlikely_in: None,
     })
 }
 
-fn membership(call_id: u64, node_id: NodeId, local_sequence: u64, anchor_ns: i64, label_id: u32, localizable: bool) -> FieldMessage {
+pub(super) fn membership(call_id: u64, node_id: NodeId, local_sequence: u64, anchor_ns: i64, label_id: u32, localizable: bool) -> FieldMessage {
     FieldMessage::CallMembership(CallMembership {
         call_id,
         island_id: Some(ISLAND),
@@ -202,6 +203,50 @@ fn entity_update_detaching(bird_entity_id: u64, sources: &[(u64, u16)], detached
         attributed_call_sources: call_sources(sources),
         detached_call_sources: call_sources(detached),
     })
+}
+
+/// An update of bird 100 at `east_m`, last heard at `last_heard_s`; no call means maintenance.
+fn bird_moved_to(east_m: f32, last_heard_s: u64, call_id: Option<u64>) -> FieldMessage {
+    let sources: Vec<(u64, u16)> = call_id.map(|call_id| (call_id, 0)).into_iter().collect();
+    let FieldMessage::BirdEntityUpdate(update) = entity_update(100, &sources) else { unreachable!() };
+    FieldMessage::BirdEntityUpdate(BirdEntityUpdate {
+        position_east_north_up_m: Some([east_m, 2.0, 1.4]),
+        just_sang: call_id.is_some(),
+        last_heard_reference_sample_index: last_heard_s * 48_000,
+        ..update
+    })
+}
+
+/// (call the position belongs to, when that call was heard).
+fn placement_after(records: &[FieldMessage]) -> Option<(u64, Option<u64>)> {
+    let builder = builder_from(records);
+    builder.entities[&100].placement.map(|placement| (placement.call_id, placement.heard_reference_sample_index.map(|index| index / 48_000)))
+}
+
+/// The host re-logs the old position with the new "last heard" when one phone re-hears a located bird.
+#[test]
+fn a_position_stays_with_the_call_it_was_determined_for() {
+    let located = bird_moved_to(1.0, 40, Some(5));
+    assert_eq!(placement_after(&[located.clone()]), Some((5, Some(40))));
+    assert_eq!(placement_after(&[located.clone(), bird_moved_to(1.0, 98, Some(6))]), Some((5, Some(40))), "re-heard, not placed again");
+    assert_eq!(placement_after(&[located, bird_moved_to(1.5, 98, Some(6))]), Some((6, Some(98))), "placed again");
+}
+
+#[test]
+fn a_move_without_a_call_belongs_to_no_call() {
+    let records = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, None)];
+    assert_eq!(placement_after(&records), None);
+    let step_back = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.0, 40, None)];
+    assert_eq!(placement_after(&step_back), Some((5, Some(40))), "maintenance that moved nothing");
+}
+
+/// A call that reached the host late moves the bird but not "last heard": its time is not in the update.
+#[test]
+fn a_late_call_places_the_bird_at_an_unknown_time() {
+    let records = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, Some(6))];
+    assert_eq!(placement_after(&records), Some((6, None)));
+    let second_source_of_one_call = [bird_moved_to(1.0, 40, Some(5)), bird_moved_to(1.5, 40, Some(5))];
+    assert_eq!(placement_after(&second_source_of_one_call), Some((5, Some(40))));
 }
 
 /// Calls join entities by the host's attribution, never by label: two

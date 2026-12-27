@@ -5,6 +5,7 @@ import com.minimappr.field.capture.CaptureBlock
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.float32LittleEndianToFloatArray
 import com.minimappr.field.capture.toPcm16LittleEndianBytes
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
 import com.minimappr.field.ffi.FieldDeviceAction
@@ -63,6 +64,8 @@ data class FieldSessionStatus(
     val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
     /** Latest polled `session_picture()`; null until the first poll. */
     val picture: FieldSessionPicture? = null,
+    /** Capture time by call id for the calls in [picture], also where the picture no longer carries it ([FieldCallCaptureTimeMemory]). */
+    val callCaptureTimesNs: Map<ULong, Long> = emptyMap(),
     /** Session-wide settings this phone runs (`session_settings()`): the host's on a joiner; null before they arrive. */
     val sessionSettings: FieldSessionSettings? = null,
 )
@@ -159,9 +162,11 @@ class FieldSessionController(
             }
         }
         jobs += scope.launch {
+            val captureTimeMemory = FieldCallCaptureTimeMemory()
             while (isActive && !closed.value) {
                 val picture = sessionPictureNow() ?: break
-                mutableStatus.update { it.copy(picture = picture) }
+                val callCaptureTimesNs = captureTimeMemory.remember(picture)
+                mutableStatus.update { it.copy(picture = picture, callCaptureTimesNs = callCaptureTimesNs) }
                 delay(sessionConfiguration.sessionPictureRefreshIntervalMilliseconds)
             }
         }
@@ -176,6 +181,11 @@ class FieldSessionController(
     /** Host and solo: the session region every phone reads back; ignored once closed. */
     fun publishSessionRegion(hostFix: FieldSessionRegion?) {
         whileOpen { device.publishSessionRegion(hostFix) }
+    }
+
+    /** Every phone: the species whose low-score calls are listed and counted apart; ignored once closed. */
+    fun applyRegionallyUnlikelySpecies(regional: FieldRegionalPicture) {
+        whileOpen { device.setRegionallyUnlikelyLabels(regional.unlikelySpeciesLabelIds(), regional.unusualSpeciesReportScore, regional.region) }
     }
 
     /** `block` on the open device, or null once closed (never on a destroyed one). Reentrant. */

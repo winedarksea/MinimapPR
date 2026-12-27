@@ -23,7 +23,8 @@ cross-phone call matcher checks them again.
   - `member_min_confidence` replaces the member's own `min_confidence` in this
     context.
   - `disabled_members` lists run members or chain ids that stay configured
-    but are switched off until the user turns them on in the phone's Settings.
+    but are switched off until the user chooses a sound that needs them
+    ("Sounds to report" on Start and in Settings).
     A chain stage runs only when it and its parent are both switched on, so
     turning YAMNet off also stops the drone head.
 - `field_phone` may reach (through `run` plus chains directly after a run

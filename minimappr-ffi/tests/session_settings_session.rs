@@ -46,6 +46,7 @@ fn phone_world(device: FieldMeshDevice, offset_ns: i64, ppm: f64, capture_start_
         skipped_emissions: 0,
         stage1_events: Vec::new(),
         fake_classification: None,
+        fake_apart_classification: None,
         classified_window_sample_counts: Vec::new(),
         notices: Vec::new(),
     }

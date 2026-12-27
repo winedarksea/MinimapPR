@@ -2,7 +2,9 @@ use crate::recording::api;
 use crate::recording::capture_format_options::FormatOptions;
 use crate::recording::object_export_presentation::{format_duration_compact, stop_reason_notice};
 use crate::recording::{CameraDevice, StartRecordingRequest};
-use crate::state::AppState;
+use crate::state::{AppState, PolledFeed};
+use crate::workspace::dock_section::{section_status_memo, FeedNotice};
+use crate::workspace::section_status::SectionStatus;
 use futures::future::{AbortHandle, Abortable};
 use futures::StreamExt;
 use gloo_timers::future::TimeoutFuture;
@@ -118,16 +120,21 @@ pub fn RecordingPage() -> impl IntoView {
 fn ListenerSelector(selected_node_id: RwSignal<String>) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let nodes = state.nodes;
+    let status = section_status_memo(Some(PolledFeed::Nodes), Signal::derive(move || nodes.with(Vec::len)));
 
     view! {
+        <FeedNotice feed=PolledFeed::Nodes status />
         <div class="form-row">
             <label class="form-label">"Listener location"</label>
             {move || {
                 let ns = nodes.get();
                 if ns.is_empty() {
-                    view! {
-                        <span class="muted">"No nodes available — connect a node to proceed."</span>
-                    }.into_any()
+                    let text = match status.get() {
+                        SectionStatus::Loading => "Loading the nodes…",
+                        SectionStatus::Empty => "No nodes available — connect a node to proceed.",
+                        _ => "The list of nodes could not be loaded.",
+                    };
+                    view! { <span class="muted">{text}</span> }.into_any()
                 } else {
                     view! {
                         <select

@@ -17,16 +17,20 @@ data class HostChoiceCard(
     /** Why the card cannot start; null when ready. */
     val blockedExplanation: String?,
     val canStart: Boolean,
+    /** What the card's button says when it starts the session. */
+    val hostLabel: String,
+    /** What it says instead while [blockedExplanation] is a missing or silent relay, which the user can set right here. */
+    val relaySetupLabel: String? = null,
 )
 
 fun hostChoiceCards(readiness: HostingReadinessByChoice): List<HostChoiceCard> = HostingChoice.all.map { choice ->
     val cardReadiness = readiness.forChoice(choice)
-    val (title, reasons) = when (choice) {
-        HostingChoice.Wifi -> HostChoiceCopy.WIFI_TITLE to HostChoiceCopy.wifiReasons
-        HostingChoice.Cellular -> HostChoiceCopy.CELLULAR_TITLE to HostChoiceCopy.cellularReasons
+    val (title, reasons, hostLabel) = when (choice) {
+        HostingChoice.Wifi -> Triple(HostChoiceCopy.WIFI_TITLE, HostChoiceCopy.wifiReasons, HostChoiceCopy.WIFI_ACTION)
+        HostingChoice.Cellular -> Triple(HostChoiceCopy.CELLULAR_TITLE, HostChoiceCopy.cellularReasons, HostChoiceCopy.CELLULAR_ACTION)
     }
     when (cardReadiness) {
-        HostingReadiness.Ready -> HostChoiceCard(choice, title, reasons, HostChoiceCopy.READY_LABEL, FieldStatusTone.OK, null, canStart = true)
+        HostingReadiness.Ready -> HostChoiceCard(choice, title, reasons, HostChoiceCopy.READY_LABEL, FieldStatusTone.OK, null, canStart = true, hostLabel)
         is HostingReadiness.Blocked -> {
             // A relay check in flight is not a problem yet; say "Checking", not "Not ready".
             val stillChecking = cardReadiness.blockers.first() == HostingBlocker.RELAY_CHECK_IN_PROGRESS
@@ -38,6 +42,12 @@ fun hostChoiceCards(readiness: HostingReadinessByChoice): List<HostChoiceCard> =
                 readinessTone = if (stillChecking) FieldStatusTone.NEUTRAL else FieldStatusTone.WARNING,
                 blockedExplanation = cardReadiness.primaryExplanation,
                 canStart = false,
+                hostLabel = hostLabel,
+                relaySetupLabel = when (cardReadiness.blockers.first()) {
+                    HostingBlocker.RELAY_NOT_CONFIGURED -> RelaySetupCopy.TITLE
+                    HostingBlocker.RELAY_UNREACHABLE -> RelaySetupCopy.CHANGE_ADDRESS
+                    else -> null
+                },
             )
         }
     }

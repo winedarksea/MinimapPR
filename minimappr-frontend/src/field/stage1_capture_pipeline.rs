@@ -1,5 +1,5 @@
 //! Capture -> Stage-1 -> classification windows + clips, all on the device
-//! clock (sample indices, never wall time).
+//! clock (sample indices). Wall time only labels a finished window for people.
 //!
 //! Pure Rust over `minimappr-core`: the worklet hands `(first_frame,
 //! samples)` chunks in; out come Stage-1 events and 3 s windows ready for
@@ -20,6 +20,7 @@ use super::field_configuration::{
 };
 
 const FLOAT_TO_PCM16_SCALE: f32 = 32_767.0;
+const MILLISECONDS_PER_SECOND: f64 = 1_000.0;
 
 /// A window of capture-rate audio for the classifier, with Stage-1 context.
 #[derive(Debug, Clone)]
@@ -32,6 +33,16 @@ pub struct ClassificationWindow {
     /// the detection so the host matches phones and centres clips on them.
     pub anchor_onset_device_sample_index: Option<u64>,
     pub onset_device_sample_indices: Vec<u64>,
+    /// When the call (else the window start) was heard, by the browser clock.
+    /// Set when the window is cut: the classifier may get to it much later.
+    pub heard_at_unix_milliseconds: f64,
+}
+
+/// Browser-clock time of a sample, given that `buffer_end_index` was captured
+/// at `buffer_end_unix_milliseconds`.
+fn unix_milliseconds_of_sample(index: u64, buffer_end_index: u64, buffer_end_unix_milliseconds: f64, sample_rate_hz: u32) -> f64 {
+    let samples_ago = buffer_end_index.saturating_sub(index) as f64;
+    buffer_end_unix_milliseconds - samples_ago * MILLISECONDS_PER_SECOND / f64::from(sample_rate_hz)
 }
 
 /// What one chunk produced, for the UI and the classifier queue.
@@ -122,7 +133,8 @@ impl Stage1CapturePipeline {
         self.ready_windows.pop_front()
     }
 
-    pub fn push_chunk(&mut self, first_device_sample_index: u64, samples: &[f32]) -> CaptureChunkOutcome {
+    /// `arrived_at_unix_milliseconds`: browser time as the chunk's last sample arrived.
+    pub fn push_chunk(&mut self, first_device_sample_index: u64, samples: &[f32], arrived_at_unix_milliseconds: f64) -> CaptureChunkOutcome {
         self.counters.chunks_received += 1;
         self.counters.samples_received += samples.len() as u64;
         self.append_to_rolling_buffer(first_device_sample_index, samples);
@@ -139,12 +151,12 @@ impl Stage1CapturePipeline {
                 Stage1Event::Onset(_) => outcome.onset_count += 1,
             }
         }
-        self.cut_due_window();
+        self.cut_due_window(arrived_at_unix_milliseconds);
         outcome
     }
 
     /// Queues the next window whose audio is complete (see the scheduler).
-    fn cut_due_window(&mut self) {
+    fn cut_due_window(&mut self, buffer_end_unix_milliseconds: f64) {
         let buffer_end = self.rolling_buffer_first_index + self.rolling_buffer.len() as u64;
         let trigger_open = self.detector.trigger_is_open();
         let Some(mut scheduled) = self.window_scheduler.take_due_window(self.rolling_buffer_first_index, buffer_end, trigger_open) else {
@@ -153,7 +165,15 @@ impl Stage1CapturePipeline {
         let window_end = scheduled.first_device_sample_index + scheduled.sample_count as u64;
         let onsets = self.detector.onsets_in_device_range(scheduled.first_device_sample_index, window_end);
         self.window_scheduler.attach_stage1_onsets(&mut scheduled, &onsets);
+        let heard_index =
+            scheduled.anchor_onset_device_sample_index.unwrap_or(scheduled.first_device_sample_index);
         let window = ClassificationWindow {
+            heard_at_unix_milliseconds: unix_milliseconds_of_sample(
+                heard_index,
+                buffer_end,
+                buffer_end_unix_milliseconds,
+                self.sample_rate_hz,
+            ),
             first_device_sample_index: scheduled.first_device_sample_index,
             samples: copy_range(&self.rolling_buffer, self.rolling_buffer_first_index, scheduled.first_device_sample_index, scheduled.sample_count),
             stage1_contrast_db: scheduled.stage1_contrast_db,
@@ -214,4 +234,16 @@ fn copy_range(buffer: &VecDeque<f32>, buffer_first_index: u64, first_index: u64,
 
 fn float_to_pcm16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * FLOAT_TO_PCM16_SCALE).round() as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_milliseconds_of_sample;
+
+    #[test]
+    fn a_call_is_timed_by_how_long_before_the_newest_sample_it_was_heard() {
+        assert_eq!(unix_milliseconds_of_sample(48_000, 192_000, 10_000.0, 48_000), 7_000.0);
+        assert_eq!(unix_milliseconds_of_sample(44_100, 88_200, 10_000.0, 44_100), 9_000.0);
+        assert_eq!(unix_milliseconds_of_sample(200, 100, 10_000.0, 48_000), 10_000.0);
+    }
 }

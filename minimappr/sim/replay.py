@@ -94,7 +94,7 @@ async def build_fusion_for_bundle(
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     Path(settings.snippet_dir).mkdir(parents=True, exist_ok=True)
 
-    storage = Storage(settings.db_path)
+    storage = Storage(settings.db_path, limits=settings.storage_limits())
     await storage.initialize()
     coordinate_frame = LocalCoordinateFrame(
         origin=GeoPoint(

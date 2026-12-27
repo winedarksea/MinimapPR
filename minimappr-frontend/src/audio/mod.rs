@@ -1,6 +1,11 @@
 pub mod bindings;
+pub mod clip_failure;
+pub mod clip_name;
 pub mod detection_actions;
 pub mod detection_analysis;
 pub mod drawer;
+mod drawer_history;
+pub mod shared_player;
 pub mod similar_detections;
 pub mod transcript_analysis;
+pub mod track_actions;

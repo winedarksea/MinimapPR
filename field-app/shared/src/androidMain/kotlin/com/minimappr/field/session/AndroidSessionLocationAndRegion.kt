@@ -59,6 +59,8 @@ class FieldSessionRegionLink(
     val publishesRegion: Boolean,
     /** May suspend until the run's device exists. */
     val publishSessionRegion: suspend (FieldSessionRegion?) -> Unit,
+    /** Tells this phone's device: a host sorts calls with it, every phone's picture counts uncertain ones apart. */
+    val applyUnlikelySpecies: suspend (FieldRegionalPicture) -> Unit,
     val sessionRegions: Flow<FieldSessionRegion?>,
 )
 
@@ -75,23 +77,35 @@ class AndroidSessionLocationAndRegion(
     private val inputs: FieldSessionLocationInputs,
     forwardToMesh: (fix: FieldLocationFix, fixMonotonicNanoseconds: Long) -> Boolean,
 ) {
-    private val permission = fieldLocationPermission(context)
     val tracker = FieldSessionLocationTracker(
-        configuration.location, inputs.storedFix, permission != FieldLocationPermission.NONE, inputs.persistFix, forwardToMesh,
+        configuration.location, inputs.storedFix, fieldLocationPermission(context) != FieldLocationPermission.NONE, inputs.persistFix, forwardToMesh,
     )
     val locationStatus: StateFlow<FieldLocationStatus> get() = tracker.status
     private var source: AndroidFieldLocationSource? = null
+    private var sourcePermission = FieldLocationPermission.NONE
+    private var stopped = false
     private var evaluator: BirdnetGeomodelOnnxEvaluator? = null
     private var regionalJobs: List<Job> = emptyList()
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
     val regional: StateFlow<FieldRegionalPicture> = mutableRegional.asStateFlow()
 
-    /** After capture started (the device maps fix times through the capture anchor). */
+    /**
+     * After capture started (the device maps fix times through the capture
+     * anchor), and again when location is allowed, or made precise, during
+     * the run. Synchronized: the two callers are different threads.
+     */
+    @Synchronized
     fun startLocation() {
+        if (stopped) return
+        val permission = fieldLocationPermission(context)
         if (permission == FieldLocationPermission.NONE) {
             Log.i(LOG_TAG, "location not granted: run continues without fixes")
             return
         }
+        tracker.onPermissionGranted()
+        if (source != null && permission == sourcePermission) return
+        source?.stop()
+        sourcePermission = permission
         source = AndroidFieldLocationSource(context, configuration.location, tracker::onFix).takeIf { it.start() }
     }
 
@@ -132,12 +146,18 @@ class AndroidSessionLocationAndRegion(
         val estimateJob = scope.launch(Dispatchers.Default) {
             combine(sessionLink.sessionRegions.distinctUntilChanged(), enabledHere) { region, enabled ->
                 estimator.update(region, enabled)
-            }.collect { mutableRegional.value = it }
+            }.collect { regional ->
+                // Before this phone classifies with the list, so a host already knows its own uncertain calls.
+                sessionLink.applyUnlikelySpecies(regional)
+                mutableRegional.value = regional
+            }
         }
         regionalJobs = listOfNotNull(publishJob, estimateJob)
     }
 
+    @Synchronized
     fun stop() {
+        stopped = true
         source?.stop()
         source = null
         regionalJobs.forEach { it.cancel() }

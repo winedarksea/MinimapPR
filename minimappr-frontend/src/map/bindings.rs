@@ -12,6 +12,14 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "init")]
     pub fn init(lat: f64, lon: f64, zoom: u32);
 
+    /// The heatmap page has the same map, without what the live map shows on it.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "initHeatmapPage")]
+    pub fn init_heatmap_page(lat: f64, lon: f64, zoom: u32);
+
+    /// Removes the heat too. Does nothing when the live map has taken the map back already.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "closeHeatmapPage")]
+    pub fn close_heatmap_page();
+
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "disposeCopMap")]
     pub fn dispose_cop_map();
 
@@ -24,38 +32,27 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeNodeMarker")]
     pub fn remove_node_marker(node_id: &str);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setNodeOmniHalo")]
-    pub fn set_node_omni_halo(node_id: &str, lat: f64, lon: f64, summary: &JsValue);
+    /// While on, the next tap opens the menu of that place and selects nothing.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setMapPointPicking")]
+    pub fn set_map_point_picking(is_picking: bool);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeNodeOmniHalo")]
-    pub fn remove_node_omni_halo(node_id: &str);
+    /// `evidence_text` is the word for "a node heard it and nothing more is known".
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setNodeHeardOnlyChip")]
+    pub fn set_node_heard_only_chip(node_id: &str, lat: f64, lon: f64, evidence_text: &str, call_count: u32);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "triggerNodeOmniRipple")]
-    pub fn trigger_node_omni_ripple(node_id: &str, lat: f64, lon: f64, label: &str);
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeNodeHeardOnlyChip")]
+    pub fn remove_node_heard_only_chip(node_id: &str);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "addDetectionMarker")]
-    pub fn add_detection_marker(event_id: &str, lat: f64, lon: f64, label: &str, received_ns: f64);
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "pulseNodeHeardOnlyChip")]
+    pub fn pulse_node_heard_only_chip(node_id: &str);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "addBearingOnlyDetectionMarker")]
-    pub fn add_bearing_only_detection_marker(
-        event_id: &str,
-        lat: f64,
-        lon: f64,
-        label: &str,
-        source_lat: f64,
-        source_lon: f64,
-        has_source: bool,
-        received_ns: f64,
-    );
+    /// JSON text `{areas, points, labels}`, see `layers::bird_entities`.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setBirdEntities")]
+    pub fn set_bird_entities(drawing: &str);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeDetectionMarker")]
-    pub fn remove_detection_marker(event_id: &str);
-
+    /// GeoJSON: a point for a located call, a polygon for one with a direction only.
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setDetectionLayerData")]
     pub fn set_detection_layer_data(data: &JsValue);
-
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "clearDetectionLayer")]
-    pub fn clear_detection_layer();
 
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setTrackMarker")]
     pub fn set_track_marker(
@@ -95,11 +92,23 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeZone")]
     pub fn remove_zone(zone_id: &str);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setGdopCircle")]
-    pub fn set_gdop_circle(key: &str, lat: f64, lon: f64, radius_m: f64);
+    /// `on_event(kind, index, lat, lon)`: what is done to the points; see `OutlineEvent`.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "beginZoneDraft")]
+    pub fn begin_zone_draft(on_event: &js_sys::Function);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeGdopCircle")]
-    pub fn remove_gdop_circle(key: &str);
+    /// JSON text `{points, selected, clicks_add_points, is_locked}`.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "showZoneDraft")]
+    pub fn show_zone_draft(state: &str);
+
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "endZoneDraft")]
+    pub fn end_zone_draft();
+
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "fitMapToZoneDraft")]
+    pub fn fit_map_to_zone_draft();
+
+    /// `[lat, lon]` of the middle of what no dock or panel covers; `None` before there is a map.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "freeMapCenter")]
+    pub fn free_map_center() -> Option<Vec<f64>>;
 
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "panTo")]
     pub fn pan_to(lat: f64, lon: f64);
@@ -107,6 +116,11 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "flyTo")]
     pub fn fly_to(lat: f64, lon: f64, zoom: Option<f64>);
 
+    /// GeoJSON text to draw as the highlight; an empty collection removes it.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopHighlight")]
+    pub fn set_cop_highlight(feature_collection: &str);
+
+    /// Raises the item's marker above its neighbours; `set_cop_highlight` draws.
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "highlightCopItem")]
     pub fn highlight_cop_item(kind: &str, id: &str);
 
@@ -116,24 +130,8 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopUncertainty")]
     pub fn set_cop_uncertainty(kind: &str, id: &str, lat: f64, lon: f64, covariance: &JsValue);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "clearAllCopUncertainty")]
-    pub fn clear_all_cop_uncertainty();
-
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setBearingWedge")]
-    pub fn set_bearing_wedge(
-        event_id: &str,
-        lat: f64,
-        lon: f64,
-        bearing_deg: f64,
-        half_angle_deg: f64,
-        range_m: f64,
-    );
-
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeBearingWedge")]
-    pub fn remove_bearing_wedge(event_id: &str);
-
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "clearBearingWedges")]
-    pub fn clear_bearing_wedges();
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "clearCopUncertainty")]
+    pub fn clear_cop_uncertainty();
 
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopSelectionCallback")]
     pub fn set_cop_selection_callback(callback: &js_sys::Function);

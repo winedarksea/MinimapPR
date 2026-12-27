@@ -1,3 +1,4 @@
+use crate::live_status::connection::connection_explanation;
 use crate::prefs;
 use crate::state::{AppState, WsStatus};
 use leptos::prelude::*;
@@ -12,14 +13,15 @@ pub fn TopBar() -> impl IntoView {
     let active_recording = state.active_recording;
 
     let pill_class = move || match ws_status.get() {
+        WsStatus::Connecting => "ws-pill",
         WsStatus::Connected => "ws-pill connected",
-        WsStatus::Reconnecting => "ws-pill reconnecting",
-        WsStatus::Disconnected => "ws-pill disconnected",
+        WsStatus::Reconnecting | WsStatus::Disconnected => "ws-pill reconnecting",
     };
     let pill_text = move || match ws_status.get() {
-        WsStatus::Connected => "Live",
-        WsStatus::Reconnecting => "Reconnect…",
-        WsStatus::Disconnected => "Offline",
+        WsStatus::Connecting => "Connecting…",
+        // Not "live" and "offline": the numbers come from the polls, which fail or work on their own.
+        WsStatus::Connected => "Connected",
+        WsStatus::Reconnecting | WsStatus::Disconnected => "No live events",
     };
 
     // Periodic clock tick — MD3 top bar shows UTC + local, tabular-nums mono.
@@ -61,16 +63,17 @@ pub fn TopBar() -> impl IntoView {
             </span>
 
             <nav class="topbar-nav" aria-label="Primary">
-                <NavLink href="/cop"      label="COP"      icon="radar" />
-                <NavLink href="/analysis" label="Analysis" icon="analytics" />
-                <NavLink href="/audio"    label="Audio"    icon="graphic_eq" />
-                <NavLink href="/settings" label="Settings" icon="settings" />
+                <NavLink href="/cop"      label="Live map"   icon="radar" />
+                <NavLink href="/review"   label="Review"     icon="rate_review" />
+                <NavLink href="/analysis" label="Analysis"   icon="analytics" />
+                <NavLink href="/audio"    label="Recordings" icon="graphic_eq" />
+                <NavLink href="/settings" label="Settings"   icon="settings" />
             </nav>
 
             <span class="topbar-spacer"></span>
 
             <div class="topbar-tools">
-                <span class=pill_class>{pill_text}</span>
+                <span class=pill_class title=move || ws_status.with(connection_explanation)>{pill_text}</span>
                 {move || active_recording.get().filter(|session| session.status.is_active()).map(|session| view! {
                     <A href="/audio/record" attr:class="topbar-rec-chip">
                         <span class="rec-dot"></span>

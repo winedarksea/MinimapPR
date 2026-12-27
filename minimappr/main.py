@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -41,12 +41,20 @@ from minimappr.api.live_event_relay_wiring import (
     attach_ingest_side_live_event_relay,
     start_api_side_live_event_relay,
 )
+from minimappr.api.alert_action_routes import alert_action_router, stop_alert_actions
 from minimappr.api.alert_audio_routes import alert_audio_router
+from minimappr.api.alert_routes import alert_router
+from minimappr.api.analytics_daily_routes import analytics_daily_router
+from minimappr.api.analytics_detection_list_routes import analytics_detection_list_router
+from minimappr.api.analytics_heatmap_routes import analytics_heatmap_router
+from minimappr.api.analytics_label_detail_routes import analytics_label_detail_router
+from minimappr.api.analytics_label_routes import analytics_label_router
 from minimappr.api.entity_routes import entity_router  # Field Mode W3-entity
 from minimappr.api.capture_route_support import (  # recording objects contract (C1)
     capture_pipeline_status as _capture_pipeline_status,
     sensor_ids_from_node_row as _sensor_ids_from_node_row,
 )
+from minimappr.api.frontend_navigation import is_page_address
 from minimappr.api.hass_routes import (
     HASS_ROUTE_PREFIX,
     hass_router,
@@ -58,6 +66,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
+from minimappr.api.plain_json_values import plain_json_value
 from minimappr.api.process_memory_routes import collect_process_memory_by_role, process_memory_router
 from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
 from minimappr.api.config_patch_validation import (
@@ -71,11 +80,18 @@ from minimappr.api.node_audio_override import (
     node_audio_override_request_body,
     persist_node_audio_overrides,
 )
+from minimappr.api.request_state import require_state as _require_state
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
 from minimappr.api.effector_calibration_routes import effector_calibration_router
 from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.audio_outage_routes import audio_outage_router
+from minimappr.api.zone_usage_routes import zone_usage_router
+from minimappr.api.detection_review_conflict import (
+    next_review_updated_ns,
+    one_review_update_at_a_time,
+    refuse_outdated_review,
+)
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
@@ -97,6 +113,7 @@ from minimappr.core.detector_family_settings import detector_family_flat_config_
 from minimappr.core.faint_continuous_detection_settings import faint_continuous_detection_flat_config_entries
 from minimappr.core.fast_target_tracking_settings import fast_target_tracking_flat_config_entries
 from minimappr.core.front_end_fidelity_settings import front_end_fidelity_flat_config_entries
+from minimappr.core.detection_progress_settings import detection_progress_flat_config_entries
 from minimappr.core.sensor_participation_settings import sensor_participation_flat_config_entries
 from minimappr.core.height_constrained_localization_settings import height_constrained_flat_config_entries
 from minimappr.core.localization_overhaul_config import localization_overhaul_flat_config_entries
@@ -166,6 +183,7 @@ from minimappr.core.ambisonics import (
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.audio_processing.wav_serving import listening_wav_bytes, level_report_headers
 from minimappr.api.node_recent_audio import render_recent_node_audio
+from minimappr.api.review_queue_routes import review_queue_router
 from minimappr.core.auth import extract_federation_token
 from minimappr.core.ble_multilateration import estimate_ble_device_position
 from minimappr.core.ble_observations import BleObservationStore
@@ -176,6 +194,7 @@ from minimappr.core.effector_rules import effector_action_errors
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.server_stopping import SERVER_STOPPING_STATE_KEY, ServerStopping
 from minimappr.sidecar_json_http import SidecarRequestError, request_sidecar_json
 from minimappr.sidecar_site_geometry_publisher import (
     PUSH_REASON_NODE_DELETED,
@@ -220,7 +239,7 @@ from minimappr.calibration.bundle import build_ground_truth_payload, write_bundl
 from minimappr.calibration.bundle_validation import validate_calibration_artifact_directory
 from minimappr.calibration.embeddings import extract_embedding_npy
 from minimappr.models import (
-    AlertStatus,
+    OPEN_ALERT_STATUSES,
     BITReport,
     CalibrationGroundTruthEvent,
     CalibrationGroundTruthIn,
@@ -425,40 +444,6 @@ def _build_runtime_classifier(settings: Settings):
     # localized_render for survey renders/event clips; continuous_clip for
     # continuous-source clips (plan 3E, classifier_clip_kind_scope).
     return create_clip_kind_routed_classifier(settings)
-
-
-def _parse_window_ns(window: str) -> int:
-    """Parse a compact window string (e.g. '24h', '7d', '30m', '1y') into nanoseconds."""
-    if not window:
-        raise HTTPException(status_code=400, detail="Empty window")
-    unit = window[-1].lower()
-    if unit.isdigit():
-        # Bare seconds
-        try:
-            return int(window) * 1_000_000_000
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid window '{window}'") from exc
-    try:
-        amount = int(window[:-1])
-    except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid window '{window}'") from exc
-    multipliers = {
-        "s": 1_000_000_000,
-        "m": 60 * 1_000_000_000,
-        "h": 3600 * 1_000_000_000,
-        "d": 86400 * 1_000_000_000,
-        "w": 7 * 86400 * 1_000_000_000,
-        "y": 365 * 86400 * 1_000_000_000,
-    }
-    if unit not in multipliers:
-        raise HTTPException(status_code=400, detail=f"Unknown window unit '{unit}'")
-    return amount * multipliers[unit]
-
-
-def _require_state(request: Request):
-    if not hasattr(request.app.state, "storage"):
-        raise RuntimeError("Storage is not initialized")
-    return request.app.state
 
 
 def _require_ws_state(websocket: WebSocket):
@@ -1472,8 +1457,11 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             app.state.site_geometry_publisher.start()
         if settings.effectors_enabled:
             await effector_manager.start()
+            # A moving camera must not wait for the open requests and the steps below.
+            app.state.server_stopping.do_first(effector_manager.stop)
         yield
     finally:
+        app.state.server_stopping.begin()  # Without an open connection nothing has said so yet.
         shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         await stop_transcript_live_relay(app)
         await stop_hass_reconcile_forwarding(app.state)
@@ -1486,7 +1474,9 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             force_kill_on_timeout=False,
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
-        await effector_manager.stop()
+        await app.state.server_stopping.first_steps_done()
+        await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
+        await stop_alert_actions(app.state)
         await _stop_api_only_runtime_services(
             app,
             task_handles,
@@ -1501,9 +1491,10 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
 async def lifespan(app: FastAPI):
     settings = Settings.from_env()
     role_lifespan = _api_only_lifespan if settings.process_role == "api" else _combined_or_ingest_lifespan
+    app.state.server_stopping = ServerStopping()
     with application_logging(settings):
         async with role_lifespan(app, settings):
-            yield
+            yield {SERVER_STOPPING_STATE_KEY: app.state.server_stopping}
 
 
 @asynccontextmanager
@@ -1647,6 +1638,8 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
         # would not know of a Stop, a manual hold, arming or new safety settings.
         if settings.effectors_enabled and settings.process_role == "combined":
             await effector_manager.start()
+            # A moving camera must not wait for the open requests and the steps below.
+            app.state.server_stopping.do_first(effector_manager.stop)
         if settings.hass_enabled:
             # Only outside the api-only role: two processes publishing the same
             # retained topics would fight over every entity's state.
@@ -1654,6 +1647,7 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
 
         yield
     finally:
+        app.state.server_stopping.begin()  # Without an open connection nothing has said so yet.
         shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         # The sidecar's Axum shutdown waits for open SSE requests.  Release our
         # stream before SIGTERM so the sidecar can drain normally instead of
@@ -1677,7 +1671,9 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
         if detach_live_event_relay_outbox is not None:
             detach_live_event_relay_outbox()
         await hass_bridge.stop()
-        await effector_manager.stop()
+        await app.state.server_stopping.first_steps_done()
+        await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
+        await stop_alert_actions(app.state)
         await _stop_combined_runtime_background_tasks(
             app,
             task_handles,
@@ -1711,11 +1707,20 @@ app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(alert_audio_router)  # GET /api/v1/alerts/{id}/audio
+app.include_router(alert_action_router)  # GET, POST /api/v1/alerts/{id}/actions
+app.include_router(alert_router)  # /api/v1/alerts, /api/v1/alerts/{id}
+app.include_router(analytics_daily_router)  # GET /api/v1/analytics/daily
+app.include_router(analytics_label_router)  # GET /api/v1/labels, /api/v1/analytics/labels, /api/v1/analytics/classifiers
+app.include_router(analytics_label_detail_router)  # GET /api/v1/analytics/labels/{label}
+app.include_router(analytics_detection_list_router)  # GET /api/v1/analytics/detections
+app.include_router(analytics_heatmap_router)  # GET /api/v1/analytics/heatmap
+app.include_router(review_queue_router)  # GET /api/v1/review/queue, /api/v1/review/queue/calls/{id}
 app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/*, /api/v1/node-artifacts/*
 app.include_router(effector_calibration_router)  # /api/v1/nodes/{id}/effector/calibration/*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(audio_outage_router)  # GET /api/v1/audio-outages
+app.include_router(zone_usage_router)  # GET /api/v1/zones/{id}/usage
 app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*
 app.include_router(process_memory_router)  # /api/v1/diagnostics/process-memory
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
@@ -1819,13 +1824,12 @@ async def spa_fallback_404_handler(request: Request, exc: StarletteHTTPException
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     index = frontend_dir / "index.html"
-    request_path = request.url.path
+    # Decoded, unlike ``request.url.path``.
+    request_path = request.scope["path"]
     is_frontend_navigation = (
         request.method == "GET"
         and index.is_file()
-        and not request_path.startswith("/api/")
-        and not request_path.startswith("/ws/")
-        and "." not in Path(request_path).name
+        and is_page_address(request_path)
     )
     if is_frontend_navigation:
         return FileResponse(index)
@@ -2598,7 +2602,7 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
     node = await state.storage.get_node_by_id(node_id)
     if node is None:
         raise HTTPException(status_code=404, detail="Node not found")
-    changed_transport = payload.transport is not None
+    changed_transport = payload.transport is not None and payload.transport != node["transport"]
     previous_effective_filter = node.get("effective_position_filter")
     await state.storage.update_node_operator_fields(
         node_id,
@@ -2639,12 +2643,13 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
             await fusion_node.reset_node_position_estimator(node_id)
         else:
             await state.storage.delete_node_position_estimator_state(node_id)
-    if changed_transport and _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
+    if _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
         manager: EffectorManager = state.effector_manager
-        await manager.detach(node_id)
-        await manager.register_node(updated)
-    elif _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
-        await state.effector_manager.refresh_node(updated)
+        # Saving the same settings again is also how a person tries an unreachable camera now.
+        if changed_transport or (payload.transport is not None and not manager.is_connected(node_id)):
+            await manager.register_node(updated)
+        else:
+            await manager.refresh_node(updated)
     if overrides_changed:
         # Position, accuracy, orientation, mobility and filter overrides all
         # change the solve geometry (an estimator reset drops the estimate).
@@ -2960,6 +2965,7 @@ async def get_config(request: Request) -> dict:
         "retention_alert_audio_seconds": settings.retention_alert_audio_seconds,
         "retention_detection_metadata_seconds": settings.retention_detection_metadata_seconds,
         "retention_effector_snapshot_seconds": settings.retention_effector_snapshot_seconds,
+        "retention_alert_actions_seconds": settings.retention_alert_actions_seconds,
         "retention_policy_path": str(settings.retention_policy_path),
         "retention": {
             "ephemeral_seconds": settings.retention_ephemeral_seconds,
@@ -3319,6 +3325,7 @@ async def get_config(request: Request) -> dict:
         **continuous_classifier_clip_flat_config_entries(settings),
         **front_end_fidelity_flat_config_entries(settings),  # use-case Wave 4
         **sensor_participation_flat_config_entries(settings),  # per-channel solve participation
+        **detection_progress_flat_config_entries(settings),
         **height_constrained_flat_config_entries(settings),  # three-point-node height band
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
@@ -3600,7 +3607,7 @@ async def fusion_status(request: Request) -> dict:
                 endpoint_path="/api/v1/fusion/status",
             )
         raise HTTPException(status_code=503, detail="Fusion pipeline runs in the ingest process")
-    return await state.fusion_node.status()
+    return plain_json_value(await state.fusion_node.status())
 
 
 @app.get("/api/v1/diagnostics/summary")
@@ -4178,38 +4185,15 @@ async def cop_status(request: Request) -> CopStatusResponse:
     )
     recent_window_ns = now_ns - 300_000_000_000
     recent_alert_count = await state.storage.recent_alert_count(since_ns=recent_window_ns)
+    open_alerts = await state.storage.count_alerts(statuses=OPEN_ALERT_STATUSES)
     return CopStatusResponse(
         active_nodes=node_counts["online_nodes"],
         degraded_nodes=node_counts["degraded_nodes"],
         offline_nodes=node_counts["offline_nodes"],
         active_tracks=active_tracks,
+        open_alerts=open_alerts,
         recent_alert_count=recent_alert_count,
     )
-
-
-@app.get("/api/v1/alerts")
-async def list_alerts(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> list[dict]:
-    state = _require_state(request)
-    return await state.storage.list_alerts(limit=limit)
-
-
-@app.patch("/api/v1/alerts/{alert_id}")
-async def update_alert_status(
-    alert_id: str,
-    status: AlertStatus,
-    request: Request,
-    reason: str | None = Query(default=None),
-) -> dict:
-    state = _require_state(request)
-    ok = await state.storage.update_alert_status(
-        alert_id=alert_id,
-        status=status.value,
-        updated_ns=time.time_ns(),
-        payload_patch={"operator_reason": reason} if reason else None,
-    )
-    if not ok:
-        raise HTTPException(status_code=404, detail="Alert not found")
-    return {"ok": True, "alert_id": alert_id, "status": status.value}
 
 
 @app.get("/api/v1/pings")
@@ -4450,194 +4434,6 @@ async def delete_zone(zone_id: str, request: Request) -> dict:
         raise HTTPException(status_code=404, detail="Zone not found")
     _request_hass_reconcile(state)
     return {"ok": True, "zone_id": zone_id}
-
-
-@app.get("/api/v1/analytics/daily")
-async def get_analytics_daily(
-    request: Request,
-    end: str | None = Query(default=None, description="ISO 8601 end timestamp (rolling mode)"),
-    date: str | None = Query(default=None, description="YYYY-MM-DD local calendar date"),
-    hours: int = Query(default=24, ge=1, le=168),
-    tz: str = Query(default="UTC", description="IANA tz for bucket edges and 'calendar' mode"),
-    max_labels: int = Query(default=64, ge=1, le=256),
-    classifier: str | None = Query(default=None, description="restrict to this classifier's winning detections"),
-) -> dict:
-    """Daily detection activity matrix.
-
-    Two modes:
-    - rolling (default): `[end-hours, end]` snapped to hour boundaries;
-      `end` defaults to now.
-    - calendar: `date=YYYY-MM-DD` → 00:00 to 24:00 local on that date.
-
-    Response cache-control: 30s (set by the client via frontend `fetch`).
-    """
-    from datetime import datetime, timedelta, timezone as _tz
-    try:
-        from zoneinfo import ZoneInfo
-        tz_info = ZoneInfo(tz)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid tz '{tz}': {exc}") from exc
-
-    state = _require_state(request)
-    settings: Settings = state.settings
-
-    bucket_ns = 3600 * 1_000_000_000
-    mode: Literal["rolling", "calendar"]
-    if date is not None:
-        mode = "calendar"
-        try:
-            y, m, d = (int(p) for p in date.split("-"))
-            start_local = datetime(y, m, d, tzinfo=tz_info)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid date '{date}': {exc}") from exc
-        end_local = start_local + timedelta(hours=24)
-        num_buckets = 24
-    else:
-        mode = "rolling"
-        now_utc = datetime.now(tz=_tz.utc)
-        if end is None:
-            end_local = now_utc.astimezone(tz_info)
-        else:
-            try:
-                parsed = datetime.fromisoformat(end.replace("Z", "+00:00"))
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid end '{end}': {exc}") from exc
-            end_local = parsed.astimezone(tz_info) if parsed.tzinfo else parsed.replace(tzinfo=tz_info)
-        # Snap end up to the next hour boundary (rolling window ends at "current hour").
-        end_local = end_local.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-        num_buckets = hours
-        start_local = end_local - timedelta(hours=num_buckets)
-
-    start_ns = int(start_local.astimezone(_tz.utc).timestamp() * 1e9)
-    end_ns = int(end_local.astimezone(_tz.utc).timestamp() * 1e9)
-
-    labels, counts, bucket_totals = await state.storage.detection_matrix(
-        start_ns=start_ns,
-        end_ns=end_ns,
-        bucket_ns=bucket_ns,
-        min_label_confidence=settings.detection_min_confidence,
-        max_labels=max_labels,
-        classifier=classifier,
-    )
-
-    # Back-fill empty matrix shape when there's nothing to show, so the client
-    # still gets a 24-wide row of zeros rather than length-0 arrays.
-    if not labels:
-        counts = []
-        bucket_totals = [0] * num_buckets
-
-    # Generate bucket_starts (ISO in the requested tz for display).
-    bucket_starts = [
-        (start_local + timedelta(hours=i)).isoformat(timespec="seconds")
-        for i in range(num_buckets)
-    ]
-    label_totals = [sum(row) for row in counts]
-
-    return {
-        "mode": mode,
-        "tz": tz,
-        "hours": num_buckets,
-        "start": start_local.isoformat(timespec="seconds"),
-        "end": end_local.isoformat(timespec="seconds"),
-        "bucket_starts": bucket_starts,
-        "labels": labels,
-        "counts": counts,
-        "label_totals": label_totals,
-        "bucket_totals": bucket_totals,
-    }
-
-
-@app.get("/api/v1/labels")
-async def list_known_labels(request: Request) -> dict:
-    """Return every classifier- or operator-known label for editable UI suggestions."""
-    state = _require_state(request)
-    labels = await state.storage.list_labels()
-    return {
-        "labels": [
-            {
-                "name": row["name"],
-                "category": row.get("category") or "unknown",
-                "source": row.get("source"),
-            }
-            for row in labels
-        ]
-    }
-
-
-@app.get("/api/v1/analytics/labels")
-async def get_analytics_labels(
-    request: Request,
-    window: str = Query(default="30d", description="Window: e.g. 1h, 24h, 7d, 30d, 365d"),
-    classifier: str | None = Query(default=None, description="restrict to this classifier's winning detections"),
-) -> dict:
-    """List of labels seen within `window`, with counts + first/last-seen."""
-    state = _require_state(request)
-    settings: Settings = state.settings
-    window_ns = _parse_window_ns(window)
-    now_ns = time.time_ns()
-    rows = await state.storage.label_summaries(
-        now_ns=now_ns,
-        window_ns=window_ns,
-        min_label_confidence=settings.detection_min_confidence,
-        classifier=classifier,
-    )
-    return {"window": window, "now_ns": now_ns, "labels": rows}
-
-
-@app.get("/api/v1/analytics/classifiers")
-async def get_analytics_classifiers(request: Request) -> dict:
-    """Distinct classifiers that have produced detections, with counts — powers the analysis-page filter."""
-    state = _require_state(request)
-    rows = await state.storage.list_classifiers()
-    return {"classifiers": rows}
-
-
-@app.get("/api/v1/analytics/labels/{label}")
-async def get_analytics_label_detail(
-    request: Request,
-    label: str,
-    window: str = Query(default="30d"),
-    recent_limit: int = Query(default=50, ge=1, le=500),
-) -> dict:
-    """Per-label aggregates: hour-of-day, day-of-week, month, recent detections."""
-    state = _require_state(request)
-    settings: Settings = state.settings
-    window_ns = _parse_window_ns(window)
-    now_ns = time.time_ns()
-    return await state.storage.label_detail(
-        label,
-        now_ns=now_ns,
-        window_ns=window_ns,
-        recent_limit=recent_limit,
-        min_label_confidence=settings.detection_min_confidence,
-    )
-
-
-@app.get("/api/v1/analytics/heatmap")
-async def get_analytics_heatmap(
-    request: Request,
-    window: str = Query(default="24h"),
-    labels: str | None = Query(default=None, description="comma-separated label list"),
-    bin: float = Query(default=0.0001, ge=0.00001, le=0.1, description="lat/lon rounding resolution in deg"),
-    max_bins: int = Query(default=5000, ge=1, le=20000),
-    classifier: str | None = Query(default=None, description="restrict to this classifier's winning detections"),
-) -> dict:
-    """Pre-binned geo density for the heatmap view — `[lat, lon, weight]` triplets."""
-    state = _require_state(request)
-    settings: Settings = state.settings
-    window_ns = _parse_window_ns(window)
-    now_ns = time.time_ns()
-    label_list = [s.strip() for s in labels.split(",") if s.strip()] if labels else None
-    bins = await state.storage.heatmap_bins(
-        now_ns=now_ns,
-        window_ns=window_ns,
-        bin_deg=float(bin),
-        labels=label_list,
-        min_label_confidence=settings.detection_min_confidence,
-        max_bins=max_bins,
-        classifier=classifier,
-    )
-    return {"window": window, "bin_deg": float(bin), "now_ns": now_ns, "bins": bins}
 
 
 @app.get("/api/v1/system/diagnostics")
@@ -5204,14 +5000,14 @@ async def get_detection_by_id(detection_id: str, request: Request) -> dict:
     return detection
 
 
-@app.patch("/api/v1/detections/{detection_id}/review")
+@app.patch("/api/v1/detections/{detection_id}/review", dependencies=[Depends(one_review_update_at_a_time)])
 async def update_detection_review(
     detection_id: str,
     payload: DetectionReviewUpdateRequest,
     request: Request,
 ) -> dict:
     state = _require_state(request)
-    if not payload.model_fields_set:
+    if not payload.model_fields_set - {"expected_review_updated_ns"}:
         raise HTTPException(status_code=400, detail="Review update must include at least one field")
 
     detection = await state.storage.get_detection(detection_id)
@@ -5219,7 +5015,7 @@ async def update_detection_review(
         raise HTTPException(status_code=404, detail="Detection not found")
 
     fields_set = payload.model_fields_set
-    now_ns = time.time_ns()
+    now_ns = next_review_updated_ns(detection)
     review_state = detection.get("review_state") or DetectionReviewState.UNREVIEWED.value
     review_label_id = detection.get("review_label_id")
     review_label = detection.get("review_label")
@@ -5287,6 +5083,19 @@ async def update_detection_review(
 
     if review_label is not None:
         review_label_category = review_label_category or detection_label_category
+    refuse_outdated_review(
+        payload,
+        detection,
+        requested={
+            "review_state": review_state,
+            "review_label": review_label,
+            "review_label_category": review_label_category,
+            "review_notes": review_notes,
+            "promote_to_training": promote_to_training,
+            "training_example_kind": training_example_kind,
+        },
+    )
+    if review_label is not None:
         review_label_id = await state.storage.upsert_label(
             name=review_label,
             category=review_label_category,

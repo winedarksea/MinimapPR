@@ -1,5 +1,8 @@
 # MinimapPR Field Mode — Phone-Mesh Bird Localization Plan
 
+This is the design, and parts of it are not built. What the Android app does now is in
+[field-app/README.md](../field-app/README.md); where the two differ on the app, that page is right.
+
 ## Summary
 
 Core use case: a group of birders (say 6 people) go into the woods. Most likely they still have cell service. The group is spread out a bit (likely in several clumps, often 2 or 3 people together). Together they connect their phones and get localized bird detections to help them spot birds.
@@ -361,6 +364,10 @@ If it binds, the track's species belief and recency update, and its position get
 
 ## Field UX
 
+This section is the design. Not in the Android app yet: the promoted lock-screen card, the notification grace window,
+clock-face and distance cues, starred species, tap to hear, individual counts and checklist export. The app draws
+phones and sounds relative to each other, not on a map.
+
 Birders have binoculars in their hands, so the app has to work without unlocking the phone to read a top-down map.
 
 **One bird, one entity.** MinimapPR's server shows omni (unlocalized) and localized detections as separate events, and users find the mix confusing: the same bird appears twice, or as an unlocalized card next to its own map pin. Field Mode doesn't have two kinds of detection event in the UI. Every bird is one entity that moves through spatial states as evidence arrives:
@@ -385,7 +392,10 @@ An entity steps back a state only when its track expires or its uncertainty grow
 
 ## Networking and session model
 
-The host's event log is the source of truth, as in pcplayerpicker, where the coach device holds the full log and the server is optional. Which transport carries it is chosen at session setup:
+The host's event log is the source of truth, as in pcplayerpicker, where the coach device holds the full log and the server is optional. Which transport carries it is chosen at session setup.
+The Android app has three choices today: listen on one phone, host or join over Wi-Fi (including a hotspot that somebody
+turned on in Android), and host or join through a relay with a code. Auto, switching transport during a session, the
+app's own hotspot and QR codes below are not built.
 
 - **Solo.** No connection at all. One phone gets detections and notifications; no localization. Nothing touches the network except optional model downloads.
 - **Auto (default).** With cell signal, every phone and the host hold one secure WebSocket to the session's Cloudflare Durable Object, which relays messages between them (see Online relay). Nothing depends on how a carrier's NAT behaves. With no signal at session start, or when signal drops, the session runs on the local transports below.
@@ -421,14 +431,15 @@ The host's event log is the source of truth, as in pcplayerpicker, where the coa
 
 QR-exchanged offline WebRTC is dropped. Safari replaces local host ICE candidates with random `.local` mDNS names, which often fail to resolve across an Android hotspot. QR exchange cannot trickle ICE, makes dense codes, and fails on reconnection or host handover. An iPhone with no signal and no Linux host runs a solo, detection-only session until native iOS exists.
 
-**Session and join flow.**
+**Session and join flow (design).** Today the host picks Wi-Fi or cellular, and the sounds and chirps come from its
+Settings; joiners tap the session in a list, type its address, or type the relay code. The steps below are the plan.
 
 1. The host taps "Start session" and picks the models (birds, drones and so on), the transport (Auto preselected) and the chirp schedule (Silent until needed preselected). Solo skips the rest of this flow. The app creates a session ID, a 128-bit join token and a host key, then shows a QR code holding the session ID, token, transport hint and (for the hotspot or access point) WiFi credentials, plus the PWA URL for iPhones.
 2. Joiners scan the QR code. The app (or PWA) joins the hotspot or peer group, connects to the host and authenticates with the token.
 3. If online, the host also registers the session with the Cloudflare Worker so late joiners can use a short join code instead of the QR code (they then get the session key by key exchange with the host; see Online relay).
 4. The host assigns a node ID and chirp slot, and records the joiner's node descriptor; the joiner starts chirping and streaming detection events.
 
-**Host handover.** The host keeps an append-only event log (detections, layout updates, localized birds) with monotonic sequence numbers, the same cursor pattern pcplayerpicker uses (`events?since=N`). Every phone mirrors it. If the host leaves, the next eligible device by join order takes over from its mirror and re-creates the transport. An iOS PWA is never eligible. On the hotspot path, everyone must rejoin the new hotspot, which the app does automatically. Handover covers the host leaving the session; a phone that loses contact with a host that is still running falls back to solo detection instead (see Group splits and acoustic islands). Low thermal headroom on the host also triggers a handover to a cooler phone before the OS throttles the host's audio or transport. That applies only on online transports, because a hotspot handover makes every phone rejoin a new network. On the hotspot path, a hot host sheds classification and map rendering instead.
+**Host handover (simulator only so far; in the app no phone takes over).** The host keeps an append-only event log (detections, layout updates, localized birds) with monotonic sequence numbers, the same cursor pattern pcplayerpicker uses (`events?since=N`). Every phone mirrors it. If the host leaves, the next eligible device by join order takes over from its mirror and re-creates the transport. An iOS PWA is never eligible. On the hotspot path, everyone must rejoin the new hotspot, which the app does automatically. Handover covers the host leaving the session; a phone that loses contact with a host that is still running falls back to solo detection instead (see Group splits and acoustic islands). Low thermal headroom on the host also triggers a handover to a cooler phone before the OS throttles the host's audio or transport. That applies only on online transports, because a hotspot handover makes every phone rejoin a new network. On the hotspot path, a hot host sheds classification and map rendering instead.
 
 **Cloudflare scope.** Patterns to take from pcplayerpicker's Worker (`server_cloudflare/src/lib.rs`):
 

@@ -3,12 +3,13 @@ package com.minimappr.field.ui.start
 import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionTransportKind
+import com.minimappr.field.ui.WI_FI
 
 /** Plain words for what preparation is doing, so the screen shows progress instead of a bare spinner. */
 fun SessionEntryPreparationStep.progressText(): String = when (this) {
     SessionEntryPreparationStep.REQUESTING_PERMISSIONS -> "Waiting for permissions…"
     SessionEntryPreparationStep.CHECKING_NETWORK -> "Checking the network…"
-    SessionEntryPreparationStep.OPENING_LOCAL_SERVER -> "Opening the session on this Wi-Fi…"
+    SessionEntryPreparationStep.OPENING_LOCAL_SERVER -> "Opening the session on this $WI_FI…"
     SessionEntryPreparationStep.REGISTERING_WITH_RELAY -> "Registering with the session relay…"
     SessionEntryPreparationStep.ISSUING_JOIN_CODE -> "Getting a join code…"
     SessionEntryPreparationStep.SEARCHING_FOR_HOST -> "Looking for the host…"
@@ -20,7 +21,7 @@ fun SessionEntryPreparationStep.progressText(): String = when (this) {
 
 /** Title over the progress line; the transport when known ("Starting a Wi-Fi session"). */
 fun preparingTitle(transport: SessionTransportKind?): String = when (transport) {
-    SessionTransportKind.LOCAL_WIFI -> "Starting a Wi-Fi session"
+    SessionTransportKind.LOCAL_WIFI -> "Starting a $WI_FI session"
     SessionTransportKind.CLOUD_RELAY -> "Starting a cellular session"
     null -> "Starting"
 }
@@ -40,6 +41,7 @@ val SessionEntryFailure.retryingSameRequestCanHelp: Boolean
         SessionEntryFailure.NoWifiNetwork,
         SessionEntryFailure.NoHostFound,
         is SessionEntryFailure.HostUnreachable,
+        is SessionEntryFailure.NoHostAtAddress,
         is SessionEntryFailure.AudioStartFailed,
         is SessionEntryFailure.Unexpected,
         -> true

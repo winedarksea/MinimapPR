@@ -11,8 +11,8 @@ import com.minimappr.field.session.FieldSourceRescoreResult
  * window as heard and with the other sources' onsets noise-filled. Returns
  * the ranked lists ([FieldWindowClassificationReport.rankedSpecies], not the
  * gated ones): LOCO on the host compares a label's score before and after
- * masking, which needs scores under the report gate. BirdNET applies the
- * session's regional list as on every window.
+ * masking, which needs scores under the report gate. Species uncertain here
+ * stay out of it, so they never take part in naming a source.
  */
 internal class FieldClassifierRescoreRunner(
     private val configuration: FieldClassifierConfiguration,
@@ -31,7 +31,7 @@ internal class FieldClassifierRescoreRunner(
             return FieldSourceRescoreResult.Failed(FieldRescoreFailure.WINDOW_NOT_BUFFERED)
         }
         val admission = if (request.classifierModelId == FieldClassifierModelIds.BIRDNET) birdnetRowAdmission() else FieldSpeciesRowAdmission.ALL
-        val classify = { samples: FloatArray -> stage.classifier.classifyWindow(samples, configuration.rankedSpeciesCount, admission) }
+        val classify = { samples: FloatArray -> stage.classifier.classifyWindow(samples, configuration.rankedSpeciesCount, admission).admitted }
         return try {
             FieldSourceRescoreResult.Scored(classify(pcm.unmasked), pcm.masked?.let(classify) ?: emptyList(), pcm.maskedFraction)
         } catch (inferenceFailure: Exception) {

@@ -4,6 +4,7 @@ import com.minimappr.field.FieldLocationConfiguration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** What the run knows about this phone's position, for dumpsys and the regional check. */
 data class FieldLocationStatus(
@@ -45,12 +46,15 @@ class FieldSessionLocationTracker(
     )
     val status: StateFlow<FieldLocationStatus> = mutableStatus.asStateFlow()
 
+    /** Location was allowed while the run was already going. */
+    fun onPermissionGranted() = mutableStatus.update { it.copy(permissionGranted = true) }
+
     /** Called on the provider's executor with the clocks read alongside the fix. */
     fun onFix(fix: FieldLocationFix, providerName: String, elapsedRealtimeNowNanoseconds: Long, monotonicNowNanoseconds: Long) {
         val forwarded = fix.qualifiesForMeshLayout(configuration.meshGnssMaximumHorizontalAccuracyMeters) &&
             forwardToMesh(fix, bootTimeToMonotonicNanoseconds(fix.elapsedRealtimeNanoseconds, elapsedRealtimeNowNanoseconds, monotonicNowNanoseconds))
         val stored = fix.toStored()
-        mutableStatus.value = mutableStatus.value.copy(source = providerName, latestFix = stored, forwardedToMesh = forwarded)
+        mutableStatus.update { it.copy(source = providerName, latestFix = stored, forwardedToMesh = forwarded) }
         persistFix(stored)
     }
 }

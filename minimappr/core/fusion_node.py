@@ -62,6 +62,8 @@ from minimappr.core.classification_priority import (
     priority_key,
     score_significance,
 )
+from minimappr.core.detection_progress import DetectionProgressTracker
+from minimappr.core.detection_progress_settings import detection_progress_limits_from_settings
 from minimappr.core.degradation import CapabilityDegradationModel
 from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.geo import LocalCoordinateFrame
@@ -204,6 +206,7 @@ from minimappr.interfaces import (
     TaxonomyProvider,
 )
 from minimappr.models import (
+    AlertStatus,
     DetectionEvent,
     EnvironmentSampleIn,
     GeoPoint,
@@ -801,6 +804,9 @@ class FusionNode:
         self._realtime_tracker = PipelineRealtimeTracker(
             ("localization", "classification", "rules")
         )
+        self._detection_progress = DetectionProgressTracker(
+            ("localization", "classification", "rules"), detection_progress_limits_from_settings(settings)
+        )
         self._classification_chunking_policy = self._build_classification_chunking_policy()
         self._backpressure_warning_last_logged_s: dict[str, float] = {}
         self._backpressure_warning_interval_seconds = 5.0
@@ -1332,11 +1338,10 @@ class FusionNode:
     async def status(self) -> dict[str, Any]:
         absorbed_call_rules_depth, absorbed_call_rules_max = self.absorbed_call_queue_depth_and_max()
         nodes = await self.registry.list_nodes()
-        now_ns = time.time_ns()
-        realtime = self._realtime_tracker.snapshot(now_ns=now_ns)
+        realtime = self._realtime_tracker.snapshot(now_ns=time.time_ns())
         buffer_state = await self.buffer.snapshot_state()
         self._sync_solve_sensor_exclusion_metrics()
-        health = self._compute_health_snapshot(now_ns=now_ns)
+        health = self._compute_health_snapshot()
         # Phase 3: cross-node track fusion telemetry (counter + live gauge).
         if hasattr(self.tracker, "multi_node_association_count"):
             self._metrics.track_multi_node_association_count = (
@@ -1437,24 +1442,29 @@ class FusionNode:
             }
         return None
 
-    def _compute_health_snapshot(self, *, now_ns: int) -> dict[str, Any]:
-        """Derive watchdog signals from FusionMetrics emission timestamps.
-
-        `active_drought` flags the silent-stall state that motivated the
-        observability work: triggers continue to fire while emissions stall.
-        """
-        last_emit_ns = self._metrics.last_detection_emission_ns
-        last_trig_ns = self._metrics.last_trigger_enqueue_ns
-        seconds_since_emit = (now_ns - last_emit_ns) / 1e9 if last_emit_ns else None
-        seconds_since_trig = (now_ns - last_trig_ns) / 1e9 if last_trig_ns else None
-        active_drought = (
-            last_trig_ns > 0
-            and (last_emit_ns == 0 or last_trig_ns > last_emit_ns + 60 * 1_000_000_000)
+    def _compute_health_snapshot(self) -> dict[str, Any]:
+        """Whether detection runs, is quiet or has stopped (core/detection_progress.py)."""
+        workers_by_stage = {
+            "localization": self._localization_workers,
+            "classification": self._classification_workers,
+            "rules": self._rules_workers,
+        }
+        health = self._detection_progress.health(
+            now_ns=time.monotonic_ns(),
+            running_worker_count_by_stage={
+                stage_name: sum(1 for worker in workers if not worker.done())
+                for stage_name, workers in workers_by_stage.items()
+            }
+            if self._started
+            else {},
         )
+        has_examined_a_sound = health["seconds_since_last_examined_sound"] is not None
+        last_trigger_ns = self._metrics.last_trigger_enqueue_ns
         return {
-            "seconds_since_last_emission": seconds_since_emit,
-            "seconds_since_last_trigger": seconds_since_trig,
-            "active_drought": active_drought,
+            **health,
+            "seconds_since_last_trigger": (time.time_ns() - last_trigger_ns) / 1e9 if last_trigger_ns else None,
+            # The Rust sidecar examines sounds itself, so "none yet" is not known here.
+            "has_examined_a_sound": has_examined_a_sound or (None if self.settings.ingest_backend == "rust" else False),
         }
 
     def node_frame_metrics(self) -> dict[str, dict[str, int]]:
@@ -1494,7 +1504,7 @@ class FusionNode:
                     queue_wait_ms,
                 )
                 self._metrics.ingest_queue_wait_count += 1
-            self._realtime_tracker.mark_started(stage_name="localization", item_id=candidate.id)
+            self._mark_stage_item_started(stage_name="localization", item_id=candidate.id)
             self._metrics.localization_stage_in += 1
             try:
                 localization_started_ns = time.perf_counter_ns()
@@ -1560,6 +1570,7 @@ class FusionNode:
                             await self._release_held_position_without_classification(product)
             except asyncio.TimeoutError:
                 self._metrics.stage_timeout_count += 1
+                self._detection_progress.note_failure(stage_name="localization", item_id=candidate.id)
                 self._last_error = f"Localization stage timed out after {timeout_s:.3f}s"
                 logger.warning(
                     "Localization stage timed out",
@@ -1570,11 +1581,12 @@ class FusionNode:
                     },
                 )
             except Exception as exc:  # pragma: no cover - resilience path
+                self._detection_progress.note_failure(stage_name="localization", item_id=candidate.id)
                 self._metrics.localization_failures += 1
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 self._record_worker_exception(stage="localization", exc=exc, candidate_id=candidate.id)
             finally:
-                self._realtime_tracker.mark_finished(stage_name="localization", item_id=candidate.id)
+                self._mark_stage_item_finished(stage_name="localization", item_id=candidate.id)
                 self._localization_queue.task_done()
 
     async def _classification_worker_loop(self, worker_id: int) -> None:
@@ -1585,7 +1597,7 @@ class FusionNode:
             if product is None:
                 self._classification_queue.task_done()
                 return
-            self._realtime_tracker.mark_started(
+            self._mark_stage_item_started(
                 stage_name="classification",
                 item_id=product.candidate.id,
             )
@@ -1661,6 +1673,7 @@ class FusionNode:
                     classification_failed=True,
                 )
                 self._metrics.stage_timeout_count += 1
+                self._detection_progress.note_failure(stage_name="classification", item_id=product.candidate.id)
                 self._last_error = f"Classification stage timed out after {timeout_s:.3f}s"
                 logger.warning(
                     "Classification stage timed out",
@@ -1677,6 +1690,7 @@ class FusionNode:
                     detection_products=[],
                     classification_failed=True,
                 )
+                self._detection_progress.note_failure(stage_name="classification", item_id=product.candidate.id)
                 self._metrics.classification_failures += 1
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 self._record_worker_exception(stage="classification", exc=exc, candidate_id=product.candidate.id)
@@ -1684,7 +1698,7 @@ class FusionNode:
                 if not product.held_for_window_label_reconciliation:
                     # A held fix its classification never resolved (suppressed, failed, timed out).
                     await self._release_held_position_without_classification(product)
-                self._realtime_tracker.mark_finished(
+                self._mark_stage_item_finished(
                     stage_name="classification",
                     item_id=product.candidate.id,
                 )
@@ -1710,9 +1724,18 @@ class FusionNode:
         )
         if classification_failed:
             self._metrics.classification_failures += 1
+            self._detection_progress.note_failure(stage_name="classification", item_id=product.candidate.id)
         for detection_product in detection_products:
             if await self._enqueue_stage(self._rules_queue, detection_product):
                 self._metrics.classification_stage_out += 1
+
+    def _mark_stage_item_started(self, *, stage_name: str, item_id: str) -> None:
+        self._realtime_tracker.mark_started(stage_name=stage_name, item_id=item_id)
+        self._detection_progress.item_started(stage_name=stage_name, item_id=item_id, now_ns=time.monotonic_ns())
+
+    def _mark_stage_item_finished(self, *, stage_name: str, item_id: str) -> None:
+        self._realtime_tracker.mark_finished(stage_name=stage_name, item_id=item_id)
+        self._detection_progress.item_finished(stage_name=stage_name, item_id=item_id, now_ns=time.monotonic_ns())
 
     async def _rules_worker_loop(self, worker_id: int) -> None:
         del worker_id
@@ -1721,7 +1744,7 @@ class FusionNode:
             if product is None:
                 self._rules_queue.task_done()
                 return
-            self._realtime_tracker.mark_started(
+            self._mark_stage_item_started(
                 stage_name="rules",
                 item_id=product.pipeline_item_id,
             )
@@ -1730,11 +1753,12 @@ class FusionNode:
                 await self._process_rules_and_delivery(product)
                 self._metrics.rules_stage_out += 1
             except Exception as exc:  # pragma: no cover - resilience path
+                self._detection_progress.note_failure(stage_name="rules", item_id=product.pipeline_item_id)
                 self._metrics.rules_failures += 1
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 self._record_worker_exception(stage="rules", exc=exc)
             finally:
-                self._realtime_tracker.mark_finished(
+                self._mark_stage_item_finished(
                     stage_name="rules",
                     item_id=product.pipeline_item_id,
                 )
@@ -3542,6 +3566,7 @@ class FusionNode:
         await self.live_callback(payload)
         self._metrics.detections_emitted += 1
         self._metrics.last_detection_emission_ns = time.time_ns()
+        self._detection_progress.detection_emitted(now_ns=time.monotonic_ns())
         self._realtime_tracker.record_completed(
             event_time_ns=product.event_time_ns, source=product.delay_source
         )
@@ -3631,7 +3656,7 @@ class FusionNode:
             track_id=track.id if track else None,
             destination=descriptor.destination,
             priority=descriptor.priority,
-            status="sent",
+            status=AlertStatus.SENT.value,
             payload=payload,
             evidence_status=self.alert_evidence.initial_status(evidence) if evidence is not None else None,
         )
@@ -3642,7 +3667,7 @@ class FusionNode:
             handler = self._action_handlers.get("log")
         if handler is None:
             return
-        status = "sent"
+        status = AlertStatus.SENT.value
         patch: dict[str, Any] = {}
         try:
             result = await handler.handle(
@@ -3656,15 +3681,15 @@ class FusionNode:
             delivered = bool(patch.get("delivered", True))
             # "skipped": the handler chose not to act, and nobody has to do anything about it.
             if not delivered and not patch.get("skipped", False):
-                status = "escalated"
+                status = AlertStatus.ACTION_FAILED.value
         except Exception as exc:  # pragma: no cover - resilience path
-            status = "escalated"
+            status = AlertStatus.ACTION_FAILED.value
             patch = {"error": f"{type(exc).__name__}: {exc}"}
         await self.storage.update_alert_status(
             alert_id=alert_id,
             status=status,
             # The alert was visible while the handler ran, so a person may have answered it.
-            only_if_status="sent",
+            only_if_status=AlertStatus.SENT.value,
             updated_ns=time.time_ns(),
             payload_patch=patch,
         )
@@ -4142,6 +4167,7 @@ class FusionNode:
             return
         counters: dict[str, int] = getattr(self._metrics, field_name)
         counters[reason] = counters.get(reason, 0) + 1
+        self._detection_progress.note_drop(stage_name=stage, reason=reason, item_id=candidate_id)
         if reason in ORDINARY_DROP_REASONS and not self._ordinary_drop_summary.count(stage, reason):
             return
 

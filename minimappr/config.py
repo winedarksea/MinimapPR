@@ -27,6 +27,7 @@ from minimappr.core import continuous_classifier_clip_settings as continuous_cla
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import coyote_candidate_config as coyote_defaults
 from minimappr.core import evidence_clip_config as evidence_clip_defaults
+from minimappr.core import detection_progress_settings as detection_progress_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -72,6 +73,9 @@ from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
 )
+from minimappr.storage import storage_limits as storage_limit_defaults
+from minimappr.storage.review_queue_limits import DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
+from minimappr.storage.storage_limits import StorageLimits
 from minimappr.utils.platform_compatibility import executable_file_name
 
 if TYPE_CHECKING:
@@ -1108,6 +1112,9 @@ class Settings:
     tcp_keepalive_idle_seconds: int = 30
     tcp_keepalive_probe_interval_seconds: int = 10
     tcp_keepalive_probe_count: int = 3
+    # At shutdown, an upload that has begun has this long to arrive completely.
+    # Requests that have arrived are finished, however long they take.
+    shutdown_upload_wait_seconds: int = 8
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -1153,6 +1160,8 @@ class Settings:
     retention_detection_metadata_seconds: int = 63_072_000
     # PTZ ``capture`` snapshots are alert evidence: same 30 d as alert audio/rows.
     retention_effector_snapshot_seconds: int = 2_592_000
+    # What people asked to be done with an alert (``alert_actions``). Goes with its alert at the latest.
+    retention_alert_actions_seconds: int = 2_592_000
     ingest_spool_dir: Path = Path("data/spool")
     ingest_spool_ready_ttl_seconds: float = 60.0
     ingest_spool_failed_ttl_seconds: float = 86_400.0
@@ -2011,6 +2020,22 @@ class Settings:
     retention_bit_reports_seconds: int = 604_800
     # Outage records and daily audio-loss totals (small rows); -1 keeps them.
     retention_audio_outages_seconds: int = 7_776_000
+    # Which calls were stored or moved, for lists of calls being read page by page
+    # (storage/detection_list_changes.py): at most this long and this many.
+    retention_detection_list_changes_seconds: int = (
+        storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_RETENTION_SECONDS
+    )
+    detection_list_changes_kept: int = storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
+    # What the database's write-ahead log is cut back to after it had to grow; -1 never cuts it.
+    sqlite_journal_size_limit_bytes: int = storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES
+    # How far ahead of the server's clock a node may stamp a call that the review queue still lists.
+    review_queue_clock_tolerance_seconds: float = DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
+    # Analysis requests that read at the same time; long ones never use the last connection.
+    analytics_read_connections: int = storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+    # A period with no more calls than this is read quickly and may use the last connection.
+    analytics_light_request_calls: int = storage_limit_defaults.DEFAULT_ANALYTICS_LIGHT_REQUEST_CALLS
+    # Calls whose time changed across the place where a paged list stands; more, and it is begun again.
+    calls_named_in_a_page_cursor: int = storage_limit_defaults.DEFAULT_CALLS_NAMED_IN_A_PAGE_CURSOR
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -2085,6 +2110,10 @@ class Settings:
     # Automatic aiming: see ``core/effectors/automatic_aim.py``.
     effector_aim_max_target_age_seconds: float = 20.0
     effector_aim_bearing_only_max_node_distance_m: float = 3.0
+    # A person's Follow: see ``core/effectors/follow_session.py``.
+    effector_follow_reaim_interval_seconds: float = 4.0
+    effector_follow_time_limit_seconds: float = 300.0
+    effector_follow_minimum_turn_degrees: float = 2.0
 
     # BLE-device-as-track subsystem. A background loop periodically trilaterates
     # BLE observations and feeds a dedicated TrackManager so BLE devices show up
@@ -2334,6 +2363,11 @@ class Settings:
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_CLIPPING_SAMPLE_FRACTION
     )
     # --- end per-channel solve participation ---
+    # --- detection health in the fusion status --- meanings: core/detection_progress_settings.py.
+    detection_health_quiet_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_QUIET_SECONDS
+    detection_health_stall_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_STALL_SECONDS
+    detection_health_failure_run_items: int = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_RUN_ITEMS
+    # --- end detection health ---
     # --- three-point-node height-constrained solve --- meanings: core/height_constrained_localization_settings.py.
     localization_height_constrained_enabled: bool = height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_ENABLED
     localization_height_constrained_source_z_min_m: float = (
@@ -2509,6 +2543,8 @@ class Settings:
         ):
             if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
                 raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
+        if self.shutdown_upload_wait_seconds < 1:
+            raise ValueError("MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS must be >= 1")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -2799,6 +2835,7 @@ class Settings:
             "retention_alert_audio_seconds",
             "retention_detection_metadata_seconds",
             "retention_effector_snapshot_seconds",
+            "retention_alert_actions_seconds",
         ):
             if getattr(self, field_name) <= 0:
                 raise ValueError(f"{field_name} must be > 0")
@@ -3062,6 +3099,9 @@ class Settings:
         sensor_participation_errors = sensor_participation_defaults.sensor_participation_setting_errors(self)
         if sensor_participation_errors:
             raise ValueError("; ".join(sensor_participation_errors))
+        detection_progress_errors = detection_progress_defaults.detection_progress_setting_errors(self)
+        if detection_progress_errors:
+            raise ValueError("; ".join(detection_progress_errors))
         height_constrained_errors = height_constrained_defaults.height_constrained_setting_errors(self)
         if height_constrained_errors:
             raise ValueError("; ".join(height_constrained_errors))
@@ -3131,6 +3171,7 @@ class Settings:
             "retention_experiment_seconds",
             "retention_bit_reports_seconds",
             "retention_audio_outages_seconds",
+            "retention_detection_list_changes_seconds",
             "retention_pings_seconds",
             "retention_track_updates_seconds",
             "retention_alerts_seconds",
@@ -3140,6 +3181,19 @@ class Settings:
             value = getattr(self, field_name)
             if value < -1:
                 raise ValueError(f"{field_name} must be >= -1")
+        if self.detection_list_changes_kept < 1:
+            raise ValueError("detection_list_changes_kept must be >= 1")
+        if self.sqlite_journal_size_limit_bytes < -1:
+            raise ValueError("sqlite_journal_size_limit_bytes must be >= -1")
+        if not 0.0 <= self.review_queue_clock_tolerance_seconds < math.inf:
+            raise ValueError("review_queue_clock_tolerance_seconds must be a finite number >= 0")
+        if self.analytics_read_connections < 2:
+            raise ValueError("analytics_read_connections must be >= 2")
+        if self.analytics_light_request_calls < 0:
+            raise ValueError("analytics_light_request_calls must be >= 0")
+        # The cursor is part of an address, which servers and proxies limit.
+        if not 1 <= self.calls_named_in_a_page_cursor <= 500:
+            raise ValueError("calls_named_in_a_page_cursor must be in [1, 500]")
         if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
             raise ValueError(
                 "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
@@ -3204,6 +3258,13 @@ class Settings:
             raise ValueError("MINIMAPPR_EFFECTOR_AIM_MAX_TARGET_AGE_SECONDS must be > 0")
         if self.effector_aim_bearing_only_max_node_distance_m < 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M must be >= 0")
+        # Written so that NaN fails too: without a limit Follow would not end by itself.
+        if not 0.0 < self.effector_follow_reaim_interval_seconds < math.inf:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_REAIM_INTERVAL_SECONDS must be > 0")
+        if not 0.0 < self.effector_follow_time_limit_seconds < math.inf:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_TIME_LIMIT_SECONDS must be > 0")
+        if not 0.0 <= self.effector_follow_minimum_turn_degrees < 180.0:
+            raise ValueError("MINIMAPPR_EFFECTOR_FOLLOW_MINIMUM_TURN_DEGREES must be in [0, 180)")
         if self.effector_status_poll_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_EFFECTOR_STATUS_POLL_INTERVAL_SECONDS must be > 0")
         if self.hass_mqtt_port < 1 or self.hass_mqtt_port > 65535:
@@ -3317,6 +3378,7 @@ class Settings:
             tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
             tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
             tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
+            shutdown_upload_wait_seconds=_env_int("MINIMAPPR_SHUTDOWN_UPLOAD_WAIT_SECONDS", 8),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
@@ -3342,6 +3404,7 @@ class Settings:
             retention_alert_audio_seconds=_env_int("MINIMAPPR_RETENTION_ALERT_AUDIO_SECONDS", 2_592_000),
             retention_detection_metadata_seconds=_env_int("MINIMAPPR_RETENTION_DETECTION_METADATA_SECONDS", 63_072_000),
             retention_effector_snapshot_seconds=_env_int("MINIMAPPR_RETENTION_EFFECTOR_SNAPSHOT_SECONDS", 2_592_000),
+            retention_alert_actions_seconds=_env_int("MINIMAPPR_RETENTION_ALERT_ACTIONS_SECONDS", 2_592_000),
             ingest_spool_dir=Path(_env_str("MINIMAPPR_INGEST_SPOOL_DIR", "data/spool")),
             ingest_spool_ready_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_READY_TTL_SECONDS", 60.0),
             ingest_spool_failed_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_FAILED_TTL_SECONDS", 86_400.0),
@@ -4147,6 +4210,29 @@ class Settings:
             retention_experiment_seconds=_env_int("MINIMAPPR_RETENTION_EXPERIMENT_SECONDS", 21_600),
             retention_bit_reports_seconds=_env_int("MINIMAPPR_RETENTION_BIT_REPORTS_SECONDS", 604_800),
             retention_audio_outages_seconds=_env_int("MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS", 7_776_000),
+            retention_detection_list_changes_seconds=_env_int(
+                "MINIMAPPR_RETENTION_DETECTION_LIST_CHANGES_SECONDS",
+                storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_RETENTION_SECONDS,
+            ),
+            detection_list_changes_kept=_env_int(
+                "MINIMAPPR_DETECTION_LIST_CHANGES_KEPT", storage_limit_defaults.DEFAULT_DETECTION_LIST_CHANGES_KEPT
+            ),
+            sqlite_journal_size_limit_bytes=_env_int(
+                "MINIMAPPR_SQLITE_JOURNAL_SIZE_LIMIT_BYTES",
+                storage_limit_defaults.DEFAULT_SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
+            ),
+            review_queue_clock_tolerance_seconds=_env_float(
+                "MINIMAPPR_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS", DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
+            ),
+            analytics_read_connections=_env_int(
+                "MINIMAPPR_ANALYTICS_READ_CONNECTIONS", storage_limit_defaults.DEFAULT_ANALYTICS_READ_CONNECTIONS
+            ),
+            analytics_light_request_calls=_env_int(
+                "MINIMAPPR_ANALYTICS_LIGHT_REQUEST_CALLS", storage_limit_defaults.DEFAULT_ANALYTICS_LIGHT_REQUEST_CALLS
+            ),
+            calls_named_in_a_page_cursor=_env_int(
+                "MINIMAPPR_CALLS_NAMED_IN_A_PAGE_CURSOR", storage_limit_defaults.DEFAULT_CALLS_NAMED_IN_A_PAGE_CURSOR
+            ),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
             retention_alerts_seconds=_env_int("MINIMAPPR_RETENTION_ALERTS_SECONDS", 2_592_000),
@@ -4230,6 +4316,11 @@ class Settings:
             effector_aim_bearing_only_max_node_distance_m=_env_float(
                 "MINIMAPPR_EFFECTOR_AIM_BEARING_ONLY_MAX_NODE_DISTANCE_M", 3.0
             ),
+            effector_follow_reaim_interval_seconds=_env_float(
+                "MINIMAPPR_EFFECTOR_FOLLOW_REAIM_INTERVAL_SECONDS", 4.0
+            ),
+            effector_follow_time_limit_seconds=_env_float("MINIMAPPR_EFFECTOR_FOLLOW_TIME_LIMIT_SECONDS", 300.0),
+            effector_follow_minimum_turn_degrees=_env_float("MINIMAPPR_EFFECTOR_FOLLOW_MINIMUM_TURN_DEGREES", 2.0),
             ble_tracking_enabled=_env_bool("MINIMAPPR_BLE_TRACKING_ENABLED", True),
             ble_tracking_period_s=_env_float("MINIMAPPR_BLE_TRACKING_PERIOD_S", 2.0),
             ble_track_association_distance_m=_env_float(
@@ -4586,6 +4677,7 @@ class Settings:
         )
         kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
         kwargs.update(sensor_participation_defaults.sensor_participation_settings_from_env())
+        kwargs.update(detection_progress_defaults.detection_progress_settings_from_env())
         kwargs.update(height_constrained_defaults.height_constrained_settings_from_env())
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
@@ -4983,6 +5075,15 @@ class Settings:
             large_artifact_dir=self.large_artifact_dir,
         )
 
+    def storage_limits(self) -> StorageLimits:
+        return StorageLimits(
+            detection_list_changes_kept=self.detection_list_changes_kept,
+            sqlite_journal_size_limit_bytes=self.sqlite_journal_size_limit_bytes,
+            analytics_read_connections=self.analytics_read_connections,
+            analytics_light_request_calls=self.analytics_light_request_calls,
+            calls_named_in_a_page_cursor=self.calls_named_in_a_page_cursor,
+        )
+
     # --- Field Mode W3-entity ---
     def entity_reporting_config(self) -> EntityReportingConfig:
         return entity_reporting_config_from_settings(self)
@@ -5143,6 +5244,7 @@ class Settings:
 
     def effector_manager_config(self) -> EffectorManagerConfig:
         from minimappr.core.effectors.automatic_aim import AutomaticAimConfig
+        from minimappr.core.effectors.follow_session import FollowConfig
         from minimappr.core.effectors.registry import EffectorManagerConfig
 
         return EffectorManagerConfig(
@@ -5154,5 +5256,10 @@ class Settings:
             automatic_aim=AutomaticAimConfig(
                 max_target_age_seconds=self.effector_aim_max_target_age_seconds,
                 bearing_only_max_node_distance_m=self.effector_aim_bearing_only_max_node_distance_m,
+            ),
+            follow=FollowConfig(
+                reaim_interval_seconds=self.effector_follow_reaim_interval_seconds,
+                time_limit_seconds=self.effector_follow_time_limit_seconds,
+                minimum_turn_degrees=self.effector_follow_minimum_turn_degrees,
             ),
         )

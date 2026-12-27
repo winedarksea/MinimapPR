@@ -1,0 +1,328 @@
+/* ═══ Classifier filter (Analysis, shared across Daily/Labels/Heatmap) ══ */
+.classifier-filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  flex-wrap: wrap;
+  padding: var(--mmp-density-gap-xs) 0;
+  margin-bottom: var(--mmp-density-gap-xs);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.classifier-filter-label {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 600;
+}
+.classifier-chip {
+  padding-left: 10px;
+}
+.classifier-chip.active {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+.classifier-chip.active::before {
+  content: "✓";
+  margin-right: 4px;
+  font-weight: 700;
+}
+
+/* ═══ Daily detections matrix (Analysis → Daily) ═══════════════ */
+.daily-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-md);
+  flex: 1;
+  min-height: 0;
+}
+.daily-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  flex-wrap: wrap;
+}
+.daily-window-label {
+  margin-left: var(--mmp-density-gap-sm);
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--md-sys-typescale-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.daily-loading {
+  margin-left: auto;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0;
+  font-size: var(--md-sys-typescale-label-small-size);
+  transition: opacity 0.15s ease;
+}
+.daily-loading.visible { opacity: 1; }
+.daily-error { color: var(--mmp-sys-color-danger); font-size: var(--md-sys-typescale-label-medium-size); }
+
+.daily-card {
+  --daily-label-column: 270px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--mmp-density-gap-sm);
+  overflow: hidden;
+  overflow-x: auto;
+}
+.daily-grid-wrap {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.daily-grid-row {
+  display: grid;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+/* Top: hourly-total histogram (aligned to the 24 matrix columns) */
+.daily-histogram {
+  height: 64px;
+  align-items: end;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding-bottom: 2px;
+}
+.hist-cell {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 1px;
+}
+.hist-bar {
+  width: 100%;
+  background: var(--md-sys-color-primary);
+  border-radius: 2px 2px 0 0;
+  min-height: 0;
+}
+
+.daily-hour-axis {
+  padding: 4px 0 6px;
+}
+.daily-axis {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--md-sys-typescale-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+.daily-date {
+  padding-left: 4px;
+  border-left: 1px solid var(--md-sys-color-outline);
+  white-space: nowrap;
+}
+.hour-tick.new-day,
+.daily-cell.new-day {
+  border-left: 2px solid var(--md-sys-color-outline);
+}
+.hour-tick { text-align: center; }
+
+.daily-matrix-row {
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 40%, transparent);
+}
+
+.daily-label-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 8px 2px 2px;
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+/* A name too long for the column goes on below, never behind an ellipsis. */
+.daily-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--md-sys-color-on-surface);
+}
+.daily-label-map,
+.daily-label-total {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+
+.daily-cell {
+  --cell-alpha: 0;
+  height: 24px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 3px;
+  background: color-mix(in srgb,
+    var(--md-sys-color-primary) calc(var(--cell-alpha) * 100%),
+    var(--md-sys-color-surface-container-lowest));
+  font-family: var(--md-sys-typescale-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: box-shadow 0.1s ease, transform 0.05s ease;
+}
+.daily-cell.zero {
+  background: transparent;
+}
+.daily-cell:not(.zero):hover {
+  box-shadow: 0 0 0 2px var(--md-sys-color-primary);
+  z-index: 1;
+}
+.daily-cell:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 1px;
+}
+.cell-count {
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+
+/* ═══ Labels table / detail view ══════════════════════════════ */
+.labels-view { display: flex; flex-direction: column; gap: var(--mmp-density-gap-md); min-height: 0; }
+.labels-table tr td .btn-sm { text-decoration: none; }
+.labels-table .label-count { text-align: right; }
+.labels-table .label-links { white-space: nowrap; }
+.labels-table .label-links a + a { margin-left: 6px; }
+.label-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.label-share-track {
+  flex: none;
+  width: 100px;
+}
+.label-share-track .tqi-bar { display: block; }
+.label-detail-overview {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  padding: 12px;
+}
+.call-row-note {
+  margin-left: 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+
+.btn-sm.active {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.label-detail-grid {
+  display: grid;
+  gap: var(--mmp-density-gap-md);
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.hist-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 12px;
+  min-height: 72px;
+}
+.hist-slot {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.hist-slot .hist-bar {
+  width: 100%;
+  background: var(--md-sys-color-primary);
+  border-radius: 2px 2px 0 0;
+  min-height: 0;
+}
+.hist-tick {
+  font-family: var(--md-sys-typescale-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* ═══ Heatmap view ════════════════════════════════════════════ */
+.heatmap-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-md);
+  min-height: 0;
+  flex: 1;
+}
+
+/* ═══ Scrollbar polish (WebKit) ═══════════════════════════════════ */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--md-sys-color-outline-variant);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--md-sys-color-outline); background-clip: content-box; }
+
+/* The hour that occurs twice when the clock goes back */
+.hour-offset {
+  display: block;
+  font-size: 9px;
+}
+.analysis-filter-summary {
+  margin-left: var(--mmp-density-gap-sm);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+
+/* Headings that look like the toolbar's other text */
+.call-list-name,
+.label-detail-name {
+  margin-block: 0;
+  font-weight: inherit;
+}
+.classifier-filter-error,
+.unreadable-address-notice {
+  color: var(--mmp-sys-color-danger);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.count-basis-note,
+.daily-filter-summary,
+.analysis-count-summary {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.analysis-count-summary,
+.unreadable-address-notice {
+  margin: 0;
+}
+.heatmap-map-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 400px;
+}
+.heatmap-map-message {
+  position: absolute;
+  inset: 0;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.heatmap-map-message > span {
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+}

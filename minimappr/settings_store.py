@@ -26,6 +26,7 @@ from typing import Any
 import yaml
 
 from minimappr.core.recording_objects_settings_registry import RECORDING_OBJECTS_PATCH_ALLOWLIST
+from minimappr.core.detection_progress_settings import DETECTION_PROGRESS_PATCH_ALLOWLIST
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_PATCH_ALLOWLIST
 from minimappr.core.height_constrained_localization_settings import HEIGHT_CONSTRAINED_PATCH_ALLOWLIST
 
@@ -513,6 +514,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
 # Per-channel solve participation gate (core/sensor_participation_settings.py).
 CONFIG_PATCH_ALLOWLIST.update(SENSOR_PARTICIPATION_PATCH_ALLOWLIST)
+# Detection health in the fusion status (core/detection_progress_settings.py).
+CONFIG_PATCH_ALLOWLIST.update(DETECTION_PROGRESS_PATCH_ALLOWLIST)
 # Three-point-node height-constrained solve (core/height_constrained_localization_settings.py).
 CONFIG_PATCH_ALLOWLIST.update(HEIGHT_CONSTRAINED_PATCH_ALLOWLIST)
 # Per-node audio chains ride the same persisted file, but only

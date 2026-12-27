@@ -21,7 +21,15 @@ sealed interface StartBannerAction {
 }
 
 /** The Start screen's single banner. */
-data class StartBanner(val message: String, val tone: FieldStatusTone, val action: StartBannerAction?)
+data class StartBanner(
+    val message: String,
+    val tone: FieldStatusTone,
+    val action: StartBannerAction?,
+    /** 0..1 while a download of known size runs or waits; null otherwise. */
+    val downloadedFraction: Float? = null,
+    /** The technical reason, shown only on request. */
+    val technicalDetail: String? = null,
+)
 
 private const val UNREADABLE_CHAIN_MESSAGE = "Model settings can't be read. Open Settings to fix them."
 
@@ -48,12 +56,13 @@ fun selectStartBanner(
         val noun = configuration.bannerModelNounsByMemberId[chainMember.memberId]
             ?: model?.manifest?.displayName
             ?: chainMember.memberId
-        return modelBanner(noun, model)
+        val nounInASentence = if (chainMember.memberId in configuration.bannerModelNounsByMemberId) "The " + noun.replaceFirstChar(Char::lowercase) else noun
+        return modelBanner(noun, nounInASentence, model)
     }
     return null
 }
 
-private fun modelBanner(noun: String, model: FieldChainMemberModelState?): StartBanner {
+private fun modelBanner(noun: String, nounInASentence: String, model: FieldChainMemberModelState?): StartBanner {
     val label = FieldModelStateLabels.stateLabel(model)
     return when (label.kind) {
         FieldModelStateKind.DOWNLOAD_AVAILABLE -> {
@@ -61,14 +70,18 @@ private fun modelBanner(noun: String, model: FieldChainMemberModelState?): Start
             StartBanner("$noun not downloaded$size", FieldStatusTone.WARNING, model?.let { StartBannerAction.DownloadModel(it.memberId, StartFlowCommonText.DOWNLOAD) })
         }
         FieldModelStateKind.FAILED -> StartBanner(
-            "$noun download failed. ${(model?.state as? FieldModelFileState.Failed)?.reason.orEmpty()}".trim(),
+            "$nounInASentence could not be downloaded.",
             FieldStatusTone.PROBLEM,
             model?.takeIf { it.downloadAvailable }?.let { StartBannerAction.DownloadModel(it.memberId, StartFlowCommonText.RETRY) },
+            technicalDetail = (model?.state as? FieldModelFileState.Failed)?.reason?.takeIf { it.isNotBlank() },
         )
         FieldModelStateKind.NOT_AVAILABLE_ON_THIS_PHONE ->
             StartBanner("$noun is not available on this phone, so those sounds won't be named.", FieldStatusTone.PROBLEM, null)
         FieldModelStateKind.DOWNLOADING, FieldModelStateKind.WAITING_FOR_NETWORK, FieldModelStateKind.VERIFYING ->
-            StartBanner("$noun: ${label.text}", label.tone, null)
+            StartBanner("$noun: ${label.text}", label.tone, null, (model?.state as? FieldModelFileState.Downloading)?.fraction())
         FieldModelStateKind.READY -> error("ready models never reach the banner")
     }
 }
+
+private fun FieldModelFileState.Downloading.fraction(): Float? =
+    totalBytes?.takeIf { it > 0 }?.let { (bytesSoFar.toFloat() / it).coerceIn(0f, 1f) }

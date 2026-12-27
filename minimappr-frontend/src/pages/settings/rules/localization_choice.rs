@@ -58,15 +58,8 @@ impl LocalizationChoice {
 }
 
 #[component]
-pub fn LocalizationChoiceField(rules: RwSignal<Vec<RuleModel>>, index: usize) -> impl IntoView {
-    let modalities = move || {
-        rules.with(|items| {
-            items
-                .get(index)
-                .map(|rule| rule.when.reporting_modalities.clone())
-                .unwrap_or_default()
-        })
-    };
+pub fn LocalizationChoiceField(rule: RwSignal<RuleModel>) -> impl IntoView {
+    let modalities = move || rule.with(|rule| rule.when.reporting_modalities.clone());
     let option = move |choice: LocalizationChoice, label: String| {
         view! {
             <option
@@ -85,11 +78,7 @@ pub fn LocalizationChoiceField(rules: RwSignal<Vec<RuleModel>>, index: usize) ->
                 on:change=move |event| {
                     let picked = LocalizationChoice::modalities_for_option(&event_target_value(&event));
                     if let Some(modalities) = picked {
-                        rules.update(|items| {
-                            if let Some(rule) = items.get_mut(index) {
-                                rule.when.reporting_modalities = modalities;
-                            }
-                        });
+                        rule.update(|rule| rule.when.reporting_modalities = modalities);
                     }
                 }
             >

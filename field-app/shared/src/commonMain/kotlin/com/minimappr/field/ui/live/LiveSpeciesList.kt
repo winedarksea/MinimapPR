@@ -2,8 +2,6 @@ package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -11,10 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalMark
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldCardEmphasis
 import com.minimappr.field.ui.components.FieldSectionHeader
@@ -38,29 +41,62 @@ private fun AlertingCategoryList(
     cards: List<LiveSpeciesCard>,
     title: String,
     testTag: String,
-    highlightedSoundKey: LiveSoundKey?,
-    onToggleHighlight: (LiveSoundKey) -> Unit,
+    rows: LiveCappedRows,
 ) {
     if (cards.isEmpty()) return
     Column(modifier = Modifier.testTag(testTag), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         FieldSectionHeader(title = title)
-        cards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
+        CappedCardRows(cards, rows)
     }
 }
 
+/** How one list cuts its rows and highlights a tapped one. */
+private data class LiveCappedRows(
+    val maximumRowCount: Int,
+    val showAllTestTag: String,
+    val highlightedSoundKey: LiveSoundKey?,
+    val onToggleHighlight: (LiveSoundKey) -> Unit,
+)
+
+internal fun <Row> List<Row>.isCutAt(maximumRowCount: Int): Boolean = size > maximumRowCount
+
+internal fun <Row> List<Row>.shownRows(maximumRowCount: Int, showAll: Boolean): List<Row> = if (showAll) this else take(maximumRowCount)
+
+/** The newest rows up to the cap, then "Show all recent (n)" whenever the cap hides any. */
 @Composable
-internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: LiveSoundKey?, onToggleHighlight: (LiveSoundKey) -> Unit) {
-    val (droneCards, gunshotExplosionCards, birdCards, otherSoundCards) = cards
-    AlertingCategoryList(droneCards, LiveUserFacingText.DRONES_HEADER, LiveScreenTestTags.DRONE_LIST, highlightedSoundKey, onToggleHighlight)
-    AlertingCategoryList(
-        gunshotExplosionCards, LiveUserFacingText.GUNSHOTS_EXPLOSIONS_HEADER, LiveScreenTestTags.GUNSHOT_EXPLOSION_LIST, highlightedSoundKey, onToggleHighlight,
+private fun CappedCardRows(cards: List<LiveSpeciesCard>, rows: LiveCappedRows) {
+    var showAll by rememberSaveable(rows.showAllTestTag) { mutableStateOf(false) }
+    cards.shownRows(rows.maximumRowCount, showAll).forEach { card ->
+        LiveSpeciesCardView(card, selected = card.soundKey == rows.highlightedSoundKey, onClick = { rows.onToggleHighlight(card.soundKey) })
+    }
+    if (!cards.isCutAt(rows.maximumRowCount)) return
+    FieldButton(
+        if (showAll) LiveUserFacingText.SHOW_FEWER else LiveUserFacingText.showAllRecent(cards.size),
+        FieldButtonRole.MINOR, onClick = { showAll = !showAll }, modifier = Modifier.testTag(rows.showAllTestTag),
     )
-    Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = LiveUserFacingText.BIRDS_HEADER, supportingText = if (birdCards.isEmpty()) null else LiveUserFacingText.BIRDS_SUPPORTING)
-        if (birdCards.isEmpty()) {
-            Text(LiveUserFacingText.NOTHING_HEARD_YET, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_EMPTY))
+}
+
+@Composable
+internal fun LiveSpeciesList(
+    cards: LiveSpeciesListCards,
+    configuration: FieldLiveViewConfiguration,
+    highlightedSoundKey: LiveSoundKey?,
+    onToggleHighlight: (LiveSoundKey) -> Unit,
+) {
+    fun rows(maximumRowCount: Int, showAllTestTag: String) = LiveCappedRows(maximumRowCount, showAllTestTag, highlightedSoundKey, onToggleHighlight)
+    fun chosenSoundRows(showAllTestTag: String) = rows(configuration.speciesListMaximumRowCount, showAllTestTag)
+    val (droneCards, gunshotExplosionCards, birdCards, otherSoundCards) = cards
+    AlertingCategoryList(droneCards, LiveUserFacingText.DRONES_HEADER, LiveScreenTestTags.DRONE_LIST, chosenSoundRows(LiveScreenTestTags.SHOW_ALL_DRONES))
+    AlertingCategoryList(
+        gunshotExplosionCards, LiveUserFacingText.GUNSHOTS_EXPLOSIONS_HEADER, LiveScreenTestTags.GUNSHOT_EXPLOSION_LIST,
+        chosenSoundRows(LiveScreenTestTags.SHOW_ALL_GUNSHOTS_EXPLOSIONS),
+    )
+    // Without any, the empty headline above already says so.
+    if (birdCards.isNotEmpty()) {
+        Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+            FieldSectionHeader(title = LiveUserFacingText.RECENT_CALLS_HEADER, supportingText = LiveUserFacingText.RECENT_CALLS_SUPPORTING)
+            CappedCardRows(birdCards, chosenSoundRows(LiveScreenTestTags.SHOW_ALL_BIRDS))
         }
-        birdCards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
     }
     if (otherSoundCards.isEmpty()) return
     var otherSoundsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -75,33 +111,50 @@ internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: L
     )
     if (otherSoundsExpanded) {
         Column(modifier = Modifier.testTag(LiveScreenTestTags.OTHER_SOUNDS_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-            otherSoundCards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
+            CappedCardRows(otherSoundCards, rows(configuration.otherSoundsMaximumRowCount, LiveScreenTestTags.SHOW_ALL_OTHER_SOUNDS))
         }
     }
 }
 
+/** Name, age and newest place; tapped, also the scores and every place, while the scene highlights them. */
 @Composable
-private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onClick: () -> Unit) {
+private fun LiveSpeciesCardView(card: LiveSpeciesCard, selected: Boolean, onClick: () -> Unit) {
+    val spoken = card.spokenText(selected)
     FieldCard(
+        modifier = Modifier.semantics {
+            contentDescription = spoken
+            stateDescription = if (selected) LiveUserFacingText.DETAIL_SHOWN else LiveUserFacingText.DETAIL_HIDDEN
+        },
         emphasis = when {
-            highlighted -> FieldCardEmphasis.HIGHLIGHTED
-            card.unlikelyHere -> FieldCardEmphasis.MUTED
+            selected -> FieldCardEmphasis.HIGHLIGHTED
+            card.regionalMark != FieldRegionalMark.NONE -> FieldCardEmphasis.MUTED
             else -> FieldCardEmphasis.STANDARD
         },
         onClick = onClick,
         testTag = LiveScreenTestTags.speciesCard(card.soundKey),
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(card.commonName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(card.confidenceText(), style = MaterialTheme.typography.labelLarge)
+        Text(card.commonName, style = MaterialTheme.typography.titleMedium)
+        Text(card.lastHeardText(), style = MaterialTheme.typography.bodyMedium)
+        if (selected) {
+            card.detailLines().forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            Text(card.newestPlaceText(), style = MaterialTheme.typography.bodyMedium)
         }
-        Text("${card.callCountText()} · ${card.lastHeardText()}", style = MaterialTheme.typography.bodyMedium)
-        // One line per drawn bird or call: two robins are two lines, each with its own time.
-        card.locations.forEach { location ->
-            Text(location.text(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        if (card.unlikelyHere) {
-            Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.unusualHere(card.soundKey)))
+        card.regionalMark.text()?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.regionalMark(card.soundKey)))
         }
     }
 }
+
+private fun LiveSpeciesCard.newestPlaceText(): String {
+    val newest = locations.first().where.text()
+    // Where a bird was before it was heard again is not another place it is at; the detail tells it.
+    val others = locations.drop(1).count { !it.isLastPlaced }
+    return if (others == 0) newest else "$newest, ${LiveUserFacingText.morePlaces(others)}"
+}
+
+/** One line per drawn bird or call: two robins are two lines, each with its own time. */
+private fun LiveSpeciesCard.detailLines(): List<String> = locations.map { it.text() } + callCountText() + LiveUserFacingText.score(confidenceText())
+
+private fun LiveSpeciesCard.spokenText(withDetail: Boolean): String =
+    spokenCall(commonName, lastHeardText(), if (withDetail) detailLines().joinToString() else newestPlaceText(), regionalMark)

@@ -781,6 +781,29 @@ def build_pipeline_graph(
         )
         add_edge(rules_id, hass_id, kind="alert", label="hass")
 
+    alert_actions_id = "alert:site:requested_actions"
+    add_node(
+        id=alert_actions_id,
+        stage=PipelineStageKind.ALERT,
+        column="alert",
+        lane="site",
+        title="Alert actions",
+        subtitle="requested by a person",
+        modality="audio",
+        enabled=True,
+        params=[
+            _param(
+                "Record retention",
+                settings.retention_alert_actions_seconds,
+                "retention_alert_actions_seconds",
+                suffix=" s",
+            )
+        ],
+        status=PipelineStageStatus(health="idle" if fusion_available else "unknown"),
+        link="/settings/config#storage_retention",
+    )
+    add_edge(rules_id, alert_actions_id, kind="alert", label="on request")
+
     add_recording_objects_pipeline_nodes(  # recording objects / trajectory / speech contracts
         settings=settings, add_node=add_node, add_edge=add_edge, make_param=_param,
         audio_source_node_ids=[f"src:{node_id}:audio" for node_id in audio_node_ids],

@@ -1,0 +1,51 @@
+{
+ "voice_labels": [
+  "a capella",
+  "babbling",
+  "beatboxing",
+  "chant",
+  "chatter",
+  "cheering",
+  "child singing",
+  "child speech, kid speaking",
+  "children playing",
+  "children shouting",
+  "choir",
+  "conversation",
+  "crowd",
+  "gospel music",
+  "hubbub, speech noise, speech babble",
+  "human non-vocal",
+  "human vocal",
+  "human whistle",
+  "humming",
+  "lullaby",
+  "mantra",
+  "narration, monologue",
+  "opera",
+  "rapping",
+  "screaming",
+  "shout",
+  "singing",
+  "speech",
+  "speech synthesizer",
+  "synthetic singing",
+  "vocal music",
+  "whispering",
+  "yell",
+  "yodeling"
+ ],
+ "voice_label_categories": [
+  "human",
+  "person",
+  "speech"
+ ],
+ "human_category_labels_without_voice": [
+  "chainsaw",
+  "hammer",
+  "music",
+  "power tool",
+  "power tools",
+  "sawing"
+ ]
+}

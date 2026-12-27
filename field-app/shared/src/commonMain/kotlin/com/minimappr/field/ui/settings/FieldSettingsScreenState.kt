@@ -154,7 +154,7 @@ data class FieldSettingsChirpsSectionState(
 )
 
 data class FieldSettingsConnectionSectionState(
-    /** What the relay field shows; empty = the build's relay. */
+    /** What the relay field shows; empty = none set. */
     val relayAddressText: String,
     val allowModelDownloadOnMobileData: Boolean,
     val advancedExpanded: Boolean,

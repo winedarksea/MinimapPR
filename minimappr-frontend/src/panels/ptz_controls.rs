@@ -1,7 +1,10 @@
 //! Hold-to-move buttons, Stop and the live angle readout for a PTZ camera.
 
-use crate::api::{move_ptz_node, stop_ptz_node};
-use crate::state::AppState;
+use crate::api::move_ptz_node;
+use crate::audio::clip_name::local_time_text;
+use crate::camera_movements::{use_camera_movements, CameraMovements, StopCameraButton, StopState};
+use crate::ptz_messages::describe_ptz_failure;
+use crate::state::{AppState, PtzFollowData};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -41,6 +44,7 @@ struct HeldMove {
     /// The button's direction and the id of this press.
     pressed: StoredValue<Option<(&'static str, String)>>,
     message: RwSignal<Option<String>>,
+    cameras: CameraMovements,
 }
 
 impl HeldMove {
@@ -56,8 +60,16 @@ impl HeldMove {
         self.pressed.set_value(Some((direction, hold_id.clone())));
         self.message.set(None);
         spawn_local(async move {
+            let mut is_started = false;
             while self.is_held(&hold_id) {
-                if let Err(reason) = move_ptz_node(&node_id, direction, &speed, &hold_id).await {
+                let request = move_ptz_node(&node_id, direction, &speed, &hold_id);
+                let answer = if is_started {
+                    request.await
+                } else {
+                    self.cameras.start_held_move(&node_id, &hold_id, || self.is_held(&hold_id), request).await
+                };
+                is_started = true;
+                if let Err(reason) = answer {
                     // After a release, "the move ended" is expected.
                     if self.is_held(&hold_id) {
                         self.pressed.set_value(None);
@@ -74,11 +86,7 @@ impl HeldMove {
         let Some((_, hold_id)) = self.pressed.try_update_value(Option::take).flatten() else {
             return;
         };
-        spawn_local(async move {
-            if let Err(reason) = stop_ptz_node(&node_id, Some(&hold_id)).await {
-                self.message.try_set(Some(reason));
-            }
-        });
+        self.cameras.release_held_move(&node_id, &hold_id);
     }
 
     /// Release only this button's press. Pressing a button takes the focus from the one
@@ -96,7 +104,10 @@ impl HeldMove {
 
 #[component]
 pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> impl IntoView {
-    let held = HeldMove { pressed: StoredValue::new(None), message };
+    let cameras = use_camera_movements();
+    let held = HeldMove { pressed: StoredValue::new(None), message, cameras };
+    let stop_state = cameras.stop_state(&node_id);
+    let stopped_camera_id = node_id.clone();
     let speed = RwSignal::new("normal".to_string());
     let node_id = StoredValue::new(node_id);
     on_cleanup(move || {
@@ -105,19 +116,21 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
         }
     });
 
-    let stop_now = move || {
+    // Stop also ends the hold here, or its next renewal would start the camera again.
+    let forget_hold = move || {
         held.pressed.set_value(None);
         message.set(None);
-        spawn_local(async move {
-            if let Err(reason) = stop_ptz_node(&node_id.get_value(), None).await {
-                message.try_set(Some(format!("Stop failed: {reason}")));
-            }
-        });
     };
 
     let move_buttons = MOVE_BUTTONS.map(|(direction, label, icon, area)| {
         let press = move || held.press(node_id.get_value(), direction, speed.get_untracked());
-        let release = move || held.release_button(node_id.get_value(), direction);
+        // A button that is removed while it has the focus or the pointer still gets `blur` or
+        // `lostpointercapture`, after this view's state is gone; `on_cleanup` has let go by then.
+        let release = move || {
+            if let Some(id) = node_id.try_get_value() {
+                held.release_button(id, direction);
+            }
+        };
         view! {
             <button
                 type="button"
@@ -155,21 +168,16 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
         <div class="ptz-controls">
             <div class="ptz-pad" role="group" aria-label="Move camera">
                 {move_buttons.into_iter().collect_view()}
-                <button
-                    type="button"
-                    class="btn-sm ptz-stop-button"
-                    title="Stop the camera now"
-                    // On press, not on release: a click would come a tenth of a second later.
-                    on:pointerdown=move |_| stop_now()
-                    on:keydown=move |ev| {
-                        if matches!(ev.key().as_str(), " " | "Enter") { stop_now(); }
-                    }
-                    // Screen readers and voice control send only a click. A second Stop does no harm.
-                    on:click=move |_| stop_now()
-                >
-                    "Stop"
-                </button>
+                <StopCameraButton
+                    camera_id=stopped_camera_id.clone()
+                    camera_name=stopped_camera_id
+                    text="Stop"
+                    on_press=Callback::new(move |()| forget_hold())
+                />
             </div>
+            {move || stop_state.get().filter(|stop| matches!(stop, StopState::NotConfirmed { .. } | StopState::Superseded)).map(|stop| view! {
+                <span class="daily-error" role="alert">{stop.text()}</span>
+            })}
             <label class="node-inline-field">
                 "Speed"
                 <select prop:value=move || speed.get() on:change=move |ev| speed.set(event_target_value(&ev))>
@@ -179,6 +187,50 @@ pub fn PtzMoveControls(node_id: String, message: RwSignal<Option<String>>) -> im
                 </select>
             </label>
         </div>
+    }
+}
+
+fn follow_state_text(follow: &PtzFollowData, time_text: impl Fn(i64) -> String) -> String {
+    let what = follow.label.as_deref().unwrap_or("a sound");
+    if follow.active {
+        let until = follow.until_ns.map(|ns| format!(", until {} at the latest", time_text(ns))).unwrap_or_default();
+        return format!("Following {what}{until}.");
+    }
+    let ended = follow.ended_ns.map(|ns| format!(" at {}", time_text(ns))).unwrap_or_default();
+    let reason = follow
+        .ended_reason_text
+        .clone()
+        .or_else(|| follow.ended_reason.as_deref().map(describe_ptz_failure))
+        .unwrap_or_else(|| "The server gave no reason.".to_string());
+    format!("Follow of {what} ended{ended}. {reason}")
+}
+
+/// Whom the camera follows, with Stop, or why it does not any more. Nothing when it never did.
+#[component]
+pub fn PtzFollowState(node_id: String) -> impl IntoView {
+    let state = use_context::<AppState>().expect("AppState");
+    let followed_node_id = node_id.clone();
+    let follow = Memo::new(move |_| {
+        state.ptz_nodes.with(|nodes| {
+            nodes.iter().find(|node| node.node_id == followed_node_id)?.ptz_status.as_ref()?.follow.clone()
+        })
+    });
+    // Apart from the text, so that Stop stays the same button while the status changes.
+    let is_following = Memo::new(move |_| follow.with(|follow| follow.as_ref().is_some_and(|follow| follow.active)));
+    view! {
+        <Show when=move || follow.with(Option::is_some)>
+            <div class="ptz-follow-state">
+                <span role="status">
+                    {move || follow.with(|follow| follow.as_ref().map(|follow| follow_state_text(follow, local_time_text)))}
+                </span>
+                {
+                    let node_id = node_id.clone();
+                    move || is_following.get().then(|| view! {
+                        <StopCameraButton camera_id=node_id.clone() camera_name=node_id.clone() text="Stop following" />
+                    })
+                }
+            </div>
+        </Show>
     }
 }
 
@@ -205,5 +257,25 @@ pub fn PtzAngleReadout(node_id: String) -> impl IntoView {
         >
             {move || readout.get().unwrap_or_else(|| "angle unknown".to_string())}
         </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ended_follow_has_its_reason_in_words() {
+        let mut follow =
+            PtzFollowData { active: true, label: Some("Coyote".into()), until_ns: Some(7), ..Default::default() };
+        let text = |follow: &PtzFollowData| follow_state_text(follow, |ns| format!("time {ns}"));
+        assert_eq!(text(&follow), "Following Coyote, until time 7 at the latest.");
+        follow.active = false;
+        follow.ended_ns = Some(5);
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. The server gave no reason.");
+        follow.ended_reason = Some("interlock:no_go_zone".into());
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. That point is in a no-go zone.");
+        follow.ended_reason_text = Some("The camera was stopped.".into());
+        assert_eq!(text(&follow), "Follow of Coyote ended at time 5. The camera was stopped.");
     }
 }

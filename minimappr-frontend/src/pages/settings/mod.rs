@@ -7,6 +7,7 @@ pub mod pipeline;
 pub mod rules;
 pub mod server;
 
+use crate::panels::restart_notice::{RestartNotice, RestartNoticeBanner};
 use crate::state::AppState;
 use leptos::prelude::*;
 use leptos_router::components::{Outlet, A};
@@ -16,6 +17,8 @@ use leptos_router::hooks::use_location;
 pub fn SettingsLayout() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let nodes = state.nodes;
+    let restart_notice = RestartNotice::load();
+    provide_context(restart_notice);
     view! {
         <div class="app-page">
             <nav class="subnav" aria-label="Settings sections">
@@ -33,6 +36,7 @@ pub fn SettingsLayout() -> impl IntoView {
                 })}
                 <SubNavLink href="/settings/logs"     label="Logs" />
             </nav>
+            <RestartNoticeBanner notice=restart_notice />
             <div class="page-content">
                 <Outlet />
             </div>

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +23,7 @@ data class FieldEmptyStateAction(
 /**
  * Centered placeholder for an empty list that says what to do next
  * (Join: "No sessions on this Wi-Fi yet. Ask the host to tap Host -> Over
- * Wi-Fi."; Live species: "Listening. Birds will appear here."). [illustration]
+ * Wi-Fi."; Live species: "Listening. Sounds will appear here."). [illustration]
  * is an optional slot (the shared module has no icon library dependency).
  */
 @Composable
@@ -53,10 +52,7 @@ fun FieldEmptyState(
             textAlign = TextAlign.Center,
         )
         action?.let {
-            FilledTonalButton(
-                onClick = it.onClick,
-                modifier = Modifier.padding(top = FieldSpacing.small).testTag(it.testTag),
-            ) { Text(it.label) }
+            FieldButton(it.label, FieldButtonRole.SECONDARY, it.onClick, Modifier.padding(top = FieldSpacing.small).testTag(it.testTag))
         }
     }
 }

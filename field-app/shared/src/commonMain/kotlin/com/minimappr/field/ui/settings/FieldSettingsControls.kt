@@ -2,6 +2,8 @@ package com.minimappr.field.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -12,7 +14,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -22,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldStatusChip
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
@@ -37,6 +40,7 @@ internal fun FieldSettingsSliderRange.snap(value: Double): Double {
  * Labelled slider that commits once, when the drag ends, so a drag is one
  * store write and one validation, not one per frame.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FieldSettingsSliderRow(
     label: String,
@@ -51,8 +55,9 @@ internal fun FieldSettingsSliderRow(
 ) {
     var dragValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        // With large text the value goes under a label that needs the line for itself.
+        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
             Text(valueText(range.snap(dragValue.toDouble())), style = MaterialTheme.typography.bodyMedium)
         }
         Slider(
@@ -87,7 +92,7 @@ internal fun FieldSettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             supportingText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -115,7 +120,7 @@ internal fun FieldSettingsRadioRow(
         horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             supportingText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -141,9 +146,10 @@ internal fun FieldSettingsSetByHostChip(testTag: String) {
 
 @Composable
 internal fun FieldSettingsAdvancedToggle(expanded: Boolean, testTag: String, onToggle: (Boolean) -> Unit) {
-    TextButton(onClick = { onToggle(!expanded) }, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) {
-        Text(if (expanded) FieldSettingsUserFacingText.ADVANCED_HIDE else FieldSettingsUserFacingText.ADVANCED_SHOW)
-    }
+    FieldButton(
+        if (expanded) FieldSettingsUserFacingText.ADVANCED_HIDE else FieldSettingsUserFacingText.ADVANCED_SHOW,
+        FieldButtonRole.MINOR, onClick = { onToggle(!expanded) }, modifier = Modifier.testTag(testTag),
+    )
 }
 
 /** Plain one-decimal text without `String.format` (not in common Kotlin). */

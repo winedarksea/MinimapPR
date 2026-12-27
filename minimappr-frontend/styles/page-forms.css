@@ -218,7 +218,8 @@
 }
 
 /* ═══ Audio player ══════════════════════════════════════════════ */
-audio { display: none; }
+/* The shared player has a bar of its own; the review view uses the browser's controls. */
+audio:not([controls]) { display: none; }
 
 /* ═══ Empty states ══════════════════════════════════════════════ */
 .empty-state {
@@ -282,4 +283,21 @@ audio { display: none; }
   padding: var(--mmp-density-pad-panel);
   min-height: 0;
   background: var(--md-sys-color-surface);
+}
+
+.number-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.number-field input { width: 100%; }
+.number-field input[aria-invalid="true"] { border-color: var(--mmp-sys-color-danger); }
+.number-field-error {
+  color: var(--mmp-sys-color-danger);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: 1.3;
+}
+.restart-notice {
+  margin: 0;
+  padding: 9px 16px;
+  border-left: 3px solid var(--mmp-sys-color-warn);
+  background: color-mix(in srgb, var(--mmp-sys-color-warn) 12%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-small-size);
 }

@@ -52,6 +52,23 @@ sealed interface LiveShapeId {
     data class Call(val callId: ULong) : LiveShapeId
 }
 
+/**
+ * The call a tracked bird's place was determined for. The host keeps the
+ * place when it hears the bird again and cannot locate it, so the place can
+ * be older than the bird's last call.
+ */
+data class LivePlacement(
+    /** Null: not known, as from a move no call made. */
+    val callId: ULong?,
+    /** Picture time minus that call; null when unknown. */
+    val ageSeconds: Double?,
+    /** The bird's newest call the picture still holds. */
+    val birdsNewestCallId: ULong?,
+) {
+    /** The newest call did not give this place, or is not known to have. */
+    val isOfAnotherCall: Boolean get() = birdsNewestCallId != null && birdsNewestCallId != callId
+}
+
 data class LiveScenePhone(
     val nodeId: UInt,
     val displayName: String,
@@ -71,6 +88,7 @@ data class LiveScenePosition(
     val relativeHorizontalSigmaMeters: Double,
     /** Picture time minus this bird's last call; null without session times. */
     val lastHeardAgeSeconds: Double?,
+    val placement: LivePlacement,
     /** 0 = most recently heard. */
     val ageRank: Int,
 )
@@ -97,6 +115,8 @@ data class LiveSceneDirection(
     val isUnclear: Boolean,
     /** Picture time minus the bird's last call (fan) or this call (pair); null without session times. */
     val lastHeardAgeSeconds: Double?,
+    /** The call this direction was determined for: the pair's own, or the one that placed the bird. */
+    val placement: LivePlacement,
     /** 0 = newest; older ones fade. */
     val ageRank: Int,
     /** Near-field curves (hyperbola branches), one per ray, in scene metres; empty when far field. */

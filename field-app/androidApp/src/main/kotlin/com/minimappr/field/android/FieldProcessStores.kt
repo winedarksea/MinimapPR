@@ -58,6 +58,7 @@ object FieldProcessStoreHolder {
             allowDownloadOverMeteredNetwork = { settingsStore.settings.value.device.allowModelDownloadOnMeteredNetwork },
             scope = processScope,
         )
+        FieldHeardSessionHolder.keeper(applicationContext).restore()
         return FieldProcessStores(settingsStore, validator, modelStore)
     }
 }
