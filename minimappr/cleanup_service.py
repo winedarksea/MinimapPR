@@ -36,6 +36,7 @@ from minimappr.evidence_clip_retention import (
 )
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
+from minimappr.storage.expired_row_scan import KeptRowScanProgress
 from minimappr.storage.retention_batching import PolicyScanProgress
 from minimappr.storage.retention_cleanup_store import ROWS_A_POLICY_CAN_PROTECT
 
@@ -192,6 +193,7 @@ class CleanupService:
         self._last_evidence_orphan_sweep_ns: int | None = None
         self._evidence_policy_scan = EvidencePolicyScan(rows_per_cycle=settings.retention_policy_rows_per_cycle)
         self._policy_scan_progress = PolicyScanProgress(rows_per_call=settings.retention_policy_rows_per_cycle)
+        self._kept_row_progress = KeptRowScanProgress()
         self._last_cycle_seconds: float | None = None
         self._last_cycle_completed_ns: int | None = None
         self._last_cycle_finished_ns: int | None = None
@@ -297,6 +299,7 @@ class CleanupService:
         ))
         retention_summary = await self._steps.run("row retention", self._storage.cleanup_retention(
             policy=policy,
+            kept_row_progress=self._kept_row_progress,
             held_back_rows=ROWS_A_POLICY_CAN_PROTECT if policy is None else frozenset(),
             now_ns=effective_now_ns,
             dry_run=dry_run,

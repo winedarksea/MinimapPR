@@ -250,7 +250,8 @@ test("a broken retention policy says what is kept back", async ({ page, open, ap
   await open("/settings/config");
   await expect(cleanup(page)).toContainText("retention policy file cannot be used");
   await expect(cleanup(page)).toContainText("data/retention_policy.json is not valid");
-  await expect(cleanup(page)).toContainText("no detections, audio or alerts are deleted");
+  await expect(cleanup(page)).toContainText("detections with their audio and files, ended tracks, alerts and alert recordings are not deleted");
+  await expect(cleanup(page)).toContainText("Your recordings, transcripts with their audio, and camera pictures are still deleted");
   await expect(cleanup(page)).toContainText("no new alert recordings are saved");
 });
 

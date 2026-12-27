@@ -100,6 +100,8 @@ for (const theme of THEMES) {
     ]) {
       await open(address);
       await expect(page.locator(ready).first()).toBeVisible();
+      // Colours that fade in would be measured half way.
+      await page.addStyleTag({ content: "* { transition: none !important }" });
       const family = page.locator(":is(.btn-sm, .btn-primary, .btn-save, .btn-record):visible:not(:disabled)");
       const contrasts = await family.evaluateAll(
         (found, source) => {

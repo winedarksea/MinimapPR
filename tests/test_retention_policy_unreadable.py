@@ -18,14 +18,25 @@ from minimappr.storage.db import Storage
 SECONDS_PER_DAY = 86_400
 NOW_NS = time.time_ns()
 KEEP_COYOTES = {"rules": [{"id": "keep-coyotes", "match": {"label": "coyote"}, "actions": {"keep_snippets": True, "keep_artifacts": True}}]}
+KEEP = {"keep_snippets": True}
 BROKEN_POLICIES = {
     "syntax error": '{"rules": [',
     "not an object": "[]",
     "wrong type": json.dumps({"defaults": {"snippet_max_age_seconds": [1]}}),
-    "endless": '{"defaults": {"snippet_max_age_seconds": Infinity}}',
-    "age over the limit": json.dumps(
-        {"rules": [{"id": "coyote", "match": {"label": "coyote"}, "actions": {"snippet_max_age_seconds": LONGEST_RETENTION_SECONDS + 1}}]}
-    ),
+    "says nothing": "{}",
+    "rules without a value": '{"rules": null}',
+    "endless nesting": '{"rules":' + "[" * 100_000 + "]" * 100_000 + "}",
+}
+UNUSABLE_KEYS = {
+    "'rule'": {"rule": []},
+    "'keep_snippet'": {"rules": [{"id": "k", "match": {"label": "coyote"}, "actions": {"keep_snippet": True}}]},
+    "'labels'": {"rules": [{"id": "k", "match": {"labels": "coyote"}, "actions": KEEP}]},
+    "'action'": {"rules": [{"id": "k", "match": {"label": "coyote"}, "action": KEEP}]},
+    "'label' in a rule's match has no value": {"rules": [{"id": "k", "match": {"label": None}, "actions": KEEP}]},
+    "'snippets_max_age_seconds'": {"defaults": {"snippets_max_age_seconds": 5}},
+    "the actions of rule 'k' say nothing": {"rules": [{"id": "k", "match": {"label": "coyote"}}]},
+    "the keep_labels entry 'coyote' say nothing": {"keep_labels": {"coyote": {}}},
+    "must be a number of seconds": {"rules": [{"id": "k", "actions": {"snippet_max_age_seconds": True}}]},
 }
 
 
@@ -172,22 +183,34 @@ async def test_the_detection_that_names_a_kept_artifact_stays(storage, settings,
     assert await storage.get_detection("robin-1") is None and not (tmp_path / "robin.bin").exists()
 
 
-def test_policy_ages_have_the_same_limit_as_the_settings(tmp_path: Path) -> None:
+def load_policy(tmp_path: Path, text: str) -> CleanupPolicy:
     path = tmp_path / "policy.json"
-    too_long = LONGEST_RETENTION_SECONDS + 1
+    path.write_text(text, encoding="utf-8")
+    return CleanupPolicy.from_file(path, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1)
 
-    def load(payload: object) -> CleanupPolicy:
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        return CleanupPolicy.from_file(path, default_snippet_max_age_seconds=1, default_artifact_max_age_seconds=1)
 
-    load({"snippet_max_age_seconds": LONGEST_RETENTION_SECONDS})
-    for payload in (
-        {"snippet_max_age_seconds": too_long},
-        {"defaults": {"artifact_max_age_seconds": too_long}},
-        {"keep_labels": {"coyote": {"snippet_max_age_seconds": too_long}}},
-        {"rules": [{"id": "r", "actions": {"artifact_max_age_seconds": too_long}}]},
-    ):
-        with pytest.raises(ValueError, match=r"max_age_seconds: must be at most 3153600000 \(36500 days, about 100 years\)"):
-            load(payload)
+@pytest.mark.parametrize("problem", UNUSABLE_KEYS)
+def test_a_misspelled_or_empty_statement_is_named(tmp_path: Path, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        load_policy(tmp_path, json.dumps(UNUSABLE_KEYS[problem]))
+
+
+def test_a_statement_made_twice_is_named(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="'rules' is there twice"):
+        load_policy(tmp_path, '{"rules": [], "rules": []}')
+
+
+def test_remarks_are_no_misspellings(tmp_path: Path) -> None:
+    rule = {"id": "k", "description": "until May", "_since": 5, "match": {"label": "coyote"}, "actions": KEEP}
+    policy = load_policy(tmp_path, json.dumps({"comment": "mine", "rules": [rule]}))
+    assert policy.snippet_max_age_seconds_for_label("coyote") is None
+
+
+@pytest.mark.parametrize("for_ever", ["99999999999", "1e999", "Infinity"])
+def test_an_age_meant_as_for_ever_is_the_longest_that_can_be_stored(tmp_path: Path, for_ever: str) -> None:
+    policy = load_policy(tmp_path, '{"rules": [{"id": "k", "actions": {"snippet_max_age_seconds": %s}}]}' % for_ever)
+    assert policy.snippet_max_age_seconds_for_label("coyote") == LONGEST_RETENTION_SECONDS
+    with pytest.raises(ValueError):
+        load_policy(tmp_path, '{"rules": [{"id": "k", "actions": {"snippet_max_age_seconds": NaN}}]}')
     with pytest.raises(ValueError, match="confidence_min"):
-        load({"rules": [{"id": "r", "match": {"confidence_min": float("nan")}}]})
+        load_policy(tmp_path, '{"rules": [{"id": "k", "match": {"confidence_min": NaN}, "actions": {"keep_snippets": true}}]}')

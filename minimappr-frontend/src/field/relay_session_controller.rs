@@ -187,7 +187,7 @@ fn handle_common_event(event: &RelayClientEvent, attempt: &SessionAttempt) {
     match event {
         RelayClientEvent::Connected { peer_id, host_peer_id, connected_peer_ids, .. } => {
             attempt.sounds_underway.borrow_mut().on_connected(js_sys::Date::now());
-            signals.group_members.update(|members| members.on_connected(connected_peer_ids, *host_peer_id));
+            signals.group_members.update(|members| members.on_connected(connected_peer_ids.as_deref().unwrap_or_default(), *host_peer_id));
             if signals.session_phase.get_untracked().session_key_installed() {
                 attempt.set_in_session(*peer_id, true);
             }
@@ -287,7 +287,7 @@ async fn open_hosted_session(attempt: &SessionAttempt) -> Result<(), SessionEntr
     }
     let lookup = created.join_code.ok_or(SessionEntryFailure::RelayAnswerNotUnderstood)?;
     let join_code = Rc::new(HostJoinCode::new(
-        lookup,
+        lookup.lookup_code,
         session_id,
         session_key.clone(),
         created.relay_session_name.clone(),

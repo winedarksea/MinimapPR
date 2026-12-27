@@ -100,15 +100,11 @@ fn center_on_call_of_the_address() {
         else {
             return;
         };
+        // A place in a node's position may still be on its way with the first list.
         let Some((lat, lon)) = state.nodes.with(|nodes| detection_map_anchor(&call, nodes)) else { return };
-        pan_to(lat, lon);
-        // The map centers itself once, when the first list arrives; then this must win again.
-        let has_a_list = state.nodes.with(|nodes| !nodes.is_empty())
-            || state.tracks.with(|tracks| !tracks.is_empty())
-            || state.detections.with(|calls| !calls.is_empty());
-        if has_a_list {
-            centered_on.set_value(Some(id));
-        }
+        pan_to(lat, lon); // From then on the map does not center itself either.
+        // Only once: each list would take the map back from whoever has moved it.
+        centered_on.set_value(Some(id));
     });
 }
 

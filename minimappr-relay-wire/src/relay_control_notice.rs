@@ -22,9 +22,10 @@ pub enum RelayControlNotice {
         limits: SessionRelayLimits,
         /// Every other peer connected at this moment. `PeerJoined` reaches
         /// only sockets already open, so a peer that (re)connects learns of
-        /// the ones that stayed up from here. Absent from older relays.
-        #[serde(default)]
-        connected_peer_ids: Vec<u32>,
+        /// the ones that stayed up from here. `None` from older relays, which
+        /// leave it out: not the same as nobody being connected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connected_peer_ids: Option<Vec<u32>>,
     },
     PeerJoined {
         peer_id: u32,

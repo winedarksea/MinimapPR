@@ -115,7 +115,7 @@ test("browser Back also leaves one form", async ({ page, open }) => {
   await expect(labelField(drawer)).toHaveValue("American Robin");
   // Labels, its call list and Analysis lie between, and the open drawer has an entry of its own.
   await page.evaluate(() => history.go(-4));
-  await expect(page).toHaveURL(/\/audio\/d\/call-0\?tz=America%2FChicago$/);
+  await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
   await expect(reviewForms(page)).toHaveCount(1);
   await expect(drawer).toHaveCount(0);
 });

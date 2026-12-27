@@ -101,6 +101,6 @@ async def test_a_broken_policy_is_named_in_the_status(service) -> None:
     policy = status["steps"]["retention policy file"]
     assert policy["is_failing"] and str(service.settings.retention_policy_path) in policy["last_error"]
     assert status["last_cycle_completed_ns"] is None
-    service.settings.retention_policy_path.write_text("{}", encoding="utf-8")
+    service.settings.retention_policy_path.write_text('{"rules": []}', encoding="utf-8")
     await service.run_housekeeping_cycle(now_ns=NOW_NS + ONE_MINUTE_NS)
     assert not any(step["is_failing"] for step in service.housekeeping_status()["steps"].values())

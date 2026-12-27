@@ -32,11 +32,7 @@ def retention_limit_error(key: str, value: object) -> str | None:
     limit = longest_retention(key)
     if limit is None or value <= limit:  # type: ignore[operator]
         return None
-    return too_long_retention_message(key, limit)
-
-
-def too_long_retention_message(name: str, limit: int) -> str:
-    return f"{name}: must be at most {limit} ({LONGEST_RETENTION_DAYS} days, about 100 years)"
+    return f"{key}: must be at most {limit} ({LONGEST_RETENTION_DAYS} days, about 100 years)"
 
 
 def shorten_too_long_retention(settings: Any) -> None:

@@ -19,7 +19,8 @@ pub enum RelayClientEvent {
         limits: SessionRelayLimits,
         resumed: bool,
         /// Every other peer connected when the relay welcomed this socket.
-        connected_peer_ids: Vec<u32>,
+        /// `None`: an older relay that does not say.
+        connected_peer_ids: Option<Vec<u32>>,
     },
     Disconnected {
         reconnect_at_milliseconds: u64,
