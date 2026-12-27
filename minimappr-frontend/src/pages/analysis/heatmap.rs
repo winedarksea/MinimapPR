@@ -120,9 +120,12 @@ pub fn GeoHeatmapView() -> impl IntoView {
         })
     };
 
+    let toolbar = NodeRef::<leptos::html::Div>::new();
+    filters.focus_followed_link_when_shown(toolbar);
+
     view! {
         <div class="heatmap-view">
-            <div class="daily-toolbar">
+            <div class="daily-toolbar" node_ref=toolbar>
                 {move || label.get().map(|label| {
                     let history_address = {
                         let label = label.clone();

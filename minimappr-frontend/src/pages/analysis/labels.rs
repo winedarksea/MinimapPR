@@ -66,9 +66,11 @@ pub fn LabelSummaryView() -> impl IntoView {
 #[component]
 fn LabelTable(filters: AnalysisFilters, answer: LabelsResponse) -> impl IntoView {
     let total = answer.total;
+    let table = NodeRef::<leptos::html::Table>::new();
+    filters.focus_followed_link_when_shown(table);
     view! {
         <p class="analysis-count-summary">{call_total_text(total, answer.label_count, answer.labels.len())}</p>
-        <table class="data-table labels-table">
+        <table class="data-table labels-table" node_ref=table>
             <thead>
                 <tr>
                     <th>"Label"</th>
