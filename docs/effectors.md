@@ -96,8 +96,8 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   gets lost, while it moves up near the limit: in the simulation 2 s more at fast speed, 3 s at the others, two lost Stops at fast, or none that arrives. Somebody who moves the camera
   up with its own app at the same time: that shows only in the next answer. A position that begins to lag by seconds
   in the middle of a series of moves, or stands still from just when a Stop is under way.
-- **Not tried on the real camera yet**: this limit (the holds to the top in the table below ran with the earlier
-  one), and aims above 330.
+- **Tried on the real camera** with this limit: highest tilt 423, see the table below. Not tried: upward moves at
+  speed 32 (its aims used at most 20), rule cues above the top, and fast for long enough to measure its top speed.
 - **Letting go before the start** still gives the shortest pulse, in each direction. A press on Stop, or a
   newer move, ends it without one. The first answer to a move comes when nothing speaks against the start any
   more, so a tap that moved nothing says why.
@@ -154,6 +154,13 @@ Measured through the server and its pages on the real camera (RLC-823S1, 2026-12
 | Stop during a held "up" | still after 0.31 s at slow, 0.41 s at normal, 0.50 s at fast |
 | Held "up" until `near_the_top`, earlier limit | no flip. Slow 288 to 424, 343 to 421; normal 256 to 380, 256 to 391; fast 117 to 279, 126 to 310 |
 | 13 taps on "up" at those limits | none moved the camera |
+| Held "up" until `near_the_top`, present limit | no flip. Slow 325 to 419, normal 212 to 357, fast 118 to 241; then three taps at each: no movement |
+| Upward speed while held | slow 18.3 to 18.7 counts/s, normal 48.8 to 49.6 |
+| Aims upward | to 300 in 5.7 s (peak 306), to 400 in 10.8 s without overshoot |
+| Aim above the top, twice | came to rest at 423, `target_above_safe_top`; the second gave no motor order |
+| Click in the upper part of the picture | from 190 to 241 (peak 267), from 294 to 344 (peak 351) |
+| Click on the top edge | from 254 to 356 (peak 362); from 331 to 422, `target_above_safe_top` |
+| Follow above the top | came to rest at 421 and ended with `target_above_safe_top` |
 | Tap on "up", then Stop at once | no movement, 4 of 4 |
 | Position reads | median 318 ms, 29 % over 400 ms, longest 1.2 s |
 
@@ -462,7 +469,7 @@ refused with `bridge_in_other_process`.
 ## Follow (a camera stays on one live track)
 
 Code: `minimappr/core/effectors/follow_*.py` (the session) and `minimappr/core/alert_actions/follow_handler.py`.
-Tested with `tests/fake_reolink_camera.py` only, not with a real camera.
+Tested with `tests/fake_reolink_camera.py`; what was tried on the real camera is in the table further up.
 
 `POST /api/v1/alerts/{id}/actions` with `{"action": "follow_with_camera"}` answers when the camera has
 arrived for the first time: **202** with `status` `UNFINISHED` and `running` true. A refusal before that is
