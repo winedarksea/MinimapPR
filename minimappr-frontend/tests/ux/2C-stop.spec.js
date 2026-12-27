@@ -172,6 +172,9 @@ for (const [address, shown] of [
   });
 }
 
+/** For the end of a connection to reach the server, also on a busy machine. Repeats are over 1 s apart. */
+const CLOSING_TIME_MS = 700;
+
 /** Not intercepted: only then does the browser share its connections between the requests. */
 test("with a server that does not answer, each Stop leaves the browser at once", async ({ browser }) => {
   test.setTimeout(120_000);
@@ -185,10 +188,9 @@ test("with a server that does not answer, each Stop leaves the browser at once",
     answerApi: async (request, response) => {
       const isStop = request.url.endsWith("/effector/stop");
       if (isStop) {
-        const stop = { atMs: Date.now(), url: request.url, isOpen: true };
-        stop.openForCamera = stops.filter((other) => other.isOpen && other.url === stop.url).length + 1;
+        const stop = { atMs: Date.now(), url: request.url, closedMs: Infinity };
         stops.push(stop);
-        response.on("close", () => { stop.isOpen = false; });
+        response.on("close", () => { stop.closedMs = Date.now(); });
       }
       if (isStop || isHung || (request.method === "POST" && request.url.endsWith("/actions"))) return true;
       const answer = request.url.endsWith("/actions")
@@ -227,7 +229,13 @@ test("with a server that does not answer, each Stop leaves the browser at once",
       expect(times[last + 1] - times[last]).toBeLessThan(2_200);
       expect(Math.max(...times.slice(1).map((at, index) => at - times[index]))).toBeLessThan(7_500);
     }
-    expect(Math.max(...stops.map((stop) => stop.openForCamera))).toBeLessThanOrEqual(1);
+    // Each is given up before the next is sent. The server can see the new one first: they come
+    // over different connections.
+    const overlapsMs = stops.flatMap((stop, index) => {
+      const next = stops.slice(index + 1).find((other) => other.url === stop.url);
+      return next ? [stop.closedMs - next.atMs] : [];
+    });
+    expect(Math.max(...overlapsMs), `still open after the next Stop came: ${overlapsMs} ms`).toBeLessThan(CLOSING_TIME_MS);
   } finally {
     await page.close();
     await server.close();
