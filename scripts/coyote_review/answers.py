@@ -17,7 +17,9 @@ from typing import Any
 from minimappr.training.shared_file_lock import try_lock_exclusive
 from scripts.coyote_review.common import write_json_atomically
 
-ANSWERS = ("yes", "no", "unsure")
+# "yes" means coyote; it keeps that name because the first round was saved with it.
+POSITIVE_ANSWER_LABELS = {"yes": "coyote", "drone": "drone"}
+ANSWERS = (*POSITIVE_ANSWER_LABELS, "no", "unsure")
 MARK_SOURCES = ("hand", "excerpt")
 
 

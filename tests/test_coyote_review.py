@@ -14,7 +14,7 @@ import pytest
 import soundfile
 
 from minimappr.training.wav_dataset import load_promoted
-from scripts.coyote_review import build_media, export_training_crops, select_round1, select_round2
+from scripts.coyote_review import build_media, export_training_crops, select_model_round, select_round1, select_round2
 from scripts.coyote_review.answers import AnswerConflictError, AnswerStore
 from scripts.coyote_review.common import EXCLUDED_NODE_ID, night_of
 from scripts.coyote_review.evidence import ClipEvidence, fused_order, load_clip_evidence
@@ -310,3 +310,48 @@ def test_coyotes_on_a_single_night_cannot_be_split(round1):
 def test_interval_for_zero_of_twenty_still_allows_real_coyotes():
     low, high = binomial_interval(0, 20)
     assert low == 0.0 and high == pytest.approx(0.168, abs=0.002)
+
+
+def test_a_drone_answer_becomes_a_drone_training_example(round1, monkeypatch):
+    selection = _answer_round1_truthfully(round1)
+    path = round1 / "round1/answers.json"
+    answers = json.loads(path.read_text())
+    drone = next(entry for entry in selection if answers[entry["item"]]["answer"] == "no")
+    answers[drone["item"]].update(answer="drone", start_seconds=2.0, end_seconds=6.0, mark_source="hand")
+    path.write_text(json.dumps(answers))
+    _run(export_training_crops, monkeypatch, "--data-dir", round1, "--all-nights")
+    examples = {e.path.stem: e for e in load_promoted(round1 / "training_crops/all", ["ambient", "drone", "coyote"])}
+    assert [name for name, example in examples.items() if example.label == "drone"] == [drone["detection_id"]]
+    assert soundfile.info(examples[drone["detection_id"]].path).duration == pytest.approx(4.0, abs=0.01)
+
+
+def test_model_round_picks_unheard_clips_the_head_reacts_to(round1, monkeypatch, tmp_path_factory):
+    _answer_round1_truthfully(round1)
+    heard = {clip.detection_id for clip in load_labelled_clips(round1)}
+    unheard = sorted({path.stem for path in (round1 / "clips").glob("*.wav")} - heard - {"det-000"})
+    embeddings, drone_like = tmp_path_factory.mktemp("embeddings"), unheard[:2]
+    for path in (round1 / "clips").glob("*.wav"):
+        frames = np.random.default_rng(int(path.stem[4:])).uniform(0.0, 0.1, (24, 1024)).astype(np.float32)
+        # The stand-in head reads its drone probability from column 0: strong from frame 12 on.
+        frames[:, 0] = 0.0
+        frames[12:, 0] = 0.9 if path.stem in drone_like else 0.0
+        np.save(embeddings / f"{path.stem}.npy", frames)
+
+    def stand_in_head(_):
+        def score(frames):
+            return np.column_stack([1.0 - frames[:, 0], frames[:, 0], np.zeros(len(frames))])
+        return score, ["ambient", "drone", "coyote"]
+
+    monkeypatch.setattr(select_model_round, "load_head", stand_in_head)
+    monkeypatch.setattr(select_model_round, "GROUP_COUNTS", {"coyote": 3, "drone": 2, "novel": 3, "random": 3})
+    _run(select_model_round, monkeypatch, "--data-dir", round1, "--embeddings-dir", embeddings)
+    items = json.loads((round1 / "round2/selection.json").read_text())["items"]
+    ids = [entry["detection_id"] for entry in items]
+    assert len(set(ids)) == len(ids) == 11 and not set(ids) & heard
+    drones = [entry for entry in items if entry["source"] == "model_drone"]
+    assert {entry["detection_id"] for entry in drones} == set(drone_like)
+    assert all(entry["excerpt_start_seconds"] >= 5.0 for entry in drones)
+    _run(build_media, monkeypatch, "--data-dir", round1, "--round", "2")
+    (round1 / "round2/answers.json").write_text("{}")
+    with pytest.raises(SystemExit, match="already has answers"):
+        _run(select_model_round, monkeypatch, "--data-dir", round1, "--embeddings-dir", embeddings)

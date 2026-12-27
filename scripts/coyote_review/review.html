@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Coyote review</title>
+<title>Sound review</title>
 <style>
   body { margin: 0; background: #14171a; color: #e6e6e6; font: 16px/1.45 system-ui, sans-serif; }
   main { max-width: 1100px; margin: 0 auto; padding: 16px; }
@@ -27,8 +27,9 @@
 <main>
   <header><h1 id="title">Loading…</h1><span id="count" class="muted"></span></header>
   <div id="bar"><div id="fill"></div></div>
-  <p>Is there a coyote in this clip? Play the best seconds first. If the full picture shows anything else that could be a call,
-    press <kbd>F</kbd> and hear it all. Dogs, geese, sirens and wind are "no".</p>
+  <p>Is there a coyote or a drone in this clip? Play the best seconds first, then press <kbd>F</kbd> to hear it all if anything
+    else shows in the full picture. Dogs, geese, sirens, wind, planes, helicopters and engines are "neither".
+    For a possible drone, also press <kbd>R</kbd> to hear it as recorded.</p>
   <h2>Best 6 seconds</h2>
   <canvas id="zoom" width="1100" height="260"></canvas>
   <h2>Full clip (0–5 kHz, blue = best seconds, orange = your marks)</h2>
@@ -40,17 +41,18 @@
     <button id="version">Wind removed <kbd>R</kbd></button>
   </div>
   <div class="row">
-    <button data-answer="yes">Yes <kbd>Y</kbd></button>
-    <button data-answer="no">No <kbd>N</kbd></button>
+    <button data-answer="yes">Coyote <kbd>Y</kbd></button>
+    <button data-answer="drone">Drone <kbd>D</kbd></button>
+    <button data-answer="no">Neither <kbd>N</kbd></button>
     <button data-answer="unsure">Unsure <kbd>U</kbd></button>
     <span style="flex:1"></span>
     <button id="previous">Back <kbd>←</kbd></button>
     <button id="next">Next <kbd>→</kbd></button>
   </div>
   <div id="message" role="status"></div>
-  <p class="muted">For a yes, drag across the call on either picture, or press <kbd>[</kbd> and <kbd>]</kbd> while it plays
-    to set start and end, then press <kbd>Enter</kbd>: that saves "yes" with your marks and goes on. <kbd>C</kbd> clears the marks.
-    <kbd>Y</kbd> without marks uses the best seconds, so do mark a call that lies outside them.
+  <p class="muted">For a coyote or drone, press <kbd>Y</kbd> or <kbd>D</kbd>, then drag across the sound on either picture, or press
+    <kbd>[</kbd> and <kbd>]</kbd> while it plays to set start and end. <kbd>Enter</kbd> goes on. <kbd>C</kbd> clears the marks.
+    Without marks the best seconds are used, so do mark a sound that lies outside them.
     Every answer is saved at once; you can close the page and come back. Marks on a clip you have not answered are
     kept in this browser until you do.</p>
 </main>
@@ -61,6 +63,9 @@ let items = [], index = 0, audio = null, source = null, playing = null, version 
 let buffers = {}, picture = null, mark = null, heardFull = false, drag = null, loadNumber = 0, saveQueue = Promise.resolve();
 
 const current = () => items[index];
+const ANSWER_NAMES = { yes: "coyote", drone: "drone", no: "neither", unsure: "unsure" };
+const isTarget = answer => answer === "yes" || answer === "drone";
+const savedTarget = item => item.answer && isTarget(item.answer.answer) ? item.answer.answer : null;
 const say = (text, isError = false) => { $("message").textContent = text; $("message").className = isError ? "error" : ""; };
 const best = () => [current().excerpt_start_seconds, current().excerpt_end_seconds];
 
@@ -88,12 +93,12 @@ async function show(newIndex, notice = "") {
   stop(); keepDraft(); drag = null;
   const left = items[index], leftNumber = index + 1;
   index = Math.max(0, Math.min(items.length - 1, newIndex));
-  if (left !== current() && draftOf(left)) notice = `Clip ${leftNumber} has marks that are not saved as an answer. They are kept there: go back and press Enter for yes.`;
+  if (left !== current() && draftOf(left)) notice = `Clip ${leftNumber} has marks that are not saved as an answer. They are kept there: go back and press Y for coyote or D for drone.`;
   const item = current(), answer = item.answer, load = ++loadNumber;
   buffers = {}; picture = null; heardFull = Boolean(answer && answer.heard_full_clip);
   mark = draftOf(item) || savedMark(item);
   refresh();
-  if (draftOf(item)) notice += `${notice ? " " : ""}This clip has marks that are not saved yet. ${answer && answer.answer !== "yes" ? "Press Y to change the answer to yes" : "Press Enter to save yes"}, or C to clear them.`;
+  if (draftOf(item)) notice += `${notice ? " " : ""}This clip has marks that are not saved yet. ${savedTarget(item) ? "Press Enter to save them" : "Press Y for coyote or D for drone"}, or C to clear them.`;
   say(notice);
   const image = new Image();
   image.onload = () => { if (load === loadNumber) { picture = image; draw(); } };
@@ -190,34 +195,34 @@ async function send(item, number, body, marks, advance) {
     forgetDraft(item);
     if (current() === item) { mark = savedMark(item); drag = null; }
     refresh();
-    say(`Clip ${number}: your "${body.answer}" was NOT SAVED, because this clip was changed in another tab. `
-      + `${item.answer ? `Showing the saved answer: ${item.answer.answer}` : "It now has no answer"}. Answer again only if you want to replace it.`, true);
+    say(`Clip ${number}: your "${ANSWER_NAMES[body.answer]}" was NOT SAVED, because this clip was changed in another tab. `
+      + `${item.answer ? `Showing the saved answer: ${ANSWER_NAMES[item.answer.answer]}` : "It now has no answer"}. Answer again only if you want to replace it.`, true);
     return false;
   }
   if (current() !== item) {
     if (sameMark(draftOf(item), marks)) forgetDraft(item);
     refresh(); return true;
   }
-  const dropped = body.answer !== "yes" && mark && mark.source === "hand" ? ` The marks on clip ${number} were removed.` : "";
-  if (body.answer !== "yes") mark = null;
+  const dropped = !isTarget(body.answer) && mark && mark.source === "hand" ? ` The marks on clip ${number} were removed.` : "";
+  if (!isTarget(body.answer)) mark = null;
   forgetDraft(item); keepDraft();
-  if (advance && index < items.length - 1) await show(index + 1, dropped && `Saved: ${body.answer}.${dropped}`);
-  else { refresh(); say(`Saved: ${body.answer}.${dropped}`); }
+  if (advance && index < items.length - 1) await show(index + 1, dropped && `Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`);
+  else { refresh(); say(`Saved: ${ANSWER_NAMES[body.answer]}.${dropped}`); }
   return true;
 }
 
 async function choose(answer) {
-  if (answer !== "yes") { await save(answer, null, true); return; }
+  if (!isTarget(answer)) { await save(answer, null, true); return; }
   if (!mark) { const [start, end] = best(); mark = { start, end, source: "excerpt" }; }
   const marks = mark;
-  if (await save("yes", marks, false) && marks.source === "excerpt") say("Saved: yes. Drag across the call to mark it, or press Enter to keep the best seconds.");
+  if (await save(answer, marks, false) && marks.source === "excerpt") say(`Saved: ${ANSWER_NAMES[answer]}. Drag across the sound to mark it, or press Enter to keep the best seconds.`);
 }
 
 async function confirmAndGoOn() {
-  const answer = current().answer;
+  const target = savedTarget(current());
   if (!mark || sameMark(mark, savedMark(current()))) { await show(index + 1); return; }
-  if (answer && answer.answer !== "yes") { say(`This clip is saved as "${answer.answer}" but has marks. Press Y to change it to yes, or C to clear them.`, true); return; }
-  await save("yes", mark, true);
+  if (!target) { say("This clip has marks. Press Y for coyote or D for drone, or C to clear them.", true); return; }
+  await save(target, mark, true);
 }
 
 async function setMark(start, end) {
@@ -226,12 +231,12 @@ async function setMark(start, end) {
   if (end - start < 0.1) return;
   mark = { start: +start.toFixed(3), end: +end.toFixed(3), source: "hand" };
   draw(); keepDraft();
-  if (current().answer && current().answer.answer === "yes") await save("yes", mark, false);
+  if (savedTarget(current())) await save(savedTarget(current()), mark, false);
 }
 
 async function clearMark() {
   mark = null; draw(); forgetDraft(current()); say("");
-  if (current().answer && current().answer.answer === "yes") await choose("yes");
+  if (savedTarget(current())) await choose(savedTarget(current()));
 }
 
 function markEdge(edge) {
@@ -257,7 +262,7 @@ const actions = {
   f: () => play(0, current().duration_seconds, true),
   m: () => mark ? play(mark.start, mark.end) : say("No marks yet."),
   r: () => { const at = playing; version = version === "call" ? "raw" : "call"; refresh(); if (at) play(at.from, at.end); },
-  y: () => choose("yes"), n: () => choose("no"), u: () => choose("unsure"),
+  y: () => choose("yes"), d: () => choose("drone"), n: () => choose("no"), u: () => choose("unsure"),
   "[": () => markEdge("start"), "]": () => markEdge("end"), c: clearMark,
   arrowleft: () => show(index - 1), arrowright: () => show(index + 1), enter: confirmAndGoOn,
 };
