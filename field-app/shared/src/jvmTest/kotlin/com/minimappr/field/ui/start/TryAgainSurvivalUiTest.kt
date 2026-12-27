@@ -56,6 +56,7 @@ class TryAgainSurvivalUiTest {
             SessionEntryFailure.RelayUnreachable(null), SessionEntryFailure.NoInternetConnection, SessionEntryFailure.NoWifiNetwork,
             SessionEntryFailure.NoHostFound, SessionEntryFailure.HostUnreachable(null), SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = true),
             SessionEntryFailure.NoHostAtAddress("192.0.2.7:47480", addressWasTyped = false), SessionEntryFailure.AudioStartFailed(null), SessionEntryFailure.Unexpected("x"),
+            SessionEntryFailure.RelayHostGaveNoAnswer,
         )
         val needsAChange = listOf(
             SessionEntryFailure.WrongJoinCode(null), SessionEntryFailure.JoinCodeMalformed, SessionEntryFailure.JoinCodeExpired, SessionEntryFailure.JoinCodeExhausted,

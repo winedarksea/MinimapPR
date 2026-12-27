@@ -7,6 +7,10 @@ pub const CLIP_CODEC_REQUIRED_SAMPLE_RATE_HZ: u32 = 48_000;
 /// Worklet chunk: 20 ms at 48 kHz, one Stage-1 hop per message.
 pub const WORKLET_CHUNK_SAMPLE_COUNT: u32 = 960;
 
+/// Starting the microphone gives up after this, so the button works again.
+/// Leaves time to read and answer the browser's permission question.
+pub const MICROPHONE_START_TIMEOUT_MILLISECONDS: u32 = 30_000;
+
 /// Rolling capture buffer feeding classification windows and clips.
 pub const ROLLING_BUFFER_SECONDS: f64 = 12.0;
 // Window scheduling (pre-roll, 3 s window, hop) and the BirdNET resampler
@@ -59,5 +63,12 @@ pub const MAXIMUM_RECEIVED_SPECIES_SCORES: usize = 32;
 /// Hosting or joining gives up after this. A join takes a few round trips;
 /// this allows for a slow cellular link.
 pub const SESSION_ENTRY_TIMEOUT_MILLISECONDS: u32 = 20_000;
+/// A joined page tells the host what it is this often, and at most this many
+/// times, until the host has shown what it runs.
+pub const PAGE_ANNOUNCEMENT_INTERVAL_MILLISECONDS: f64 = 5_000.0;
+pub const MAXIMUM_PAGE_ANNOUNCEMENTS: u32 = 5;
+/// The relay answers at once when it drops a frame; this allows for a slow
+/// cellular link. After it a sent sound counts as passed on.
+pub const RELAY_REFUSES_A_SOUND_WITHIN_MILLISECONDS: f64 = 5_000.0;
 /// Room for a code typed with spaces.
 pub const JOIN_CODE_INPUT_MAXIMUM_LENGTH: u32 = 24;

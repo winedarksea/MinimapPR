@@ -89,6 +89,10 @@ impl SessionPhase {
         matches!(self, Self::InSession { .. })
     }
 
+    pub fn is_joined_to_a_host(self) -> bool {
+        matches!(self, Self::InSession { role: SessionRole::Joiner, .. })
+    }
+
     pub fn relay_connected(self) -> bool {
         matches!(self, Self::InSession { relay_connected: true, .. })
     }

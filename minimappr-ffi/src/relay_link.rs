@@ -24,6 +24,7 @@ use rand_core::OsRng;
 
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{read_lan_envelope_routing, SESSION_ID_LENGTH_BYTES};
+use crate::relay_link_browser_peers::BrowserPeers;
 use crate::relay_link_join_code::{InstalledHostJoinCode, JoinerExchangePhase, RelayLinkJoinCodeRole};
 use crate::relay_link_types::{FieldHostJoinCode, FieldRelayConnectParameters, FieldRelayLinkEvent, FieldRelayLinkStatus, FieldRelayLinkTuning};
 
@@ -33,6 +34,7 @@ struct RelayLinkCounters {
     envelopes_received: u64,
     envelopes_dropped_link_not_ready: u64,
     envelopes_dropped_sender_mismatch: u64,
+    envelopes_withheld_from_browsers: u64,
     frames_rejected_by_relay: u64,
 }
 
@@ -42,6 +44,7 @@ struct RelayLinkState {
     join_code_role: RelayLinkJoinCodeRole,
     tuning: FieldRelayLinkTuning,
     host_present: bool,
+    browser_peers: BrowserPeers,
     reported_ready: bool,
     /// Latched by a lifetime cap (typed connect refusal or capped frame):
     /// such a cap never resets within a session, so every reconnect would
@@ -117,6 +120,7 @@ impl RelayLinkState {
         match event {
             RelayClientEvent::Connected { host_peer_id, resumed, connected_peer_ids, .. } => {
                 self.host_present = is_host || host_peer_id.is_some();
+                self.browser_peers.on_connected(&connected_peer_ids);
                 events.push(FieldRelayLinkEvent::Connected { resumed, host_present: self.host_present, connected_peer_ids });
                 events.extend(self.maybe_start_joiner_exchange(true));
             }
@@ -139,6 +143,11 @@ impl RelayLinkState {
                     _ => self.counters.envelopes_dropped_sender_mismatch += 1,
                 }
             }
+            RelayClientEvent::FieldMessagePeerHeard { sender } => {
+                if is_host && self.browser_peers.on_page_message(sender.0) {
+                    events.push(FieldRelayLinkEvent::BrowserPeerRecognised { peer_id: sender.0 });
+                }
+            }
             RelayClientEvent::KeyExchangeFlightReceived { sender_peer_id, exchange } => {
                 if is_host {
                     events.extend(self.join_code_role.host_answer_flight(&mut self.session, self.session_id, sender_peer_id, &exchange));
@@ -147,6 +156,7 @@ impl RelayLinkState {
                 }
             }
             RelayClientEvent::PeerJoined { peer_id, role } => {
+                self.browser_peers.on_peer_joined(peer_id);
                 events.push(FieldRelayLinkEvent::PeerJoined { peer_id });
                 if role == RelayRole::Host && !is_host {
                     self.host_present = true;
@@ -157,6 +167,7 @@ impl RelayLinkState {
                 }
             }
             RelayClientEvent::PeerLeft { peer_id } => {
+                self.browser_peers.on_peer_left(peer_id);
                 if !is_host && self.session.host_peer_id() == Some(peer_id) {
                     self.host_present = false;
                 }
@@ -203,6 +214,7 @@ impl RelayLinkState {
             envelopes_received: self.counters.envelopes_received,
             envelopes_dropped_link_not_ready: self.counters.envelopes_dropped_link_not_ready,
             envelopes_dropped_sender_mismatch: self.counters.envelopes_dropped_sender_mismatch,
+            envelopes_withheld_from_browsers: self.counters.envelopes_withheld_from_browsers,
             relay_frames_received: inbound.frames_received,
             authentication_failures: inbound.authentication_failures,
             replays_dropped: inbound.replays_dropped,
@@ -248,6 +260,7 @@ impl FieldRelayLink {
             join_code_role,
             tuning,
             host_present: false,
+            browser_peers: BrowserPeers::default(),
             reported_ready: false,
             relay_session_cap_reached: false,
             counters: RelayLinkCounters::default(),
@@ -402,8 +415,22 @@ impl FieldRelayLink {
         } else {
             TunnelledEnvelopeDelivery::Control
         };
+        let fits_one_frame = delivery == TunnelledEnvelopeDelivery::Control;
+        let is_broadcast = recipient_peer_id == BROADCAST_PEER_ID;
+        let is_useful = if is_broadcast {
+            state.browser_peers.broadcast_is_useful(fits_one_frame)
+        } else {
+            !state.browser_peers.is_browser(recipient_peer_id)
+        };
+        if state.join_code_role.is_host() && !is_useful {
+            state.counters.envelopes_withheld_from_browsers += 1;
+            return Ok(());
+        }
         state.session.send_tunnelled_envelope(recipient_peer_id, &envelope, delivery, now_ms).map_err(relay_link_error)?;
         state.counters.envelopes_queued += 1;
+        if is_broadcast {
+            state.browser_peers.on_broadcast_queued(fits_one_frame);
+        }
         Ok(())
     }
 
@@ -452,3 +479,7 @@ mod tests {
         assert_eq!(host.poll_transmit(0).unwrap(), None);
     }
 }
+
+#[cfg(test)]
+#[path = "relay_link_browser_peer_tests.rs"]
+mod browser_peer_tests;
