@@ -15,7 +15,9 @@ function loadScene() {
   const names = fs.readdirSync(FIXTURE_DIRECTORY).map((fileName) => path.basename(fileName, ".json"));
   const scene = Object.fromEntries(names.map((name) => [name, loadFixture(name)]));
   // The recorded server had just started; the scene's has worked for a while.
-  scene.fusion_status.health.has_examined_a_sound = true;
+  Object.assign(scene.fusion_status.health, {
+    has_examined_a_sound: true, seconds_since_last_examined_sound: 5, seconds_since_a_sound_got_through: 5,
+  });
   return scene;
 }
 

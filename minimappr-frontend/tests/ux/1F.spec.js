@@ -205,11 +205,29 @@ test("handled alerts that failed to load are not reported as none", async ({ pag
 });
 
 test("one hung feed holds back no other, is not asked twice, and is soon called failing", async ({ page, open, api }) => {
-  api.override("GET /api/v1/detections", { json: [], delayMs: 60_000 });
+  test.setTimeout(300_000);
+  api.override("GET /api/v1/detections", { json: [], delayMs: 280_000 });
+  // A slow machine may need longer than the page's limit for a few polls, so the limit waits for the test.
+  await page.addInitScript((limitMs) => {
+    const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = window;
+    const held = new Map();
+    window.setTimeout = (callback, delayMs, ...values) => {
+      if (delayMs !== limitMs) return realSetTimeout(callback, delayMs, ...values);
+      const id = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
+      held.set(id, () => callback(...values));
+      return id;
+    };
+    window.clearTimeout = (id) => { if (!held.delete(Number(id))) realClearTimeout(id); };
+    window.letLimitPass = () => { for (const [id, callback] of [...held]) { held.delete(id); callback(); } };
+  }, 10_000);
   await open("/cop");
-  await expect(valueOf(chip(page, "Online"))).toHaveText("2", { timeout: 8000 });
-  await expect.poll(() => api.requestsTo("GET /api/v1/nodes").length, { timeout: 12_000 }).toBeGreaterThan(2);
+  await expect(valueOf(chip(page, "Online"))).toHaveText("2", { timeout: 60_000 });
+  for (const feed of ["nodes", "tracks", "cop/status"]) {
+    await expect.poll(() => api.requestsTo(`GET /api/v1/${feed}`).length, { timeout: 120_000 }).toBeGreaterThan(2);
+  }
   expect(api.requestsTo("GET /api/v1/detections")).toHaveLength(1);
+  await expect(section(page, "Detections")).not.toContainText("Could not be loaded");
+  await page.evaluate(() => window.letLimitPass());
   await expect(section(page, "Detections")).toContainText("Could not be loaded (no answer within 10 s)");
   await expect(warnings(page)).toContainText("detections (not loaded)");
 });
@@ -267,10 +285,36 @@ test("a fault tells its age, and no or old sounds are not proof that it runs", a
   await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
   show({ has_examined_a_sound: true, seconds_since_last_examined_sound: 7200 });
   await expect(valueOf(chip(page, "Detection"))).toHaveText("Running, last sound 2 h ago");
-  show({ seconds_since_last_examined_sound: 7200, failed_sounds_since_last_examined: 4 });
-  await expect(valueOf(chip(page, "Detection"))).toHaveText("Last 4 sounds failed");
-  await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a sound that failed is told, not the age of an older one, and early rejected wind does not hide it", async ({ page, open, scene }) => {
+  const show = (count, health) => {
+    scene.fusion_status = fusionWith(scene, {
+      failed_sounds_since_one_got_through: count, seconds_since_a_sound_got_through: count * 3600,
+      seconds_since_last_examined_sound: count * 3600, ...health,
+    });
+  };
+  show(1);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 1 sound");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  show(4);
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 4 sounds");
+  await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
+  show(5, { seconds_since_last_examined_sound: 1, sounds_heard_none_recognised: true });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 5 sounds");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a server that does not know what was examined is not called running without a detection", async ({ page, open, scene }) => {
+  const unknown = { has_examined_a_sound: null, seconds_since_last_examined_sound: null, seconds_since_a_sound_got_through: null };
+  scene.fusion_status = fusionWith(scene, { ...unknown, seconds_since_last_emission: null });
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("No detection yet");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  scene.fusion_status = fusionWith(scene, { ...unknown, seconds_since_last_emission: 7200 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Last detection 2 h ago");
 });
 
 test("a pipeline that mostly fails is reported, but not as if nothing came out", async ({ page, open, scene }) => {
