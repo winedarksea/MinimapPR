@@ -42,6 +42,7 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 2F | fix round 6 | rechecked at 53d9511d7 with 18 device tests. Open: a phone without the model must keep uncertain calls apart. Not verified: two phones, no doubles on the phone with real calls |
 | 2G | in recheck | round 2 stacked: the newest request of a person wins |
 | 3 | in work | branch `ux/3` |
+| 4 | to check | branch `ux/4`, from 2F |
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
@@ -711,6 +712,24 @@ Owns: the breakpoint rules in all `minimappr-frontend/styles/*`, a new bottom-sw
 6. The warning states of 1F are visible on every panel.
 7. At 820 px and wider, 1440 and 1920 px look as before this package (screenshots compared). Rotating or resizing across the limit does not lose saved dock widths.
 8. In Review at 390 × 420 (a phone with its keyboard open) the focused field and the decision buttons can be scrolled into view and are not covered.
+
+## Wave 4
+
+### 4 · Field wording and buttons · after 2F
+
+Reason: the user watched the app on the phone. Birds are its main use, but it is meant for other sounds too, and Back and other buttons did not look right.
+Owns: `kt/ui/components/FieldButton.kt` and `FieldTopBar.kt`, the texts of the native Field app, the sound line on Start.
+
+1. The main action on Start reads the same whatever is chosen ("Start listening"). A line under it names the sounds that will be named, and says which chosen ones are not ready.
+2. That line opens the choice of sounds with one tap, and one Back returns to Start with the line updated. This works at font sizes 1.0, 1.3 and 2.0; TalkBack hears a button and what a tap does.
+3. No text says "bird" where every kind of sound is meant. It stays for species, the unusual-here switch and model names. The default for a new install stays birds only (the user's decision).
+4. A drone or gunshot the session reports can be the headline, the lock-screen line and an entry in "Heard this session", like a bird. Sounds nobody chose, voices and unnamed sounds never are.
+5. Every screen except Start and Live has one Back: an arrow left of the title in the same place, at least 48 dp, spoken "Back", visible also when the screen is scrolled. It does what the phone's own Back does there. The Chirp lab run is the exception: neither Back exists there.
+6. Every button is a `FieldButton` with a role: main (filled, at most one per screen), secondary (tonal), minor (text), stop (red, only for ending a run), destructive. `SharedButtonUseTest` fails when a screen draws its own.
+7. Text on every role has a contrast of at least 4.5:1 in both themes; the five roles look different.
+8. Nothing is cut off at 360 × 740 dp and font sizes 1.0 to 2.0, and every target is at least 48 dp. Stop stays reachable and asks only when hosting others (2F).
+
+`ScreenGalleryScreenshotTest` draws every screen in both themes and three text sizes to `field-app/shared/build/ui-gallery/`.
 
 ## Pixel checks
 
