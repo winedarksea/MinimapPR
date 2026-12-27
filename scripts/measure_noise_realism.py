@@ -36,6 +36,9 @@ from tests.paired_error_statistics import cluster_bootstrap_picks, percentile_ra
 OLD_NOISE_RATIO_CEILING = 0.5
 CONTROL_ERROR_FACTOR = 2.0
 # Unrelated bearings differ by 90 degrees on average; a steady false source gives a small jump.
+# The result moves with the seeds. Over 240 other seeds, 5-95 % of the sets of 24 seeds per
+# reading lie at 50-75 degrees as stored and at 38-60 with channels 2 and 3 swapped, where 28 % of
+# the sets miss this floor. A narrow miss (or pass) in that reading alone says little: score more seeds.
 NOISE_ONLY_JUMP_FLOOR_DEG = 45.0
 
 OLD_NOISE, REAL_NOISE = "road", "recorded"

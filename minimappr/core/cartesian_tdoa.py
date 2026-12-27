@@ -787,8 +787,8 @@ def solve_cartesian_tdoa(
     # observability and turn a bearing into a range claim.
     if node_position_term_m2 is not None:
         covariance_m2 = covariance_m2 + node_position_term_m2
-    # A cone or a capped axis is not the pair covariance the clock term corrects. Plain least
-    # squares has the same flaw; there it is left as it was (TODO.md).
+    # A cone or a capped axis is not the pair covariance the clock term corrects. After the outlier
+    # refit it gets no clock term at all: there a wider region did not hold the direction more often.
     base_is_pair_covariance = not bearing_cone_applied and bool(np.all(jacobian_singular_values > EPSILON))
     supplementary_term_m2 = cartesian_supplementary_covariance_m2(
         position_m=best_position,
@@ -803,6 +803,8 @@ def solve_cartesian_tdoa(
         node_position_uncertainty=node_position_uncertainty,
         clock_offset_uncertainty=clock_offset_uncertainty,
         clock_correlation_enabled=base_is_pair_covariance or tdoa_outlier_scale_seconds <= 0.0,
+        bearing_axis=None if base_is_pair_covariance else radial_axis,
+        largest_bearing_std_m=max(solved_range_m, aperture_m),
         plane_mirror_enabled=plane_mirror_covariance_enabled
         and not (plane_mirror_ruled_out is not None and plane_mirror_ruled_out(best_position)),
     )
