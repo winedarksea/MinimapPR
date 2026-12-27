@@ -273,6 +273,13 @@ class AndroidFieldSessionRunner(
                 }
             }
         }
+        if (parameters.role == SessionLaunchRole.JOIN && parameters.effectiveTransport == SessionTransportKind.CLOUD_RELAY) {
+            scope.launch {
+                recordingEntryFailure {
+                    requireAdmissionByRelayHost(sessionController.status, sessionConfiguration.relayHostAdmissionTimeoutMilliseconds)
+                }
+            }
+        }
         // After capture: fix times map to device samples through the capture anchor.
         captureHasStarted = true
         runLocationAndRegion.startLocation()

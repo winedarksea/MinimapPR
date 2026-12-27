@@ -42,6 +42,7 @@ val SessionEntryFailure.retryingSameRequestCanHelp: Boolean
         SessionEntryFailure.NoHostFound,
         is SessionEntryFailure.HostUnreachable,
         is SessionEntryFailure.NoHostAtAddress,
+        SessionEntryFailure.RelayHostGaveNoAnswer,
         is SessionEntryFailure.AudioStartFailed,
         is SessionEntryFailure.Unexpected,
         -> true
