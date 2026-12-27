@@ -65,6 +65,8 @@ class MotorCountMonitor:
         self._last_at_rest: _Reading | None = None
         self._turns: list[_Turn] = []
         self.jumped = False
+        # Of all orders to turn.
+        self.start_count = 0
 
     @property
     def is_moving(self) -> bool:
@@ -72,6 +74,7 @@ class MotorCountMonitor:
 
     def movement_started(self, speed: int, direction: PtzDirection | None = None, *, now: float = -math.inf) -> None:
         """Call before the request is sent: the camera may obey one whose answer is lost."""
+        self.start_count += 1
         if any((turn.speed, turn.direction, turn.ended) == (speed, direction, math.inf) for turn in self._turns):
             # Already possible since then. With a Stop never confirmed they would pile up.
             return

@@ -179,6 +179,39 @@ async def test_quick_taps_near_the_top_add_up_to_no_flip(tmp_path, monkeypatch, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("pause_seconds", [1.2, 4.0])
+@pytest.mark.parametrize("reads", ["missing", "stale", "lagging"])
+@pytest.mark.parametrize("speed", _SPEEDS)
+async def test_taps_with_wrong_positions_add_up_to_no_flip(tmp_path, monkeypatch, speed, reads, pause_seconds) -> None:
+    camera = _LateCamera(reads=reads, tilt=440 - 2.2 * _RATES[speed])
+    camera.stop_seconds = (0.6, 1.1)
+    manager = await _manager(tmp_path, monkeypatch, camera)
+    for number in range(8 if pause_seconds < 2.0 else 5):
+        moved, _ = await _tap(manager, _UP, speed, f"press-{number}")
+        await asyncio.sleep(pause_seconds)
+    assert not camera.flipped
+    assert camera.starts, "none of them moved"
+    if reads != "lagging":
+        assert moved.failure_class in {"position_unknown", "near_the_top"}
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_position_that_stood_still_blocks_up_only_until_it_changes(tmp_path, monkeypatch) -> None:
+    camera = _LateCamera(reads="stale", tilt=150)
+    manager = await _manager(tmp_path, monkeypatch, camera)
+    for number in range(3):
+        moved, _ = await _tap(manager, _UP, "slow", f"press-{number}")
+    assert moved.failure_class == "position_unknown"
+    camera._reads = "usual"
+    # The change comes as a jump of the count, which ends one more.
+    first, _ = await _tap(manager, _UP, "slow", "press-8")
+    assert first.failure_class in {None, "position_jumped"}
+    assert (await _tap(manager, _UP, "slow", "press-9"))[0].status == "COMPLETED"
+    await manager.stop()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("speed", _SPEEDS)
 async def test_somebody_else_moved_it_up_between_two_taps(tmp_path, monkeypatch, speed) -> None:
     camera = _LateCamera(tilt=150)

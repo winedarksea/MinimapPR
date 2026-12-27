@@ -33,7 +33,12 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkPosition,
 )
 from minimappr.core.effectors.reolink_motor_orders import ReolinkMotorOrdersMixin, ReolinkMovementConfig
-from minimappr.core.effectors.upward_move_limit import POSITION_UNKNOWN, UpwardMoveConfig, UpwardMoveLimit
+from minimappr.core.effectors.upward_move_limit import (
+    POSITION_UNKNOWN,
+    FinishedUpwardMove,
+    UpwardMoveConfig,
+    UpwardMoveLimit,
+)
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -77,6 +82,7 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
         self._armed = False
         self._movement = ReolinkMovementConfig()
         self._upward = UpwardMoveConfig()
+        self._last_upward_move: FinishedUpwardMove | None = None
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
         self._init_motor_orders()
@@ -306,33 +312,37 @@ class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
     async def _move_up_until(
         self, direction: PtzDirection, speed: int, expired: Callable[[], bool], begins: Callable[[], None]
     ) -> ExecutionResult:
-        config, limit = self._upward, UpwardMoveLimit(self._motor_count, speed=speed, config=self._upward)
+        config = self._upward
         await self._let_late_stop_finish()
         try:
             async with asyncio.timeout(config.first_position_limit_seconds):
                 await self.position()
         except TimeoutError:
             return _rejected(POSITION_UNKNOWN)
+        limit = UpwardMoveLimit(self._motor_count, speed=speed, config=config, previous=self._last_upward_move)
         if (reason := limit.why_not_start()) is not None:
             return _rejected(reason)
         begins()
         reading: asyncio.Task[ReolinkPosition] | None = None
         start_limit_seconds = min(self._movement.hold_start_limit_seconds, limit.seconds_left())
-        async with self._turning(direction, speed, start_limit_seconds=start_limit_seconds):
-            limit.motor_started()
-            try:
-                while not expired():
-                    if reading is None or reading.done():
-                        if reading is not None:
-                            _raise_unless_only_unanswered(reading)
-                        reading = asyncio.create_task(self.position())
-                    if (reason := limit.why_not_go_on()) is not None:
-                        return _rejected(reason)
-                    # Not for the answer: the limit and the end of the hold do not wait for it.
-                    await asyncio.sleep(self._movement.hold_check_seconds)
-            finally:
-                if reading is not None:
-                    reading.cancel()
+        try:
+            async with self._turning(direction, speed, start_limit_seconds=start_limit_seconds):
+                limit.motor_started()
+                try:
+                    while not expired():
+                        if reading is None or reading.done():
+                            if reading is not None:
+                                _raise_unless_only_unanswered(reading)
+                            reading = asyncio.create_task(self.position())
+                        if (reason := limit.why_not_go_on()) is not None:
+                            return _rejected(reason)
+                        # Not for the answer: the limit and the end of the hold do not wait for it.
+                        await asyncio.sleep(self._movement.hold_check_seconds)
+                finally:
+                    if reading is not None:
+                        reading.cancel()
+        finally:
+            self._last_upward_move = limit.finished()
         return ExecutionResult(status="COMPLETED")
 
     @contextlib.asynccontextmanager

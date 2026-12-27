@@ -65,9 +65,12 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 - **Moving up by a button needs the position**, which this camera tells 0.2 to 1.2 s late. So it is read
   before each start. If it does not come within 1.5 s, the camera is not moved and the answer is
   `position_unknown`. While it moves, the driver reckons with the highest tilt that is possible by now and
-  leaves 1 s for the Stop: a hold ends (`near_the_top`) at about 420 when slow, 385 at normal speed and 320
+  leaves 1 s for the Stop: a hold ends (`near_the_top`) by 420 when slow, 385 at normal speed and 320
   when fast, and starts only half a second of travel below that. A late answer alone ends nothing. A position
   older than 2.5 s, or one that lags more than about 1 s behind the ordered move, does (`position_unknown`).
+  The next upward move also reckons with where the last one can have ended, for 3 s and for as long as the
+  camera still tells the place from before it. After a move that the camera accepted, that same place is no
+  position at all: "up" is then refused until the position changes or the camera is moved another way.
   Limits: `UpwardMoveConfig`.
   Not seen before the next answer: somebody who moves the camera up with its own app.
 - **Letting go before the start** still gives the shortest pulse, in each direction. A press on Stop, or a
