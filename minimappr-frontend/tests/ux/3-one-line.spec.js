@@ -1,6 +1,6 @@
 // On a phone the item selected before is one line on Alerts and Nodes: what that line says.
 const { expect, test } = require("./support/harness");
-const { BUSY, PHONE, row, selectedItem, serveFollowingCameras, show } = require("./support/phone-page");
+const { BUSY, PHONE, row, selectedItem, serveFollowingCameras, show, smallTargets } = require("./support/phone-page");
 const { zoneRow, openZones } = require("./support/zones-page");
 
 const NARROW = { width: 320, height: 640 };
@@ -83,6 +83,9 @@ for (const viewport of [PHONE, NARROW]) {
         expect((await label.boundingBox()).width < 2 || (await isWhole(label)), "its kind, whole or for screen readers only").toBe(true);
       }
       expect((await item.boundingBox()).height).toBeLessThan(56);
+      expect(await smallTargets(item.getByRole("button"))).toEqual([]);
+      const inset = await text.evaluate((element) => element.getBoundingClientRect().x - element.closest(".selected-item-body").getBoundingClientRect().x);
+      expect(inset, "every name begins at the same place").toBe(0);
       await expect(item).toContainText(/Selected \w+/); // For screen readers also where it has no room.
       await details.tap();
       await expect(details).toHaveAttribute("aria-expanded", "true");

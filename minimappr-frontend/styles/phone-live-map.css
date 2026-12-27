@@ -173,7 +173,10 @@
     .feed-notice, .selected-item-facts, .selected-item-warning, .selected-item-message:not(.stays-in-one-line), .selected-item-place,
     .selected-item-actions, .selected-item-technical, .selected-bird-evidence, .compact-detail
   ) { display: none; }
-  .is-one-line .selected-bird { min-width: 0; }
+  .is-one-line .selected-bird {
+    min-width: 0;
+    padding: 0;
+  }
   .is-one-line :is(.selected-item-name, .stays-in-one-line) {
     overflow: hidden;
     margin: 0;
@@ -186,7 +189,10 @@
     order: 1;
     color: var(--mmp-sys-color-warn);
   }
-  .is-one-line .topbar-iconbtn { order: 1; }
+  .is-one-line .topbar-iconbtn {
+    flex: none;
+    order: 1;
+  }
   .is-one-line .selected-item-details::after {
     content: "";
     position: absolute;
