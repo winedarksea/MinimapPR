@@ -15,6 +15,7 @@ from collections.abc import Iterator
 class MotorOrderSequence:
     def __init__(self) -> None:
         self._last_order = 0
+        self._last_start = 0
         self._last_accepted_start = 0
         self._last_confirmed_stop = 0
         self._unanswered_start: tuple[int, asyncio.Event] | None = None
@@ -27,6 +28,7 @@ class MotorOrderSequence:
     def start(self) -> Iterator[None]:
         """Around the request that starts the motor. An error means that the camera did not accept it."""
         order, answered = self.next_order(), asyncio.Event()
+        self._last_start = order
         self._unanswered_start = (order, answered)
         try:
             yield
@@ -47,6 +49,11 @@ class MotorOrderSequence:
     @property
     def is_start_unanswered(self) -> bool:
         return self._unanswered_start is not None
+
+    @property
+    def is_start_in_force(self) -> bool:
+        """A move is under way: no Stop was ordered since its start, also when that failed a moment ago."""
+        return self._last_start == self._last_order > 0
 
     def is_replaced(self, stop_order: int) -> bool:
         """The camera accepted a start that was ordered after this Stop."""

@@ -49,6 +49,10 @@ class PtzDirection(str, Enum):
     ZOOM_OUT = "ZoomDec"
 
 
+# Runs the request it is given, once, and returns its result.
+SendRequest = Callable[[Callable[[], Awaitable[dict[str, Any]]]], Awaitable[dict[str, Any]]]
+
+
 @dataclass(frozen=True, slots=True)
 class ReolinkHttpConfig:
     request_timeout_seconds: float = 6.0
@@ -118,10 +122,12 @@ class ReolinkHttpClient:
     async def close(self) -> None:
         """Log out (the camera allows few sessions) and drop the connection."""
         token, self._token = self._token, None
-        if token is not None:
-            with contextlib.suppress(ReolinkCameraError):
-                await self._post("Logout", {}, action=0, token=token)
-        await self._http.aclose()
+        try:
+            if token is not None:
+                with contextlib.suppress(ReolinkCameraError):
+                    await self._post("Logout", {}, action=0, token=token)
+        finally:
+            await self._http.aclose()
 
     def _unexpired_token(self) -> str | None:
         return self._token if time.monotonic() < self._token_expires_at_monotonic else None
@@ -222,20 +228,27 @@ class ReolinkHttpClient:
         action: int = 0,
         timeout_seconds: float | None = None,
         waits_for_login_renewal: bool = True,
+        send: SendRequest | None = None,
     ) -> dict[str, Any]:
-        """Run one command, logging in again once if the token was rejected."""
+        """Run one command, logging in again once if the token was rejected.
+
+        ``send`` sends the request itself, without the login before it.
+        """
+
+        async def _post(token: str) -> dict[str, Any]:
+            return await self._post(command, parameters, action=action, token=token, timeout_seconds=timeout_seconds)
+
+        send = send or _send_plainly
         token = None if waits_for_login_renewal else self._unexpired_token()
         if token is None:
             token = await self._current_token(rejected_token=None)
         try:
-            return await self._post(
-                command, parameters, action=action, token=token, timeout_seconds=timeout_seconds
-            )
+            return await send(lambda: _post(token))
         except ReolinkCameraError as exc:
             if exc.rsp_code != _RSP_CODE_LOGIN_REQUIRED:
                 raise
         token = await self._current_token(rejected_token=token)
-        return await self._post(command, parameters, action=action, token=token, timeout_seconds=timeout_seconds)
+        return await send(lambda: _post(token))
 
     # -- reads -----------------------------------------------------------
 
@@ -331,12 +344,12 @@ class ReolinkHttpClient:
 
     # -- movement --------------------------------------------------------
 
-    async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
+    async def start_moving(self, direction: PtzDirection, *, speed: int, send: SendRequest | None = None) -> None:
         """Start a move that runs until ``stop()``; the caller owns that Stop."""
         self._last_position = None
         bounded_speed = max(self._config.min_speed, min(self._config.max_speed, int(speed)))
         await self.command(
-            "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}
+            "PtzCtrl", {"channel": self._channel, "op": direction.value, "speed": bounded_speed}, send=send
         )
 
     async def stop(self, *, before_repeat: Callable[[], Awaitable[None]] | None = None) -> None:
@@ -382,6 +395,10 @@ class ReolinkHttpClient:
                 }
             },
         )
+
+
+async def _send_plainly(send_request: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    return await send_request()
 
 
 def _command_value(response: httpx.Response) -> dict[str, Any]:

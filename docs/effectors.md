@@ -72,8 +72,16 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   accepts a move that was ordered after it. That Stop then answers `superseded`. A Stop ordered after the
   move, letting go, and the end of a hold without repeats never give way; a move that the camera refuses
   leaves the older Stop running.
-- **At shutdown**, on a reconnect and when a camera is removed, Stops are sent for up to 6 s unless the last order to the motor is
-  a confirmed Stop. A camera that cannot be reached all that time may go on turning; the next connection stops it.
+- **A start can land late.** A move waits 0.9 s for the answer to its start, then gives up and sends Stop.
+  The camera may still obey the start later, so its answer is waited for, and a Stop follows it at once. In
+  case no answer comes, the position is read every second and further Stops go out after 1, 3, 7 and 15 s, or
+  sooner when the count changes. If the camera could not be reached meanwhile, this lasts at least twice as long
+  as that did. None of these Stops is sent while a newer move is under way. A start that lands even later is not noticed.
+- **Stop answers** only when no older start can turn the camera again: `COMPLETED`, or `timeout` after about 7.5 s.
+  It answers `superseded` when a newer move began before the camera confirmed the Stop.
+- **At shutdown**, on a reconnect and when a camera is removed, everything that ends a camera's use has 8 s in total:
+  its movement, Follow, the last Stops (6.5 s) and the logout. All cameras are closed at the same time. A camera known to
+  rest is let go at once. One that cannot be reached all that time may go on turning; the next connection stops it.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
 
@@ -168,8 +176,15 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
   - `core/effectors/motor_count_monitor.py` notices a change faster than the motor can turn,
     or one at rest. The move ends (`position_jumped`), aiming is refused
     (`calibration_outdated:motor_count`) and recorded tags are dropped.
-  - Slow answers are allowed for: during a turn answered seconds late, a shift can stay unseen; at rest it
-    is found however slow the camera is.
+  - Each reading is compared with the one before it and with the last one at rest: the count may only have gone
+    the way the motor was told to turn, and no further than it can turn in the time between start and halt. One
+    reading is taken at rest after every move.
+  - At rest, a shift of more than 6 counts is found however slow the camera is. Right after a move the
+    count may still change a little: 30 counts are found after an aim.
+  - **During a fast turn a shift can stay unseen for good.** It then looks like a longer turn, also at rest. In
+    simulations, 476 counts were found in aims with answers up to 0.3 s late; with answers 0.5 s or more
+    late a shift toward the target was missed, and the aim "arrived" about 107 degrees off. A shift of 100
+    counts was missed with answers 0.2 s late. After a quick hold or with a slow camera, `/check` on a tag tells.
   - It cannot see a blocked head whose count runs on, or a shift while the server was not
     connected. **Run `/check` after a power cut or reconnect.** `checked_since_connect` says
     whether that happened. More than 4 degrees off fails the check (`calibration_shifted`).

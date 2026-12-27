@@ -15,7 +15,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from minimappr.core.effectors.automatic_aim import AutomaticAimConfig, AutomaticAimWorkers
 from minimappr.core.effectors.base import EffectorCommand, ExecutionResult
@@ -64,6 +64,8 @@ class EffectorManagerConfig:
     moving_status_interval_seconds: float = 0.3
     connect_timeout_seconds: float = 15.0
     status_timeout_seconds: float = 8.0
+    # For everything that ends a camera's use: its movement, Follow, the last Stops and the logout.
+    closing_limit_seconds: float = 8.0
     # Status failures in a row before the driver is rebuilt: an ONVIF session can
     # stop working for good while the camera itself is fine.
     status_failures_before_reconnect: int = 3
@@ -123,18 +125,24 @@ class EffectorManager(
         self._ensure_poll_task()
 
     async def stop(self) -> None:
+        deadline = self._closing_deadline()
         for runtime in self._runtimes.values():
             runtime.movement.end_follow(SERVER_SHUTDOWN)
-        await self._automatic_aim.stop()
-        task = self._poll_task
-        self._poll_task = None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            self._connections.prepare_to_close(runtime)
+        async with _half_of_the_time_until(deadline):
+            await asyncio.gather(self._automatic_aim.stop(), self._end_poll_task())
         async with self._lock:
             runtimes = list(self._runtimes.values())
-        await asyncio.gather(*(self._shut_down(runtime, SERVER_SHUTDOWN) for runtime in runtimes))
+        await asyncio.gather(*(self._shut_down(runtime, SERVER_SHUTDOWN, deadline) for runtime in runtimes))
+
+    def _closing_deadline(self) -> float:
+        return asyncio.get_running_loop().time() + self._config.closing_limit_seconds
+
+    async def _end_poll_task(self) -> None:
+        task, self._poll_task = self._poll_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.wait({task})
 
     async def register_node(self, node: dict[str, Any]) -> PtzNodeSpec:
         spec = ptz_spec_from_node_row(node)
@@ -149,18 +157,17 @@ class EffectorManager(
         async with self._lock:
             runtime = self._runtimes.pop(node_id, None)
             registry_empty = not self._runtimes
-        await self._automatic_aim.end_camera(node_id)
+        deadline = self._closing_deadline()
         if runtime is not None:
-            await self._shut_down(runtime, CAMERA_REMOVED)
+            self._connections.prepare_to_close(runtime)
+        async with _half_of_the_time_until(deadline):
+            await self._automatic_aim.end_camera(node_id)
+        if runtime is not None:
+            await self._shut_down(runtime, CAMERA_REMOVED, deadline)
         await self._broadcast_status(node_id)
         if registry_empty:
             # Back to fully dormant: no PTZ nodes means no background work.
-            task = self._poll_task
-            self._poll_task = None
-            if task is not None:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            await self._end_poll_task()
         return runtime is not None
 
     async def list_status(self) -> list[PtzStatus]:
@@ -353,19 +360,23 @@ class EffectorManager(
         if replaced is not None:
             # At once, before the cues of its queue are ended.
             replaced.movement.end_follow(CAMERA_REPLACED)
-            await self._automatic_aim.end_camera(spec.id)
-            await self._shut_down(replaced, CAMERA_REPLACED)
+            self._connections.prepare_to_close(replaced)
+            deadline = self._closing_deadline()
+            async with _half_of_the_time_until(deadline):
+                await self._automatic_aim.end_camera(spec.id)
+            await self._shut_down(replaced, CAMERA_REPLACED, deadline)
             # Only to say why it ended.
             runtime.latest_follow = replaced.latest_follow
         await self._connections.try_connect(runtime)
         await self._broadcast_status(spec.id)
 
-    async def _shut_down(self, runtime: PtzRuntime, reason: str) -> None:
-        await self._movements.end_current(runtime.movement, reason)
-        if runtime.latest_follow is not None:
-            # Its last aim halts the camera, which needs the driver.
-            await asyncio.wait({runtime.latest_follow.ended})
-        await self._connections.shut_down(runtime)
+    async def _shut_down(self, runtime: PtzRuntime, reason: str, deadline: float) -> None:
+        async with _half_of_the_time_until(deadline):
+            await self._movements.end_current(runtime.movement, reason)
+            if runtime.latest_follow is not None:
+                # Its last aim halts the camera, which needs the driver.
+                await asyncio.wait({runtime.latest_follow.ended})
+        await self._connections.shut_down(runtime, limit_seconds=deadline - asyncio.get_running_loop().time())
 
     def _ensure_poll_task(self) -> None:
         if not self._runtimes:
@@ -436,3 +447,12 @@ class EffectorManager(
             await self._live_callback(payload)
         except Exception:
             logger.debug("ptz status broadcast failed for %s", node_id, exc_info=True)
+
+
+@contextlib.asynccontextmanager
+async def _half_of_the_time_until(deadline: float) -> AsyncIterator[None]:
+    """Goes on without what takes longer, so that time is left to stop the motor and log out."""
+    now = asyncio.get_running_loop().time()
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout_at(now + max(0.0, deadline - now) / 2.0):
+            yield

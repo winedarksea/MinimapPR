@@ -23,7 +23,6 @@ from typing import Any, Callable, Iterator
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
 from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew, SlewError
 from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
-from minimappr.core.effectors.motor_order_sequence import MotorOrderSequence
 from minimappr.core.effectors.ptz_calibration_record import CameraPictureSettings, PtzCalibration
 from minimappr.core.effectors.ptz_mount_calibration import CalibrationError, direction_to
 from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
@@ -33,6 +32,7 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkHttpClient,
     ReolinkPosition,
 )
+from minimappr.core.effectors.reolink_motor_orders import ReolinkMotorOrdersMixin, ReolinkMovementConfig
 from minimappr.models import Vec3
 
 logger = logging.getLogger(__name__)
@@ -45,36 +45,10 @@ class ReolinkLiveViewConfig:
     height: int = 512
 
 
-@dataclass(frozen=True, slots=True)
-class ReolinkMovementConfig:
-    degrees_per_count: float = 360.0 / PAN_AXIS.counts_per_turn
-    # Tilt 460 is taken as straight up (90 degrees). Good enough for click-to-center;
-    # calibration measures it.
-    zenith_tilt_counts: int = 460
-    # Holding "up" ends this many seconds of travel below the top: one position
-    # read, the wait for the next one, and the Stop.
-    hold_up_reaction_seconds: float = 0.7
-    # A move in progress already reads the position; status reuses reads this fresh.
-    status_reuse_seconds: float = 0.6
-    # A read slower than this ends an upward hold, before the motor reaches the top.
-    hold_up_read_limit_seconds: float = 0.4
-    hold_check_seconds: float = 0.05
-    # An unanswered start may already turn the motor, so a hold does not wait longer for it.
-    # Answers normally take 0.2 to 0.45 s.
-    hold_start_limit_seconds: float = 0.9
-    # A start request that was cut short may reach the camera after the Stop that ended it.
-    late_start_seconds: float = 1.0
-    # At shutdown, unless the motor is known to rest. Below the manager's limit for closing.
-    closing_stop_limit_seconds: float = 6.0
-    closing_stop_pause_seconds: float = 0.2
-    # Tracking, patrol and guard can be switched on in the camera's app at any time.
-    self_movement_check_interval_seconds: float = 15.0
-
-
 _UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
 
 
-class ReolinkPtzDriver:
+class ReolinkPtzDriver(ReolinkMotorOrdersMixin):
     def __init__(
         self,
         *,
@@ -92,12 +66,7 @@ class ReolinkPtzDriver:
         self._movement = ReolinkMovementConfig()
         self._optics = PtzOptics()
         self._slew = ClosedLoopSlew(self)
-        self._orders = MotorOrderSequence()
-        # Repeated by the next status poll, unless the camera was started anew since.
-        self._failed_stop_order: int | None = None
-        self._start_may_land_until_monotonic = float("-inf")
-        self._repeated_stop: asyncio.Task[None] | None = None
-        self._is_closing = False
+        self._init_motor_orders()
         self._picture: CameraPictureSettings | None = None
         self._position_m: Vec3 | None = None
         self.calibration: PtzCalibration | None = None
@@ -113,7 +82,9 @@ class ReolinkPtzDriver:
         await self._client.login()
         # A previous connection, or a server that was killed, may have left it turning:
         # this camera does not stop by itself.
+        self._motor_count.may_turn_since_before()
         await self._client.stop()
+        self._motor_count.movement_stopped(time.monotonic())
         self._model = (await self._client.device_info()).get("model")
         await self._check_camera_settings()
 
@@ -140,27 +111,8 @@ class ReolinkPtzDriver:
         self._self_movement_sources = sources
 
     async def close(self) -> None:
-        self._is_closing = True
-        try:
-            async with asyncio.timeout(self._movement.closing_stop_limit_seconds):
-                await self._stop_until_at_rest()
-        except TimeoutError:
-            logger.error("ptz node %s: Stop was not confirmed before the connection closed", self._effector_id)
-        finally:
-            self._cancel_repeated_stop()
+        await self._stop_for_good()
         await self._client.close()
-
-    async def _stop_until_at_rest(self) -> None:
-        """A move that was cut off may have left its Stop unfinished, and nobody sends one after this."""
-        while not self._orders.is_rest_confirmed or self._repeated_stop is not None:
-            self._cancel_repeated_stop()
-            with contextlib.suppress(ReolinkCameraError):
-                await self.stop()
-            if self._repeated_stop is not None:
-                # A start may still land; the next Stop comes after that.
-                await asyncio.sleep(max(0.0, self._start_may_land_until_monotonic - time.monotonic()))
-            elif not self._orders.is_rest_confirmed:
-                await asyncio.sleep(self._movement.closing_stop_pause_seconds)
 
     async def get_capabilities(self) -> EffectorCapabilities:
         return EffectorCapabilities(
@@ -280,72 +232,6 @@ class ReolinkPtzDriver:
             )
         return None
 
-    async def stop(self) -> None:
-        await self._stop(self._orders.next_order())
-
-    async def _stop(self, order: int) -> None:
-        async def _give_way_to_a_newer_start() -> None:
-            await self._orders.wait_for_newer_start(order, self._movement.hold_start_limit_seconds)
-            if self._orders.is_replaced(order):
-                raise ReolinkCameraError("superseded")
-
-        # As it is sent: a start that lands later is not stopped by it, however late it is confirmed.
-        start_could_land = time.monotonic() < self._start_may_land_until_monotonic
-        can_be_overtaken = start_could_land or self._orders.is_start_unanswered
-        try:
-            await self._client.stop(before_repeat=_give_way_to_a_newer_start)
-        except BaseException:
-            if not self._orders.is_replaced(order):
-                self._failed_stop_order = order
-            raise
-        if self._orders.has_newer_start(order):
-            # The motor turns again or is about to; that move ends with a Stop of its own.
-            return
-        self._failed_stop_order = None
-        self._cancel_repeated_stop()
-        if not can_be_overtaken:
-            # Otherwise the motor may turn once more, and another Stop follows.
-            self._orders.stop_confirmed(order)
-            self._motor_count.movement_stopped(time.monotonic())
-        elif start_could_land or time.monotonic() < self._start_may_land_until_monotonic:
-            self._repeated_stop = asyncio.create_task(self._stop_again(), name=f"ptz-stop-again-{self._effector_id}")
-
-    @property
-    def _stop_is_due(self) -> bool:
-        return self._failed_stop_order is not None and not self._orders.has_newer_start(self._failed_stop_order)
-
-    async def _repeat_failed_stop(self) -> None:
-        try:
-            await self._stop(self._failed_stop_order)
-        except ReolinkCameraError:
-            if self._stop_is_due:
-                raise
-
-    async def _stop_again(self) -> None:
-        await asyncio.sleep(max(0.0, self._start_may_land_until_monotonic - time.monotonic()))
-        # From here on nothing may cancel it, itself included.
-        self._repeated_stop = None
-        with contextlib.suppress(ReolinkCameraError):
-            await self.stop()
-
-    def _cancel_repeated_stop(self) -> None:
-        task, self._repeated_stop = self._repeated_stop, None
-        if task is not None:
-            task.cancel()
-
-    async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
-        if self._is_closing:
-            raise ReolinkCameraError("unreachable")
-        # This move sends its own Stop; repeating an older one would cut it short.
-        self._cancel_repeated_stop()
-        self._motor_count.movement_started(speed)
-        try:
-            with self._orders.start():
-                await self._client.start_moving(direction, speed=speed)
-        except BaseException:
-            self._start_may_land_until_monotonic = time.monotonic() + self._movement.late_start_seconds
-            raise
-
     async def position(self) -> ReolinkPosition:
         """Raises ``position_jumped`` instead of steering by a count that just shifted."""
         position, jumped = await self._read_position()
@@ -392,6 +278,7 @@ class ReolinkPtzDriver:
         at_the_top = ExecutionResult(status="REJECTED", failure_class="target_out_of_range")
         if going_up and not await self._may_go_up(speed):
             return at_the_top
+        await self._let_late_stop_finish()
         try:
             async with asyncio.timeout(self._movement.hold_start_limit_seconds):
                 await self.start_moving(direction, speed=speed)

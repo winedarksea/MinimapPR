@@ -315,6 +315,6 @@ def test_saving_the_connection_settings(server: TestClient, camera, watched, cha
 def test_saving_the_same_settings_connects_a_camera_that_is_not_connected(server: TestClient) -> None:
     runtime = app.state.effector_manager._runtimes["cam-1"]
     transport = dict(runtime.spec.transport)
-    server.portal.call(functools.partial(app.state.effector_manager._connections.shut_down, runtime))
+    server.portal.call(functools.partial(app.state.effector_manager._connections.shut_down, runtime, limit_seconds=1.0))
     assert server.patch(CAMERA, json={"transport": transport}).status_code == 200
     assert app.state.effector_manager._runtimes["cam-1"].driver is not None
