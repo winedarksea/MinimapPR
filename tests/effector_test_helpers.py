@@ -151,8 +151,10 @@ def motor_operations(camera: FakeReolinkCamera) -> list[str]:
     return [parameters["op"] for command, parameters in camera.commands if command == "PtzCtrl"]
 
 
-async def reolink_camera_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **node):
-    camera = FakeReolinkCamera()
+async def reolink_camera_manager(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, camera: FakeReolinkCamera | None = None, **node
+):
+    camera = camera or FakeReolinkCamera()
 
     def _build(spec, *, snapshot_dir):
         return ReolinkPtzDriver(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from typing import Any
 
@@ -69,6 +70,8 @@ class PtzManualControlMixin:
             getattr(driver, "stop", None),
             hold_id=hold_id,
             wait_for_rest=getattr(driver, "wait_for_rest", None),
+            # With a press on Stop before it, the camera must stop now.
+            lets_tap_finish=press_id is None,
         )
         self._refresh_status_in_background(runtime)
         return result
@@ -111,7 +114,7 @@ class PtzManualControlMixin:
         return await self._movements.hold(
             runtime.movement,
             hold_id,
-            lambda expired: driver.move_until(direction, MANUAL_SPEEDS[speed], expired),
+            functools.partial(driver.move_until, direction, MANUAL_SPEEDS[speed]),
             on_started=lambda: self._movement_started(runtime),
             refusal=self._permit_check(runtime, held),
         )
