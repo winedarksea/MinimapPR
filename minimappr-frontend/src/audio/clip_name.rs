@@ -1,22 +1,17 @@
 //! What a clip is called in the player and on its buttons.
 
+use crate::shown_time::local_clock_text;
 use crate::state::{AppState, Detection};
 use crate::ui::short_id;
 use leptos::prelude::*;
 
 const SHOWN_ID_CHARACTERS: usize = 12;
 
-pub fn local_time_text(time_ns: i64) -> String {
-    let milliseconds = (time_ns / 1_000_000) as f64;
-    let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(milliseconds));
-    date.to_locale_time_string("default").into()
-}
-
-/// "American Robin, 9:59:50 AM": the time tells two calls of one species apart.
+/// "American Robin, 09:59:50 −05:00": the time tells two calls of one species apart.
 pub fn call_clip_name(call: &Detection) -> String {
     let label = call.corrected_label().or(call.label.as_deref()).unwrap_or("Unnamed sound");
     match call.sound_time_ns.filter(|ns| *ns > 0) {
-        Some(sound_time_ns) => format!("{label}, {}", local_time_text(sound_time_ns)),
+        Some(sound_time_ns) => format!("{label}, {}", local_clock_text(sound_time_ns)),
         None => label.to_string(),
     }
 }

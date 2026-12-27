@@ -23,6 +23,7 @@ mod prefs;
 mod ptz_messages;
 mod recording;
 mod shell;
+mod shown_time;
 mod state;
 mod ui;
 mod url_encoding;

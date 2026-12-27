@@ -4,7 +4,7 @@ use crate::analysis_filters::CountBasis;
 use crate::audio::detection_actions::DetectionAudioActions;
 use crate::event_text::{age_text, id_score_text};
 use crate::pages::analysis::filter_address::AnalysisFilters;
-use crate::pages::analysis::zoned_time::zoned_time_text;
+use crate::shown_time::ShownTime;
 use crate::state::{Detection, ReviewState};
 use leptos::prelude::*;
 
@@ -51,17 +51,21 @@ pub fn CallTable(filters: AnalysisFilters, #[prop(into)] calls: Signal<Vec<Detec
 fn CallRow(filters: AnalysisFilters, call: Detection) -> impl IntoView {
     // Other filters bring another answer, and with it new rows.
     let values = untrack(|| filters.values());
-    let heard = zoned_time_text(call.sound_time_ns, values.time_zone.as_deref().unwrap_or("UTC"));
+    let heard_ns = call.sound_time_ns;
     let age = age_text(call.sound_time_ns, js_sys::Date::now());
     let (label, note) = counted_label_and_note(&call, values.basis);
     let has_audio = call.has_audio.unwrap_or(false) || call.snippet_path.is_some();
     view! {
         <tr>
-            <td class="mono">{heard}<span class="call-row-note">{age}</span></td>
+            <td class="mono"><ShownTime time_ns=heard_ns time_zone=values.time_zone /><span class="call-row-note">{age}</span></td>
             <td>{label.clone()}{note.map(|note| view! { <span class="call-row-note">{note}</span> })}</td>
             <td>{call.node_id.clone().unwrap_or_else(|| "—".into())}</td>
             <td><span class="conf-pill">{id_score_text(call.label_confidence)}</span></td>
-            <td><DetectionAudioActions event_id=call.event_id has_audio name_elsewhere=Some(label) /></td>
+            <td>
+                <div class="call-actions">
+                    <DetectionAudioActions event_id=call.event_id has_audio name_elsewhere=Some(label) />
+                </div>
+            </td>
         </tr>
     }
 }

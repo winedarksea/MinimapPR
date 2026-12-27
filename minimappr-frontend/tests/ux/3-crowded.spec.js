@@ -326,7 +326,7 @@ const analyze = async (page) => {
   await show(page, "Birds & calls");
   const call = row(page, "detection", "call-0");
   if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
-  await call.getByRole("button", { name: "Analyze" }).tap();
+  await call.getByRole("button", { name: "Open clip" }).tap();
   const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
   await expect(drawer).toBeVisible();
   return drawer;
@@ -353,7 +353,7 @@ test("after Expand one Back returns to the live map", async ({ page, open }) => 
   test.slow();
   await open("/cop");
   const drawer = await analyze(page);
-  await drawer.getByRole("link", { name: "Expand" }).tap();
+  await drawer.getByRole("link", { name: "Full page" }).tap();
   await expect(page).not.toHaveURL(/\/cop/);
   await page.goBack();
   await expect(page).toHaveURL(/\/cop/);
@@ -380,7 +380,7 @@ test("lesser buttons and links are large enough for a finger too", async ({ page
   // Not the title: a tap anywhere on the card does the same.
   expect(await smallTargets(alert.locator("a, button:not(.alert-card-select)"))).toEqual([]);
   const drawer = await analyze(page);
-  await expect(drawer.getByRole("link", { name: "Expand" })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "Full page" })).toBeVisible();
   expect(await smallTargets(drawer.locator("a, button"))).toEqual([]);
   await open("/review");
   await expect(page.locator(".detection-review-actions")).toBeVisible();

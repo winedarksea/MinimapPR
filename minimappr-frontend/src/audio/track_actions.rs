@@ -1,4 +1,4 @@
-//! Play, download and analyze the latest audio of a track.
+//! Play, download and open the latest audio of a track.
 
 use super::detection_actions::open_audio_download;
 use super::shared_player::PlayClipButton;
@@ -24,7 +24,7 @@ pub fn TrackAudioActions(track_id: String) -> impl IntoView {
             format!("latest sound of the track {}", label.as_deref().unwrap_or(&track_id))
         })
     };
-    let analyze = move |_| {
+    let open_clip = move |_| {
         state.audio_drawer_detection_id.set(None);
         state.audio_drawer_track_id.set(Some(track_id.clone()));
         state.audio_drawer_open.set(true);
@@ -32,8 +32,8 @@ pub fn TrackAudioActions(track_id: String) -> impl IntoView {
     view! {
         <PlayClipButton url=play_url name title="Play" />
         <button class="btn-sm" title="Download" on:click=move |_| open_audio_download(&download_url)>
-            "↓ Download"
+            "Download"
         </button>
-        <button class="btn-sm" title="Analyze latest track audio" on:click=analyze>"Analyze"</button>
+        <button class="btn-sm" title="Open the latest sound of this track" on:click=open_clip>"Open clip"</button>
     }
 }

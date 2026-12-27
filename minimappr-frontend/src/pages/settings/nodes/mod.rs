@@ -104,7 +104,7 @@ pub fn NodesView() -> impl IntoView {
                     <span class="muted">{count_text}</span>
                 </div>
                 <button class="btn-primary" on:click=move |_| show_wizard.update(|value| *value = !*value)>
-                    {move || if show_wizard.get() { "Close" } else { "＋ Add Node" }}
+                    {move || if show_wizard.get() { "Close" } else { "+ Add Node" }}
                 </button>
             </div>
 
