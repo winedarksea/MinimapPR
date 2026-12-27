@@ -12,7 +12,7 @@ use minimappr_core::protocol::NodeId;
 use crate::error::FieldFfiError;
 
 /// Distinct from `SEALED_ENVELOPE_VERSION`: unsealed development transport.
-pub const UNSEALED_LAN_ENVELOPE_VERSION: u8 = 0x80;
+pub const UNSEALED_LAN_ENVELOPE_VERSION: u8 = minimappr_transport::tunnelled_envelope_lane::PHONE_APP_ENVELOPE_FIRST_BYTE;
 pub const LAN_PROTOCOL_VERSION: u16 = 1;
 const ROUTING_PREFIX_LENGTH_BYTES: usize = 17;
 const HEADER_LENGTH_BYTES: usize = ROUTING_PREFIX_LENGTH_BYTES + 1;

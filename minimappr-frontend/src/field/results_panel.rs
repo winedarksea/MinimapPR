@@ -7,7 +7,10 @@ use wasm_bindgen::JsValue;
 use super::field_results::FieldResult;
 use super::field_signals::FieldSignals;
 use super::results_feed::label_name;
-use crate::event_text::id_score_text;
+use crate::event_text::{age_text, id_score_text};
+use crate::panels::live_clock::ticking_now_ms;
+
+const NANOSECONDS_PER_MILLISECOND: f64 = 1_000_000.0;
 
 /// Local "14:03:21"; the full date and time are in `datetime`.
 fn clock_time_text(unix_milliseconds: f64) -> String {
@@ -22,6 +25,18 @@ fn iso_time_text(unix_milliseconds: f64) -> String {
 #[component]
 fn ResultTime(unix_milliseconds: f64) -> impl IntoView {
     view! { <time datetime=iso_time_text(unix_milliseconds)>{clock_time_text(unix_milliseconds)}</time> }
+}
+
+/// Apart from the rest of the newest call, which is announced: a screen reader
+/// must not repeat it every second.
+#[component]
+fn NewestAge(heard_at_unix_milliseconds: f64, now_ms: ReadSignal<f64>) -> impl IntoView {
+    let heard_at_ns = (heard_at_unix_milliseconds * NANOSECONDS_PER_MILLISECOND) as i64;
+    view! {
+        <p class="field-newest-age" data-testid="newest-age" aria-live="off">
+            {move || format!("Heard {}", age_text(Some(heard_at_ns), now_ms.get()))}
+        </p>
+    }
 }
 
 #[component]
@@ -61,6 +76,7 @@ fn waiting_text(signals: FieldSignals) -> &'static str {
 #[component]
 pub fn ResultsPanel() -> impl IntoView {
     let signals = expect_context::<FieldSignals>();
+    let now_ms = ticking_now_ms();
     // The names come from the label table, which can load after a peer's call.
     let results_with_names = move || {
         signals.birdnet_label_count.track();
@@ -70,6 +86,7 @@ pub fn ResultsPanel() -> impl IntoView {
         Some(result) => view! {
             <p>{move || if signals.capture_running.get() { "Last call heard" } else { "Listening stopped. Last call heard before that:" }}</p>
             <p class="field-newest-name">{label_name(result.label_row)}</p>
+            <NewestAge heard_at_unix_milliseconds=result.unix_milliseconds now_ms=now_ms />
             <ResultDetails result=result />
         }
         .into_any(),

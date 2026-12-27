@@ -33,6 +33,10 @@ pub const WORKLET_MODULE_URL: &str = "/field-mic-worklet.js";
 pub const ORT_WASM_BASE_URL: &str = "/";
 pub const BIRDNET_MODEL_URL: &str = "/models/birdnet_v3/BirdNET+_V3.0_Global_12K_FP16_pruned.onnx";
 pub const BIRDNET_LABELS_URL: &str = "/models/birdnet_v3/BirdNET+_V3.0_Global_12K_Labels.csv";
+/// The page says so when the model takes longer than this. On a desktop it
+/// takes a few seconds, on a phone's mobile data well under a minute.
+pub const MODEL_LOAD_IS_SLOW_AFTER_MILLISECONDS: f64 = 30_000.0;
+pub const MODEL_LOAD_CHECK_INTERVAL_MILLISECONDS: u32 = 5_000;
 pub const SERVICE_WORKER_URL: &str = "/field-sw.js";
 /// Relay origin; empty = the page's own origin (production: one Worker
 /// serves PWA + relay; dev: field-dev-server proxies /v1/).
@@ -40,7 +44,8 @@ pub const RELAY_HTTP_BASE_URL: &str = "";
 
 /// Relay driver timer (reconnect checks and gated flushes).
 pub const RELAY_TICK_INTERVAL_MILLISECONDS: u32 = 100;
-/// Peer id the host binds (joiners bind provisional ids >= 0x8000_0000).
+/// Peer id this page binds as host (as joiner a provisional id >= 0x8000_0000).
+/// Other hosts choose their own: the phone app uses a random node id.
 pub const HOST_RELAY_PEER_ID: u32 = 1;
 
 /// Entries kept in the on-screen relay message log.

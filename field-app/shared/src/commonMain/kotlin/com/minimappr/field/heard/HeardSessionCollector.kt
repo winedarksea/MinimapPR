@@ -211,8 +211,7 @@ class HeardSessionCollector(
         val before = named
         named = now.copy(
             captureSessionTimeNs = now.captureSessionTimeNs ?: before.captureSessionTimeNs,
-            bearingText = now.bearingText ?: before.bearingText,
-            bearingFitsEitherSide = if (now.bearingText != null) now.bearingFitsEitherSide else before.bearingFitsEitherSide,
+            direction = now.direction ?: before.direction,
         )
         windowCount = call.detectionCount
         capturedAtUnixMs = now.capturedAtUnixMs(nowUnixMs) ?: capturedAtUnixMs
@@ -224,8 +223,7 @@ class HeardSessionCollector(
         named = named.copy(
             heardByNodeIds = heardBy.map { it.first },
             heardBy = heardBy.map { it.second },
-            bearingText = named.bearingText ?: now.bearingText,
-            bearingFitsEitherSide = if (named.bearingText != null) named.bearingFitsEitherSide else now.bearingFitsEitherSide,
+            direction = named.direction ?: now.direction,
         )
     }
 
@@ -234,7 +232,7 @@ class HeardSessionCollector(
     private fun CollectedCall.toHeardCall() = HeardCall(
         commonName = named.commonName,
         capturedAtUnixMs = capturedAtUnixMs,
-        whereText = (named.bearingText?.let { LiveSoundWhere.Direction(it, named.bearingFitsEitherSide) } ?: LiveSoundWhere.HeardNearby(named.heardBy)).text(),
+        whereText = (named.direction?.let(LiveSoundWhere::Direction) ?: LiveSoundWhere.HeardNearby(named.heardBy)).text(),
         regionalMark = named.regionalMark,
     )
 }

@@ -9,7 +9,7 @@ import com.minimappr.field.ui.live.headlineCall
 
 /**
  * Notification content for the newest named sound: title = its name and score, text
- * = short bearing. `newestCallSessionTimeNs` lets the service word its
+ * = the direction in words, or who heard it. `newestCallSessionTimeNs` lets the service word its
  * age ([withAgeText]); it moves on clock-model refits, so compare posts
  * with [rendersSameAs], not `equals`.
  */
@@ -45,7 +45,7 @@ internal fun notificationSpeciesOf(headline: LiveHeadlineCall): NotificationSpec
         FieldRegionalMark.UNCERTAIN -> LiveUserFacingText.UNCERTAIN_NOTIFICATION_SUFFIX
     }
     val reasons = LiveUserFacingText.UNCERTAIN_NOTIFICATION_REASONS.takeIf { headline.regionalMark == FieldRegionalMark.UNCERTAIN }
-    val where = headline.shortBearingText ?: "heard by ${headline.heardBy.joinToString()}"
+    val where = headline.direction?.words ?: "heard by ${headline.heardBy.joinToString()}"
     return NotificationSpeciesSummary(
         title = headline.commonName + (score?.let { " $it" } ?: "") + markSuffix,
         text = listOfNotNull(reasons, where).joinToString(" · "),

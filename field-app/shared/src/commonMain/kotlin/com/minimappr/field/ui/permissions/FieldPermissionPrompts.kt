@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.permissions.FieldPermissionFeatureUse
 import com.minimappr.field.permissions.FieldPermissionFlow
 import com.minimappr.field.permissions.FieldPermissionStanding
@@ -75,10 +76,11 @@ fun FieldPermissionCard(
     onNotNow: (() -> Unit)?,
     onOpenSystemSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    reportedSounds: Set<FieldReportableSoundCategory> = emptySet(),
 ) {
     FieldCard(modifier = modifier, testTag = FieldPermissionTestTags.card(permission)) {
         Text(FieldPermissionText.name(permission), style = MaterialTheme.typography.titleMedium)
-        Text(FieldPermissionText.purpose(permission), style = MaterialTheme.typography.bodyMedium)
+        Text(FieldPermissionText.purpose(permission, reportedSounds), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FieldButton(allowLabel(standing), FieldButtonRole.SECONDARY, onAllow, Modifier.testTag(FieldPermissionTestTags.cardAllow(permission)))
             AndroidSettingsButtonBesideAllow(standing, FieldPermissionTestTags.cardOpenSettings(permission), onOpenSystemSettings)
@@ -91,7 +93,12 @@ fun FieldPermissionCard(
 
 /** During a run: at most one optional permission, or nothing. */
 @Composable
-fun FieldOptionalPermissionOffer(permissions: FieldPermissionFlow, use: FieldPermissionFeatureUse, modifier: Modifier = Modifier) {
+fun FieldOptionalPermissionOffer(
+    permissions: FieldPermissionFlow,
+    use: FieldPermissionFeatureUse,
+    reportedSounds: Set<FieldReportableSoundCategory>,
+    modifier: Modifier = Modifier,
+) {
     val state by permissions.state.collectAsState()
     val offered = state.optionalPermissionToOffer(use) ?: return
     FieldPermissionCard(
@@ -101,6 +108,7 @@ fun FieldOptionalPermissionOffer(permissions: FieldPermissionFlow, use: FieldPer
         onNotNow = { permissions.declineOffer(offered) },
         onOpenSystemSettings = { permissions.openSystemSettings(offered) },
         modifier = modifier,
+        reportedSounds = reportedSounds,
     )
 }
 
@@ -119,7 +127,7 @@ fun FieldNearbySessionsPermission(permissions: FieldPermissionFlow, modifier: Mo
 
 /** Settings: every permission of this Android version, its state, and the way back from a refusal. */
 @Composable
-fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: Modifier = Modifier) {
+fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, reportedSounds: Set<FieldReportableSoundCategory>, modifier: Modifier = Modifier) {
     val state by permissions.state.collectAsState()
     val shown = state.standings.filterValues { it != FieldPermissionStanding.NOT_NEEDED_ON_THIS_ANDROID }
     if (shown.isEmpty()) return
@@ -128,7 +136,7 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
         FieldCard {
             shown.entries.forEachIndexed { index, (permission, standing) ->
                 if (index > 0) HorizontalDivider()
-                PermissionStandingRow(permission, standing, permissions)
+                PermissionStandingRow(permission, standing, permissions, reportedSounds)
             }
         }
     }
@@ -137,10 +145,15 @@ fun FieldPermissionSettingsSection(permissions: FieldPermissionFlow, modifier: M
 /** The buttons go under the text, which keeps the full width for large text. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PermissionStandingRow(permission: FieldRuntimePermission, standing: FieldPermissionStanding, permissions: FieldPermissionFlow) {
+private fun PermissionStandingRow(
+    permission: FieldRuntimePermission,
+    standing: FieldPermissionStanding,
+    permissions: FieldPermissionFlow,
+    reportedSounds: Set<FieldReportableSoundCategory>,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.headingToDescription)) {
         Text("${FieldPermissionText.name(permission)}: ${FieldPermissionText.standingLabel(standing)}", style = MaterialTheme.typography.bodyLarge)
-        Text(FieldPermissionText.purpose(permission), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(FieldPermissionText.purpose(permission, reportedSounds), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (standing.isUsable) return@Column
         FlowRow(horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FieldButton(

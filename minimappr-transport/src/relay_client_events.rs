@@ -31,7 +31,8 @@ pub enum RelayClientEvent {
         message: FieldMessage,
     },
     /// Tunnelled lane: an authenticated, de-duplicated opaque envelope
-    /// (chunked ones arrive once, reassembled).
+    /// (chunked ones arrive once, reassembled). On the field-message lane it
+    /// means that the sender runs the phone app; that lane cannot answer it.
     TunnelledEnvelopeReceived {
         sender: NodeId,
         envelope: Vec<u8>,

@@ -2,7 +2,7 @@ package com.minimappr.field.classify
 
 import com.minimappr.field.FieldRegionalLikelihoodConfiguration
 import com.minimappr.field.ffi.FieldSessionRegion
-import com.minimappr.field.ffi.sessionLabelId
+import com.minimappr.field.ffi.sessionLabelIds
 import com.minimappr.field.location.FieldStoredLocationFix
 import kotlin.math.min
 
@@ -76,6 +76,7 @@ class FieldRegionalPicture internal constructor(
     /** Per audio row; NaN for no geo entry or an exempt class. Null unless [state] is ACTIVE. */
     private val occurrenceByAudioRow: FloatArray?,
     private val birdnetRowOf: (UInt) -> Int?,
+    private val sessionLabelIdsOfBirdnetRows: (List<UInt>) -> List<UInt> = { rows -> sessionLabelIds(FieldClassifierModelIds.BIRDNET, rows) },
 ) {
     fun occurrenceFor(sessionLabelId: UInt?): Float? {
         val row = sessionLabelId?.let(birdnetRowOf) ?: return null
@@ -101,10 +102,10 @@ class FieldRegionalPicture internal constructor(
         else -> FieldRegionalMark.UNUSUAL
     }
 
-    /** Session label ids of every species unlikely here; empty while the check is not active. */
+    /** Session label ids of every species unlikely here (thousands); empty while the check is not active. Never under a lock capture needs. */
     fun unlikelySpeciesLabelIds(): List<UInt> {
         val occurrences = occurrenceByAudioRow ?: return emptyList()
-        return occurrences.indices.filter { occurrences[it] < occurrenceThreshold }.map { sessionLabelId(FieldClassifierModelIds.BIRDNET, it.toUInt()) }
+        return sessionLabelIdsOfBirdnetRows(occurrences.indices.filter { occurrences[it] < occurrenceThreshold }.map(Int::toUInt))
     }
 
     /**
@@ -122,7 +123,7 @@ class FieldRegionalPicture internal constructor(
 
     companion object {
         /** Before a run computes anything: only another phone's mark flags. */
-        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, FieldRegionalLikelihoodConfiguration().unusualSpeciesReportScore, null, null) { null }
+        val INACTIVE = FieldRegionalPicture(FieldRegionalCheckState.NO_MODEL, null, 0f, FieldRegionalLikelihoodConfiguration().unusualSpeciesReportScore, null, null, { null })
     }
 }
 
