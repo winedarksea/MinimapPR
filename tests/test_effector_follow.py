@@ -300,7 +300,8 @@ def test_reconnecting_the_camera(server: TestClient, camera, begin) -> None:
 
 def test_deleting_the_camera(server: TestClient, camera) -> None:
     start_following(server, camera)
-    assert server.delete(CAMERA).status_code == 200
+    assert server.delete(CAMERA).status_code == 409, "a camera that answers is in contact"
+    assert server.portal.call(app.state.effector_manager.detach, "cam-1")
     already = len(camera.starts)
     assert ended_row(server)["detail"] == "camera_removed"
     put_track(server, 90.0)
