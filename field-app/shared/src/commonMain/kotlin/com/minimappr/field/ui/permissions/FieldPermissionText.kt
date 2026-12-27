@@ -10,7 +10,6 @@ object FieldPermissionText {
     const val OPEN_ANDROID_SETTINGS = "Open Android settings"
     const val ALLOW = "Allow"
     const val NOT_NOW = "Not now"
-    const val BACK = "Back"
     const val SETTINGS_SECTION = "Permissions"
     const val ALLOWED = "Allowed"
     const val NOT_ALLOWED = "Not allowed"
@@ -26,11 +25,11 @@ object FieldPermissionText {
 
     fun purpose(permission: FieldRuntimePermission): String = when (permission) {
         FieldRuntimePermission.MICROPHONE ->
-            "Field listens through the microphone to name birds and other sounds around you. When you listen solo, the sound stays on this phone."
+            "Field listens through the microphone to name the sounds around you. When you listen solo, the sound stays on this phone."
         FieldRuntimePermission.NOTIFICATIONS ->
-            "Shows the latest bird, drone and gunshot alerts, and a Stop button while the screen is off. Listening works without it."
+            "Shows the latest sound, alerts for drones and gunshots, and a Stop button while the screen is off. Listening works without it."
         FieldRuntimePermission.LOCATION ->
-            "Marks birds that are unusual where you are, and places the phones of a session on the map. Approximate is enough for the birds. Listening works without it."
+            "Marks birds that are unusual where you are, and places the phones of a session on the map. Approximate is enough to mark birds. Listening works without it."
         FieldRuntimePermission.LOCAL_NETWORK -> "Needed to find and reach the other phones of a Wi-Fi session."
         FieldRuntimePermission.MOTION ->
             "Lets a session tell walking from handling the phone, so it knows when a phone has moved. The session works without it."

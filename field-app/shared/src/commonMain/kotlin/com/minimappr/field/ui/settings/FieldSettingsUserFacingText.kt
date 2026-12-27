@@ -6,10 +6,12 @@ package com.minimappr.field.ui.settings
  * state and byte-size wording stays in FieldModelStateLabels.kt; licence
  * texts and library notices are data, not copy.
  */
+/** Keeps a number and its unit on one line. */
+private const val NO_BREAK_SPACE = '\u00A0'
+
 object FieldSettingsUserFacingText {
     // Screen
     const val TITLE = "Settings"
-    const val BACK = "← Back"
     const val JOINED_SESSION_EXPLANATION = "You joined this session, so the host sets chirps and models for everyone."
     const val SET_BY_HOST = "Set by host"
     const val APPLIES_NEXT_SESSION = "Applies next session"
@@ -49,7 +51,7 @@ object FieldSettingsUserFacingText {
     const val GUNSHOT_EXPLOSION_CATEGORY = "Gunshots and explosions"
     const val GUNSHOT_EXPLOSION_CATEGORY_SUPPORTING =
         "Experimental: gunshots, explosions, fireworks and sirens, not yet tested on recordings. Alerts when heard."
-    fun soundsAndModelsOnThisPhone(totalBytesText: String) = "The models these need download once. On this phone: $totalBytesText"
+    fun soundsAndModelsOnThisPhone(totalBytesText: String) = "The models these need download once. On this phone: ${totalBytesText.replace(' ', NO_BREAK_SPACE)}"
     const val CONFIDENCE_THRESHOLD = "Confidence threshold"
     const val MODEL_RUNS = "Runs"
     const val MODEL_DOES_NOT_RUN = "Off"

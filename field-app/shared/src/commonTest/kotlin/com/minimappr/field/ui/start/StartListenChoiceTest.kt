@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** The Listen button names what this phone would really name if started now. */
+/** The line under Listen names what this phone would really name if started now. */
 class StartListenChoiceTest {
     private val birds = FieldReportableSoundCategory.BIRDS
     private val drone = FieldReportableSoundCategory.DRONE
@@ -24,17 +24,19 @@ class StartListenChoiceTest {
     )
 
     @Test
-    fun theChosenKindsAreNamed() {
-        assertEquals("Listen for birds", startListenChoice(allOn, models(), listOf(birds)).title)
-        assertEquals("Listen for drones", startListenChoice(allOn, models(), listOf(drone)).title)
-        assertEquals("Listen for birds and drones", startListenChoice(allOn, models(), listOf(drone, birds)).title)
-        assertEquals("Listen for birds, drones and gunshots", startListenChoice(allOn, models(), FieldReportableSoundCategory.entries).title)
+    fun theButtonIsTheSameForEverySoundAndTheLineUnderItNamesThem() {
+        fun choice(vararg chosen: FieldReportableSoundCategory) = startListenChoice(allOn, models(), chosen.toList())
+        for (chosen in listOf(choice(birds), choice(drone), choice(drone, birds))) assertEquals("Start listening" to true, chosen.title to chosen.namesSounds)
+        assertEquals("Naming: birds", choice(birds).soundsText)
+        assertEquals("Naming: drones", choice(drone).soundsText)
+        assertEquals("Naming: birds and drones", choice(drone, birds).soundsText)
+        assertEquals("Naming: birds, drones and gunshots", choice(*FieldReportableSoundCategory.entries.toTypedArray()).soundsText)
     }
 
     @Test
     fun aKindWithoutAllItsModelsIsNotPromised() {
-        assertEquals("Listen for birds", startListenChoice(allOn, models(droneHead = FieldModelFileState.Missing), listOf(birds, drone)).title)
-        assertEquals("Listen for drones", startListenChoice(allOn, models(birdnet = FieldModelFileState.Downloading(1, 2)), listOf(birds, drone)).title)
+        assertEquals("Naming: birds. Not ready: drones", startListenChoice(allOn, models(droneHead = FieldModelFileState.Missing), listOf(birds, drone)).soundsText)
+        assertEquals("Naming: drones. Not ready: birds", startListenChoice(allOn, models(birdnet = FieldModelFileState.Downloading(1, 2)), listOf(birds, drone)).soundsText)
     }
 
     @Test
@@ -47,6 +49,7 @@ class StartListenChoiceTest {
         nothingReady.forEach {
             assertEquals("Listen without names", it.title)
             assertFalse(it.namesSounds)
+            assertEquals("Chosen: birds", it.soundsText)
         }
     }
 }

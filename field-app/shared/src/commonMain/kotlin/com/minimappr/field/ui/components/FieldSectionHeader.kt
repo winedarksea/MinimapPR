@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +54,7 @@ fun FieldSectionHeader(
             }
         }
         action?.let {
-            TextButton(onClick = it.onClick, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(it.testTag)) { Text(it.label) }
+            FieldButton(it.label, FieldButtonRole.MINOR, it.onClick, Modifier.testTag(it.testTag))
         }
     }
 }

@@ -1,10 +1,8 @@
 package com.minimappr.field.ui.start
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -22,7 +20,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.minimappr.field.settings.FieldSettingsUpdateResult
 import com.minimappr.field.settings.FieldUserSettingsStore
 import com.minimappr.field.settings.updateDevicePreferences
-import com.minimappr.field.ui.theme.FieldSpacing
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
+import com.minimappr.field.ui.components.FieldScreenScaffold
+import com.minimappr.field.ui.components.FieldTopBarBack
 import kotlinx.coroutines.launch
 
 /** Relay address on its own screen, reached from Host and Join; returns there once saved. */
@@ -55,11 +56,11 @@ fun RelaySetupScreen(savedAddress: String, saveProblem: String?, onSave: (String
         saveWasTried = true
         if (relayAddressProblem(typedAddress) == null) onSave(typedAddress.trim())
     }
-    StartFlowScaffold(
+    FieldScreenScaffold(
         title = RelaySetupCopy.TITLE,
         screenTestTag = StartFlowTestTags.RELAY_SETUP_SCREEN,
         modifier = modifier,
-        backButton = StartFlowBackButton(onBack, StartFlowTestTags.RELAY_SETUP_BACK),
+        back = FieldTopBarBack(onBack, StartFlowTestTags.RELAY_SETUP_BACK),
     ) {
         Text(RelaySetupCopy.EXPLANATION, style = MaterialTheme.typography.bodyLarge)
         OutlinedTextField(
@@ -74,11 +75,11 @@ fun RelaySetupScreen(savedAddress: String, saveProblem: String?, onSave: (String
             keyboardActions = KeyboardActions(onDone = { save() }),
             modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.RELAY_SETUP_ADDRESS),
         )
-        Button(
-            onClick = save,
+        FieldButton(
+            RelaySetupCopy.SAVE, FieldButtonRole.MAIN, save,
+            modifier = Modifier.fillMaxWidth().testTag(StartFlowTestTags.RELAY_SETUP_SAVE),
             enabled = typedAddress.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.RELAY_SETUP_SAVE),
-        ) { Text(RelaySetupCopy.SAVE) }
+        )
         Text(RelaySetupCopy.WIFI_ALTERNATIVE, style = MaterialTheme.typography.bodyMedium)
     }
 }

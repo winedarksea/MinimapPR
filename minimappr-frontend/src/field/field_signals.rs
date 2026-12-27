@@ -13,7 +13,7 @@ use super::group_coverage::GroupMembers;
 use super::join_code_state::JoinCodeState;
 use super::session_phase::SessionPhase;
 
-/// Why birds are not being identified now.
+/// Why calls are not being identified now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IdentificationProblem {
     ModelUnavailable(String),
@@ -24,7 +24,7 @@ impl IdentificationProblem {
     pub fn text(&self) -> String {
         match self {
             Self::ModelUnavailable(error) => {
-                format!("Model unavailable: {error}. This phone cannot identify birds. Calls from peers are still listed.")
+                format!("Model unavailable: {error}. This phone cannot identify calls. Calls from peers are still listed.")
             }
             Self::InferenceFailed(error) => {
                 format!("Inference failed: {error}. The last sound was not identified. The next one is tried again.")

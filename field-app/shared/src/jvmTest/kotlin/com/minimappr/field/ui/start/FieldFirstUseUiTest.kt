@@ -84,7 +84,7 @@ class FieldFirstUseUiTest {
         showWaitingForMicrophone(coordinator)
         coordinator.state.value = SessionEntryState.Preparing(SessionEntryPreparationStep.REQUESTING_PERMISSIONS)
         waitForIdle()
-        click(FieldPermissionTestTags.ENTRY_BACK)
+        onNodeWithTag(FieldPermissionTestTags.ENTRY_BACK).performClick()
         onNodeWithTag(StartFlowTestTags.START_SCREEN).assertIsDisplayed()
         assertEquals(1, coordinator.cancelCount)
         assertEquals(0, starts)

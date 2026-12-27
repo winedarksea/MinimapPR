@@ -15,6 +15,9 @@ enum class FieldAppRoute {
     RELAY_SETUP,
     SETTINGS,
 
+    /** The sounds to report, on their own; back returns to Start. */
+    SOUND_CHOICE,
+
     /** Settings > About > Developer tools > Chirp lab (the legacy developer tabs, opened on Chirp lab). */
     DEVELOPER_CHIRP_LAB,
 
@@ -22,14 +25,14 @@ enum class FieldAppRoute {
     DEVELOPER_SYNC_STATUS,
     ;
 
-    /** Join / Host (and relay setup on top of them) only make sense before a run; they are dropped once one starts. */
-    val isSessionEntryChoice: Boolean get() = this == JOIN || this == HOST || this == RELAY_SETUP
+    /** Join / Host (and relay setup on top of them) and Start's sounds only make sense before a run; they are dropped once one starts. */
+    val isSessionEntryChoice: Boolean get() = this == JOIN || this == HOST || this == RELAY_SETUP || this == SOUND_CHOICE
 }
 
 /**
  * The app's back stack: never empty, [START] at the bottom. Immutable so the
  * Compose state holding it changes only by replacement. No navigation
- * library: seven routes and one root do not need one.
+ * library: eight routes and one root do not need one.
  */
 data class FieldAppRouteStack(val routes: List<FieldAppRoute> = listOf(FieldAppRoute.START)) {
     init {

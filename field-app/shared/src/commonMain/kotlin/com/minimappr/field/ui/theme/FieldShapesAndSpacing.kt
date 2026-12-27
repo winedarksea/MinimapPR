@@ -41,6 +41,8 @@ object FieldSpacing {
     val cardContentPadding = 16.dp
     /** Accessibility floor for anything tappable (Material / Android guidance). */
     val minimumTouchTarget = 48.dp
+    /** Title bar with the back arrow. */
+    val topBarMinimumHeight = 56.dp
     /** Start-screen choice cards: tall enough for a title + one explanation line at 1.3x font scale. */
     val choiceCardMinimumHeight = 88.dp
     /** The one main action of a screen (Start's Listen), found without looking for it. */

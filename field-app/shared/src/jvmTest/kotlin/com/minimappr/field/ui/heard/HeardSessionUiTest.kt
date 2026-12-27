@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import com.minimappr.field.classify.FieldRegionalMark
@@ -85,6 +86,8 @@ class HeardSessionUiTest {
         keeper.onRunEnded(heard(callCount = 0))
         openApp()
         onNodeWithTag(HeardSessionTestTags.EMPTY).assertIsDisplayed()
+        onNodeWithText("No sounds named").assertExists()
+        onNodeWithText("None of the chosen sounds was recognized in this session.").assertExists()
     }
 
     @Test
@@ -92,7 +95,7 @@ class HeardSessionUiTest {
         keeper.onRunEnded(heard(callCount = 20, leftOut = 5))
         openApp()
         onNodeWithTag(HeardSessionTestTags.SUMMARY)
-            .assertTextContains("20 of 25 calls are listed, the most this list holds. Uncertain calls are left out first, then the oldest.")
+            .assertTextContains("20 of 25 calls are listed. The list was full, so uncertain calls were left out first, then the oldest.")
     }
 
     @Test

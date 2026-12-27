@@ -2,13 +2,6 @@ package com.minimappr.field.ui.start
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -17,23 +10,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import com.minimappr.field.permissions.FieldRuntimePermission
 import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldDeveloperTools
 import com.minimappr.field.ui.FieldScreen
 import com.minimappr.field.ui.ROW_SPACING
+import com.minimappr.field.ui.components.FieldScreenScaffold
+import com.minimappr.field.ui.components.FieldTopBarBack
 import com.minimappr.field.ui.permissions.FieldPermissionSettingsSection
 import com.minimappr.field.ui.settings.FieldSettingsController
 import com.minimappr.field.ui.settings.FieldSettingsNavigation
 import com.minimappr.field.ui.settings.FieldSettingsRoute
-import com.minimappr.field.ui.theme.FieldSpacing
-import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
+import com.minimappr.field.ui.settings.FieldSettingsSoundCategoriesSection
+import com.minimappr.field.ui.settings.FieldSettingsUserFacingText
 
 /**
  * Settings, with a controller that lives while the route is shown (its
- * scope is this composable's). Session-wide settings follow the
+ * scope is the composable's). Session-wide settings follow the
  * coordinator's authority, so a joiner sees the host's values read-only.
  */
 @Composable
@@ -43,18 +36,7 @@ internal fun FieldSettingsDestination(
     onOpenChirpLab: () -> Unit,
     onOpenSyncStatus: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val controller = remember(services, scope) {
-        FieldSettingsController(
-            settingsStore = services.settingsStore,
-            modelStore = services.modelStore,
-            chainEditor = services.classifierChainEditor,
-            validator = services.settingsValidator,
-            sessionAuthority = services.sessionEntry.settingsAuthority,
-            appVersionText = services.appVersionText,
-            scope = scope,
-        )
-    }
+    val controller = rememberFieldSettingsController(services)
     val settings by services.settingsStore.settings.collectAsState()
     val flagsUnusualBirds = settings.device.flagRegionallyUnusualSpecies
     var flaggedUnusualBirdsBefore by remember { mutableStateOf(flagsUnusualBirds) }
@@ -70,20 +52,43 @@ internal fun FieldSettingsDestination(
     )
 }
 
+/** Which sounds to report, one tap from Start: the same choice as in Settings. */
+@Composable
+internal fun SoundChoiceDestination(services: FieldAppServices, onBack: () -> Unit) {
+    val controller = rememberFieldSettingsController(services)
+    val state by controller.state.collectAsState()
+    FieldScreenScaffold(
+        title = FieldSettingsUserFacingText.SOUND_CATEGORIES_SECTION,
+        screenTestTag = StartFlowTestTags.SOUND_CHOICE_SCREEN,
+        back = FieldTopBarBack(onBack, StartFlowTestTags.SOUND_CHOICE_BACK),
+    ) { FieldSettingsSoundCategoriesSection(state.soundCategories, controller::onIntent, forChoosingOnly = true) }
+}
+
+@Composable
+private fun rememberFieldSettingsController(services: FieldAppServices): FieldSettingsController {
+    val scope = rememberCoroutineScope()
+    return remember(services, scope) {
+        FieldSettingsController(
+            settingsStore = services.settingsStore,
+            modelStore = services.modelStore,
+            chainEditor = services.classifierChainEditor,
+            validator = services.settingsValidator,
+            sessionAuthority = services.sessionEntry.settingsAuthority,
+            appVersionText = services.appVersionText,
+            scope = scope,
+        )
+    }
+}
+
 /** The legacy developer tabs on a themed, inset, scrolling surface; [onBack] null when back is the platform's. */
 @Composable
 internal fun FieldDeveloperToolsDestination(inputs: FieldServicesAppInputs, initialScreen: FieldScreen, onBack: (() -> Unit)?) {
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.fieldScreenInsetsPadding().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(ROW_SPACING),
-        ) {
-            onBack?.let {
-                TextButton(
-                    onClick = it,
-                    modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.DEVELOPER_TOOLS_BACK),
-                ) { Text("← Back") }
-            }
+    FieldScreenScaffold(
+        title = FieldSettingsUserFacingText.DEVELOPER_TOOLS,
+        screenTestTag = StartFlowTestTags.DEVELOPER_TOOLS_SCREEN,
+        back = onBack?.let { FieldTopBarBack(it, StartFlowTestTags.DEVELOPER_TOOLS_BACK) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
             FieldDeveloperTools(inputs.serviceStatus, inputs.ffiSurfaceVersion, inputs.discoveredHosts, inputs.actions, initialScreen)
         }
     }

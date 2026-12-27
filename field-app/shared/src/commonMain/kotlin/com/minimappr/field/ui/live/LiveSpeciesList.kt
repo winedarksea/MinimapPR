@@ -2,10 +2,8 @@ package com.minimappr.field.ui.live
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +16,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.FieldRegionalMark
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldCardEmphasis
 import com.minimappr.field.ui.components.FieldSectionHeader
@@ -70,9 +70,10 @@ private fun CappedCardRows(cards: List<LiveSpeciesCard>, rows: LiveCappedRows) {
         LiveSpeciesCardView(card, selected = card.soundKey == rows.highlightedSoundKey, onClick = { rows.onToggleHighlight(card.soundKey) })
     }
     if (!cards.isCutAt(rows.maximumRowCount)) return
-    TextButton(onClick = { showAll = !showAll }, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(rows.showAllTestTag)) {
-        Text(if (showAll) LiveUserFacingText.SHOW_FEWER else LiveUserFacingText.showAllRecent(cards.size))
-    }
+    FieldButton(
+        if (showAll) LiveUserFacingText.SHOW_FEWER else LiveUserFacingText.showAllRecent(cards.size),
+        FieldButtonRole.MINOR, onClick = { showAll = !showAll }, modifier = Modifier.testTag(rows.showAllTestTag),
+    )
 }
 
 @Composable
@@ -82,19 +83,19 @@ internal fun LiveSpeciesList(
     highlightedSoundKey: LiveSoundKey?,
     onToggleHighlight: (LiveSoundKey) -> Unit,
 ) {
-    fun alertingOrOtherRows(showAllTestTag: String) =
-        LiveCappedRows(configuration.otherSoundsMaximumRowCount, showAllTestTag, highlightedSoundKey, onToggleHighlight)
+    fun rows(maximumRowCount: Int, showAllTestTag: String) = LiveCappedRows(maximumRowCount, showAllTestTag, highlightedSoundKey, onToggleHighlight)
+    fun chosenSoundRows(showAllTestTag: String) = rows(configuration.speciesListMaximumRowCount, showAllTestTag)
     val (droneCards, gunshotExplosionCards, birdCards, otherSoundCards) = cards
-    AlertingCategoryList(droneCards, LiveUserFacingText.DRONES_HEADER, LiveScreenTestTags.DRONE_LIST, alertingOrOtherRows(LiveScreenTestTags.SHOW_ALL_DRONES))
+    AlertingCategoryList(droneCards, LiveUserFacingText.DRONES_HEADER, LiveScreenTestTags.DRONE_LIST, chosenSoundRows(LiveScreenTestTags.SHOW_ALL_DRONES))
     AlertingCategoryList(
         gunshotExplosionCards, LiveUserFacingText.GUNSHOTS_EXPLOSIONS_HEADER, LiveScreenTestTags.GUNSHOT_EXPLOSION_LIST,
-        alertingOrOtherRows(LiveScreenTestTags.SHOW_ALL_GUNSHOTS_EXPLOSIONS),
+        chosenSoundRows(LiveScreenTestTags.SHOW_ALL_GUNSHOTS_EXPLOSIONS),
     )
     // Without any, the empty headline above already says so.
     if (birdCards.isNotEmpty()) {
         Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FieldSectionHeader(title = LiveUserFacingText.RECENT_CALLS_HEADER, supportingText = LiveUserFacingText.RECENT_CALLS_SUPPORTING)
-            CappedCardRows(birdCards, LiveCappedRows(configuration.speciesListMaximumRowCount, LiveScreenTestTags.SHOW_ALL_BIRDS, highlightedSoundKey, onToggleHighlight))
+            CappedCardRows(birdCards, chosenSoundRows(LiveScreenTestTags.SHOW_ALL_BIRDS))
         }
     }
     if (otherSoundCards.isEmpty()) return
@@ -110,7 +111,7 @@ internal fun LiveSpeciesList(
     )
     if (otherSoundsExpanded) {
         Column(modifier = Modifier.testTag(LiveScreenTestTags.OTHER_SOUNDS_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-            CappedCardRows(otherSoundCards, alertingOrOtherRows(LiveScreenTestTags.SHOW_ALL_OTHER_SOUNDS))
+            CappedCardRows(otherSoundCards, rows(configuration.otherSoundsMaximumRowCount, LiveScreenTestTags.SHOW_ALL_OTHER_SOUNDS))
         }
     }
 }

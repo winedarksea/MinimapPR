@@ -3,11 +3,8 @@ package com.minimappr.field.ui.start
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,6 +13,10 @@ import androidx.compose.ui.platform.testTag
 import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionTransportKind
+import com.minimappr.field.ui.components.FieldButton
+import com.minimappr.field.ui.components.FieldButtonRole
+import com.minimappr.field.ui.components.FieldScreenScaffold
+import com.minimappr.field.ui.components.FieldTopBarBack
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** While the coordinator prepares a host / join: what it is doing, and Cancel. */
@@ -26,21 +27,23 @@ fun SessionEntryPreparingScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    StartFlowScaffold(title = preparingTitle(transport), screenTestTag = StartFlowTestTags.PREPARING_SCREEN, modifier = modifier) {
+    FieldScreenScaffold(
+        title = preparingTitle(transport),
+        screenTestTag = StartFlowTestTags.PREPARING_SCREEN,
+        modifier = modifier,
+        back = FieldTopBarBack(onCancel, StartFlowTestTags.PREPARING_BACK),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
             CircularProgressIndicator()
             Text(step.progressText(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(StartFlowTestTags.PREPARING_STEP))
         }
-        OutlinedButton(
-            onClick = onCancel,
-            modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.PREPARING_CANCEL),
-        ) { Text(StartFlowCommonText.CANCEL) }
+        FieldButton(StartFlowCommonText.CANCEL, FieldButtonRole.SECONDARY, onCancel, Modifier.fillMaxWidth().testTag(StartFlowTestTags.PREPARING_CANCEL))
     }
 }
 
 /**
  * A failed start: the failure's own explanation (what happened, what to
- * do), Try again (only when the request that failed is known) and Back.
+ * do) and Try again (only when the request that failed is known).
  */
 @Composable
 fun SessionEntryFailedScreen(
@@ -49,17 +52,15 @@ fun SessionEntryFailedScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    StartFlowScaffold(title = SESSION_ENTRY_FAILED_TITLE, screenTestTag = StartFlowTestTags.FAILED_SCREEN, modifier = modifier) {
+    FieldScreenScaffold(
+        title = SESSION_ENTRY_FAILED_TITLE,
+        screenTestTag = StartFlowTestTags.FAILED_SCREEN,
+        modifier = modifier,
+        back = FieldTopBarBack(onBack, StartFlowTestTags.FAILED_BACK),
+    ) {
         Text(reason.userFacingExplanation, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(StartFlowTestTags.FAILED_REASON))
         onRetry?.let {
-            Button(
-                onClick = it,
-                modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.FAILED_RETRY),
-            ) { Text(StartFlowCommonText.TRY_AGAIN) }
+            FieldButton(StartFlowCommonText.TRY_AGAIN, FieldButtonRole.MAIN, it, Modifier.fillMaxWidth().testTag(StartFlowTestTags.FAILED_RETRY))
         }
-        OutlinedButton(
-            onClick = onBack,
-            modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.FAILED_BACK),
-        ) { Text(StartFlowCommonText.FAILED_BACK) }
     }
 }

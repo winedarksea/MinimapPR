@@ -18,7 +18,7 @@ data class LiveScreenModel(
     val scene: LiveSceneModel,
     /** Plain-words notes under the scene about what its frame can and cannot say. */
     val sceneHints: List<String>,
-    /** The newest named bird call, the same one the notification shows; null when none was heard. */
+    /** The newest named call, the same one the notification shows; null when none was heard. */
     val headlineCall: LiveHeadlineCall?,
     /** Where [headlineCall] was, by its own evidence; null exactly when it is. */
     val headlineWhere: LiveSoundWhere?,

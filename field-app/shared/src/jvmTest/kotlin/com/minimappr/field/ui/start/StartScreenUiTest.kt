@@ -52,14 +52,16 @@ class StartScreenUiTest {
     }
 
     @Test
-    fun listenIsTheLargeChoiceAndNamesTheSound() = runSmallPhoneUiTest {
+    fun listenIsTheLargeChoiceForAnySound() = runSmallPhoneUiTest {
         showStart(ready)
-        val listen = onNodeWithTag(StartFlowTestTags.START_SOLO).assertIsDisplayed().assertTextContains("Listen for birds").fetchSemanticsNode()
+        val listen = onNodeWithTag(StartFlowTestTags.START_SOLO).assertIsDisplayed().assertTextContains("Start listening").fetchSemanticsNode()
         for (tag in listOf(StartFlowTestTags.START_JOIN, StartFlowTestTags.START_HOST)) {
             val smaller = onNodeWithTag(tag).fetchSemanticsNode()
             assertTrue(smaller.boundsInRoot.top >= listen.boundsInRoot.bottom, "$tag is below Listen")
             assertTrue(smaller.size.height < listen.size.height, "$tag is smaller than Listen")
         }
+        val sounds = onNodeWithTag(StartFlowTestTags.START_SOUNDS).assertIsDisplayed().assertTextContains("Naming: birds").fetchSemanticsNode()
+        assertTrue(sounds.boundsInRoot.top >= listen.boundsInRoot.bottom, "the sounds are under Listen")
         onNodeWithTag(StartFlowTestTags.START_BANNER).assertDoesNotExist()
         onNodeWithTag(StartFlowTestTags.START_SOLO).performClick()
         assertEquals(listOf<SessionEntryRequest>(SessionEntryRequest.Solo), coordinator.startedRequests)
@@ -84,7 +86,7 @@ class StartScreenUiTest {
 
         setBirdModel(ready)
         waitForIdle()
-        onNodeWithTag(StartFlowTestTags.START_SOLO).assertTextContains("Listen for birds")
+        onNodeWithTag(StartFlowTestTags.START_SOLO).assertTextContains("Start listening")
     }
 
     @Test

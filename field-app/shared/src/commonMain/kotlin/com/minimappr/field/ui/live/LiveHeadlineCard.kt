@@ -38,11 +38,11 @@ private fun FieldSessionPicture.positionOfItsOneBird(headline: LiveHeadlineCall,
 internal fun spokenCall(name: String, age: String, where: String, mark: FieldRegionalMark): String =
     listOfNotNull(name, age, where, mark.text()).joinToString()
 
-/** The newest named bird call, or that there is none yet. No score: that is in the species' detail. */
+/** The newest named call, or that there is none yet. No score: that is in the species' detail. */
 @Composable
 internal fun LiveHeadlineCard(headline: LiveHeadlineCall?, where: LiveSoundWhere?, lastPlaced: LiveSoundLocation?, modifier: Modifier = Modifier) {
     if (headline == null || where == null) {
-        FieldCard(modifier = modifier, testTag = LiveScreenTestTags.HEADLINE_EMPTY) { Text(LiveUserFacingText.NO_BIRD_NAMED_YET, style = MaterialTheme.typography.bodyLarge) }
+        FieldCard(modifier = modifier, testTag = LiveScreenTestTags.HEADLINE_EMPTY) { Text(LiveUserFacingText.NO_SOUND_NAMED_YET, style = MaterialTheme.typography.bodyLarge) }
         return
     }
     val spoken = spokenCall(headline.commonName, headline.timeText(), listOfNotNull(where.text(), lastPlaced?.text()).joinToString(), headline.regionalMark)

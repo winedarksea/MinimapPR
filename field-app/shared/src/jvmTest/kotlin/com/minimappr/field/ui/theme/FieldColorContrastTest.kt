@@ -3,7 +3,9 @@ package com.minimappr.field.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.minimappr.field.ui.components.FieldButtonRole
 import com.minimappr.field.ui.components.FieldComponentTestTags
+import com.minimappr.field.ui.components.colorsIn
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.Test
@@ -53,6 +55,15 @@ class FieldColorContrastTest {
             val ratio = contrastRatio(colors.first, colors.second)
             assertTrue(ratio >= normalTextMinimumContrast, "$name $pairName contrast $ratio < $normalTextMinimumContrast")
         }
+        // A button without a fill lies on the screen, a card or the top bar.
+        FieldButtonRole.entries.forEach { role ->
+            val colors = role.colorsIn(scheme)
+            val fills = if (colors.container == Color.Transparent) listOf(scheme.surface, scheme.surfaceContainerLow) else listOf(colors.container)
+            fills.forEach { fill ->
+                val ratio = contrastRatio(fill, colors.content)
+                assertTrue(ratio >= normalTextMinimumContrast, "$name $role button contrast $ratio")
+            }
+        }
         FieldStatusTone.entries.forEach { tone ->
             val toneColors = statusPalette.colorsFor(tone)
             val textRatio = contrastRatio(toneColors.container, toneColors.content)
@@ -78,6 +89,13 @@ class FieldColorContrastTest {
         listOf(FieldLightStatusPalette, FieldDarkStatusPalette).forEach { palette ->
             val indicators = FieldStatusTone.entries.map { palette.colorsFor(it).indicator }
             assertEquals(indicators.size, indicators.toSet().size)
+        }
+    }
+
+    @Test
+    fun everyButtonRoleLooksDifferent() {
+        listOf(FieldLightColorScheme, FieldDarkColorScheme).forEach { scheme ->
+            assertEquals(FieldButtonRole.entries.size, FieldButtonRole.entries.map { it.colorsIn(scheme) }.toSet().size)
         }
     }
 
