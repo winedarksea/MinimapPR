@@ -26,6 +26,7 @@ from pathlib import Path
 
 import soundfile
 
+from scripts.coyote_review.answers import ANSWERS, POSITIVE_ANSWER_LABELS
 from scripts.coyote_review.common import COYOTE_LABEL, DEFAULT_DATA_DIRECTORY, EXCERPT_SECONDS, write_json_atomically
 from scripts.coyote_review.labels import (
     LabelledClip,
@@ -49,7 +50,7 @@ def crop_bounds(
 ) -> tuple[float, float]:
     if whole_negatives and clip.answer == "no" and clip.heard_full_clip:
         return 0.0, duration_seconds
-    if clip.answer == "yes" and clip.start_seconds is not None and clip.end_seconds is not None:
+    if clip.answer in POSITIVE_ANSWER_LABELS and clip.start_seconds is not None and clip.end_seconds is not None:
         start, end = clip.start_seconds, clip.end_seconds
     else:
         start, end = clip.excerpt_start_seconds, clip.excerpt_start_seconds + EXCERPT_SECONDS
@@ -76,16 +77,16 @@ def export_clip(clip: LabelledClip, clip_path: Path, output_directory: Path, who
             "detection_id": clip.detection_id,
             "audio_filename": f"{clip.detection_id}.wav",
             "training": {
-                "label": COYOTE_LABEL,
-                "label_category": "wildlife",
+                "label": POSITIVE_ANSWER_LABELS.get(clip.answer, COYOTE_LABEL),
+                "label_category": "mechanical" if clip.answer == "drone" else "wildlife",
                 # The loader files a negative example of any label under "ambient".
-                "example_kind": "positive" if clip.answer == "yes" else "negative",
+                "example_kind": "positive" if clip.answer in POSITIVE_ANSWER_LABELS else "negative",
             },
             "detection": {"timestamp_ns": clip.timestamp_ns},
             "crop": {
                 "start_seconds": round(start, 3),
                 "end_seconds": round(end, 3),
-                "mark_source": clip.mark_source if clip.answer == "yes" else "excerpt",
+                "mark_source": clip.mark_source if clip.answer in POSITIVE_ANSWER_LABELS else "excerpt",
                 "night": clip.night,
                 "review_round": clip.round_number,
                 "review_source": clip.source,
@@ -108,7 +109,7 @@ def negatives_to_keep(clips: list[LabelledClip]) -> tuple[list[LabelledClip], li
 
 
 def print_summary(clips: list[LabelledClip]) -> None:
-    counts = {answer: sum(clip.answer == answer for clip in clips) for answer in ("yes", "no", "unsure")}
+    counts = {answer: sum(clip.answer == answer for clip in clips) for answer in ANSWERS}
     print("answers:", counts)
     random_clips = [clip for clip in clips if clip.source == "random"]
     if random_clips:
@@ -149,11 +150,11 @@ def main() -> None:
         "held_out": [clip for clip in clips if clip.night in set_aside],
     }
     for part, part_clips in parts.items():
-        positives = [clip for clip in part_clips if clip.answer == "yes"]
+        positives = [clip for clip in part_clips if clip.answer in POSITIVE_ANSWER_LABELS]
         negatives, left_out = negatives_to_keep(part_clips)
         for clip in positives + negatives:
             export_clip(clip, arguments.data_dir / "clips" / f"{clip.detection_id}.wav", output_root / part)
-        print(f"{part}: {len(positives)} coyote and {len(negatives)} other crops written")
+        print(f"{part}: {len(positives)} coyote or drone and {len(negatives)} other crops written")
         if left_out:
             names = ", ".join(f"{clip.detection_id} (round {clip.round_number}, {clip.source})" for clip in left_out)
             print(f"{part}: {len(left_out)} \"no\" clips left out, over the limit of {MAX_NEGATIVE_CROPS}: {names}")
