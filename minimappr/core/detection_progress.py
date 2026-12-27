@@ -67,6 +67,7 @@ class _StageProgress:
     noted_outcome_by_item_id: dict[str, _Outcome] = field(default_factory=dict)
     # Since a sound last went through this stage and to a result, here or in a later stage.
     failed_since_one_got_through: int = 0
+    last_failed_ns: int | None = None
     last_got_through_ns: int | None = None
 
 
@@ -88,7 +89,6 @@ class DetectionProgressTracker:
         self._last_detection_ns: int | None = None
         # The last sound that went through to a result, a detection or not.
         self._last_examined_ns: int | None = None
-        self._last_failed_ns: int | None = None
 
     def detection_emitted(self, *, now_ns: int) -> None:
         """Also for detections that did not pass the stage workers."""
@@ -130,7 +130,7 @@ class DetectionProgressTracker:
         elif outcome is _Outcome.FAILED:
             # A sound that failed goes to no later stage, so none is counted twice.
             stage.failed_since_one_got_through += 1
-            self._last_failed_ns = now_ns
+            stage.last_failed_ns = now_ns
         stage.failures.item_finished(
             started_ns=started_ns, finished_ns=now_ns, has_failed=outcome is _Outcome.FAILED
         )
@@ -149,8 +149,10 @@ class DetectionProgressTracker:
         failed_stages = [stage for stage in self._stages.values() if stage.failed_since_one_got_through]
         return {
             "failed_sounds_since_one_got_through": sum(stage.failed_since_one_got_through for stage in failed_stages),
-            # A stage that is seldom reached can keep an old failure for days.
-            "seconds_since_last_failed_sound": _seconds_since(self._last_failed_ns, now_ns),
+            # Of those that are counted: a stage that is seldom reached can keep an old failure for days.
+            "seconds_since_last_failed_sound": _seconds_since(
+                max((stage.last_failed_ns for stage in failed_stages), default=None), now_ns
+            ),
             # Through the last stage that failed; None also when no sound ever did.
             "seconds_since_a_sound_got_through": _seconds_since(failed_stages[-1].last_got_through_ns, now_ns)
             if failed_stages
