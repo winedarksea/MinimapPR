@@ -67,5 +67,8 @@ pub const SESSION_ENTRY_TIMEOUT_MILLISECONDS: u32 = 20_000;
 /// times, until the host has shown what it runs.
 pub const PAGE_ANNOUNCEMENT_INTERVAL_MILLISECONDS: f64 = 5_000.0;
 pub const MAXIMUM_PAGE_ANNOUNCEMENTS: u32 = 5;
+/// The relay answers at once when it drops a frame; this allows for a slow
+/// cellular link. After it a sent sound counts as passed on.
+pub const RELAY_REFUSES_A_SOUND_WITHIN_MILLISECONDS: f64 = 5_000.0;
 /// Room for a code typed with spaces.
 pub const JOIN_CODE_INPUT_MAXIMUM_LENGTH: u32 = 24;

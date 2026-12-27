@@ -140,13 +140,13 @@ test("a join code used up by wrong tries is withdrawn, and a new one works", asy
     await expect(joinerPage.getByTestId("session-failure")).toContainText("refused", { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
     await joinerPage.getByTestId("leave-session").click();
   }
-  await expect(hostPage.getByTestId("join-code-used-up")).toContainText("no longer works");
+  await expect(hostPage.getByTestId("join-code-ended")).toContainText("no longer works");
   await expect(hostPage.getByTestId("join-code")).toHaveText("");
   await expect(hostPage.getByTestId("connection-badge")).toHaveText("Relay online");
 
   await hostPage.getByTestId("new-join-code").click();
   await expect(hostPage.getByTestId("join-code")).toHaveText(/^[A-Z0-9]{4}-\d{6}$/, { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS });
-  await expect(hostPage.getByTestId("join-code-used-up")).toHaveCount(0);
+  await expect(hostPage.getByTestId("join-code-ended")).toHaveCount(0);
   const newCode = await hostPage.getByTestId("join-code").textContent();
   expect(newCode).not.toBe(usedUpCode);
 

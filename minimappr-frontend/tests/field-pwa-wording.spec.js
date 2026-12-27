@@ -15,9 +15,11 @@ const {
   hostSession,
   labelName,
   openLoadedPage,
+  sendHeartbeat,
   startMicrophone,
   stopMicrophone,
   typeCodeAndJoin,
+  waitForModelLoaded,
   withWrongSecret,
 } = require("./field/field-page-steps.cjs");
 
@@ -26,6 +28,12 @@ const WRONG_CODES_BEFORE_A_CODE_IS_USED_UP = 5;
 const ONE_HOUR_MILLISECONDS = 3_600_000;
 // Above MICROPHONE_START_TIMEOUT_MILLISECONDS.
 const MICROPHONE_GIVES_UP_MILLISECONDS = 45_000;
+// Above RELAY_REFUSES_A_SOUND_WITHIN_MILLISECONDS.
+const SOUND_PASSED_TIMEOUT_MILLISECONDS = 20_000;
+const CODE_RUNS_OUT_AFTER_MILLISECONDS = 6_000;
+// `minimappr_relay_wire::relay_frame`: version, then kind.
+const RELAY_FRAME_KIND_OFFSET = 1;
+const RELAY_FRAME_KIND_SEALED = 1;
 const soon = { timeout: RELAY_STEP_TIMEOUT_MILLISECONDS };
 
 test.setTimeout(300_000);
@@ -206,4 +214,62 @@ test("a microphone that never opens ends in a message, and the button works agai
   });
   await startMicrophone(page);
   await expect(failure).toHaveCount(0);
+});
+
+// The relay's notice does not say which frame it dropped, only for whom.
+test("a dropped heartbeat raises no alarm, a dropped sound does until later sounds pass", async ({ browser }) => {
+  const context = await browser.newContext({ permissions: ["microphone"], serviceWorkers: "block" });
+  const hostPage = await context.newPage();
+  let refuseSealedFrames = true;
+  let refusedCount = 0;
+  await hostPage.routeWebSocket(/\/v1\//, (socket) => {
+    const relay = socket.connectToServer();
+    socket.onMessage((message) => {
+      const isSealed = typeof message !== "string" && message[RELAY_FRAME_KIND_OFFSET] === RELAY_FRAME_KIND_SEALED;
+      if (!isSealed || !refuseSealedFrames) {
+        relay.send(message);
+        return;
+      }
+      refusedCount += 1;
+      const recipient = message.readUInt32LE(6);
+      socket.send(JSON.stringify({ notice: "frame_rejected", reason: "recipient_not_connected", recipient_peer_id: recipient }));
+    });
+  });
+  await hostPage.goto(`${stack.pageOrigin}/`);
+  await waitForModelLoaded(hostPage);
+  await hostSession(hostPage);
+  const notice = hostPage.getByTestId("session-notice");
+  await sendHeartbeat(hostPage);
+  await expect(hostPage.getByTestId("relay-log")).toContainText("relay rejected a frame", soon);
+  expect(refusedCount).toBe(1);
+  await expect(notice).toHaveCount(0);
+
+  await answerEveryWindowWith(hostPage, REPORTED_CLASS_INDEX, 0.6);
+  await startMicrophone(hostPage);
+  await expect(notice).toContainText("did not pass on everything", { timeout: CLASSIFICATION_TIMEOUT_MILLISECONDS });
+  refuseSealedFrames = false;
+  await expect(notice).toHaveCount(0, { timeout: CLASSIFICATION_TIMEOUT_MILLISECONDS + SOUND_PASSED_TIMEOUT_MILLISECONDS });
+  await context.close();
+});
+
+test("a join code that has run out says so, and a new one takes its place", async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  const page = await context.newPage();
+  await page.route("**/v1/sessions", async (route) => {
+    const response = await route.fetch();
+    const created = await response.json();
+    created.join_code.expires_at_unix_ms = Date.now() + CODE_RUNS_OUT_AFTER_MILLISECONDS;
+    await route.fulfill({ response, json: created });
+  });
+  await page.goto(`${stack.pageOrigin}/`);
+  const firstCode = await hostSession(page);
+  const notice = page.getByTestId("session-notice");
+  await expect(notice).toContainText("join code has run out", soon);
+  await expect(page.getByTestId("join-code")).toHaveText("");
+  await expect(page.getByTestId("connection-badge")).toHaveText("Relay online");
+  await page.getByTestId("new-join-code").click();
+  await expect(page.getByTestId("join-code")).toHaveText(/^[A-Z0-9]{4}-\d{6}$/, soon);
+  await expect(page.getByTestId("join-code")).not.toHaveText(firstCode);
+  await expect(notice).toHaveCount(0);
+  await context.close();
 });

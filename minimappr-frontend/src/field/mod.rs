@@ -24,6 +24,7 @@ mod results_panel;
 mod session_notice;
 mod session_phase;
 mod slow_model_load;
+mod sounds_underway;
 mod stage1_capture_pipeline;
 
 // The relay's browser adapter exists only on wasm32. Everything above also
@@ -34,6 +35,8 @@ mod capture_controller;
 mod field_panels;
 #[cfg(target_arch = "wasm32")]
 mod host_join_code;
+#[cfg(target_arch = "wasm32")]
+mod relay_entry_support;
 #[cfg(target_arch = "wasm32")]
 mod relay_session_controller;
 #[cfg(target_arch = "wasm32")]
