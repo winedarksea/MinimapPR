@@ -201,7 +201,7 @@ test("a bird offers Play and Review for its linked call and no other", async ({ 
   await expect(selectedBird(page).getByTitle("Play detection audio")).toBeVisible();
   await selectedBird(page).getByTitle("Play detection audio").click();
   await expect.poll(() => api.requestsTo("GET /api/v1/detections/:id/audio").map((r) => r.params.id)).toContain("call-1");
-  await selectedBird(page).getByRole("button", { name: "Analyze" }).click();
+  await selectedBird(page).getByRole("button", { name: "Open clip" }).click();
   await expect(page.getByRole("dialog", { name: "Audio analysis drawer" })).toBeVisible();
   await expect.poll(() => api.requestsTo("GET /api/v1/detections/:id").map((r) => r.params.id)).toContain("call-1");
   const askedFor = api.requests.map((r) => r.path).filter((path) => /\/detections\/[^/]+/.test(path));
@@ -214,7 +214,7 @@ test("a bird without a linked call says so and asks for none", async ({ page, op
   await trayRow(page, /American Robin/).click();
   await expect(selectedBird(page)).toContainText("No reviewable call is available for this bird.");
   await expect(selectedBird(page).getByTitle("Play detection audio")).toHaveCount(0);
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toHaveCount(0);
+  await expect(selectedBird(page).getByRole("button", { name: /^Open (clip|call)$/ })).toHaveCount(0);
   expect(api.requestsTo("GET /api/v1/detections/:id")).toEqual([]);
 });
 
@@ -225,17 +225,17 @@ test("a linked call that left the live list is fetched by its id", async ({ page
   await open("/cop");
   await trayRow(page, /American Robin/).click();
   await expect(selectedBird(page).getByRole("alert")).toContainText("HTTP 503: busy");
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toHaveCount(0);
+  await expect(selectedBird(page).getByRole("button", { name: /^Open (clip|call)$/ })).toHaveCount(0);
   restore();
   api.override("GET /api/v1/detections/:id", ({ params }) => (params.id === "call-1" ? { json: linked } : null));
   await selectedBird(page).getByRole("button", { name: "Try again" }).click();
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(selectedBird(page).getByRole("button", { name: "Open clip" })).toBeVisible();
   const requestCount = api.requestsTo("GET /api/v1/detections/:id").length;
   // The bird sings again: the known answer stays, without a new request.
   scene.entities.entities[0].last_heard_ns = secondsAgoNs(0);
   live.send(entityEvent(scene.entities.entities[0], "absorbed"));
   await expect(selectedBird(page)).toContainText("just now");
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toBeVisible();
+  await expect(selectedBird(page).getByRole("button", { name: "Open clip" })).toBeVisible();
   expect(api.requestsTo("GET /api/v1/detections/:id")).toHaveLength(requestCount);
 });
 
@@ -245,7 +245,7 @@ test("a linked call the server no longer has is said to be gone", async ({ page,
   await trayRow(page, /American Robin/).click();
   await expect(selectedBird(page)).toContainText("no longer stored");
   await expect(selectedBird(page).getByTitle("Play detection audio")).toHaveCount(0);
-  await expect(selectedBird(page).getByRole("button", { name: "Analyze" })).toHaveCount(0);
+  await expect(selectedBird(page).getByRole("button", { name: /^Open (clip|call)$/ })).toHaveCount(0);
 });
 
 test("the three cues have one word each, in the legend, on the map and in the list", async ({ page, open, scene }) => {

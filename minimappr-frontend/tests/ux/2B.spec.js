@@ -183,7 +183,7 @@ test("period, classifier and basis survive the history, an opened call, Back and
   const historyAddress = page.url();
   expect(asked(last(api.requestsTo(LABEL_DETAIL)), ...Object.keys(expected))).toEqual(expected);
 
-  await listRows(page).first().getByRole("link", { name: "Open the analysis page" }).click();
+  await listRows(page).first().getByRole("link", { name: "Full page" }).click();
   await expect(page).toHaveURL(/\/audio\/d\//);
   await page.goBack();
   await expect(page).toHaveURL(historyAddress);

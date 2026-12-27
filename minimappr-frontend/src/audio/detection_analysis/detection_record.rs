@@ -36,6 +36,9 @@ pub(super) struct Detection {
     classifier_scores: Option<ScoresByKey>,
     feature_summary: Option<serde_json::Value>,
     snippet_path: Option<String>,
+    /// The same record as the live map reads it.
+    #[serde(skip)]
+    live_map_record: Option<crate::state::Detection>,
 }
 
 impl Detection {
@@ -44,7 +47,7 @@ impl Detection {
     }
 
     pub(super) fn classifier_scores(&self) -> ClassifierScoreEvidence {
-        classifier_score_evidence(self.classifier_scores.as_ref(), self.feature_summary.as_ref())
+        classifier_score_evidence(self.classifier_scores.as_ref(), self.feature_summary.as_ref(), self.label_confidence)
     }
 
     pub(super) fn audio_quality(&self) -> Option<AudioQuality> {
@@ -59,6 +62,22 @@ pub(super) enum DetectionRecordLoad {
     Loading,
     Failed { reason: String },
     Loaded(Detection),
+}
+
+impl DetectionRecordLoad {
+    pub(super) fn live_map_record(&self) -> Option<&crate::state::Detection> {
+        match self {
+            DetectionRecordLoad::Loaded(detection) => detection.live_map_record.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn heard_ns(&self) -> Option<i64> {
+        match self {
+            DetectionRecordLoad::Loaded(detection) => Some(detection.timestamp_ns),
+            _ => None,
+        }
+    }
 }
 
 /// Loads the record, and its review into the drafts store, again whenever `reload_request`
@@ -102,7 +121,9 @@ pub(super) fn load_detection_record_on_mount(
 async fn fetch_detection_record(detection_id: &str) -> Result<(Detection, SavedReview), String> {
     let record = get_detection_record(detection_id).await?;
     let saved_review = SavedReview::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
-    let detection = Detection::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
+    let mut detection = Detection::deserialize(&record).map_err(|error| format!("parse: {error}"))?;
+    detection.live_map_record =
+        Some(crate::state::Detection::deserialize(&record).map_err(|error| format!("parse: {error}"))?);
     Ok((detection, saved_review))
 }
 

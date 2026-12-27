@@ -2,6 +2,7 @@
 //! spectrogram canvases, and the native player.
 
 use super::clip_load::{load_and_draw_clip, ClipAvailability, ClipLoad};
+use crate::shown_time::ShownTime;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
@@ -9,7 +10,9 @@ use wasm_bindgen::JsCast;
 /// Header bar: title and expand link, with play/pause and download unless there is no clip to play.
 #[component]
 pub(super) fn AudioAnalysisHeader(
-    analysis_title: String,
+    #[prop(into)] title: Signal<String>,
+    /// When the sound was heard; `None` until the record is loaded, or for audio without one.
+    #[prop(into)] heard_ns: Signal<Option<i64>>,
     analysis_id: String,
     clip_availability: Memo<ClipAvailability>,
     clip_load: RwSignal<ClipLoad>,
@@ -18,6 +21,8 @@ pub(super) fn AudioAnalysisHeader(
     download_url: String,
     /// `None`: this is already the full page, or there is none.
     expand_href: Option<String>,
+    /// More ways on, after the buttons for the clip.
+    children: Children,
 ) -> impl IntoView {
     let file_name = format!("{analysis_id}.wav");
     let can_offer_clip = Memo::new(move |_| {
@@ -43,13 +48,18 @@ pub(super) fn AudioAnalysisHeader(
     };
     view! {
         <div class="audio-header">
-            <h2 style="margin:0">{analysis_title} " " <code>{analysis_id}</code></h2>
+            <h2>
+                {title}
+                {move || heard_ns.get().map(|heard_ns| view! {
+                    " "
+                    <span class="audio-header-time"><ShownTime time_ns=Some(heard_ns) /></span>
+                })}
+            </h2>
             {transport}
+            {children()}
             {expand_href.map(|href| view! {
                 // Takes the place of the drawer's own history entry (`drawer_history.rs`).
-                <a href=href prop:replace=true>
-                    <span class="btn-sm">"Expand"</span>
-                </a>
+                <a class="btn-sm" href=href prop:replace=true>"Full page"</a>
             })}
         </div>
     }

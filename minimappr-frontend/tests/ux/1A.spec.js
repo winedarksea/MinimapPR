@@ -30,7 +30,7 @@ function reviewElsewhere(scene, changes) {
 
 /** `position` 0 is call-0, 1 is call-1; both are robins. */
 async function analyze(page, position = 0) {
-  await page.getByRole("button", { name: "Analyze" }).nth(position).click();
+  await page.getByRole("button", { name: "Open clip" }).nth(position).click();
   return drawerOf(page);
 }
 
@@ -55,7 +55,7 @@ test("a correction begun in the drawer is finished on the page and sent once", a
   const drawer = await analyze(page);
   await expect(labelField(drawer)).toHaveValue("American Robin");
   await labelField(drawer).fill("Song Sparrow");
-  await drawer.getByRole("link", { name: "Expand" }).click();
+  await drawer.getByRole("link", { name: "Full page" }).click();
   await expect(page).toHaveURL(/\/audio\/d\/call-0$/);
 
   await expect(drawer).toHaveCount(0);
@@ -78,7 +78,7 @@ test("a correction begun in the drawer is finished on the page and sent once", a
 
 test("the same with the keyboard only", async ({ page, open, api }) => {
   await openRobinCalls(open);
-  await page.getByRole("button", { name: "Analyze" }).first().focus();
+  await page.getByRole("button", { name: "Open clip" }).first().focus();
   await page.keyboard.press("Enter");
   const drawer = drawerOf(page);
   await expect(labelField(drawer)).toHaveValue("American Robin");
@@ -88,7 +88,7 @@ test("the same with the keyboard only", async ({ page, open, api }) => {
   await page.keyboard.type("Song Sparrow");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Shift+Tab");
-  await drawer.getByRole("link", { name: "Expand" }).focus();
+  await drawer.getByRole("link", { name: "Full page" }).focus();
   await page.keyboard.press("Enter");
   await expect(drawer).toHaveCount(0);
   await tabTo(page, page.getByLabel("Category"));
