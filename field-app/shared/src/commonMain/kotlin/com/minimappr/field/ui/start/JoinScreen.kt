@@ -23,6 +23,7 @@ import com.minimappr.field.ui.components.FieldBanner
 import com.minimappr.field.ui.components.FieldBannerAction
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
+import com.minimappr.field.ui.components.minorButtonTextAtStart
 import com.minimappr.field.ui.components.FieldCard
 import com.minimappr.field.ui.components.FieldEmptyState
 import com.minimappr.field.ui.components.FieldScreenScaffold
@@ -139,7 +140,7 @@ private fun JoinAddressSection(
     FieldButton(
         if (showAdvanced) JoinScreenCopy.ADVANCED_HIDE else JoinScreenCopy.ADVANCED_SHOW, FieldButtonRole.MINOR,
         onClick = { onDraftChange(draft.copy(advancedIsShown = !showAdvanced)) },
-        modifier = Modifier.testTag(StartFlowTestTags.JOIN_ADVANCED_TOGGLE),
+        modifier = Modifier.minorButtonTextAtStart().testTag(StartFlowTestTags.JOIN_ADVANCED_TOGGLE),
     )
     if (!showAdvanced) return
     val trimmedAddress = draft.typedAddress.trim()

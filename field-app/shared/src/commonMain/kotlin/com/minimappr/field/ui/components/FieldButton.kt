@@ -3,6 +3,7 @@ package com.minimappr.field.ui.components
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -45,7 +46,11 @@ internal fun FieldButtonRole.colorsIn(scheme: ColorScheme): FieldButtonColors = 
 
 private val FieldButtonShape = RoundedCornerShape(FieldCornerRadius.large)
 private val FilledButtonPadding = PaddingValues(horizontal = FieldSpacing.extraLarge, vertical = FieldSpacing.small)
-private val MinorButtonPadding = PaddingValues(horizontal = FieldSpacing.medium, vertical = FieldSpacing.small)
+private val MinorButtonSidePadding = FieldSpacing.medium
+private val MinorButtonPadding = PaddingValues(horizontal = MinorButtonSidePadding, vertical = FieldSpacing.small)
+
+/** Lines up a MINOR button's text, not the empty rim of its touch target, with what is above and below. */
+fun Modifier.minorButtonTextAtStart(): Modifier = offset(x = -MinorButtonSidePadding)
 
 /**
  * Every button of the app. [contentColor] is for a MINOR one on a coloured

@@ -24,6 +24,7 @@ import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.ui.components.FieldButton
 import com.minimappr.field.ui.components.FieldButtonRole
+import com.minimappr.field.ui.components.minorButtonTextAtStart
 import com.minimappr.field.ui.theme.FieldSpacing
 
 /** What the fixed bar says. [phonesText] is null while there is no session to count phones in. */
@@ -87,7 +88,7 @@ internal fun LiveStatusBar(bar: LiveStatusBarModel, actions: LiveStatusBarAction
             FieldButton(LiveUserFacingText.STOP, FieldButtonRole.STOP, actions.onStop, Modifier.testTag(LiveScreenTestTags.STOP))
         }
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().minorButtonTextAtStart(),
             horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
         ) {
             actions.onToggleInvite?.let { toggle ->

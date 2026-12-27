@@ -58,6 +58,7 @@ fun FieldBanner(
                 .padding(start = FieldSpacing.large, end = FieldSpacing.small, top = FieldSpacing.small, bottom = FieldSpacing.small),
             itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(FieldSpacing.small),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
                 Box(
@@ -69,7 +70,7 @@ fun FieldBanner(
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
             action?.let {
-                FieldButton(it.label, FieldButtonRole.MINOR, it.onClick, Modifier.testTag(it.testTag), contentColor = toneColors.content)
+                FieldButton(it.label, FieldButtonRole.SECONDARY, it.onClick, Modifier.testTag(it.testTag))
             }
         }
     }
