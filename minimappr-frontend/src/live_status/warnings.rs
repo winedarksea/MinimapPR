@@ -111,6 +111,7 @@ fn detection_stop_kind(reason: StopReason) -> WarningKind {
 fn detection_stopped_detail(
     reason: StopReason,
     seconds_since_last_detection: Option<f64>,
+    seconds_since_stop_began: Option<f64>,
     status_age_seconds: Option<f64>,
 ) -> String {
     let last_detection = match (reason, seconds_since_last_detection) {
@@ -118,8 +119,15 @@ fn detection_stopped_detail(
         (_, Some(seconds)) => format!("No detection for {} (drought).", duration_text(seconds)),
         (_, None) => "No detection since the server started (drought).".to_string(),
     };
+    let began = match (reason, seconds_since_stop_began) {
+        (StopReason::ProcessingMostlyFails, Some(seconds)) => {
+            format!(" It began {} ago or earlier.", duration_text(seconds))
+        }
+        (_, Some(seconds)) => format!(" It began {} ago.", duration_text(seconds)),
+        (_, None) => String::new(),
+    };
     let last_known = status_age_seconds.map(|age| format!(" Last known {} ago.", duration_text(age))).unwrap_or_default();
-    format!("{} {last_detection}{last_known}", reason.text())
+    format!("{} {last_detection}{began}{last_known}", reason.text())
 }
 
 fn sensor_warning(nodes: NodeCounts) -> Option<MapWarning> {
@@ -158,14 +166,22 @@ pub fn map_warnings(
     let fusion = feeds.iter().find(|(feed, _)| *feed == PolledFeed::FusionStatus).map(|(_, health)| health);
     let fusion_availability = fusion.map(FeedHealth::availability);
     match (detection, &fusion_availability) {
-        (Some(DetectionState::Stopped { reason, seconds_since_last_detection }), availability) => {
+        (
+            Some(DetectionState::Stopped { reason, seconds_since_last_detection, seconds_since_stop_began }),
+            availability,
+        ) => {
             let status_age_seconds = match availability {
                 Some(FeedAvailability::Stale { .. }) => fusion.and_then(|health| health.data_age_seconds(now_ms)),
                 _ => None,
             };
             warnings.push(MapWarning {
                 kind: detection_stop_kind(*reason),
-                detail: detection_stopped_detail(*reason, *seconds_since_last_detection, status_age_seconds),
+                detail: detection_stopped_detail(
+                    *reason,
+                    *seconds_since_last_detection,
+                    *seconds_since_stop_began,
+                    status_age_seconds,
+                ),
             });
         }
         (None, Some(FeedAvailability::Failed { reason })) if !nothing_arrives => warnings.push(MapWarning {
@@ -259,10 +275,15 @@ mod tests {
 
     #[test]
     fn a_drought_warns_and_tells_when_its_report_is_old() {
-        let stopped = DetectionState::Stopped { reason: StopReason::NotGiven, seconds_since_last_detection: Some(720.0) };
+        let stopped = DetectionState::Stopped {
+            reason: StopReason::NotGiven,
+            seconds_since_last_detection: Some(720.0),
+            seconds_since_stop_began: Some(600.0),
+        };
         let warnings = map_warnings(&feeds(&[]), Some(&stopped), one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionStopped]);
         assert!(warnings[0].detail.contains("for 12 min"));
+        assert!(warnings[0].detail.contains("It began 10 min ago."));
         let old = feeds(&[(PolledFeed::FusionStatus, failing(Some(NOW_MS - 40_000.0)))]);
         let warnings = map_warnings(&old, Some(&stopped), one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionStopped, WarningKind::FeedsNotUpdating]);
@@ -274,6 +295,7 @@ mod tests {
         let failing = DetectionState::Stopped {
             reason: StopReason::ProcessingMostlyFails,
             seconds_since_last_detection: Some(5.0),
+            seconds_since_stop_began: None,
         };
         let warnings = map_warnings(&feeds(&[]), Some(&failing), one_online(), NOW_MS);
         assert_eq!(kinds(&warnings), [WarningKind::DetectionMostlyFails]);

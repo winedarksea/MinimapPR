@@ -2366,14 +2366,7 @@ class Settings:
     # --- detection health in the fusion status --- meanings: core/detection_progress_settings.py.
     detection_health_quiet_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_QUIET_SECONDS
     detection_health_stall_seconds: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_STALL_SECONDS
-    detection_health_failure_window_seconds: float = (
-        detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_SECONDS
-    )
-    detection_health_failure_window_max_items: int = (
-        detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_WINDOW_MAX_ITEMS
-    )
-    detection_health_failure_min_items: int = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_MIN_ITEMS
-    detection_health_failure_share: float = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_SHARE
+    detection_health_failure_run_items: int = detection_progress_defaults.DEFAULT_DETECTION_HEALTH_FAILURE_RUN_ITEMS
     # --- end detection health ---
     # --- three-point-node height-constrained solve --- meanings: core/height_constrained_localization_settings.py.
     localization_height_constrained_enabled: bool = height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_ENABLED

@@ -7,6 +7,19 @@
 #![allow(dead_code)]
 
 use leptos::prelude::*;
+use std::cell::Cell;
+
+thread_local! {
+    static LAST_EVENT_ORDER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Larger for each call: tells what came first where the clock may show the same time.
+pub fn next_event_order() -> u64 {
+    LAST_EVENT_ORDER.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PolledFeed {
@@ -84,6 +97,9 @@ pub struct FeedHealth {
     /// Records that the last answer held. The shown data changes between answers, so only
     /// this tells whether the answer was cut at its limit.
     pub answered_record_count: usize,
+    /// When the running or last request was sent, and the one that the shown data answers.
+    pub request_order: u64,
+    pub answered_request_order: u64,
     /// Records of the last answer that are missing in the shown data.
     pub unreadable_record_count: usize,
 }
@@ -91,6 +107,7 @@ pub struct FeedHealth {
 impl FeedHealth {
     fn load_started(&mut self) {
         self.is_loading = true;
+        self.request_order = next_event_order();
     }
 
     fn load_succeeded(&mut self, now_ms: f64, answered_record_count: usize, unreadable_record_count: usize) {
@@ -99,6 +116,8 @@ impl FeedHealth {
             last_error: None,
             last_success_ms: Some(now_ms),
             answered_record_count,
+            request_order: self.request_order,
+            answered_request_order: self.request_order,
             unreadable_record_count,
         };
     }
@@ -199,6 +218,21 @@ mod tests {
         assert_eq!(health.availability(), FeedAvailability::Failed { reason: "HTTP 500".to_string() });
         health.load_succeeded(1.0, 0, 0);
         assert_eq!(health.availability(), FeedAvailability::Current);
+    }
+
+    #[test]
+    fn a_change_during_a_request_is_newer_than_its_answer_and_older_than_the_next() {
+        let mut health = FeedHealth::default();
+        health.load_started();
+        let change = next_event_order();
+        health.load_succeeded(1.0, 0, 0);
+        assert!(change > health.answered_request_order);
+        health.load_started();
+        health.load_failed("HTTP 503".to_string());
+        assert!(change > health.answered_request_order, "the shown data is still the old one");
+        health.load_started();
+        health.load_succeeded(2.0, 0, 0);
+        assert!(change < health.answered_request_order);
     }
 
     #[test]

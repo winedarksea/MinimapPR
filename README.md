@@ -317,6 +317,11 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_NODE_DEGRADED_AFTER_SECONDS` (default `15.0`)
 - `MINIMAPPR_NODE_OFFLINE_AFTER_SECONDS` (default `45.0`)
 
+**Detection health** (what the status calls stopped or failing; never what is detected; read at start)
+- `MINIMAPPR_DETECTION_HEALTH_QUIET_SECONDS` (default `60.0`; rejected sounds this long after the last detection read "Sounds heard, none recognised")
+- `MINIMAPPR_DETECTION_HEALTH_STALL_SECONDS` (default `0`: twice `MINIMAPPR_CLASSIFIER_STAGE_TIMEOUT_SECONDS`, at least 60 s; detection is reported as stopped when all workers of a stage are stuck this long, and failures must have lasted this long)
+- `MINIMAPPR_DETECTION_HEALTH_FAILURE_RUN_ITEMS` (default `17`, 5 to 30; failures in a row, or an equally clear mix, before a stage is reported as failing; lower reports sooner but may report a stage that mostly works)
+
 **Rules & ingest**
 - `MINIMAPPR_RULES_CONFIG_PATH` (default `data/rules.json`)
 - `MINIMAPPR_DIRECT_INGEST_ENABLED` (`true` default; set `false` to force firmware batch ingest through the Rust sidecar)

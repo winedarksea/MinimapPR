@@ -415,6 +415,9 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
                                         let drought = fusion.get()
                                             .and_then(|s| s.health.active_drought)
                                             .unwrap_or(false);
+                                        let mostly_fails = fusion.get().is_some_and(|status| {
+                                            status.health.detection_stop_reason.as_deref() == Some("processing_mostly_fails")
+                                        });
                                         let (status_label, status_class) = if lag.map(|s| s >= 30.0).unwrap_or(false) {
                                             ("Critical", "health-chip offline")
                                         } else if lag.map(|s| s >= 5.0).unwrap_or(false) || drought || total_drops > 0 {
@@ -435,7 +438,7 @@ pub fn ServerDiagnosticsView() -> impl IntoView {
                                             <div class="diag-pipeline-health">
                                                 <span class=status_class>{status_label}</span>
                                                 {drought.then(|| view! {
-                                                    <span class="health-chip degraded" title="The triggers are not processed, or processing them fails">"Detection has stopped"</span>
+                                                    <span class="health-chip degraded" title="The triggers are not processed, or processing them fails">{if mostly_fails { "Most sounds fail in processing" } else { "Detection has stopped" }}</span>
                                                 })}
                                                 {loc_rate.map(|r| view! {
                                                     <span class="muted">"Localization: " {r} " yield"</span>

@@ -1338,11 +1338,10 @@ class FusionNode:
     async def status(self) -> dict[str, Any]:
         absorbed_call_rules_depth, absorbed_call_rules_max = self.absorbed_call_queue_depth_and_max()
         nodes = await self.registry.list_nodes()
-        now_ns = time.time_ns()
-        realtime = self._realtime_tracker.snapshot(now_ns=now_ns)
+        realtime = self._realtime_tracker.snapshot(now_ns=time.time_ns())
         buffer_state = await self.buffer.snapshot_state()
         self._sync_solve_sensor_exclusion_metrics()
-        health = self._compute_health_snapshot(now_ns=now_ns)
+        health = self._compute_health_snapshot()
         # Phase 3: cross-node track fusion telemetry (counter + live gauge).
         if hasattr(self.tracker, "multi_node_association_count"):
             self._metrics.track_multi_node_association_count = (
@@ -1443,17 +1442,15 @@ class FusionNode:
             }
         return None
 
-    def _compute_health_snapshot(self, *, now_ns: int) -> dict[str, Any]:
+    def _compute_health_snapshot(self) -> dict[str, Any]:
         """Whether detection runs, is quiet or has stopped (core/detection_progress.py)."""
         workers_by_stage = {
             "localization": self._localization_workers,
             "classification": self._classification_workers,
             "rules": self._rules_workers,
         }
-        return self._detection_progress.health(
-            now_ns=now_ns,
-            last_trigger_ns=self._metrics.last_trigger_enqueue_ns,
-            last_detection_ns=self._metrics.last_detection_emission_ns,
+        health = self._detection_progress.health(
+            now_ns=time.monotonic_ns(),
             running_worker_count_by_stage={
                 stage_name: sum(1 for worker in workers if not worker.done())
                 for stage_name, workers in workers_by_stage.items()
@@ -1461,6 +1458,14 @@ class FusionNode:
             if self._started
             else {},
         )
+        has_examined_a_sound = health["seconds_since_last_examined_sound"] is not None
+        last_trigger_ns = self._metrics.last_trigger_enqueue_ns
+        return {
+            **health,
+            "seconds_since_last_trigger": (time.time_ns() - last_trigger_ns) / 1e9 if last_trigger_ns else None,
+            # The Rust sidecar examines sounds itself, so "none yet" is not known here.
+            "has_examined_a_sound": has_examined_a_sound or (None if self.settings.ingest_backend == "rust" else False),
+        }
 
     def node_frame_metrics(self) -> dict[str, dict[str, int]]:
         """Return a snapshot of per-node frame ingest counts."""
@@ -1726,11 +1731,11 @@ class FusionNode:
 
     def _mark_stage_item_started(self, *, stage_name: str, item_id: str) -> None:
         self._realtime_tracker.mark_started(stage_name=stage_name, item_id=item_id)
-        self._detection_progress.item_started(stage_name=stage_name, item_id=item_id, now_ns=time.time_ns())
+        self._detection_progress.item_started(stage_name=stage_name, item_id=item_id, now_ns=time.monotonic_ns())
 
     def _mark_stage_item_finished(self, *, stage_name: str, item_id: str) -> None:
         self._realtime_tracker.mark_finished(stage_name=stage_name, item_id=item_id)
-        self._detection_progress.item_finished(stage_name=stage_name, item_id=item_id, now_ns=time.time_ns())
+        self._detection_progress.item_finished(stage_name=stage_name, item_id=item_id, now_ns=time.monotonic_ns())
 
     async def _rules_worker_loop(self, worker_id: int) -> None:
         del worker_id
@@ -3561,6 +3566,7 @@ class FusionNode:
         await self.live_callback(payload)
         self._metrics.detections_emitted += 1
         self._metrics.last_detection_emission_ns = time.time_ns()
+        self._detection_progress.detection_emitted(now_ns=time.monotonic_ns())
         self._realtime_tracker.record_completed(
             event_time_ns=product.event_time_ns, source=product.delay_source
         )

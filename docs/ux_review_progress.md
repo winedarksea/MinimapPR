@@ -352,11 +352,45 @@ Owns: `src/workspace/status_ribbon.rs`, `src/shell/status_strip.rs`, `src/api/po
 | Module | Use |
 |---|---|
 | `live_status/` | Pure rules with words and tone: `node_counts.rs`, `detection_state.rs`, `connection.rs`, `warnings.rs` (what the map must warn of). `open_alerts.rs`: `open_alert_count_memo(&state)`, the rows of the Open list. The summary's number is used only while a loaded list is known to be incomplete; before the list has loaded there is no number. |
-| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Limits: `detection_health_*` (`detection_progress_settings.py`). `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
+| `minimappr/core/detection_progress.py` | `health` of the fusion status. `active_drought` means stopped, with `detection_stop_reason`; each stage is judged alone, and `processing_mostly_fails` means that some sounds still get through. Failures are judged by the last results, not minutes (`stage_failure_watch.py`, table below). `failed_sounds_since_one_got_through` counts the failures at a stage until a sound gets through that stage; one that an earlier stage rejects does not count as that. `seconds_since_a_sound_got_through` is the age of that sound. Limits: `detection_health_*` (`detection_progress_settings.py`). `has_examined_a_sound` is null where the Rust sidecar examines them. `sounds_heard_none_recognised` means that triggers were examined and rejected, which is usual on a quiet site and no warning. |
 | `live_status/chips.rs` | `LiveStatusChips`, the same on the ribbon and the strip. |
 | `workspace/map_warning_banner.rs` | Warnings below the ribbon; none while all is well. A new feed goes in `WATCHED_FEEDS`. |
 | `api/polling.rs`, `feed_request.rs`, `feed_records.rs` | One loop per feed, 10 s timeout, never two requests of a feed at once. `read_records` keeps the good records and counts the odd ones (`FeedHealth.unreadable_record_count`). Limits in `live_feed_settings.rs`. |
 | `state/alert_feed.rs` | Open (feed `Alerts`, up to 100) and handled alerts (feed `HandledAlerts`, newest 50) are asked for separately and share `state.alerts`. `is_open_alert`. |
+
+**When a stage is reported as failing** (`stage_failure_watch.py`; a reduced grid is in `tests/test_stage_failure_watch.py`). Wanted at one sound every 0.5, 5, 60, 360 and 3600 s alike, also after a long time without a fault:
+
+| Failures | Report | Changes to "off" while it goes on |
+|---|---|---|
+| 0, 10, 30, 40 % | never | – |
+| 50, 60 % (grey zone) | may come: at 60 % after about 170 sounds, at 50 % in about a third of 1,500-sound runs | at most 3 in 1,500 sounds |
+| 70 % | after about 75 sounds, at most 200 | none |
+| 90 % | after about 26 sounds, at most 60 | none, also not after single successes |
+| 100 % | with the 17th sound | none |
+
+- Never before the failures have lasted `detection_health_stall_seconds` (60 s), which only matters with a sound every 3 s or faster.
+- Silence changes nothing. After a repair the report ends after at most 13 successes in a row, at every rate.
+- One rule: a likelihood ratio of the newest results against 40 % (begin) and against 70 % (end); at each change the results before it are forgotten.
+- A burst that ended before it was reported is dropped when the next failure comes more than half of `detection_health_stall_seconds` after the last one, with successes between.
+- Not possible together: "never at 40 %" and "100 % is reported after 4 sounds at one an hour". A stage that fails at 40 % has 4 failures in a row about every 60 sounds. So 4 failures are no stop, but the chip tells them.
+
+**What the Detection chip says** (`live_status/detection_state.rs`; the first row that is true counts). "Got through" means through the stage that failed.
+
+| State | Text | Tone |
+|---|---|---|
+| Never loaded: loading / failed | "Loading…" / "Not known" | neutral / warning |
+| Server says stopped (also while it no longer answers) | "Stopped (drought)", or "Mostly failing" for `processing_mostly_fails` | danger |
+| No answer for more than 15 s, or it lacks the state | "Not known" | warning |
+| More than 10 s / 3 s behind | "11 s behind" / "4 s behind" | danger / warning |
+| No sensor online | "No sensor online" | warning |
+| 4 or more sounds failed and none got through for 5 min | "Processing failed for 4 sounds" | warning |
+| 1 to 3 sounds failed and none got through for 5 min | "Processing failed for 1 sound" | neutral |
+| Some failed, but one got through in the last 5 min | as if none had failed: single failures at a busy site do not flicker | |
+| Nothing examined since the start | "No sounds processed yet" | neutral |
+| Not known what is examined (Rust backend): no detection yet / last one over 5 min ago / newer | "No detection yet" / "Last detection 2 h ago" / "Running" | neutral / neutral / ok |
+| Last sound examined over 5 min ago, and none failed since | "Running, last sound 2 h ago" | ok |
+| Sounds examined, all rejected | "Sounds heard, none recognised" | neutral |
+| Else | "Running" | ok |
 
 1. Creek and Orchard online, Ridge offline, `/api/v1/cop/status` 503, drought true, lag 0.2 s: the ribbon shows 2 online, 1 offline, says in words that the status summary could not be loaded and that detection has stopped (drought), and has no "ok" tone on either. (M1)
 2. One helper counts nodes by health; ribbon, status strip and node pane give the same numbers for online, degraded, offline and unknown nodes. `nodes.len()` is never shown as "online". (M1)

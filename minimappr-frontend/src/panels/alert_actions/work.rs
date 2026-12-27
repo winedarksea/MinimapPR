@@ -8,6 +8,8 @@ use super::lost_answers::{ending_by_camera_status, look_up_in_history, FollowBef
 use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
 use crate::api::{ActionAnswer, ActionOffer, ActionRecord, AlertActions, RequestProblem};
 use crate::camera_movements::{use_camera_movements, CameraMovement, CameraMovements, MovementPhase};
+use crate::state::alert_feed::is_open_alert;
+use crate::state::feed_health::next_event_order;
 use crate::state::{Alert, AppState, NodeStatus, PtzStatusData};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -444,16 +446,23 @@ impl AlertWorkBoard {
         if !may_start {
             return;
         }
-        let (alerts, alert_id) = (state.alerts, alert_id.to_string());
+        let (alerts, status_changes, alert_id) = (state.alerts, state.alert_status_changes, alert_id.to_string());
+        let is_open = alerts.with_untracked(|alerts| {
+            alerts.iter().any(|alert| alert.alert_id == alert_id && is_open_alert(alert))
+        });
+        status_changes.update(|changes| changes.sent(&alert_id, is_open));
         spawn_local(async move {
             let answer = patch_alert_status(&alert_id, change.next_status(), change.note()).await;
             if answer.is_ok() {
+                status_changes.update(|changes| changes.confirmed(&alert_id, next_event_order()));
                 alerts.update(|alerts| {
                     let shown: Option<&mut Alert> = alerts.iter_mut().find(|alert| alert.alert_id == alert_id);
                     if let Some(alert) = shown {
                         alert.status = Some(change.next_status().to_string());
                     }
                 });
+            } else {
+                status_changes.update(|changes| changes.not_confirmed(&alert_id));
             }
             self.change(&alert_id, |work| {
                 work.is_status_change_pending = false;

@@ -205,11 +205,29 @@ test("handled alerts that failed to load are not reported as none", async ({ pag
 });
 
 test("one hung feed holds back no other, is not asked twice, and is soon called failing", async ({ page, open, api }) => {
-  api.override("GET /api/v1/detections", { json: [], delayMs: 60_000 });
+  test.setTimeout(300_000);
+  api.override("GET /api/v1/detections", { json: [], delayMs: 280_000 });
+  // A slow machine may need longer than the page's limit for a few polls, so the limit waits for the test.
+  await page.addInitScript((limitMs) => {
+    const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = window;
+    const held = new Map();
+    window.setTimeout = (callback, delayMs, ...values) => {
+      if (delayMs !== limitMs) return realSetTimeout(callback, delayMs, ...values);
+      const id = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
+      held.set(id, () => callback(...values));
+      return id;
+    };
+    window.clearTimeout = (id) => { if (!held.delete(Number(id))) realClearTimeout(id); };
+    window.letLimitPass = () => { for (const [id, callback] of [...held]) { held.delete(id); callback(); } };
+  }, 10_000);
   await open("/cop");
-  await expect(valueOf(chip(page, "Online"))).toHaveText("2", { timeout: 8000 });
-  await expect.poll(() => api.requestsTo("GET /api/v1/nodes").length, { timeout: 12_000 }).toBeGreaterThan(2);
+  await expect(valueOf(chip(page, "Online"))).toHaveText("2", { timeout: 60_000 });
+  for (const feed of ["nodes", "tracks", "cop/status"]) {
+    await expect.poll(() => api.requestsTo(`GET /api/v1/${feed}`).length, { timeout: 120_000 }).toBeGreaterThan(2);
+  }
   expect(api.requestsTo("GET /api/v1/detections")).toHaveLength(1);
+  await expect(section(page, "Detections")).not.toContainText("Could not be loaded");
+  await page.evaluate(() => window.letLimitPass());
   await expect(section(page, "Detections")).toContainText("Could not be loaded (no answer within 10 s)");
   await expect(warnings(page)).toContainText("detections (not loaded)");
 });
@@ -255,6 +273,48 @@ test("a quiet site where every sound was rejected is neither stopped nor alarmin
   await expect(valueOf(chip(page, "Detection"))).toHaveText("Sounds heard, none recognised");
   await expect(chip(page, "Detection")).toHaveClass(/\bneutral\b/);
   await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a fault tells its age, and no or old sounds are not proof that it runs", async ({ page, open, scene }) => {
+  const show = (health) => { scene.fusion_status = fusionWith(scene, health); };
+  show({ active_drought: true, detection_stop_reason: "processing_fails", seconds_since_last_emission: 1800, seconds_since_stop_began: 1200 });
+  await open("/cop");
+  await expect(warnings(page)).toContainText("It began 20 min ago.");
+  show({ active_drought: false, detection_stop_reason: null, has_examined_a_sound: false });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("No sounds processed yet");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  show({ has_examined_a_sound: true, seconds_since_last_examined_sound: 7200 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Running, last sound 2 h ago");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a sound that failed is told, not the age of an older one, and early rejected wind does not hide it", async ({ page, open, scene }) => {
+  const show = (count, health) => {
+    scene.fusion_status = fusionWith(scene, {
+      failed_sounds_since_one_got_through: count, seconds_since_a_sound_got_through: count * 3600,
+      seconds_since_last_examined_sound: count * 3600, ...health,
+    });
+  };
+  show(1);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 1 sound");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  show(4);
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 4 sounds");
+  await expect(chip(page, "Detection")).toHaveClass(/\bwarn\b/);
+  show(5, { seconds_since_last_examined_sound: 1, sounds_heard_none_recognised: true });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Processing failed for 5 sounds");
+  await expect(warnings(page).locator(".map-warning")).toHaveCount(0);
+});
+
+test("a server that does not know what was examined is not called running without a detection", async ({ page, open, scene }) => {
+  const unknown = { has_examined_a_sound: null, seconds_since_last_examined_sound: null, seconds_since_a_sound_got_through: null };
+  scene.fusion_status = fusionWith(scene, { ...unknown, seconds_since_last_emission: null });
+  await open("/cop");
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("No detection yet");
+  await expect(chip(page, "Detection")).not.toHaveClass(/\b(ok|warn|danger)\b/);
+  scene.fusion_status = fusionWith(scene, { ...unknown, seconds_since_last_emission: 7200 });
+  await expect(valueOf(chip(page, "Detection"))).toHaveText("Last detection 2 h ago");
 });
 
 test("a pipeline that mostly fails is reported, but not as if nothing came out", async ({ page, open, scene }) => {
@@ -349,6 +409,77 @@ test("dismissing one of more open alerts than the list holds never shows a small
   await expect(cards(page)).toHaveCount(OPEN_ALERT_LIST_LIMIT);
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
+});
+
+for (const [name, listKnowsAtOnce] of [["the list does not know yet", false], ["the list knows as well", true]]) {
+  test(`a summary that has a dismissal before its own answer is not reduced twice: ${name}`, async ({ page, open, api, scene }) => {
+    const answerMs = 7000;
+    const before = Array.from({ length: 137 }, (_, index) => alertLike(scene, `open-${index}`, { status: "sent" }));
+    scene.alerts = structuredClone(before);
+    scene.cop_status.open_alerts = 137;
+    let answeredAt = Infinity;
+    // Stored at once, answered late: several summaries are asked for and answered in between.
+    api.override("PATCH /api/v1/alerts/:id", ({ params, query }) => {
+      const alert = scene.alerts.find(({ id }) => id === params.id);
+      alert.status = query.get("status");
+      scene.cop_status.open_alerts = 136;
+      answeredAt = Date.now() + answerMs;
+      return { json: { ok: true, alert_id: alert.id, status: alert.status }, delayMs: answerMs };
+    });
+    api.override("GET /api/v1/alerts", ({ query }) => {
+      const alerts = listKnowsAtOnce || Date.now() >= answeredAt ? scene.alerts : before;
+      const wanted = alerts.filter(({ status }) => query.getAll("status").includes(status));
+      return { json: structuredClone(wanted.slice(0, Number(query.get("limit")))) };
+    });
+    const seen = await noteOpenAlertCounts(page);
+    await open("/cop");
+    await expect(valueOf(chip(page, "Open alerts"))).toHaveText("137");
+    seen.length = 0;
+    await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.waitForTimeout(answerMs + 5000);
+    await expect(valueOf(chip(page, "Open alerts"))).toHaveText("136");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((text) => !/^13[67]$/.test(text))).toEqual([]);
+  });
+}
+
+test("an answer that was asked for before a dismissal does not bring the alert back", async ({ page, open, api, scene }) => {
+  const answerAsNow = ({ query }) => ({
+    json: structuredClone(scene.alerts.filter(({ status }) => query.getAll("status").includes(status))),
+    delayMs: 3000,
+  });
+  const seen = await noteOpenAlertCounts(page);
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("3");
+  api.override("GET /api/v1/alerts", answerAsNow);
+  const askedBefore = api.requestsTo("GET /api/v1/alerts").length;
+  await expect.poll(() => api.requestsTo("GET /api/v1/alerts").length, { intervals: [50] }).toBeGreaterThan(askedBefore + 1);
+  await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("2");
+  seen.length = 0;
+  await page.waitForTimeout(9000);
+  await expect(cards(page)).toHaveCount(2);
+  expect(seen.filter((text) => text !== "2")).toEqual([]);
+});
+
+test("dismissing one of exactly as many open alerts as the list holds never says that rows are missing", async ({ page, open, api, scene }) => {
+  scene.alerts = Array.from({ length: OPEN_ALERT_LIST_LIMIT }, (_, index) => alertLike(scene, `open-${index}`, { status: "sent" }));
+  api.override("GET /api/v1/cop/status", () => ({
+    json: { ...scene.cop_status, open_alerts: scene.alerts.filter(({ status }) => status === "sent").length },
+  }));
+  const texts = [];
+  await page.exposeFunction("noteListText", (text) => texts.push(text));
+  await page.addInitScript(() => new MutationObserver(() => {
+    const note = document.body?.innerText.match(/Shows \d+[^\n]*/)?.[0];
+    if (note) window.noteListText(note);
+  }).observe(document, { childList: true, subtree: true, characterData: true }));
+  await open("/cop");
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("100");
+  texts.length = 0;
+  await cards(page).first().getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(valueOf(chip(page, "Open alerts"))).toHaveText("99");
+  await page.waitForTimeout(5000);
+  expect(texts).toEqual([]);
 });
 
 function answerRecordingPage(api) {

@@ -298,6 +298,18 @@ pub struct FusionHealth {
     pub detection_stop_reason: Option<String>,
     #[serde(default)]
     pub sounds_heard_none_recognised: bool,
+    #[serde(default)]
+    pub seconds_since_stop_began: Option<f64>,
+    /// `None`: not known.
+    #[serde(default)]
+    pub has_examined_a_sound: Option<bool>,
+    #[serde(default)]
+    pub seconds_since_last_examined_sound: Option<f64>,
+    #[serde(default)]
+    pub failed_sounds_since_one_got_through: u32,
+    /// Through the stage that failed, if one did. `None`: never.
+    #[serde(default)]
+    pub seconds_since_a_sound_got_through: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]

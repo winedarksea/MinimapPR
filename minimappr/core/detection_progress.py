@@ -5,17 +5,18 @@ rejects, for hours without one detection. That is healthy. Detection has stopped
 only when the triggers are not examined: no workers, workers stuck, or failures.
 
 Each stage is judged alone: a stage that still works must not hide one behind it
-that does not. Written by the stage workers and read by ``FusionNode.status()``;
+that does not (core/stage_failure_watch.py). Written by the stage workers and read by ``FusionNode.status()``;
 the audio ingest path does not touch it. Limits: core/detection_progress_settings.py.
 """
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+from minimappr.core.stage_failure_watch import StageFailureLimits, StageFailureWatch
 
 _NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -39,15 +40,10 @@ _REJECTED_DROP_REASONS: dict[str, frozenset[str]] = {
 
 
 @dataclass(frozen=True, slots=True)
-class DetectionProgressLimits:
+class DetectionProgressLimits(StageFailureLimits):
     """Settings: ``detection_health_*``, described in core/detection_progress_settings.py."""
 
     quiet_seconds: float = 60.0
-    stall_seconds: float = 60.0
-    failure_window_seconds: float = 600.0
-    failure_window_max_items: int = 20
-    failure_min_items: int = 4
-    failure_share: float = 0.6
 
 
 class DetectionStopReason(str, Enum):
@@ -64,27 +60,38 @@ class _Outcome(Enum):
     REJECTED = "rejected"
 
 
-@dataclass(frozen=True, slots=True)
-class _FinishedItem:
-    started_ns: int
-    finished_ns: int
-    has_failed: bool
-
-
 @dataclass(slots=True)
 class _StageProgress:
+    failures: StageFailureWatch
     started_ns_by_item_id: dict[str, int] = field(default_factory=dict)
     noted_outcome_by_item_id: dict[str, _Outcome] = field(default_factory=dict)
-    recent_items: deque[_FinishedItem] = field(default_factory=deque)
-    # Start of the oldest failure when most of the recent work began to fail.
-    failing_since_ns: int | None = None
+    # Since a sound last went through this stage and to a result, here or in a later stage.
+    failed_since_one_got_through: int = 0
+    last_got_through_ns: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Stop:
+    reason: DetectionStopReason
+    # None: not known.
+    began_ns: int | None = None
 
 
 class DetectionProgressTracker:
+    """All times are of one monotonic clock: a set wall clock must not look like a stall."""
+
     def __init__(self, stage_names: tuple[str, ...], limits: DetectionProgressLimits | None = None) -> None:
         self.limits = limits or DetectionProgressLimits()
-        self._stages = {stage_name: _StageProgress() for stage_name in stage_names}
-        self._last_rejected_ns = 0
+        self._stages = {stage_name: _StageProgress(StageFailureWatch(self.limits)) for stage_name in stage_names}
+        self._last_stage_name = stage_names[-1]
+        self._last_rejected_ns: int | None = None
+        self._last_detection_ns: int | None = None
+        # The last sound that went through to a result, a detection or not.
+        self._last_examined_ns: int | None = None
+
+    def detection_emitted(self, *, now_ns: int) -> None:
+        """Also for detections that did not pass the stage workers."""
+        self._last_detection_ns = now_ns
 
     def item_started(self, *, stage_name: str, item_id: str, now_ns: int) -> None:
         self._stages[stage_name].started_ns_by_item_id[item_id] = now_ns
@@ -117,77 +124,73 @@ class DetectionProgressTracker:
             self._last_rejected_ns = now_ns
         if outcome is _Outcome.SKIPPED:
             return
-        stage.recent_items.append(_FinishedItem(started_ns, now_ns, outcome is _Outcome.FAILED))
-        self._forget_old_items(stage, now_ns)
-        if not self._mostly_fails(stage):
-            stage.failing_since_ns = None
-        elif stage.failing_since_ns is None:
-            stage.failing_since_ns = min(item.started_ns for item in stage.recent_items if item.has_failed)
-
-    def _forget_old_items(self, stage: _StageProgress, now_ns: int) -> None:
-        oldest_ns = now_ns - self.limits.failure_window_seconds * _NANOSECONDS_PER_SECOND
-        recent = stage.recent_items
-        while recent and (len(recent) > self.limits.failure_window_max_items or recent[0].finished_ns < oldest_ns):
-            recent.popleft()
-
-    def _mostly_fails(self, stage: _StageProgress) -> bool:
-        item_count = len(stage.recent_items)
-        failed_count = sum(item.has_failed for item in stage.recent_items)
-        return item_count >= self.limits.failure_min_items and failed_count >= self.limits.failure_share * item_count
-
-    def health(
-        self,
-        *,
-        now_ns: int,
-        last_trigger_ns: int,
-        last_detection_ns: int,
-        running_worker_count_by_stage: Mapping[str, int],
-    ) -> dict[str, Any]:
-        """``active_drought``: detection has stopped, for ``detection_stop_reason``.
-        ``running_worker_count_by_stage``: empty while the pipeline is not started."""
-        stop_reason = self._stop_reason(now_ns, running_worker_count_by_stage)
-        has_only_rejected_triggers = (
-            last_trigger_ns > last_detection_ns + self.limits.quiet_seconds * _NANOSECONDS_PER_SECOND
-            and self._last_rejected_ns > last_detection_ns
+        if outcome is _Outcome.REJECTED or (outcome is None and stage_name == self._last_stage_name):
+            self._sound_got_through(stage_name, now_ns)
+        elif outcome is _Outcome.FAILED:
+            # A sound that failed goes to no later stage, so none is counted twice.
+            stage.failed_since_one_got_through += 1
+        stage.failures.item_finished(
+            started_ns=started_ns, finished_ns=now_ns, has_failed=outcome is _Outcome.FAILED
         )
+
+    def _sound_got_through(self, last_stage_name: str, now_ns: int) -> None:
+        """Says nothing about the stages behind: wind that is rejected early does not try the classifier."""
+        self._last_examined_ns = now_ns
+        for stage_name, stage in self._stages.items():
+            stage.failed_since_one_got_through = 0
+            stage.last_got_through_ns = now_ns
+            if stage_name == last_stage_name:
+                return
+
+    def _failed_sounds(self, now_ns: int) -> dict[str, Any]:
+        """A fact, not a judgement: too few failures for a stop may still be all there was for hours."""
+        failed_stages = [stage for stage in self._stages.values() if stage.failed_since_one_got_through]
         return {
-            "seconds_since_last_emission": _seconds_since(last_detection_ns, now_ns),
-            "seconds_since_last_trigger": _seconds_since(last_trigger_ns, now_ns),
-            "active_drought": stop_reason is not None,
-            "detection_stop_reason": stop_reason.value if stop_reason is not None else None,
-            "sounds_heard_none_recognised": stop_reason is None and has_only_rejected_triggers,
+            "failed_sounds_since_one_got_through": sum(stage.failed_since_one_got_through for stage in failed_stages),
+            # Through the last stage that failed; None also when no sound ever did.
+            "seconds_since_a_sound_got_through": _seconds_since(failed_stages[-1].last_got_through_ns, now_ns)
+            if failed_stages
+            else _seconds_since(self._last_examined_ns, now_ns),
         }
 
-    def _stop_reason(
-        self, now_ns: int, running_worker_count_by_stage: Mapping[str, int]
-    ) -> DetectionStopReason | None:
+    def health(self, *, now_ns: int, running_worker_count_by_stage: Mapping[str, int]) -> dict[str, Any]:
+        """``active_drought``: detection has stopped, for ``detection_stop_reason``.
+        ``running_worker_count_by_stage``: empty while the pipeline is not started."""
+        stop = self._stop(now_ns, running_worker_count_by_stage)
+        return {
+            "seconds_since_last_emission": _seconds_since(self._last_detection_ns, now_ns),
+            "active_drought": stop is not None,
+            "detection_stop_reason": stop.reason.value if stop is not None else None,
+            "seconds_since_stop_began": _seconds_since(stop.began_ns, now_ns) if stop is not None else None,
+            "seconds_since_last_examined_sound": _seconds_since(self._last_examined_ns, now_ns),
+            **self._failed_sounds(now_ns),
+            "sounds_heard_none_recognised": stop is None and self._only_rejects_sounds(),
+        }
+
+    def _only_rejects_sounds(self) -> bool:
+        if self._last_rejected_ns is None or self._last_detection_ns is None:
+            return self._last_rejected_ns is not None
+        quiet_ns = self.limits.quiet_seconds * _NANOSECONDS_PER_SECOND
+        return self._last_rejected_ns - self._last_detection_ns > quiet_ns
+
+    def _stop(self, now_ns: int, running_worker_count_by_stage: Mapping[str, int]) -> _Stop | None:
         if any(count == 0 for count in running_worker_count_by_stage.values()):
-            return DetectionStopReason.WORKERS_NOT_RUNNING
+            return _Stop(DetectionStopReason.WORKERS_NOT_RUNNING)
         stall_ns = self.limits.stall_seconds * _NANOSECONDS_PER_SECOND
         for stage_name, worker_count in running_worker_count_by_stage.items():
             started_times_ns = self._stages[stage_name].started_ns_by_item_id.values()
-            stuck_count = sum(now_ns - started_ns >= stall_ns for started_ns in started_times_ns)
+            stuck_since_ns = [started_ns for started_ns in started_times_ns if now_ns - started_ns >= stall_ns]
             # A worker that is left goes on with the queue; a long queue is reported as lag.
-            if stuck_count >= worker_count:
-                return DetectionStopReason.TRIGGERS_NOT_PROCESSED
-        reasons = {self._failure_reason(stage, now_ns, stall_ns) for stage in self._stages.values()}
-        for reason in (DetectionStopReason.PROCESSING_FAILS, DetectionStopReason.PROCESSING_MOSTLY_FAILS):
-            if reason in reasons:
-                return reason
+            if len(stuck_since_ns) >= worker_count:
+                return _Stop(DetectionStopReason.TRIGGERS_NOT_PROCESSED, max(stuck_since_ns))
+        failing = [stage.failures for stage in self._stages.values() if stage.failures.is_failing]
+        for failures in failing:
+            if failures.has_only_failures:
+                return _Stop(DetectionStopReason.PROCESSING_FAILS, failures.fault_began_ns)
+        if failing:
+            return _Stop(DetectionStopReason.PROCESSING_MOSTLY_FAILS, failing[0].fault_began_ns)
         return None
 
-    def _failure_reason(self, stage: _StageProgress, now_ns: int, stall_ns: float) -> DetectionStopReason | None:
-        self._forget_old_items(stage, now_ns)
-        if stage.failing_since_ns is None or not self._mostly_fails(stage):
-            return None
-        # Up to the last outcome, not to now: after a short burst of failures and then
-        # silence nothing is known to be wrong.
-        if stage.recent_items[-1].finished_ns - stage.failing_since_ns < stall_ns:
-            return None
-        if all(item.has_failed for item in stage.recent_items):
-            return DetectionStopReason.PROCESSING_FAILS
-        return DetectionStopReason.PROCESSING_MOSTLY_FAILS
 
-
-def _seconds_since(event_ns: int, now_ns: int) -> float | None:
-    return (now_ns - event_ns) / _NANOSECONDS_PER_SECOND if event_ns else None
+def _seconds_since(event_ns: int | None, now_ns: int) -> float | None:
+    return (now_ns - event_ns) / _NANOSECONDS_PER_SECOND if event_ns is not None else None
