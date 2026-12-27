@@ -107,6 +107,7 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
         return;
     }
     signals.capture_changing.set(true);
+    signals.microphone_failure.set(None);
     signals.capture_status.set("Requesting microphone".to_string());
     let runtime_slot: Rc<RefCell<Option<Rc<RefCell<CaptureRuntime>>>>> = Rc::new(RefCell::new(None));
     let callback_slot = runtime_slot.clone();
@@ -146,7 +147,10 @@ pub async fn start_microphone(signals: FieldSignals, app_state: AppState) {
             signals.capture_settings.set(Some(settings));
             signals.capture_running.set(true);
         }
-        Err(error) => signals.capture_status.set(format!("Microphone failed: {error}")),
+        Err(error) => {
+            signals.capture_status.set("Microphone failed".to_string());
+            signals.microphone_failure.set(Some(error));
+        }
     }
     signals.capture_changing.set(false);
 }

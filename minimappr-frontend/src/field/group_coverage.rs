@@ -45,27 +45,32 @@ impl GroupMembers {
         self.host_peer_id.is_some_and(|host| self.connected_peer_ids.contains(&host))
     }
 
+    /// Peers this phone exchanges calls with now, for Diagnostics.
+    pub fn reachable_peer_count(&self, phase: SessionPhase) -> usize {
+        match phase {
+            SessionPhase::InSession { role: SessionRole::Host, relay_connected: true, .. } => self.joined_peer_count(),
+            SessionPhase::InSession { role: SessionRole::Joiner, relay_connected: true, .. } => usize::from(self.host_is_connected()),
+            _ => 0,
+        }
+    }
+
     pub fn coverage_text(&self, phase: SessionPhase) -> String {
         match phase {
-            SessionPhase::Solo | SessionPhase::Entering { .. } | SessionPhase::Failed { .. } => {
-                "0 peers. No calls from other phones arrive now.".to_string()
-            }
+            SessionPhase::Solo => "On your own. Host a session or join one to share calls with other phones.".to_string(),
+            SessionPhase::Entering { .. } | SessionPhase::Failed { .. } => "No calls are shared with other phones yet.".to_string(),
             SessionPhase::InSession { relay_connected: false, .. } => {
-                "0 peers reachable while the relay connection is lost. No calls arrive now.".to_string()
+                "The connection is lost, so no calls are shared now. Reconnecting.".to_string()
             }
-            SessionPhase::InSession { role: SessionRole::Host, .. } => match self.joined_peer_count() {
-                0 => "0 peers. Nobody has joined with the code, or they are not connected.".to_string(),
-                1 => "1 peer joined and connected. This phone lists the calls it sends, and sends its own calls to it.".to_string(),
-                count => format!(
-                    "{count} peers joined and connected. This phone lists the calls each one sends, and sends its own calls to all. \
-                     Peers do not get each other's calls."
-                ),
+            SessionPhase::InSession { role: SessionRole::Host, .. } => match self.reachable_peer_count(phase) {
+                0 => "Nobody has joined with the code, or they are not connected.".to_string(),
+                1 => "1 phone has joined. You get its calls, and it gets yours.".to_string(),
+                count => format!("{count} phones have joined. You get the calls of all of them, and they get yours, but not each other's."),
             },
             SessionPhase::InSession { role: SessionRole::Joiner, .. } if self.host_is_connected() => {
-                "1 peer: the host. This phone exchanges calls with the host only; calls from others who joined do not arrive here.".to_string()
+                "You share calls with the host only, not with others who joined.".to_string()
             }
             SessionPhase::InSession { role: SessionRole::Joiner, .. } => {
-                "0 peers. The host is not connected, so no calls are exchanged.".to_string()
+                "The host is not connected, so no calls are shared now.".to_string()
             }
         }
     }
@@ -83,25 +88,40 @@ mod tests {
         let mut members = GroupMembers::default();
         members.on_connected(&[], Some(1));
         members.on_peer_joined(50, false);
-        assert!(members.coverage_text(HOSTING).starts_with("0 peers"));
+        assert_eq!(members.reachable_peer_count(HOSTING), 0);
         members.on_peer_received_session_key(50);
-        assert!(members.coverage_text(HOSTING).starts_with("1 peer "));
+        assert_eq!(members.reachable_peer_count(HOSTING), 1);
         members.on_peer_left(50);
-        assert!(members.coverage_text(HOSTING).starts_with("0 peers"));
+        assert_eq!(members.reachable_peer_count(HOSTING), 0);
         members.on_peer_joined(50, false);
-        assert!(members.coverage_text(HOSTING).starts_with("1 peer "));
+        assert_eq!(members.reachable_peer_count(HOSTING), 1);
         members.on_peer_joined(51, false);
         members.on_peer_received_session_key(51);
         let text = members.coverage_text(HOSTING);
-        assert!(text.starts_with("2 peers") && text.contains("do not get each other's calls"), "{text}");
+        assert!(text.starts_with("2 phones") && text.contains("not each other's"), "{text}");
     }
 
     #[test]
     fn a_joiner_counts_the_host_not_the_others_on_the_relay() {
         let mut members = GroupMembers::default();
         members.on_connected(&[1, 51, 52], Some(1));
-        assert!(members.coverage_text(JOINED).starts_with("1 peer: the host"));
+        assert_eq!(members.reachable_peer_count(JOINED), 1);
         members.on_peer_left(1);
-        assert!(members.coverage_text(JOINED).starts_with("0 peers"));
+        assert_eq!(members.reachable_peer_count(JOINED), 0);
+    }
+
+    /// "Peer" is Diagnostics' word. No calls can arrive while the relay is lost.
+    #[test]
+    fn the_group_card_speaks_of_phones_and_a_lost_relay_reaches_nobody() {
+        let mut members = GroupMembers::default();
+        members.on_connected(&[50], Some(1));
+        members.on_peer_received_session_key(50);
+        let lost = |role| SessionPhase::InSession { role, peer_id: 1, relay_connected: false };
+        for phase in [SessionPhase::Solo, HOSTING, JOINED, lost(SessionRole::Host), lost(SessionRole::Joiner)] {
+            let text = members.coverage_text(phase);
+            assert!(!text.contains("peer") && !text.contains("relay"), "{phase:?}: {text}");
+        }
+        assert_eq!(members.reachable_peer_count(lost(SessionRole::Host)), 0);
+        assert_eq!(members.reachable_peer_count(lost(SessionRole::Joiner)), 0);
     }
 }

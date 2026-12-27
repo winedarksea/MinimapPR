@@ -47,6 +47,8 @@ pub struct LatestClassification {
 #[derive(Clone, Copy)]
 pub struct FieldSignals {
     pub capture_status: RwSignal<String>,
+    /// Why the last tap on Start did not open the microphone.
+    pub microphone_failure: RwSignal<Option<String>>,
     pub capture_running: RwSignal<bool>,
     /// Between a tap on Start or Stop and its end.
     pub capture_changing: RwSignal<bool>,
@@ -80,6 +82,7 @@ impl FieldSignals {
     pub fn new() -> Self {
         Self {
             capture_status: RwSignal::new("Microphone off".to_string()),
+            microphone_failure: RwSignal::new(None),
             capture_running: RwSignal::new(false),
             capture_changing: RwSignal::new(false),
             listening_run: RwSignal::new(0),

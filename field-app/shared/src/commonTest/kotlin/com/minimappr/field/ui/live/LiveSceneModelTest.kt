@@ -59,7 +59,7 @@ class LiveSceneModelTest {
         assertEquals(1, scene.syncedPhoneCount)
         assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey.Species(robinId), selfId, 5.0, 0)), scene.heardNearby)
         assertTrue(scene.directions.isEmpty() && scene.positions.isEmpty())
-        assertEquals("heard near this phone · 5\u00A0s ago", cardsOf(solo, scene).single().locations.single().text())
+        assertEquals("heard by this phone · 5\u00A0s ago", cardsOf(solo, scene).single().locations.single().text())
     }
 
     @Test
@@ -159,12 +159,12 @@ class LiveSceneModelTest {
         assertEquals(listOf("American Robin", "House Wren"), cards.map { it.commonName })
         val robinCard = cards.first()
         // Scene (2, −1.2): the third phone (1, −1) is 1.02 m away, the partner (2, 0) 1.2 m.
-        assertEquals("about 1.0\u00A0m from Pixel 3a (±1.0\u00A0m)", robinCard.locations.single().where.text())
+        assertEquals("about 1.0\u00A0m from Pixel 3a, away from this phone (±1.0\u00A0m) · time unknown", robinCard.locations.single().detailText())
         assertEquals("0.82", robinCard.confidenceText())
         assertEquals("1 call", robinCard.callCountText())
         assertEquals("5\u00A0s ago", robinCard.lastHeardText())
-        assertEquals("40° off the line, SM-A037F's end (±3°), either side · 10\u00A0s ago", cards.last().locations.single().text())
-        assertEquals("heard near SM-A037F, Pixel 3a", LiveSoundWhere.HeardNearby(listOf("SM-A037F", "Pixel 3a")).text())
+        assertEquals("toward SM-A037F, left or right of the line (40° off the line, ±3°) · 10\u00A0s ago", cards.last().locations.single().detailText())
+        assertEquals("heard by SM-A037F, Pixel 3a", LiveSoundWhere.HeardNearby(listOf("SM-A037F", "Pixel 3a")).text())
     }
 
     @Test

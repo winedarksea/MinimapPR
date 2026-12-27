@@ -199,8 +199,8 @@ data class FieldLiveViewConfiguration(
      */
     val largeBearingSigmaDegrees: Double = 35.0,
     /**
-     * An off-line angle at or below this is worded "along the line" rather
-     * than "3° off the line": at bench σ (≥ 5°) a few degrees is noise.
+     * An off-line angle at or below this is worded "straight along the line"
+     * rather than "left or right of the line": at bench σ (≥ 5°) a few degrees is noise.
      */
     val alongTheLineMaximumOffLineDegrees: Int = 10,
     /** The newest bearing's species label on the plot is cut to this many characters. */

@@ -603,6 +603,8 @@ Checked: the latest guess is published before the 0.25 report threshold; peers' 
 5. A failed join (bad code, relay down, timeout) shows as failed with Retry and Leave; Retry uses the typed code; Leave returns to solo. No state says "joined" before the session key is installed. (F3)
 6. "Model unavailable" and "Inference failed" stay visible while they block identification, outside Diagnostics. (F3)
 7. Coverage text says what is counted (peers), and does not claim that phones share calls they do not exchange. (F3)
+8. The page follows the phone's light or dark setting, also when it changes; text has a contrast of 4.5:1 in both. The newest call has an age that moves on. (after wave 4)
+9. The capture rate, the peer count and "Test the connection" are in Diagnostics only; the Group card speaks of phones. A microphone that does not start says so below its button. (after wave 4)
 
 ## Wave 2
 
@@ -802,6 +804,7 @@ Owns: `kt/ui/components/FieldButton.kt` and `FieldTopBar.kt`, the texts of the n
 8. Nothing is cut off and no word is broken inside at 360 × 740 dp and font sizes 1.0 to 2.0 (the gallery test checks the words), and every target is at least 48 dp. Stop stays reachable and asks only when hosting others (2F).
 9. A Wi-Fi join that nobody answers fails after 25 s (`lanHostFirstAnswerTimeoutMilliseconds`). Only somebody who typed the address is shown it and told to check it. A link lost later is retried for ever. Try again survives a new activity. The join code is in saved state only as what was typed on Join, as before.
 10. Cancelling a join returns to Join with what was typed. A start that never got as far as Live shows "Heard this session" only if something was heard.
+11. A direction is said with the name of a phone and which way ("toward Sam's phone, left or right of the line"), in the notification too; degrees and their uncertainty are in the details. A failed start that a second try can fix has Try again.
 
 `ScreenGalleryScreenshotTest` draws every screen in both themes and three text sizes to `field-app/shared/build/ui-gallery/`.
 
