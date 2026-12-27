@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.minimappr.field.ui.NO_BREAK_SPACE
 import com.minimappr.field.ui.theme.FieldSpacing
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -302,7 +303,7 @@ private class ScenePainter(
 /** The scale bar sits this far in from the bottom-left corner, as a fraction of the smaller side. */
 private const val MARGIN_FRACTION_FOR_SCALE_BAR = 0.05f
 
-internal fun scaleBarText(meters: Double): String = if (meters >= 1.0) "${meters.toLong()} m" else "$meters m"
+internal fun scaleBarText(meters: Double): String = if (meters >= 1.0) "${meters.toLong()}${NO_BREAK_SPACE}m" else "$meters${NO_BREAK_SPACE}m"
 
 /** The ±σ wedge about one ray in scene metres: apex, then the arc at [radiusM]. */
 fun wedgePolygon(apex: LiveScenePoint, centerAngleRad: Double, sigmaRad: Double, radiusM: Double, arcSteps: Int): List<LiveScenePoint> {

@@ -74,7 +74,7 @@ class LiveHeadlineCallTest {
         assertEquals(listOf("SM-A037F"), headline.heardBy)
         assertEquals(0.6f, headline.score)
         assertEquals(95 * SECOND_NS, headline.captureSessionTimeNs)
-        assertEquals("5 s ago", headline.timeText())
+        assertEquals("5\u00A0s ago", headline.timeText())
         assertEquals("30° off the line, this phone's end (±3°)", headline.bearingText)
         assertEquals("30° toward this phone (±3°)", p.notificationSpecies(names, configuration)?.text)
     }

@@ -1,14 +1,13 @@
 package com.minimappr.field.ui.settings
 
+import com.minimappr.field.ui.NO_BREAK_SPACE
+
 /**
  * Fixed Settings-screen copy in one place (the project has no Compose
  * resources dependency, so this stands in for string resources). Model
  * state and byte-size wording stays in FieldModelStateLabels.kt; licence
  * texts and library notices are data, not copy.
  */
-/** Keeps a number and its unit on one line. */
-private const val NO_BREAK_SPACE = '\u00A0'
-
 object FieldSettingsUserFacingText {
     // Screen
     const val TITLE = "Settings"
@@ -32,9 +31,9 @@ object FieldSettingsUserFacingText {
     fun regionalStatusUsingLocation(ageMinutes: Long, approximate: Boolean): String {
         val age = when {
             ageMinutes < 1 -> "just now"
-            ageMinutes < MINUTES_PER_HOUR -> "$ageMinutes min ago"
-            ageMinutes < MINUTES_PER_DAY -> "${ageMinutes / MINUTES_PER_HOUR} h ago"
-            else -> "${ageMinutes / MINUTES_PER_DAY} d ago"
+            ageMinutes < MINUTES_PER_HOUR -> "$ageMinutes${NO_BREAK_SPACE}min ago"
+            ageMinutes < MINUTES_PER_DAY -> "${ageMinutes / MINUTES_PER_HOUR}${NO_BREAK_SPACE}h ago"
+            else -> "${ageMinutes / MINUTES_PER_DAY}${NO_BREAK_SPACE}d ago"
         }
         return "Using location from $age" + if (approximate) " (approximate)" else ""
     }
@@ -51,7 +50,7 @@ object FieldSettingsUserFacingText {
     const val GUNSHOT_EXPLOSION_CATEGORY = "Gunshots and explosions"
     const val GUNSHOT_EXPLOSION_CATEGORY_SUPPORTING =
         "Experimental: gunshots, explosions, fireworks and sirens, not yet tested on recordings. Alerts when heard."
-    fun soundsAndModelsOnThisPhone(totalBytesText: String) = "Each kind of sound needs a model, downloaded once. Models on this phone: ${totalBytesText.replace(' ', NO_BREAK_SPACE)}"
+    fun soundsAndModelsOnThisPhone(totalBytesText: String) = "Each kind of sound needs a model, downloaded once. Models on this phone: $totalBytesText"
     const val CONFIDENCE_THRESHOLD = "Confidence threshold"
     const val MODEL_RUNS = "Runs"
     const val MODEL_DOES_NOT_RUN = "Off"

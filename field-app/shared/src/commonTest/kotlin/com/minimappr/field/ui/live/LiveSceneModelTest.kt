@@ -59,7 +59,7 @@ class LiveSceneModelTest {
         assertEquals(1, scene.syncedPhoneCount)
         assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey.Species(robinId), selfId, 5.0, 0)), scene.heardNearby)
         assertTrue(scene.directions.isEmpty() && scene.positions.isEmpty())
-        assertEquals("heard near this phone · 5 s ago", cardsOf(solo, scene).single().locations.single().text())
+        assertEquals("heard near this phone · 5\u00A0s ago", cardsOf(solo, scene).single().locations.single().text())
     }
 
     @Test
@@ -159,11 +159,11 @@ class LiveSceneModelTest {
         assertEquals(listOf("American Robin", "House Wren"), cards.map { it.commonName })
         val robinCard = cards.first()
         // Scene (2, −1.2): the third phone (1, −1) is 1.02 m away, the partner (2, 0) 1.2 m.
-        assertEquals("about 1.0 m from Pixel 3a (±1.0 m)", robinCard.locations.single().where.text())
+        assertEquals("about 1.0\u00A0m from Pixel 3a (±1.0\u00A0m)", robinCard.locations.single().where.text())
         assertEquals("0.82", robinCard.confidenceText())
         assertEquals("1 call", robinCard.callCountText())
-        assertEquals("5 s ago", robinCard.lastHeardText())
-        assertEquals("40° off the line, SM-A037F's end (±3°), either side · 10 s ago", cards.last().locations.single().text())
+        assertEquals("5\u00A0s ago", robinCard.lastHeardText())
+        assertEquals("40° off the line, SM-A037F's end (±3°), either side · 10\u00A0s ago", cards.last().locations.single().text())
         assertEquals("heard near SM-A037F, Pixel 3a", LiveSoundWhere.HeardNearby(listOf("SM-A037F", "Pixel 3a")).text())
     }
 
@@ -185,7 +185,7 @@ class LiveSceneModelTest {
         val upAndRight = projection.toCanvas(LiveScenePoint(scene.viewCenter.xM + 1, scene.viewCenter.yM + 1))
         assertEquals(500f + projection.pixelsPerMeter, upAndRight.xPx, 1e-3f)
         assertEquals(300f - projection.pixelsPerMeter, upAndRight.yPx, 1e-3f)
-        assertEquals("2 m", scaleBarText(2.0))
-        assertEquals("0.5 m", scaleBarText(0.5))
+        assertEquals("2\u00A0m", scaleBarText(2.0))
+        assertEquals("0.5\u00A0m", scaleBarText(0.5))
     }
 }

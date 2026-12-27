@@ -247,8 +247,8 @@ class LivePictureModelTest {
         )
         val scene = sceneOf(p)
         assertEquals("2 phones placed — showing directions. Add a third to locate sounds.", liveStatusLine(connected, scene, solo = false))
-        assertEquals("Hosting · Wi-Fi", liveSessionTitle(connected))
-        assertEquals("Hosting · Cellular", liveSessionTitle(connected.copy(sync = syncStatus(transportUnsealed = false))))
+        assertEquals("Hosting\u00A0· Wi-Fi", liveSessionTitle(connected))
+        assertEquals("Hosting\u00A0· Cellular", liveSessionTitle(connected.copy(sync = syncStatus(transportUnsealed = false))))
         assertEquals(
             listOf(
                 LiveProblemChip(LiveProblemKind.MODEL_MISSING, "Drone detection model missing", FieldStatusTone.PROBLEM, "yamnet"),

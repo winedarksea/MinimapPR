@@ -38,7 +38,7 @@ fun ChirpLabScreen(serviceStatus: FieldServiceStatus, actions: FieldAppActions) 
     Text("Run ${status.runId}, role ${status.role}${if (status.running) "" else " (stopped)"}")
     Text("Emissions: ${status.emissions} (skipped ${status.emissionsSkipped})")
     Text(
-        "Self chirp: SNR ${status.lastSelfSnrDb?.formatDecimals(SNR_DISPLAY_DECIMALS) ?: "-"} dB, " +
+        "Self chirp: SNR ${status.lastSelfSnrDb?.formatDecimals(SNR_DISPLAY_DECIMALS) ?: "-"}${NO_BREAK_SPACE}dB, " +
             "peak ${status.lastSelfPeakFraction?.toDouble()?.formatDecimals(PEAK_DISPLAY_DECIMALS) ?: "-"} FS",
         style = MaterialTheme.typography.titleMedium,
     )
