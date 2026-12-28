@@ -395,8 +395,8 @@ pub fn DetectionReviewForm(
                             if had_focus {
                                 focus_decision_buttons();
                             }
-                            // The buttons are locked, and what unlocks them is below them.
-                            if held.has_new_decision.get_untracked() {
+                            // While the buttons are locked, what unlocks them is below them.
+                            if is_decision_locked.get_untracked() && held.has_new_decision.get_untracked() {
                                 held.show_decision_below();
                             }
                         })
