@@ -3,7 +3,7 @@
 Resume here. The findings are in `docs/ux_review/` (their `evidence/` images were never supplied).
 Branch `ux-review`, started from `main` at `63376bb66`. One branch per package (`ux/<package>`), merged by the lead.
 
-Contents: [Status](#status) · [How to use the pass conditions](#how-to-use-the-pass-conditions) ·
+Contents: [Status](#status) · [Findings](#findings) · [How to use the pass conditions](#how-to-use-the-pass-conditions) ·
 [Decisions, choices and deferred items](#decisions-choices-and-deferred-items) · [Files with several owners](#files-with-several-owners) ·
 [Wave 0](#wave-0) · [Wave 1](#wave-1) · [Wave 2](#wave-2) · [Wave 3](#wave-3) · [Pixel checks](#pixel-checks) · [UX harness](#ux-harness)
 
@@ -21,35 +21,65 @@ Waves: 0 foundations, 1 make it correct, 2 build on it, 3 phone-size UI, 4 whole
 | 0C | done | checked |
 | 0D | done | checked; full suite equals the baseline |
 | 0E | done | checked |
-| 1A | done | rechecked. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category). Wave 4 (e2cbe848f, checked): one look for buttons, times with offset, Show on map; follow-ups in work |
+| 1A | done | wave 4 rounds checked: one look for buttons, times with offset, Show on map, failed saves told beside the buttons, which stay in place until a save succeeds. Left, low: two false "changed elsewhere" notices after a lost answer (offline retry; blank category) |
 | 1B | done | condition 5 fixed in 85e24c5bf; recheck passed |
 | 1C | done | rechecked in round 3 |
-| 1D | done | rechecked in round 3; `1D.spec.js` at 720×450 adapted to the phone layout by package 3 |
+| 1D | done | wave 4 rounds checked: one colour and shape per node health, room for four calls, plain words, a camera that answers counts as online and can be deleted in any state, one hung camera no longer delays the status of the others (62e015e7b) |
 | 1E | done | round 3 checked. Round 4: a merging crowd keeps the open or focused list. Limits: the list can lie under the side panels; a review by somebody else shows within 30 s |
 | 1F | done | rounds 8 and 9 checked (round 9 read by the lead). Limit: bursts that end with 13 or more successes are not reported |
 | 1G | done | checked |
 | 1H | done | round 6 checked. Limits: a second Ctrl+C during saves does not end the server; a slow download reader holds the shutdown; the call relabelled while being paged, see 1H |
 | 1I | done | large integers and odd ids fixed; recheck passed. Edges left: one Backspace on a masked secret empties it |
 | 1J | done | checked and rechecked; safety defects fixed |
-| 1K | done | cold starts no longer lose audio (dd6cfef30: 0 gaps in 11 starts on the Pixel, 260-300 ms before); condition 2 fixed; recheck passed. Left: a call never seen with a time ranks as newest (late joiner). Nothing run on the phone |
+| 1K | done | cold starts no longer lose audio (dd6cfef30: 0 gaps in 11 starts on the Pixel, 260-300 ms before). Left: a call never seen with a time ranks as newest (late joiner) |
 | 1L | done | rechecked. Wave 4 (eb519d705, checked on the Pixel): only adb can start a run from outside, no onnxruntime telemetry in the app |
-| 1M | done | join of a phone-hosted session (host id is not 1) checked on the Pixel, 3 of 3. Phone app and page cannot read each other's sounds; the page says so, the phone app does not yet (round w4b). Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now |
+| 1M | done | wave 4 rounds checked, the last one (3e211c098) read by the lead. Join of a phone-hosted session (host id is not 1) checked on the Pixel. Phone app and page cannot read each other's sounds; both say so. Deploy the Worker before the web page. Relay tokens readable in `wrangler tail`: accepted by the user for now. Limits, low: a sound refused by the relay after more than 5 s is lost without a notice; an address cleared in the phone's Settings comes back if the app is killed on that screen |
 | 2A | done | rechecked in round 3. Left, low: a draft never sent has no Discard while its call is listed |
-| 2B | done | round 4 checked. Alt+Left not verified |
-| 2C | done | round 5 checked, ready. Known limits: a Stop cannot leave the browser while 4 pictures, 5 downloads or 6 writes hang; a Stop repeated before `superseded` arrives can end a newer hold (round 8 of 2G) |
+| 2B | done | wave 4 rounds checked: retention page and rules, see `docs/retention_policy.md`. Limits: while a policy file is broken, detections and their audio grow without a limit of their own; an artifact known only by its track loses its rule when that track is gone. Alt+Left not verified |
+| 2C | done | wave 4 rounds checked: every kind of aim has its Stop in the strip. Known limits: a Stop cannot leave the browser while 4 pictures, 5 downloads or 6 writes hang; a Stop repeated before `superseded` arrives can end a newer hold; after a reload the strip does not know a running aim |
 | 2D | done | round 6 checked. The lost tap after a fast drag also happens on a blank page in Chromium |
 | 2E | done | rechecked; 18 device tests pass on the Pixel with the model, first run without a model looked at |
 | 2F | done | round 7 checked. Not verified: two phones. Builds of rounds 6 and 7 should not share a session |
-| 2G | done | rounds 9 (checked) and 10 (read by the lead) merged. `ux/2G-up`: Look up on the real camera, 53bc231df checked and partly tried on the real one, not merged yet. Open, older fault: click-to-center in the upper part of the picture can flip the camera when tilt is already high (above about 200); fix in work. Limits in `docs/effectors.md` |
-| 3 | done | round 3 checked. Wave 4 round (`ux/3` 1af5507f7: selected item as one line, wider swipe lane, map place kept, drawer focus) in recheck |
-| 4 | done | rounds 5 and 6 and the Settings round (b688cd54a) checked. `ux/4` 0e4ff4579 (a long session log no longer holds up capture) checked, not merged yet |
+| 2G | done | every upward move keeps below the flip, whatever ordered it (dc3dbd2c2, checked; real-camera trials by the coordinator). Not bounded: a lost Stop or one 2-3 s late, a server stall of about 0.6 s at fast speed. Limits in `docs/effectors.md` |
+| 3 | done | wave 4 rounds checked: selected item as one line, wider swipe lane, the map keeps its place |
+| 4 | done | wave 4 rounds checked: Settings, and a long session log no longer holds up capture (0e4ff4579). Limit: a log that grows by about 500 entries a second would never finish folding again |
 
-Wave 4 rounds not merged yet: `ux/1A` follow-ups, `ux/1D`, `ux/1M` (w4c), `ux/2B` (853d2bd20), `ux/2C` (Stop for every kind of aim), `ux/2G-up`, `ux/3`, `ux/4`.
-The server's own onnxruntime telemetry is off (`ux/ort-telemetry`, merged). Still to do: Firefox run, findings table.
+Last full run on 823ee51db (before the bundle and this text): browser 749 passed, 1 skipped; Firefox 740 passed, 9 skipped, 1 failed while its browser context opened and passed when repeated; smoke 4, browser Field 37, cargo 380, npm 43; core CI, workspace, semver and a clean Gradle build pass; Python fails only the 8 tests of the baseline.
+
+Older faults left open: a camera added while the last one is still being removed (up to 8 s) is not polled until another registration or a restart; the live map's node card offers Delete only for an offline node, Settings for every camera.
+
+Wave 4: the whole branch was reviewed in three slices, the UX specs also run in Firefox (`ux/firefox`), and the server's onnxruntime telemetry is off. Open files over 500 lines: `maplibre-interop.js`, `state/models.rs`, `pages/settings/server.rs`, `onvif_ptz.py`, `effectors/factory.py`, `cleanup_service.py`.
 
 Baseline on `63376bb66`: 8 Python failures, all golden/parity drift: attribution_trigger, height_constrained_horizontal,
 impulse_detector_family, localization_pair_coverage, subspace_bearing_floor, supplementary_covariance, tdoa_solver[30], wildlife_tracking.
 Frontend `cargo test` 78 and `npm test` 20 pass. Smoke test: "transcript review" fails. Tools and the common agent brief live in `~/ux_review` (WSL).
+
+## Findings
+
+State of each finding of `docs/ux_review/` on the merged build. "fixed": checked by somebody who did not write it. Details and limits stand with the packages named.
+
+| Finding | State | By | Left open or not verified |
+|---|---|---|---|
+| R1 visible correction discarded | fixed | 1A, 2A | two false "changed elsewhere" notices after a lost answer |
+| R2 copied link loses its tools | fixed | 1B | `/analysis/labels/<name with an extension>` still answers 404 on reload, on purpose (a missing file must not look like a page) |
+| R3 evidence missing in the detail | fixed | 1B, 1A | |
+| M1 connection and sensing disagree | fixed | 1F, 1D | bursts of failures that end with 13 or more successes are not reported |
+| M2 a second robin hides the first | fixed | 1E | the list of a crowd can lie under the side panels |
+| M3 age, score and position | fixed | 1C, 1D, 1A | |
+| M4 a click needs a durable result | fixed | 1D, 3 | |
+| A1 time and classifier change on the way | fixed | 1G, 2B | |
+| A2 heatmap and Daily matrix | fixed | 1H, 2B | resizable name column: names wrap or stay beside the counts instead |
+| A3 scope of the review queue | fixed | 2A | |
+| F1 latest call independent of list order | fixed | 1K, 4 | a call never seen with a time ranks as newest (late joiner) |
+| F2 recoverable first use | fixed | 1L, 2E, 4 | TalkBack speech |
+| F3 browser Field result model | fixed | 1M | phone app and browser cannot read each other's sounds; both say so |
+| Navigation Live map · Review · Analysis · Recordings · Settings | fixed | 2A, 2B | |
+| Start screen, Live order, Stop and "Heard this session" | fixed | 1K, 1L, 2E, 2F, 4 | two phones in one session |
+| Room in the middle of the live map, phone-size UI | fixed | 1D, 3 | outdoor readability |
+| Shared age format and location symbols | fixed | 1C, 1K, 1M | |
+| Found while planning: settings, zones, alerts, camera Stop and Follow | fixed | 1I, 1J, 2C, 2D, 2G | limits in `docs/effectors.md` |
+
+Not verified anywhere: Safari (the user's choice), two real phones in one session, TalkBack speech, real sounds outdoors.
 
 ## How to use the pass conditions
 
