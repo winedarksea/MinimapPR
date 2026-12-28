@@ -24,6 +24,10 @@ class NodeContact:
     silent_since_ns: int
 
 
+def is_only_a_camera(node: Mapping[str, Any]) -> bool:
+    return set(node.get("capabilities") or []) == _ONLY_A_CAMERA
+
+
 def node_contact(
     node: Mapping[str, Any],
     camera_status: PtzStatus | None,
@@ -31,7 +35,7 @@ def node_contact(
     camera_poll_interval_seconds: float,
 ) -> NodeContact:
     heartbeat_ns = int(node.get("last_seen_ns") or 0)
-    answer_ns = _last_answer_ns(camera_status) if set(node.get("capabilities") or []) == _ONLY_A_CAMERA else 0
+    answer_ns = _last_answer_ns(camera_status) if is_only_a_camera(node) else 0
     if answer_ns <= heartbeat_ns:
         return NodeContact(last_seen_ns=heartbeat_ns, silent_since_ns=heartbeat_ns)
     # Nobody asks a camera again before the next poll, however long the interval is set.

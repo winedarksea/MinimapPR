@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from minimappr.core.effectors import registry as registry_module
 from minimappr.main import _build_hass_state_snapshot_provider, app
+from minimappr.models import NodeSpec
 from tests.effector_test_helpers import MockCameraDriver
 
 _SECOND_NS = 1_000_000_000
@@ -38,6 +40,16 @@ def _register(client: TestClient, *capabilities: str) -> None:
         "capabilities": list(capabilities), "transport": {"host": "192.0.2.1"},
     }
     assert client.post("/api/v1/nodes", json=body).status_code == 201
+
+
+def _register_seen(client: TestClient, spec: NodeSpec, seconds_ago: float) -> None:
+    seen_ns = time.time_ns() - int(seconds_ago * _SECOND_NS)
+
+    async def _store() -> None:
+        await app.state.storage.delete_node(spec.id)
+        await app.state.storage.upsert_node(spec, last_seen_ns=seen_ns)
+
+    client.portal.call(_store)
 
 
 def _answered(client: TestClient, *, seconds_ago: float, state: str = "idle") -> int:
@@ -70,8 +82,32 @@ def test_a_camera_node_is_as_fresh_as_its_last_answer(client: TestClient, second
 
     assert _health(client) == {health}
     assert client.get("/api/v1/nodes/cam-1").json()["last_seen_ns"] == answered_ns
-    deletion = client.delete("/api/v1/nodes/cam-1")
-    assert deletion.status_code == (200 if health == "offline" else 409)
+    # Unlike a node with sensors, a removed camera does not come back by itself.
+    assert client.delete("/api/v1/nodes/cam-1").status_code == 200
+    assert [node["id"] for node in client.get("/api/v1/nodes").json()] == []
+    assert client.portal.call(app.state.effector_manager.get_status, "cam-1") is None
+
+
+def test_a_camera_with_sensors_in_contact_is_not_deleted(client: TestClient) -> None:
+    _register(client, "ptz_camera", "audio")
+    spec = NodeSpec(id="cam-1", node_type="point", position_m=(0.0, 0.0, 2.0), capabilities=["ptz_camera", "audio"])
+    client.portal.call(partial(app.state.storage.upsert_node, spec, last_seen_ns=time.time_ns()))
+
+    assert client.delete("/api/v1/nodes/cam-1").status_code == 409
+
+
+def test_a_failed_self_test_does_not_hide_whether_the_node_is_in_contact(client: TestClient) -> None:
+    spec = NodeSpec(id="cam-1", node_type="point", position_m=(0.0, 0.0, 2.0), capabilities=["audio"])
+    failed = {"report_type": "pbit", "results": [{"test_name": "microphone", "status": "fail"}]}
+    for seconds_ago, in_contact, answer in [(1, True, 409), (3600, False, 200)]:
+        _register_seen(client, spec, seconds_ago)
+        report = client.post("/api/v1/nodes/cam-1/bit", json=failed)
+        assert report.status_code == 200, report.text
+        listed = next(node for node in client.get("/api/v1/nodes").json() if node["id"] == "cam-1")
+        if in_contact:
+            assert listed["health_status"] == "bit_fail"
+        assert listed["in_contact"] is in_contact
+        assert client.delete("/api/v1/nodes/cam-1").status_code == answer
 
 
 def test_a_failed_poll_ages_the_last_answer_instead_of_ending_it(client: TestClient) -> None:

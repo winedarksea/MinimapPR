@@ -192,7 +192,7 @@ from minimappr.core.bit_report import BITReportEvaluator
 from minimappr.core.cluster_registry import ClusterRegistry
 from minimappr.core.effector_rules import effector_action_errors
 from minimappr.core.effectors.registry import EffectorManager
-from minimappr.core.node_contact import node_contact
+from minimappr.core.node_contact import is_only_a_camera, node_contact
 from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.server_stopping import SERVER_STOPPING_STATE_KEY, ServerStopping
@@ -1238,6 +1238,8 @@ async def _apply_runtime_health_statuses(
             degraded_after_seconds=degraded_after_seconds,
             offline_after_seconds=offline_after_seconds,
         )
+        # A failed self-test replaces the health from the heartbeats; whether the node may be deleted hangs on those.
+        node["in_contact"] = heartbeat_health != NodeHealthStatus.OFFLINE.value
         node["health_status"] = await bit_evaluator.derive_health_status(
             node_id=node_id,
             heartbeat_health=heartbeat_health,
@@ -2768,8 +2770,10 @@ async def delete_node(node_id: str, request: Request) -> dict:
     Only nodes that are currently offline may be deleted: an active node would
     immediately repopulate from its next heartbeat, so deleting it is a no-op
     that only confuses operators. The check uses the same effective
-    ``last_seen_ns`` (DB row merged with any live sidecar snapshot, or a camera's
-    last answer) as the node list, making the backend authoritative even if a client bypasses the UI.
+    ``last_seen_ns`` (DB row merged with any live sidecar snapshot) as the node
+    list, making the backend authoritative even if a client bypasses the UI.
+    A node that is only a camera does not come back by itself: it may be deleted
+    at any time, which stops it and logs out.
     """
     state = _require_state(request)
     settings: Settings = state.settings
@@ -2787,15 +2791,11 @@ async def delete_node(node_id: str, request: Request) -> dict:
         )
         if value is not None
     ]
-    contact = node_contact(
-        {**(db_node or {}), "last_seen_ns": max(last_seen_candidates, default=0)},
-        await state.effector_manager.get_status(node_id),
-        camera_poll_interval_seconds=settings.effector_status_poll_interval_seconds,
-    )
+    effective_last_seen_ns = max(last_seen_candidates) if last_seen_candidates else 0
 
-    if contact.last_seen_ns:
+    if effective_last_seen_ns and not (db_node and is_only_a_camera(db_node)):
         health = _heartbeat_health_status(
-            last_seen_ns=contact.silent_since_ns,
+            last_seen_ns=effective_last_seen_ns,
             now_ns=now_ns,
             degraded_after_seconds=settings.node_degraded_after_seconds,
             offline_after_seconds=settings.node_offline_after_seconds,
