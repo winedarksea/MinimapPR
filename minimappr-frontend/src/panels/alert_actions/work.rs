@@ -28,7 +28,7 @@ pub enum StatusChange {
 }
 
 impl StatusChange {
-    fn next_status(self) -> &'static str {
+    pub fn next_status(self) -> &'static str {
         match self {
             Self::Acknowledge => "acknowledged",
             Self::Dismiss => "dismissed",

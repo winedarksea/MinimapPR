@@ -56,7 +56,7 @@ pub fn TracksPane() -> impl IntoView {
                 when=move || tracks.with(|tracks| !tracks.is_empty())
                 fallback=|| view! { <div class="empty-state">"No active tracks"</div> }
             >
-                <ul class="compact-list">
+                <ul class="compact-list track-list">
                     <For
                         each=move || {
                             keep_focus_while_rows_move();

@@ -397,9 +397,9 @@ test("a failed Acknowledge or Dismiss leaves the alert as it was and stays reada
   await expect(alert).toContainText("Not acknowledged: HTTP 503");
   await nextPolls(page, api);
   // Another list, and back: the card is built anew.
-  await page.getByRole("button", { name: "Acked", exact: true }).click();
+  await page.getByLabel("Which alerts to show").selectOption("Acknowledged");
   await expect(alert).toHaveCount(0);
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByLabel("Which alerts to show").selectOption("Open");
   await expect(alert).toContainText("Not acknowledged: HTTP 503");
   await expect(alert.getByText("sent", { exact: true })).toBeVisible();
   await alert.getByRole("button", { name: "Dismiss", exact: true }).click();

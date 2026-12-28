@@ -88,7 +88,7 @@ test.describe("touch", () => {
     serveZones(api, scene);
     await open("/cop");
     await waitForStillMap(page);
-    await showPanel(page, "Birds & calls");
+    await showPanel(page, "Sounds");
     const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
     await heading.scrollIntoViewIfNeeded();
     if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.tap();

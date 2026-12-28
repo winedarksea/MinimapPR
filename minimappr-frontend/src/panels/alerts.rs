@@ -4,7 +4,8 @@ use crate::live_status::open_alerts::open_alert_count_memo;
 use crate::panels::alert_actions::{use_alert_work, AlertActionMenu, StatusChange};
 use crate::panels::alert_audio::AlertAudio;
 pub use crate::panels::alert_filter::AlertFilter;
-use crate::panels::alert_text::{alert_destination, alert_message, rule_outcome_text};
+use crate::panels::alert_focus::FocusAfterHandling;
+use crate::panels::alert_text::{alert_destination_text, alert_message, rule_outcome_text};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{begin_cop_hover_while_moving, end_cop_hover_with_the_row, row_record_memo};
 use crate::panels::row_focus::keep_focus_while_rows_move;
@@ -17,6 +18,7 @@ use crate::workspace::dock_section::{section_status_memo, FeedNotice, Unreadable
 use crate::workspace::section_status::SectionStatus;
 use leptos::prelude::*;
 use std::collections::{HashMap, VecDeque};
+use web_sys::MouseEvent;
 
 const STALE_AFTER_SECONDS: f64 = 60.0;
 const LOST_AFTER_SECONDS: f64 = 300.0;
@@ -85,6 +87,7 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
     let alerts = state.alerts;
     let now_ms = ticking_now_ms();
     let rows = Memo::new(move |_| alerts.with(|alerts| alert_rows(alerts, active_filter.get())));
+    let focus_after_handling = FocusAfterHandling::watching(rows);
     let open_alerts = open_alert_count_memo(&state);
     let missing_rows_text = Memo::new(move |_| {
         active_filter.get().shows_open_alerts().then(|| open_alerts.with(|count| count.missing_rows_text())).flatten()
@@ -117,20 +120,33 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
     view! {
         <div class="tab-pane alerts-triage-pane">
             <div class="alert-triage-toolbar">
+                <label class="alert-filter">
+                    <select
+                        aria-label="Which alerts to show"
+                        prop:value=move || active_filter.get().label()
+                        on:change=move |event| {
+                            let label = event_target_value(&event);
+                            if let Some(filter) = AlertFilter::ALL.into_iter().find(|filter| filter.label() == label) {
+                                active_filter.set(filter);
+                            }
+                        }
+                    >
+                        {AlertFilter::ALL.map(|filter| view! {
+                            <option selected=move || active_filter.get() == filter>{filter.label()}</option>
+                        }).collect_view()}
+                    </select>
+                </label>
                 // The number of open alerts is in the heading of the section.
                 {move || (critical_count() > 0).then(|| view! {
-                    <div class="alert-triage-counters">
-                        <span class="tone-badge danger">{format!("{} open critical or high", critical_count())}</span>
-                    </div>
+                    // Short, so that it stays beside the choice in the narrow dock of a small window.
+                    <span class="tone-badge danger" title="Open alerts of critical or high severity">
+                        {format!(
+                            "{} {}critical or high",
+                            critical_count(),
+                            if active_filter.get() == AlertFilter::Open { "" } else { "open " },
+                        )}
+                    </span>
                 })}
-                <div class="alert-filter-row" role="tablist" aria-label="Alert filters">
-                    <AlertFilterButton filter=AlertFilter::Open active_filter />
-                    <AlertFilterButton filter=AlertFilter::Sent active_filter />
-                    <AlertFilterButton filter=AlertFilter::ActionFailed active_filter />
-                    <AlertFilterButton filter=AlertFilter::Acked active_filter />
-                    <AlertFilterButton filter=AlertFilter::Dismissed active_filter />
-                    <AlertFilterButton filter=AlertFilter::All active_filter />
-                </div>
             </div>
             {move || missing_rows_text.get().map(|text| view! { <p class="list-scope-note" role="note">{text}</p> })}
             // The open alerts have theirs under the heading of the section.
@@ -153,31 +169,11 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
                             rows.get()
                         }
                         key=|(row_key, _)| row_key.clone()
-                        children=move |(row_key, alert)| view! { <AlertCard row_key alert rows now_ms /> }
+                        children=move |(row_key, alert)| view! { <AlertCard row_key alert rows focus_after_handling now_ms /> }
                     />
                 </div>
             </Show>
         </div>
-    }
-}
-
-#[component]
-fn AlertFilterButton(filter: AlertFilter, active_filter: RwSignal<AlertFilter>) -> impl IntoView {
-    view! {
-        <button
-            type="button"
-            class=move || {
-                if active_filter.get() == filter {
-                    "btn-sm active"
-                } else {
-                    "btn-sm"
-                }
-            }
-            aria-selected=move || (active_filter.get() == filter).to_string()
-            on:click=move |_| active_filter.set(filter)
-        >
-            {filter.label()}
-        </button>
     }
 }
 
@@ -188,6 +184,7 @@ fn AlertCard(
     row_key: String,
     alert: Alert,
     rows: Memo<Vec<(String, Alert)>>,
+    focus_after_handling: FocusAfterHandling,
     now_ms: ReadSignal<f64>,
 ) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
@@ -247,16 +244,17 @@ fn AlertCard(
     let is_pending = work.is_status_change_pending(&alert_id);
     let status_change_problem = work.status_change_problem(&alert_id);
     let menu_alert_id = alert_id.clone();
-    let change_status = move |change: StatusChange| {
+    let change_status = move |change: StatusChange, event: MouseEvent| {
         if is_actionable.get_untracked() {
+            focus_after_handling.expect_removal(&alert_id, change, &event);
             work.change_status(&state, &alert_id, change);
         }
     };
     let acknowledge = {
         let change_status = change_status.clone();
-        move |_| change_status(StatusChange::Acknowledge)
+        move |event| change_status(StatusChange::Acknowledge, event)
     };
-    let dismiss = move |_| change_status(StatusChange::Dismiss);
+    let dismiss = move |event| change_status(StatusChange::Dismiss, event);
 
     view! {
         <article
@@ -289,7 +287,7 @@ fn AlertCard(
                         )>
                             {move || age_text(record.with(|alert| alert.triggered_ns), now_ms.get())}
                         </span>
-                        <span class="alert-card-destination">{move || record.with(|alert| alert_destination(alert).to_string())}</span>
+                        <span class="alert-card-destination">{move || record.with(|alert| alert_destination_text(alert).to_string())}</span>
                     </div>
                 </div>
                 <div class="alert-card-badges">
@@ -304,17 +302,23 @@ fn AlertCard(
 
             {move || record.with(alert_card_text)}
 
+            // Before the evidence: what can be done shows without scrolling.
             <div class="alert-card-actions">
                 <button
                     class="btn-sm btn-ack"
-                    disabled=move || !is_actionable.get() || is_pending.get()
+                    data-status-change=StatusChange::Acknowledge.next_status()
+                    disabled=move || !is_actionable.get()
+                    // Not `disabled`, which would take the focus; a second press does nothing.
+                    aria-disabled=move || is_pending.get().then_some("true")
                     on:click=acknowledge
                 >
-                    {move || if is_pending.get() { "Working" } else { "Ack" }}
+                    {move || if is_pending.get() { "Working" } else { "Acknowledge" }}
                 </button>
                 <button
                     class="btn-sm"
-                    disabled=move || !is_actionable.get() || is_pending.get()
+                    data-status-change=StatusChange::Dismiss.next_status()
+                    disabled=move || !is_actionable.get()
+                    aria-disabled=move || is_pending.get().then_some("true")
                     on:click=dismiss
                 >
                     "Dismiss"
@@ -326,14 +330,24 @@ fn AlertCard(
             {move || status_change_problem.get().filter(|_| is_actionable.get()).map(|problem| view! {
                 <div class="alert-card-error" role="alert">{problem}</div>
             })}
+
+            {move || record.with(alert_card_evidence)}
         </article>
     }
 }
 
-/// What the alert says and what it can play. Rebuilt only when the alert changed.
+/// What the alert says. Rebuilt only when the alert changed.
 fn alert_card_text(alert: &Alert) -> impl IntoView + use<> {
     let message = alert_message(alert).unwrap_or_else(|| "No operator detail".to_string());
     let rule_outcome = rule_outcome_text(alert);
+    view! {
+        <p class="alert-card-message">{message}</p>
+        {rule_outcome.map(|outcome| view! { <p class="alert-card-message alert-rule-outcome">{outcome}</p> })}
+    }
+}
+
+/// What raised the alert and what of it can be played.
+fn alert_card_evidence(alert: &Alert) -> impl IntoView + use<> {
     let payload_text = alert
         .payload
         .as_object()
@@ -341,9 +355,6 @@ fn alert_card_text(alert: &Alert) -> impl IntoView + use<> {
         .map(|_| alert.payload.to_string());
 
     view! {
-        <p class="alert-card-message">{message}</p>
-        {rule_outcome.map(|outcome| view! { <p class="alert-card-message alert-rule-outcome">{outcome}</p> })}
-
         <div class="alert-evidence-grid">
             <EvidencePivots detection_id=alert.detection_id.clone() track_id=alert.track_id.clone() />
             <div class="alert-card-id-block">

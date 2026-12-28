@@ -51,7 +51,7 @@ pub fn CountBasisChoice(filters: AnalysisFilters) -> impl IntoView {
             }).collect_view()}
             <span class="count-basis-note">
                 {move || basis_explanation(chosen.get())}
-                " Counts are calls, those with a low ID score included, not individual animals."
+                " Counts are calls, those with a low ID score included, not individual animals or things."
             </span>
         </div>
     }

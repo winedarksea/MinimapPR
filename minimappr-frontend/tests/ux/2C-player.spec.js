@@ -115,6 +115,6 @@ test("alerts say why their clip is unavailable; every sound control has a name",
   await expect(player(page)).toContainText("Playing: coyote");
   await expect.poll(() => sounding(page)).toEqual(["/api/v1/alerts/alert-kept/audio"]);
   const call = await openRow(page, "detection", "call-2");
-  await expect(call.getByRole("link", { name: "Full page" })).toBeVisible();
+  await expect(page.locator(".selected-item").getByRole("link", { name: "Full page" })).toBeVisible();
   await expect(call.getByRole("button", { name: /^Play Song Sparrow/ })).toBeVisible();
 });

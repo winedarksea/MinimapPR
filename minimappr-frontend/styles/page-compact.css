@@ -186,6 +186,15 @@
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-small-size);
 }
+details.list-scope-note > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+details.list-scope-note > summary:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+details.list-scope-note > p { margin: var(--mmp-density-gap-xs) 0 0; }
 /* The open row: one line of actions, the details are in the selected item. */
 .live-row-actions {
   display: flex;
@@ -197,3 +206,6 @@
 }
 .live-row-actions .btn-sm { padding-inline: 5px; }
 .live-row-actions .similar-detections { margin-top: 0; }
+
+/* Tracks change places all the time: a view held to one of them would scroll with it. */
+.track-list { overflow-anchor: none; }

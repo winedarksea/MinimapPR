@@ -192,6 +192,7 @@ from minimappr.core.bit_report import BITReportEvaluator
 from minimappr.core.cluster_registry import ClusterRegistry
 from minimappr.core.effector_rules import effector_action_errors
 from minimappr.core.effectors.registry import EffectorManager
+from minimappr.core.node_contact import is_only_a_camera, node_contact
 from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.server_stopping import SERVER_STOPPING_STATE_KEY, ServerStopping
@@ -1215,19 +1216,30 @@ async def _apply_runtime_health_statuses(
     nodes: list[dict],
     *,
     bit_evaluator: BITReportEvaluator,
+    effector_manager: EffectorManager,
     now_ns: int,
     degraded_after_seconds: float,
     offline_after_seconds: float,
+    camera_poll_interval_seconds: float,
 ) -> None:
+    camera_status_by_node = {status.node_id: status for status in await effector_manager.list_status()}
     for node in nodes:
         node_id = str(node.get("id") or "")
-        last_seen_ns = int(node.get("last_seen_ns") or 0)
+        contact = node_contact(
+            node,
+            camera_status_by_node.get(node_id),
+            camera_poll_interval_seconds=camera_poll_interval_seconds,
+        )
+        if contact.last_seen_ns:
+            node["last_seen_ns"] = contact.last_seen_ns
         heartbeat_health = _heartbeat_health_status(
-            last_seen_ns=last_seen_ns,
+            last_seen_ns=contact.silent_since_ns,
             now_ns=now_ns,
             degraded_after_seconds=degraded_after_seconds,
             offline_after_seconds=offline_after_seconds,
         )
+        # A failed self-test replaces the health from the heartbeats; whether the node may be deleted hangs on those.
+        node["in_contact"] = heartbeat_health != NodeHealthStatus.OFFLINE.value
         node["health_status"] = await bit_evaluator.derive_health_status(
             node_id=node_id,
             heartbeat_health=heartbeat_health,
@@ -2332,9 +2344,11 @@ async def list_nodes(
     await _apply_runtime_health_statuses(
         nodes,
         bit_evaluator=bit_evaluator,
+        effector_manager=state.effector_manager,
         now_ns=now_ns,
         degraded_after_seconds=settings.node_degraded_after_seconds,
         offline_after_seconds=settings.node_offline_after_seconds,
+        camera_poll_interval_seconds=settings.effector_status_poll_interval_seconds,
     )
     for node in nodes:
         if node.get("position_geo") is None and node.get("position_m"):
@@ -2544,9 +2558,11 @@ async def _enriched_node_detail(state, node_id: str) -> dict[str, Any] | None:
     await _apply_runtime_health_statuses(
         [node],
         bit_evaluator=state.bit_evaluator,
+        effector_manager=state.effector_manager,
         now_ns=now_ns,
         degraded_after_seconds=state.settings.node_degraded_after_seconds,
         offline_after_seconds=state.settings.node_offline_after_seconds,
+        camera_poll_interval_seconds=state.settings.effector_status_poll_interval_seconds,
     )
     bit_reports = await state.bit_evaluator.latest_reports_for_node(node_id)
     failure_codes: list[str] = []
@@ -2720,9 +2736,11 @@ async def _runtime_node_health_counts(
     await _apply_runtime_health_statuses(
         nodes,
         bit_evaluator=bit_evaluator,
+        effector_manager=state.effector_manager,
         now_ns=now_ns,
         degraded_after_seconds=settings.node_degraded_after_seconds,
         offline_after_seconds=settings.node_offline_after_seconds,
+        camera_poll_interval_seconds=settings.effector_status_poll_interval_seconds,
     )
     counts = {
         "online_nodes": 0,
@@ -2754,6 +2772,8 @@ async def delete_node(node_id: str, request: Request) -> dict:
     that only confuses operators. The check uses the same effective
     ``last_seen_ns`` (DB row merged with any live sidecar snapshot) as the node
     list, making the backend authoritative even if a client bypasses the UI.
+    A node that is only a camera does not come back by itself: it may be deleted
+    at any time, which stops it and logs out.
     """
     state = _require_state(request)
     settings: Settings = state.settings
@@ -2773,7 +2793,7 @@ async def delete_node(node_id: str, request: Request) -> dict:
     ]
     effective_last_seen_ns = max(last_seen_candidates) if last_seen_candidates else 0
 
-    if effective_last_seen_ns:
+    if effective_last_seen_ns and not (db_node and is_only_a_camera(db_node)):
         health = _heartbeat_health_status(
             last_seen_ns=effective_last_seen_ns,
             now_ns=now_ns,
@@ -4790,9 +4810,11 @@ def _build_hass_state_snapshot_provider(state) -> Callable[[], Awaitable[HassSta
         await _apply_runtime_health_statuses(
             node_rows,
             bit_evaluator=state.bit_evaluator,
+            effector_manager=state.effector_manager,
             now_ns=now_ns,
             degraded_after_seconds=state.settings.node_degraded_after_seconds,
             offline_after_seconds=state.settings.node_offline_after_seconds,
+            camera_poll_interval_seconds=state.settings.effector_status_poll_interval_seconds,
         )
         counts = {"online_nodes": 0, "degraded_nodes": 0, "offline_nodes": 0}
         nodes: list[NodeStateInput] = []

@@ -3,6 +3,7 @@ mod location_legend;
 mod map_point_button;
 
 use crate::layers::{all_layer_defs, LayerDef};
+use crate::node_health::NodeHealth;
 use crate::state::MapLayerVisibility;
 use crate::state::{AppState, MapContextMenuState};
 use bindings::*;
@@ -185,23 +186,17 @@ pub fn MapPanel() -> impl IntoView {
                     </button>
                     {move || legend_open.get().then(|| view! {
                     <section class="map-floating-panel">
-                        <div class="map-floating-title">"Overlay Legend"</div>
+                        <div class="map-floating-title">"Legend"</div>
                         <div class="legend">
                             // Nodes
                             <div class="legend-group">
                                 <div class="legend-group-label">"Nodes"</div>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node"></span>
-                                    "Online"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node degraded"></span>
-                                    "Degraded"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node offline"></span>
-                                    "Offline"
-                                </span>
+                                {NodeHealth::BY_URGENCY.into_iter().rev().map(|health| view! {
+                                    <span class="legend-item">
+                                        <span class=format!("legend-shape-node {}", health.style_class())></span>
+                                        <span class="legend-node-health">{health.text()}</span>
+                                    </span>
+                                }).collect_view()}
                             </div>
                             // Tracks
                             <div class="legend-group">

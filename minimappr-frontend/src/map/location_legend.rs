@@ -15,7 +15,7 @@ const EXPLAINED_EVIDENCE: [(LocationEvidence, &str); 3] = [
 pub fn LocationLegend() -> impl IntoView {
     view! {
         <div class="legend-group location-legend">
-            <div class="legend-group-label">"Birds and calls"</div>
+            <div class="legend-group-label">"Sounds"</div>
             {EXPLAINED_EVIDENCE.map(|(evidence, explanation)| view! {
                 <span class="legend-item">
                     <LocationCue evidence />

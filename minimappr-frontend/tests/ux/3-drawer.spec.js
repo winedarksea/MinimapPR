@@ -12,7 +12,7 @@ test("Back closes the audio drawer and stays on the page", async ({ page, open }
   const drawer = await analyze(page);
   await page.goBack();
   await expect(drawer).toHaveCount(0);
-  await expect(panelButton(page, "Birds & calls")).toHaveAttribute("aria-current", "true");
+  await expect(panelButton(page, "Sounds")).toHaveAttribute("aria-current", "true");
   // Closed by its own button, it leaves nothing behind in the history.
   await analyze(page);
   await drawer.getByRole("button", { name: /close/i }).first().tap();
@@ -43,7 +43,7 @@ for (const viewport of [PHONE, { width: 1440, height: 900 }]) {
     test(`${way} returns the focus to the button that opened the drawer at ${viewport.width} px`, async ({ page, open }) => {
       await page.setViewportSize(viewport);
       await open("/cop");
-      await showPanel(page, "Birds & calls");
+      await showPanel(page, "Sounds");
       const call = row(page, "detection", "call-0");
       await call.locator("summary").first().click();
       const opener = call.getByRole("button", { name: "Open clip" });

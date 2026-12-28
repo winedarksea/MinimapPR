@@ -1,6 +1,7 @@
 pub mod alert_actions;
 pub mod alert_audio;
 mod alert_filter;
+mod alert_focus;
 pub mod alert_text;
 pub mod alerts;
 mod cleanup_state;

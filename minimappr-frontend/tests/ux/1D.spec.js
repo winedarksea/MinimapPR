@@ -437,7 +437,7 @@ test("at 720 × 450 a selected call leaves the open alerts' count in view and th
   const analyze = item.getByRole("button", { name: "Open clip" });
   const alerts = panelButton(page, "Alerts");
   for (const id of ["call-0", "call-3"]) {
-    await showPanel(page, "Birds & calls");
+    await showPanel(page, "Sounds");
     await select(page, "detection", id);
     await expect(analyze).toBeVisible();
     await page.waitForTimeout(300);

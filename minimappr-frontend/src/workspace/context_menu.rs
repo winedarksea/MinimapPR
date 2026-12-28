@@ -118,17 +118,22 @@ pub fn MapContextMenu() -> impl IntoView {
                     </div>
 
                     <div class="map-context-section">
-                        <span class="map-context-label">"Slew camera"</span>
+                        <span class="map-context-label">
+                            {match positioned_ptz_nodes.len() {
+                                0 | 1 => "Aim a camera here".to_string(),
+                                count => format!("Aim a camera here: {count}, nearest first"),
+                            }}
+                        </span>
                         {if positioned_ptz_nodes.is_empty() {
-                            view! { <div class="map-context-empty">"No registered cameras"</div> }.into_any()
+                            view! { <div class="map-context-empty">"No camera has a place on the map"</div> }.into_any()
                         } else {
                             view! {
                                 <div class="map-context-effector-list">
-                                    {positioned_ptz_nodes.into_iter().take(4).map(|node| {
+                                    {positioned_ptz_nodes.into_iter().map(|node| {
                                         let node_id = node.node_id.clone();
                                         let armed = node.ptz_status.as_ref().map(|status| status.armed).unwrap_or(false);
                                         let disabled_reason = if target_m.is_none() {
-                                            Some("Site origin required for lat/lon targeting")
+                                            Some("The site needs an origin before a camera can be aimed at a place")
                                         } else {
                                             None
                                         };
@@ -137,10 +142,10 @@ pub fn MapContextMenu() -> impl IntoView {
                                             <button
                                                 type="button"
                                                 disabled=disabled_reason.is_some()
-                                                title=disabled_reason.unwrap_or("Slew this camera to the map point")
+                                                title=disabled_reason.unwrap_or("Aim this camera at the map point")
                                                 on:click=move |_| {
                                                     let Some(target_m) = target_m else {
-                                                        say_at(point, "Site origin required for lat/lon targeting".to_string());
+                                                        say_at(point, "The site needs an origin before a camera can be aimed at a place".to_string());
                                                         return;
                                                     };
                                                     let node_id = node_id.clone();

@@ -39,7 +39,7 @@ impl CopItemKind {
             Self::Alert => "Alert",
             Self::Node => "Node",
             Self::Zone => "Zone",
-            Self::Bird => "Bird",
+            Self::Bird => "Source",
         }
     }
 

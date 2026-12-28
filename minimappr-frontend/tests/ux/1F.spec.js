@@ -71,7 +71,7 @@ test("ribbon, strip and node pane count every kind of health alike", async ({ pa
   const expected = { Online: "2", Degraded: "1", Offline: "3", "Health unknown": "1" };
   await open("/cop");
   for (const [label, count] of Object.entries(expected)) await expect(valueOf(chip(page, label))).toHaveText(count);
-  await expect(headingButton(page, "Nodes")).toContainText("3 offline · 1 degraded · 1 unknown");
+  await expect(headingButton(page, "Nodes")).toContainText("5 of 7 not online");
   await page.getByRole("link", { name: "Settings" }).click();
   const strip = page.getByLabel("System status");
   for (const [label, count] of Object.entries(expected)) await expect(valueOf(chipIn(strip, label))).toHaveText(count);
@@ -171,7 +171,7 @@ test("one old open alert among newer dismissed ones is counted and listed", asyn
   await expect(headingButton(page, "Alerts")).toContainText("1 open");
   await expect(cards(page)).toHaveCount(1);
   await expect(page.locator("#cop-alert-still-open")).toBeVisible();
-  await page.getByRole("button", { name: "Dismissed", exact: true }).click();
+  await page.getByLabel("Which alerts to show").selectOption("Dismissed");
   await expect(cards(page)).toHaveCount(50);
   await expect(section(page, "Alerts")).toContainText("only the newest 50 are listed");
 });
@@ -179,7 +179,7 @@ test("one old open alert among newer dismissed ones is counted and listed", asyn
 test("the count opens the list with that many rows, also from another page", async ({ page, open }) => {
   await open("/cop");
   await expect(valueOf(chip(page, "Open alerts"))).toHaveText("3");
-  await page.getByRole("button", { name: "Dismissed", exact: true }).click();
+  await page.getByLabel("Which alerts to show").selectOption("Dismissed");
   await headingButton(page, "Alerts").click();
   await expect(headingButton(page, "Alerts")).toHaveAttribute("aria-expanded", "false");
   await chip(page, "Open alerts").click();
@@ -214,7 +214,7 @@ test("handled alerts that failed to load are not reported as none", async ({ pag
   api.override("GET /api/v1/alerts", ({ query }) =>
     query.getAll("status").includes("sent") ? { json: scene.alerts.filter(({ status }) => status === "sent") } : BUSY);
   await open("/cop");
-  await page.getByRole("button", { name: "Acked", exact: true }).click();
+  await page.getByLabel("Which alerts to show").selectOption("Acknowledged");
   await expect(section(page, "Alerts")).toContainText("Could not be loaded (HTTP 503)");
   await expect(section(page, "Alerts").getByText(/^No acknowledged/)).toHaveCount(0);
   await expect(warnings(page)).toContainText("handled alerts (not loaded)");

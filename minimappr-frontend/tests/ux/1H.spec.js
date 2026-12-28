@@ -23,7 +23,7 @@ test("the basis is corrected by default, sent by every page, shown, and carried 
   await open("/analysis");
   const note = page.locator(".count-basis-note");
   await expect(note).toContainText("rejected calls are left out");
-  await expect(note).toContainText("Counts are calls, those with a low ID score included, not individual animals.");
+  await expect(note).toContainText("Counts are calls, those with a low ID score included, not individual animals or things.");
   await expect(page.locator(".daily-cell").first()).toBeVisible();
   expect(last(api.requestsTo(DAILY)).query.get("basis")).toBe("corrected");
 

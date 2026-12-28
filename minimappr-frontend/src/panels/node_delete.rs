@@ -1,8 +1,9 @@
-//! Deleting a stale node: the button, its confirmation and the server's refusal.
+//! Deleting a stale node or a camera: the button, its confirmation and the server's refusal.
 //! Used by the node pane and by the Nodes settings page.
 
 use crate::api::{delete_node, readable_refusal};
-use crate::state::AppState;
+use crate::node_health::NodeHealth;
+use crate::state::{AppState, NodeStatus};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::HashMap;
@@ -62,7 +63,20 @@ impl NodeDeletions {
 static NODE_DELETIONS: LazyLock<ArcRwSignal<NodeDeletions>> =
     LazyLock::new(|| ArcRwSignal::new(NodeDeletions::default()));
 
-/// The server refuses (409) a node that still reports; the reason is shown here.
+/// What to call the node when it is asked for, and what deleting it does.
+fn deletion_question(node: Option<&NodeStatus>, node_id: &str) -> String {
+    let Some(camera) = node.filter(|node| node.is_camera_only()) else {
+        return format!("Delete {node_id} and its records?");
+    };
+    let is_moving = camera.ptz_status.as_ref().is_some_and(|status| {
+        status.state == "slewing" || status.follow.as_ref().is_some_and(|follow| follow.active)
+    });
+    let answers = matches!(NodeHealth::of(camera), NodeHealth::Online | NodeHealth::Degraded);
+    let what_happens = if is_moving || answers { "Stop and remove" } else { "Delete" };
+    format!("{what_happens} the camera {node_id} and its records?")
+}
+
+/// The server refuses (409) a node whose sensors still report; the reason is shown here.
 #[component]
 pub fn NodeDeleteControl(node_id: String, button_text: &'static str) -> impl IntoView {
     let nodes = use_context::<AppState>().expect("AppState").nodes;
@@ -72,6 +86,11 @@ pub fn NodeDeleteControl(node_id: String, button_text: &'static str) -> impl Int
         node_id.with_value(|id| deletions.with(|all| all.of(id)))
     });
     let step = Memo::new(move |_| deletion.with(|deletion| deletion.step));
+    let record = Memo::new(move |_| {
+        nodes.with(|nodes| node_id.with_value(|id| nodes.iter().find(|node| node.node_id == *id).cloned()))
+    });
+    let is_camera = Memo::new(move |_| record.with(|node| node.as_ref().is_some_and(NodeStatus::is_camera_only)));
+    let button_text = move || if is_camera.get() { "Delete camera" } else { button_text };
 
     let ask = move |_| node_id.with_value(|id| NODE_DELETIONS.update(|all| all.ask(id)));
     let cancel = move |_| node_id.with_value(|id| NODE_DELETIONS.update(|all| all.forget(id)));
@@ -100,7 +119,7 @@ pub fn NodeDeleteControl(node_id: String, button_text: &'static str) -> impl Int
                 view! {
                     <button
                         class="btn-sm btn-sm--danger"
-                        aria-label=format!("{button_text} {}", node_id.get_value())
+                        aria-label=move || format!("{} {}", button_text(), node_id.get_value())
                         on:click=ask
                     >{button_text}</button>
                 }.into_any()
@@ -108,7 +127,7 @@ pub fn NodeDeleteControl(node_id: String, button_text: &'static str) -> impl Int
                 let is_deleting = move || step.get() == DeletionStep::Deleting;
                 view! {
                     <div class="row-actions" role="group" aria-label=format!("Delete {}?", node_id.get_value())>
-                        <span>{format!("Delete {} and its records?", node_id.get_value())}</span>
+                        <span>{move || record.with(|node| node_id.with_value(|id| deletion_question(node.as_ref(), id)))}</span>
                         <button class="btn-sm btn-sm--danger" disabled=is_deleting on:click=confirm>
                             {move || if is_deleting() { "Deleting…" } else { "Confirm delete" }}
                         </button>
@@ -134,6 +153,21 @@ mod tests {
         assert_eq!(deletions.of("creek"), NodeDeletion::default());
         assert!(deletions.confirm("ridge"));
         assert!(!deletions.confirm("ridge"), "a second click must not send again");
+    }
+
+    #[test]
+    fn the_question_says_that_a_camera_in_use_is_stopped() {
+        let question = |health: &str, capabilities: &[&str], state: &str| {
+            let node = serde_json::json!({
+                "id": "a", "health_status": health, "capabilities": capabilities, "ptz_status": {"state": state},
+            });
+            deletion_question(Some(&serde_json::from_value(node).unwrap()), "a")
+        };
+        assert_eq!(question("online", &["ptz_camera"], "idle"), "Stop and remove the camera a and its records?");
+        assert_eq!(question("offline", &["ptz_camera"], "slewing"), "Stop and remove the camera a and its records?");
+        assert_eq!(question("offline", &["ptz_camera"], "offline"), "Delete the camera a and its records?");
+        assert_eq!(question("offline", &["ptz_camera", "audio"], "idle"), "Delete a and its records?");
+        assert_eq!(deletion_question(None, "a"), "Delete a and its records?");
     }
 
     #[test]
