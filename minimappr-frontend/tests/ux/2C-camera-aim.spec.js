@@ -255,3 +255,85 @@ test("a strip of many cameras leaves the camera buttons of a map menu in reach",
   await last.click({ trial: true });
   await expect(strip(page).getByRole("button", { name: "Stop all 7 cameras" })).toBeInViewport({ ratio: 1 });
 });
+
+test("an aim above the safe top is told and over, because the camera rests", async ({ page, open, api, scene, map }) => {
+  const camera = serveCamera(api, scene);
+  await open("/cop");
+  await openMenuAt(page, map, 0.4, 0.35);
+  await aimHere(page).click();
+  await camera.answer({ status: 409, json: { status: "FAILED", failure_class: "target_above_safe_top" } });
+  await expect(menu(page)).toContainText("It went as far up as it can.");
+  await expect(strip(page)).toHaveCount(0);
+});
+
+test("Stop of a camera that was removed says so once and is not repeated", async ({ page, open, api, scene, map }) => {
+  const camera = serveCamera(api, scene);
+  await open("/cop");
+  await openMenuAt(page, map, 0.4, 0.35);
+  await aimHere(page).click();
+  await camera.answer(PROXY_FAULT);
+  await expect(strip(page)).toContainText("Outcome unknown, it may still turn");
+  api.override(STOP, { status: 409, json: { status: "FAILED", failure_class: "not_found" } });
+  await stopButton(page).click();
+  await expect(strip(page)).toContainText("The camera is no longer there.");
+  await expect(strip(page)).not.toContainText("Stop not confirmed");
+  await expect(strip(page)).toHaveCount(0);
+  await page.waitForTimeout(3_000);
+  expect(api.requestsTo(STOP)).toHaveLength(1);
+});
+
+test("Stop all includes a camera that something else moves, as its refusal says", async ({ page, open, api, scene, map }) => {
+  const camera = serveCamera(api, scene);
+  addFollowingCameras(scene, ["cam-2", "cam-3", "cam-4", "cam-5"]); // With five lines "Stop all" shows.
+  await open("/cop");
+  for (const failureClass of ["held_by_calibration", "held_by_follow", "held_by_manual"]) {
+    await openMenuAt(page, map, 0.4, 0.35);
+    await aimHere(page).click();
+    await expect(strip(page)).toContainText("Running: Aim at map point");
+    await menu(page).getByRole("button", { name: "Close context menu" }).click();
+    await camera.answer({ status: 409, json: { status: "REJECTED", failure_class: failureClass } });
+    await expect(strip(page)).toContainText("Not done: Aim at map point");
+    // Longer than the line of the ended request stays.
+    await page.waitForTimeout(2_500);
+    await expect(strip(page), failureClass).toContainText("Not done: Aim at map point");
+    await expect(strip(page).getByRole("button", { name: "Stop all 5 cameras" }), failureClass).toBeVisible();
+  }
+  await strip(page).getByRole("button", { name: "Stop all 5 cameras" }).click();
+  await expect.poll(() => new Set(api.requestsTo(STOP).map(({ params }) => params.id))).toEqual(new Set(["cam-1", "cam-2", "cam-3", "cam-4", "cam-5"]));
+});
+
+for (const [width, height] of [[1280, 720], [1024, 768], [1440, 900]]) {
+  for (const count of [4, 8]) {
+    test(`the menu of a map point keeps clear of ${count} moving cameras at ${width}x${height}`, async ({ page, open, api, scene, map }) => {
+      await page.setViewportSize({ width, height });
+      serveCamera(api, scene);
+      // Long names wrap, which makes the lines high.
+      addFollowingCameras(scene, Array.from({ length: count }, (_, index) => `camera-at-the-far-end-of-the-old-orchard-by-the-creek-${index + 1}`));
+      await open("/cop");
+      await expect(strip(page)).toBeVisible();
+      for (const y of [0.35, 0.5]) {
+        await openMenuAt(page, map, 0.45, y);
+        const buttons = menu(page).locator(".map-context-effector-list button");
+        await expect(buttons).toHaveCount(4);
+        for (const button of [...await buttons.all(), menu(page).getByRole("button", { name: "Close context menu" })]) {
+          await button.click({ trial: true, timeout: 5_000 });
+        }
+        await menu(page).getByRole("button", { name: "Close context menu" }).click();
+      }
+    });
+  }
+}
+
+test("an open menu makes room when the strip appears", async ({ page, open, api, scene, map }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  serveCamera(api, scene);
+  await open("/cop");
+  await openMenuAt(page, map, 0.45, 0.6);
+  await aimHere(page).click();
+  await expect(strip(page)).toBeVisible();
+  const gap = async () => {
+    const [menuBox, stripBox] = [await menu(page).boundingBox(), await strip(page).boundingBox()];
+    return stripBox.y - (menuBox.y + menuBox.height);
+  };
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+});

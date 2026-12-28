@@ -225,18 +225,22 @@ def test_the_rest_of_a_file_with_an_unknown_key_counts(settings) -> None:
     owls_stay_a_week = {"id": "o", "match": {"label": "owl"}, "actions": {"snippet_max_age_seconds": 7 * SECONDS_PER_DAY}}
     rest = {"owner": "me", "rules": [speech_goes, owls_stay_a_week]}
     assert snippet_age(rest, "owl") == 7 * SECONDS_PER_DAY
-    assert snippet_age(rest, "speech") == snippet_age({"rules": [{**speech_goes, "why": "private"}]}, "speech") == 0
-    # What was meant to be kept is unknown, so "keep nothing" does not count for it.
+    # What was meant to be kept is unknown, so no "keep nothing" of the file counts, whatever is misspelled.
+    assert snippet_age({"rules": [speech_goes]}, "speech") == 0
+    assert snippet_age(rest, "speech") is None
+    coyotes = {"id": "k", "match": {"label": "coyote"}, "actions": KEEP}
     for misread in (
-        {"id": "k", "match": {"label": "coyote"}, "actions": {"keep_snippet": True}},
-        {"id": "k", "match": {"label": "coyote"}, "action": KEEP},
-        {"id": "k", "match": {"label": "coyote"}, "actions": KEEP, "priorty": 10},
-        {"id": "k", "match": {"lable": "coyote"}, "actions": KEEP},
+        {"rules": [{**coyotes, "actions": {"keep_snippet": True}}, all_go]},
+        {"rules": [{"id": "k", "match": {"label": "coyote"}, "action": KEEP}, all_go]},
+        {"rules": [{**coyotes, "match": {"lable": "coyote"}}, all_go]},
+        {"rules": [coyotes, {**all_go, "match": {}, "priorty": -5}]},
+        {"rules": [{**speech_goes, "match": {"lable": "speech"}}]},
+        {"rules": [all_go], "keep_label": {"coyote": KEEP}},
+        {"rules": [all_go], "rule": [coyotes]},
+        {"rules": [all_go], "default": {"snippet_max_age_seconds": 5}},
+        {"defaults": {"snippet_max_age_seconds": 0}, "keep_lables": {"coyote": KEEP}},
     ):
-        assert snippet_age({"rules": [misread, all_go]}) is None, misread
-    assert snippet_age({"rules": [{**speech_goes, "match": {"lable": "speech"}}]}) is None
-    assert snippet_age({"rules": [{**speech_goes, "match": {"label": "speech", "from": "x"}}]}) != 0
-    assert snippet_age({"defaults": {"snippet_max_age_seconds": 0}, "keep_lables": {"coyote": KEEP}}) is None
+        assert snippet_age(misread) is None, misread
 
 
 def test_a_statement_made_twice_is_named(tmp_path: Path) -> None:
