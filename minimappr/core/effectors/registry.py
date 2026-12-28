@@ -388,21 +388,32 @@ class EffectorManager(
         self._poll_task = asyncio.create_task(self._poll_loop(), name="ptz-status-poll")
 
     async def _poll_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self._config.status_poll_interval_seconds)
-            await self._poll_once()
+        polls: list[tuple[PtzRuntime, asyncio.Task[None]]] = []
+        try:
+            while True:
+                await asyncio.sleep(self._config.status_poll_interval_seconds)
+                # Not all together: a camera that does not answer would hold up the next poll of the others.
+                polls = [(runtime, poll) for runtime, poll in polls if not poll.done()]
+                for runtime in list(self._runtimes.values()):
+                    if any(polled is runtime for polled, _ in polls):
+                        continue
+                    name = f"ptz-status-poll-{runtime.spec.id}"
+                    polls.append((runtime, asyncio.create_task(self._poll_and_report(runtime), name=name)))
+        finally:
+            for _, poll in polls:
+                poll.cancel()
+            await asyncio.gather(*(poll for _, poll in polls), return_exceptions=True)
 
     async def _poll_once(self) -> None:
-        async with self._lock:
-            runtimes = list(self._runtimes.values())
-        # Together, so a hung camera delays only its own status.
-        outcomes = await asyncio.gather(*(self._poll_runtime(runtime) for runtime in runtimes), return_exceptions=True)
-        for runtime, outcome in zip(runtimes, outcomes):
-            # One bad driver must never kill the status loop.
-            if isinstance(outcome, Exception):
-                logger.warning(
-                    "ptz node %s status poll failed: %s", runtime.spec.id, describe_camera_error(runtime, outcome)
-                )
+        """One poll of every camera, until each answered or ran out of time."""
+        await asyncio.gather(*(self._poll_and_report(runtime) for runtime in list(self._runtimes.values())))
+
+    async def _poll_and_report(self, runtime: PtzRuntime) -> None:
+        try:
+            await self._poll_runtime(runtime)
+        except Exception as exc:
+            # One bad driver must never end the polls.
+            logger.warning("ptz node %s status poll failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
 
     async def _poll_runtime(self, runtime: PtzRuntime) -> None:
         if runtime.driver is not None:
