@@ -3,7 +3,7 @@ const { expect } = require("@playwright/test");
 const { panelButton } = require("./live-map-panels");
 const { secondsAgoNs } = require("./scene");
 
-const PANELS = ["Map", "Birds & calls", "Alerts", "Nodes"];
+const PANELS = ["Map", "Sounds", "Alerts", "Nodes"];
 const LEAST_TARGET_PX = 44;
 const BUSY = { status: 503, json: { detail: "database busy" } };
 const PHONE = { width: 390, height: 844 };
@@ -73,7 +73,7 @@ const stopOf = (page, camera) =>
 
 /** Selects a call and plays its clip. */
 async function startPlayer(page) {
-  await show(page, "Birds & calls");
+  await show(page, "Sounds");
   const call = row(page, "detection", "call-0");
   await call.locator("summary").first().tap();
   const play = call.getByTitle("Play detection audio");
@@ -82,7 +82,18 @@ async function startPlayer(page) {
   await expect(stopOf(page)).toBeVisible();
 }
 
+/** Opens a call in the audio drawer. */
+async function analyze(page) {
+  await show(page, "Sounds");
+  const call = row(page, "detection", "call-0");
+  if ((await call.getAttribute("open")) === null) await call.locator("summary").first().tap();
+  await call.getByRole("button", { name: "Open clip" }).tap();
+  const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
 module.exports = {
-  BUSY, ON_ITS_SIDE, PANELS, PHONE, SMALL_PHONE, WITH_KEYBOARD, expectReachable, followingCameras, holdClips, isUncovered,
+  BUSY, ON_ITS_SIDE, PANELS, PHONE, SMALL_PHONE, WITH_KEYBOARD, analyze, expectReachable, followingCameras, holdClips, isUncovered,
   row, selectedItem, serveFollowingCameras, show, smallTargets, startPlayer, stopOf, strips,
 };

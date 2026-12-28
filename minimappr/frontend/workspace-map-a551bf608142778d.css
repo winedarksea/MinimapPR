@@ -1,0 +1,329 @@
+/* ═══ COP workspace — map canvas with operational docks ═════════ */
+.cop-workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--md-sys-color-surface-dim);
+}
+
+/* Markers have z-indexes of their own; without this they cover the docks and panels. */
+.cop-workspace .maplibregl-map { isolation: isolate; }
+
+.cop-workspace-map,
+.cop-workspace .map-column,
+.cop-workspace .leaflet-container-wrap {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+.cop-workspace .map-column > .panel-header {
+  display: none;
+}
+
+.cop-workspace .map-overlay-bottom-left {
+  left: var(--mmp-density-gap-lg);
+  bottom: var(--mmp-density-gap-lg);
+}
+
+/* Nothing may cover the zoom buttons and the notice of the map's source: the buttons lie below
+   the left dock, beside those for the layers, and the notice below the center. */
+@media (min-width: 1024px), (min-width: 820px) and (min-height: 500.02px), (min-width: 820px) and (pointer: fine) {
+  .cop-workspace .maplibregl-ctrl-bottom-right {
+    left: 8.5rem;
+    right: auto;
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    display: flex;
+    margin: 0 0 var(--mmp-density-gap-lg);
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-right button + button {
+    border-top: 0;
+    border-left: 1px solid var(--mmp-glass-border);
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-left {
+    left: calc(var(--left-dock-width) + 2 * var(--mmp-density-gap-md));
+  }
+  .cop-workspace .maplibregl-ctrl-bottom-left .maplibregl-ctrl { margin: 0 0 2px; }
+  /* An open panel lies above its buttons, not over what is beside them. */
+  .map-overlay-stack > .map-floating-panel,
+  .workspace-map-controls-anchor > .workspace-map-controls { order: -1; }
+}
+
+.workspace-status-ribbon {
+  position: absolute;
+  z-index: var(--mmp-z-toolbar);
+  top: var(--mmp-density-gap-md);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  padding: 4px;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--mmp-glass-bg);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--md-sys-elevation-2);
+  pointer-events: auto;
+}
+
+.workspace-map-controls-anchor {
+  position: relative;
+  z-index: var(--mmp-z-toolbar);
+  display: grid;
+  gap: var(--mmp-density-gap-sm);
+  pointer-events: none;
+}
+
+.map-toolbar-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: var(--md-sys-shape-corner-full);
+  color: var(--md-sys-color-on-surface);
+  background: var(--mmp-glass-bg);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 700;
+  pointer-events: auto;
+}
+
+.map-toolbar-toggle[aria-expanded="true"] {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+
+.map-toolbar-toggle .material-symbols-rounded {
+  font-size: 18px;
+}
+
+.workspace-map-controls {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 15rem;
+  max-width: 20rem;
+  padding: 0.6rem;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: 6px;
+  background: var(--mmp-glass-bg);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--md-sys-elevation-2);
+  pointer-events: auto;
+}
+
+.cop-workspace .map-floating-panel {
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 0.65rem;
+  border-radius: 6px;
+}
+
+.cop-workspace .map-floating-title {
+  margin-bottom: 0.5rem;
+  letter-spacing: 0.1em;
+}
+
+.map-control-row,
+.map-control-segments,
+.map-control-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.map-control-row {
+  justify-content: space-between;
+}
+
+.map-control-toggle {
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 700;
+}
+
+.map-control-segments .btn-sm {
+  min-height: 24px;
+  padding: 0.15rem 0.45rem;
+}
+
+.map-control-error {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.map-context-menu {
+  position: absolute;
+  z-index: var(--mmp-z-context-menu);
+  width: min(300px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.65rem;
+  border: 1px solid var(--mmp-glass-border);
+  border-radius: 6px;
+  background: var(--mmp-glass-bg);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--md-sys-elevation-3);
+  transform: translate(8px, 8px);
+  pointer-events: auto;
+}
+
+.map-context-menu code {
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--md-sys-typescale-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+
+.map-control-layer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.55rem;
+}
+
+.map-control-toggle-compact {
+  min-height: 26px;
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+
+.map-context-menu-head,
+.map-context-actions,
+.map-context-effector-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.map-context-menu-head {
+  justify-content: space-between;
+}
+
+.map-context-close {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--md-sys-color-on-surface-variant);
+  background: transparent;
+}
+
+.map-context-close:hover {
+  border-color: var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.map-context-actions {
+  flex-wrap: wrap;
+}
+
+.map-context-actions button,
+.map-context-effector-list button {
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 6px;
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface-container-high);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 800;
+}
+
+.map-context-actions button {
+  min-height: 30px;
+  padding: 0.35rem 0.55rem;
+}
+
+.map-context-section {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.map-context-label {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.map-context-effector-list {
+  display: grid;
+  gap: 0.35rem;
+  /* Every camera is listed. Room for four, so that the menu stays clear of the Stop buttons below;
+     the label above says how many there are. */
+  max-height: 9.3rem;
+  overflow-y: auto;
+}
+
+.map-context-effector-list button {
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 0.4rem 0.55rem;
+  text-align: left;
+}
+
+.map-context-actions button:disabled,
+.map-context-effector-list button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.map-context-effector-list small,
+.map-context-empty,
+.map-context-status {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+
+/* ═══ Warnings on the live map, below the ribbon ════════════════ */
+.map-warnings {
+  display: grid;
+  gap: var(--mmp-density-gap-xs);
+  width: min(640px, 100%);
+  pointer-events: none;
+}
+
+.map-warnings:empty { display: none; }
+
+.map-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mmp-density-gap-sm);
+  padding: var(--mmp-density-gap-sm) var(--mmp-density-pad-panel);
+  border: 1px solid var(--mmp-sys-color-warn);
+  border-radius: var(--md-sys-shape-corner-sm);
+  background: var(--mmp-sys-color-warn-container);
+  color: var(--mmp-sys-color-on-warn-container);
+  box-shadow: var(--md-sys-elevation-2);
+  font-size: var(--md-sys-typescale-label-large-size);
+  line-height: 1.35;
+  pointer-events: auto;
+}
+
+.map-warning.danger {
+  border-color: var(--mmp-sys-color-danger);
+  background: var(--mmp-sys-color-danger-container);
+  color: var(--mmp-sys-color-on-danger-container);
+}
+
+.map-warning-icon {
+  flex: none;
+  font-size: 20px;
+}
+
+.map-warning-text {
+  display: grid;
+  min-width: 0;
+}
+
+.map-warning-detail {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  overflow-wrap: anywhere;
+}

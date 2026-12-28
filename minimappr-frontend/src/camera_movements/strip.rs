@@ -1,6 +1,6 @@
 //! One line per camera that turns, or may turn, with its Stop.
 
-use super::board::StopState;
+use super::board::CameraLine;
 use super::follow::show_running_follows;
 use super::known_cameras::missing_list_reason;
 use super::stopping::use_camera_movements;
@@ -27,11 +27,12 @@ pub fn CameraStrip() -> impl IntoView {
     let lines = movements.lines(Memo::new(move |_| missing_list.with(Option::is_some)));
     let line_count = Memo::new(move |_| lines.with(Vec::len));
     let stop_all = Callback::new(move |()| {
-        for line in lines.get_untracked() {
+        for line in lines.get_untracked().iter().filter(|line| !line.has_only_a_refusal()) {
             movements.stop_with_all(&line.camera_id, &line.camera_name);
         }
     });
-    let has_stop_all = Memo::new(move |_| line_count.get() > 1);
+    let stoppable_count = Memo::new(move |_| lines.with(|lines| lines.iter().filter(|line| !line.has_only_a_refusal()).count()));
+    let has_stop_all = Memo::new(move |_| stoppable_count.get() > 1);
     view! {
         <Show when=move || missing_list.with(Option::is_some) || lines.with(|lines| !lines.is_empty())>
             <section
@@ -46,7 +47,7 @@ pub fn CameraStrip() -> impl IntoView {
                         <StopButton
                             on_press=stop_all
                             title="Stop all cameras now"
-                            text=Signal::derive(move || format!("Stop all {} cameras", line_count.get()))
+                            text=Signal::derive(move || format!("Stop all {} cameras", stoppable_count.get()))
                         />
                     </div>
                 </Show>
@@ -58,7 +59,7 @@ pub fn CameraStrip() -> impl IntoView {
                         // Only the texts change below, so that Stop keeps the focus.
                         children=move |line| {
                             let camera_id = line.camera_id.clone();
-                            let current = Memo::new(move |previous: Option<&super::board::CameraLine>| {
+                            let current = Memo::new(move |previous: Option<&CameraLine>| {
                                 lines
                                     .with(|lines| lines.iter().find(|shown| shown.camera_id == camera_id).cloned())
                                     .or_else(|| previous.cloned())
@@ -73,6 +74,9 @@ pub fn CameraStrip() -> impl IntoView {
                                         {move || current.with(|line| line.movement_texts.clone()).into_iter().map(|text| view! {
                                             <span>{text}</span>
                                         }).collect_view()}
+                                        {move || current.with(|line| line.refusal.clone()).map(|refusal| view! {
+                                            <span class="camera-strip-stop-state">{refusal.text}</span>
+                                        })}
                                         {move || current.with(|line| line.stop.clone()).map(|stop| view! {
                                             <span class="camera-strip-stop-state">{stop.text()}</span>
                                         })}
@@ -80,7 +84,7 @@ pub fn CameraStrip() -> impl IntoView {
                                     <StopCameraButton camera_id text=format!("Stop {camera_name}") camera_name />
                                     // Where only the button shows. Screen readers have the whole text above.
                                     <span class="camera-strip-short-state" aria-hidden="true">
-                                        {move || current.with(|line| line.stop.as_ref().map(StopState::short_text))}
+                                        {move || current.with(CameraLine::short_text)}
                                     </span>
                                 </div>
                             }

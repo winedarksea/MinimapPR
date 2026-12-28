@@ -1,4 +1,5 @@
 pub mod context_menu;
+mod menu_place;
 pub mod dock;
 pub mod dock_section;
 mod dock_widths;

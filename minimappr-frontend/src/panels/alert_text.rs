@@ -9,8 +9,19 @@ use serde_json::Value;
 /// Alerts of the live map page itself carry no destination.
 const DEFAULT_ALERT_DESTINATION: &str = "cop";
 
-pub fn alert_destination(alert: &Alert) -> &str {
+fn alert_destination(alert: &Alert) -> &str {
     alert.destination.as_deref().unwrap_or(DEFAULT_ALERT_DESTINATION)
+}
+
+/// The names of the rule editor's destinations, short.
+pub fn alert_destination_text(alert: &Alert) -> &str {
+    match alert_destination(alert) {
+        "cop" => "Alerts list",
+        "log" => "Server log",
+        "effector" => "Camera",
+        "hass" | "home_assistant" => "Home Assistant",
+        other => other,
+    }
 }
 
 fn payload_text<'a>(alert: &'a Alert, key: &str) -> Option<&'a str> {

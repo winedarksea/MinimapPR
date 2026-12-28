@@ -43,6 +43,7 @@ class RelaySessionEntryTest {
     private val sessionConfiguration = FieldSessionConfiguration()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val joinTimeoutMilliseconds = 30_000L
+    private val unansweredJoinTimeoutMilliseconds = 3_000L
 
     @AfterTest
     fun tearDown() {
@@ -89,6 +90,25 @@ class RelaySessionEntryTest {
         assertIs<SessionEntryFailure.Unexpected>(badUrl.failure)
     }
 
+    /** What the web page does: it takes the code and gives the key, and then cannot read a word of what this phone says. */
+    @Test
+    fun aHostThatTakesTheCodeButNeverAdmitsThisPhoneEndsTheJoin() = runBlocking<Unit> {
+        harness.openHost()
+        val opened = opener().open(relayLaunch(SessionLaunchRole.JOIN, harness.currentJoinCode()))
+        val controller = FieldSessionController(
+            opened.identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES).copy(transport = FfiFieldSessionTransport.CLOUD_RELAY),
+            defaultFieldMeshTuning(), sessionConfiguration, opened.transport, playback = null, monotonicNanoTime = System::nanoTime,
+        )
+        controller.start(scope)
+        try {
+            val failure = assertFailsWith<SessionEntryFailedException> { requireAdmissionByRelayHost(controller.status, unansweredJoinTimeoutMilliseconds) }
+            assertEquals(SessionEntryFailure.RelayHostGaveNoAnswer, failure.failure)
+            assertTrue("web page" in failure.failure.userFacingExplanation)
+        } finally {
+            controller.close()
+        }
+    }
+
     @Test
     fun hostAndJoinerControllersRunSealedOverTheRelay() = runBlocking<Unit> {
         val chainJson = defaultFieldPhoneClassifierChainJson()
@@ -109,7 +129,7 @@ class RelaySessionEntryTest {
         )
         joinerController.start(scope)
         try {
-            awaitCondition("joiner joins over the relay", joinTimeoutMilliseconds) { joinerController.device.syncStatus().joined }
+            requireAdmissionByRelayHost(joinerController.status, sessionConfiguration.relayHostAdmissionTimeoutMilliseconds)
             awaitCondition("joiner adopts the host's session settings", joinTimeoutMilliseconds) {
                 joinerController.device.sessionSettings() != null
             }

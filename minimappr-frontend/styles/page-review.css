@@ -94,6 +94,11 @@
   background: var(--md-sys-color-surface-container);
 }
 
+/* A field that takes the focus is scrolled above them, not behind. Phones have their own rule. */
+@media (min-width: 820px) {
+  .review-call .detection-review-grid :is(input, select, textarea) { scroll-margin-bottom: 96px; }
+}
+
 .decision-key {
   margin-left: 6px;
   padding: 0 4px;
@@ -120,6 +125,5 @@
   .review-call .audio-layout > * { grid-column: 1; grid-row: auto; }
   .review-call .detection-review-card { order: 1; }
   .review-call .audio-meta:not(.detection-review-card) { order: 2; }
-  /* Kept at the lower edge, it grows upwards: the message above, or the buttons would move. */
-  .review-call .detection-review-decision { bottom: 0; flex-direction: column-reverse; }
+  .review-call .detection-review-decision { bottom: 0; }
 }

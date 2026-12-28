@@ -11,10 +11,10 @@ pub use timing_text::time_quality_label_and_color;
 use super::node_delete::NodeDeleteControl;
 use crate::audio::shared_player::{use_shared_player, SharedPlayer};
 use crate::components::encoded_link::EncodedLink;
+use crate::node_health::NodeHealth;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::row_record_memo;
 use crate::state::{AppState, NodeStatus};
-use crate::ui::health_chip_class;
 use crate::url_encoding::encode_uri_component_pure;
 use facts::{channel_count, node_card_facts, node_details_view};
 use leptos::prelude::*;
@@ -89,7 +89,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
             nodes.with(|nodes| nodes.iter().find(|node| node.node_id == node_id).cloned())
         })
     };
-    let health = Memo::new(move |_| record.with(|node| node.health.clone()));
+    let health = Memo::new(move |_| record.with(NodeHealth::of));
     let channels = Memo::new(move |_| record.with(channel_count));
     let sparkline = Memo::new(move |_| record.with(|node| sparkline_path(node.rms_history.as_deref().unwrap_or_default())));
     let capabilities = Memo::new(move |_| record.with(|node| node.capabilities.clone().unwrap_or_default()));
@@ -117,7 +117,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
         <div class="node-card">
             <div class="node-card-header">
                 <span class="node-id">{node_id.clone()}</span>
-                <span class=move || health_chip_class(&health.get())>{move || health.get()}</span>
+                <span class=move || health.get().chip_class()>{move || health.get().text()}</span>
                 {move || record.with(audio_status_label).map(|label| view! {
                     <span class="node-audio-status-label muted">{label}</span>
                 })}
@@ -172,7 +172,7 @@ fn NodeCard(node: NodeStatus, open_details: NodesWithOpenDetails) -> impl IntoVi
             </details>
             // Only for an offline node: an active one would come back with the next poll,
             // and the server refuses to delete it.
-            {move || (health.get() == "offline").then(|| view! {
+            {move || (health.get() == NodeHealth::Offline).then(|| view! {
                 <NodeDeleteControl node_id=delete_id.clone() button_text="Delete stale node" />
             })}
         </div>

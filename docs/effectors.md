@@ -55,13 +55,52 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
 | Tilt | 25 to 460; "up" counts up |
 | Shortest pulse | usually 2 to 5 counts |
 | Pan speed 1, 6, 20, 32, 48, 64 | 13, 49, 175, 306, 501, 704 counts/s |
-| Tilt speed 1, 6, 20, 32, 64 | 13, 30, 87, 138, 266 counts/s |
+| Tilt speed 1, 2, 6, 10, 20, 32, 64 | 13, 18.5, 30, 49.5, 87, 138, 266 counts/s; speeds 2 and 10 from holds of 2 to 6.7 s |
 | Start | the motor turns about 0.4 s after the request, when it is answered |
 | Halt after a Stop | later the faster it turned: 0.1 s at pan speed 6, 0.4 s at 32, 0.6 s at 64 |
 | Diagonal moves | work (`RightUp`, `LeftDown`); aiming does not use them |
 
-- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
-  turn. Targets end at 440, fast upward moves stop short, and a held "up" ends early.
+- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a turn.
+- **One limit for every upward move**: a button, a click, an aim, a rule's cue, Follow, a calibration. The driver
+  reckons with the highest tilt that is possible by now and orders the Stop so early that the camera rests at
+  **450 or below, even when all the longest times come together** (`UpwardReachConfig`):
+
+  | | slow (2) | normal (10) | fast (24) |
+  |---|---|---|---|
+  | No move starts above | 408 | 339 | 217 |
+  | Stop ordered at the latest at | 419 | 367 | 277 |
+  | Rests at the very highest | 450 | 450 | 450 |
+
+  The way from the order to rest is 1.45 s at 1.15 times the measured speed: 0.1 s until the height is checked
+  (every 0.05 s, plus a busy server), 1.15 s until the Stop is answered (356 Stops: median 0.33, longest 1.11 s) and
+  0.2 s of turning on after that (longest seen 0.16 s). The bound holds as long as each of these is true, the motor
+  is no more than 15 % faster than the table (fastest seen: 3 % at normal), it begins to turn at most 0.5 s before
+  the start is answered (seen: 0.1 s), and the height it reckons with is right (next point). It ends below that
+  nearly always: a usual Stop takes 0.4 to 0.6 s to rest.
+  Above the start limit the answer is `near_the_top`; a slower speed goes higher.
+- **An earlier version named 387 for normal speed, and the camera came to rest at 391.** 387 was where the Stop is
+  ordered, not where the camera rests: the 0.42 s to the answer and the turning on, about 24 counts, were left
+  out. That version allowed 1.0 s for them and would have rested at up to 449, 466 and 494 at the three speeds in
+  the worst case, so normal and fast could have flipped the camera.
+- **The highest possible tilt** is the last told one plus all upward travel that it may not show yet: since as long
+  ago as the positions lag, which each first move after a rest of 5 s shows anew (until then 5 s), and since the
+  told tilt last changed, unless it can already be the place where that move ended. Pan moves change nothing in it, and a move down lowers it only when a position shows
+  that. After two accepted upward moves without any change in it the position counts as unknown.
+- **Moving up by a button** reads the position first. If none comes within 1.5 s, the camera is not moved and the
+  answer is `position_unknown`. A late answer alone ends no hold. A position older than 2.5 s, or one that lags
+  more than about 1 s behind the ordered move, does.
+- **Aims reach tilt 420** (81 degrees up). For a higher target the camera goes to between 410 and about 425 (450 in the worst case, like every move) and the
+  answer is `target_above_safe_top`, not `COMPLETED`; Follow ends with it. Above about 220 an aim goes up in slower
+  steps: in the simulation 100 to 400 takes 8.5 s instead of 4.7, 330 to 400 4.8 s instead of 2.6, and arrives as precisely.
+- **What can still flip it**: a Stop that the camera obeys much later than measured (the slowest took 1.1 s), or that
+  gets lost, while it moves up near the limit: in the simulation 2 s more at fast speed, 3 s at the others, two lost Stops at fast, or none that arrives. Somebody who moves the camera
+  up with its own app at the same time: that shows only in the next answer. A position that begins to lag by seconds
+  in the middle of a series of moves, or stands still from just when a Stop is under way.
+- **Tried on the real camera** with this limit: highest tilt 423, see the table below. Not tried: upward moves at
+  speed 32 (its aims used at most 20), rule cues above the top, and fast for long enough to measure its top speed.
+- **Letting go before the start** still gives the shortest pulse, in each direction. A press on Stop, or a
+  newer move, ends it without one. The first answer to a move comes when nothing speaks against the start any
+  more, so a tap that moved nothing says why.
 - **It does not stop by itself.** Every move ends with a Stop. The driver also sends one at
   each connect and repeats an unconfirmed one at the next status poll. If the server is
   killed or the network drops during a move, the camera keeps turning until the server
@@ -94,6 +133,36 @@ Measured with `scripts/probe_reolink_ptz.py --move`:
   rest is let go at once. One that cannot be reached all that time may go on turning; the next connection stops it.
 - The probe script turns the camera through its full range with `--move`, so someone must be
   beside it. Without `--move` it only reads.
+
+Measured through the server and its pages on the real camera (RLC-823S1, 2026-12-27):
+
+| | Result |
+|---|---|
+| Letting go, or Stop | still after 0.3 to 0.9 s |
+| Tab closed while holding | still after 0.9 s |
+| Browser offline while holding | still after 1.1 s |
+| 8 aims, also across pan zero | within about 0.7 degrees after 3.5 to 6.2 s |
+| Stop during an aim | still after 0.6 to 1.0 s |
+| Stop during Follow | still after 0.6 s, and it stayed so |
+| A repeated Stop after a second person's newer move | answered `superseded`; that move went on |
+| Network between server and camera cut for 9 s while holding | it kept turning and Stop answered `timeout`; still 0.3 s after the network was back |
+| SIGTERM to the server while holding | still after 0.5 s; 1 login, 1 logout |
+| Follow, target crossing at about 5 degrees/s | 19 to 40 degrees behind it |
+| Tap on "up" | slow 7 to 10 counts, normal 22 to 30; "down" slow 10. Still 1.1 to 1.4 s after letting go |
+| Holding "up" | slow 3 s: 46 counts, normal 2.5 s: 103, fast 1.2 s: 85, each with the time to get going |
+| Letting go of a held "up" | still after 0.27 to 0.61 s |
+| Stop during a held "up" | still after 0.31 s at slow, 0.41 s at normal, 0.50 s at fast |
+| Held "up" until `near_the_top`, earlier limit | no flip. Slow 288 to 424, 343 to 421; normal 256 to 380, 256 to 391; fast 117 to 279, 126 to 310 |
+| 13 taps on "up" at those limits | none moved the camera |
+| Held "up" until `near_the_top`, present limit | no flip. Slow 325 to 419, normal 212 to 357, fast 118 to 241; then three taps at each: no movement |
+| Upward speed while held | slow 18.3 to 18.7 counts/s, normal 48.8 to 49.6 |
+| Aims upward | to 300 in 5.7 s (peak 306), to 400 in 10.8 s without overshoot |
+| Aim above the top, twice | came to rest at 423, `target_above_safe_top`; the second gave no motor order |
+| Click in the upper part of the picture | from 190 to 241 (peak 267), from 294 to 344 (peak 351) |
+| Click on the top edge | from 254 to 356 (peak 362); from 331 to 422, `target_above_safe_top` |
+| Follow above the top | came to rest at 421 and ended with `target_above_safe_top` |
+| Tap on "up", then Stop at once | no movement, 4 of 4 |
+| Position reads | median 318 ms, 29 % over 400 ms, longest 1.2 s |
 
 The driver checks at connect, and then every 15 s, whether the camera would move by itself (person tracking,
 patrol, or return to guard) and then refuses to move with `camera_moves_itself:<feature>`.
@@ -382,6 +451,17 @@ A handler answers when the action is over, or gives an `OngoingAction`: its row 
 `running` true until its `ending` returns. At shutdown the cameras are let go first, then these rows are
 completed.
 
+An aim at a map point or a track, and a click into the picture that centers a point, are in the strip by the
+same rules: from the request to its answer, and as "Outcome unknown" when no answer came. A refusal is shown
+where it was asked for; when that menu, row or page is gone, the strip says "Not done" and why for 10 s.
+
+A `REJECTED` answer ends the line. A `FAILED` one keeps it as "Outcome unknown", also for an alert's action,
+unless its `failure_class` shows that the camera rests (`FAILURES_WITH_CAMERA_AT_REST` in
+`minimappr-frontend/src/api/ptz.rs`): a fault such as `timeout` can come from the final Stop itself.
+A new code of the server has to be put into one of the two lists there
+(`tests/test_camera_failure_codes_known_to_page.py`). A Stop that is answered with `not_found` is not repeated:
+the strip says that the camera is no longer there.
+
 **Split deployment.** The api process has the cameras, so camera actions work there. The ingest process
 does not serve these addresses. Home Assistant's connection is in the ingest process, so sending is
 refused with `bridge_in_other_process`.
@@ -389,7 +469,7 @@ refused with `bridge_in_other_process`.
 ## Follow (a camera stays on one live track)
 
 Code: `minimappr/core/effectors/follow_*.py` (the session) and `minimappr/core/alert_actions/follow_handler.py`.
-Tested with `tests/fake_reolink_camera.py` only, not with a real camera.
+Tested with `tests/fake_reolink_camera.py`; what was tried on the real camera is in the table further up.
 
 `POST /api/v1/alerts/{id}/actions` with `{"action": "follow_with_camera"}` answers when the camera has
 arrived for the first time: **202** with `status` `UNFINISHED` and `running` true. A refusal before that is

@@ -82,6 +82,41 @@ async def test_hung_camera_does_not_delay_status_reads(tmp_path: Path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_a_hung_camera_does_not_hold_up_the_next_polls_of_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hung, healthy = _Driver(), _Driver()
+    manager = _manager(
+        tmp_path, monkeypatch, [hung, healthy], status_poll_interval_seconds=0.02, status_timeout_seconds=30.0
+    )
+    await manager.register_node(_NODE)
+    await manager.register_node({**_NODE, "id": "cam-2"})
+    hung.hang = True
+    asked_of_hung_camera = 0
+    ask_hung_camera = hung.get_status
+
+    async def _count_questions() -> dict:
+        nonlocal asked_of_hung_camera
+        asked_of_hung_camera += 1
+        return await ask_hung_camera()
+
+    hung.get_status = _count_questions  # type: ignore[method-assign]
+    await asyncio.sleep(0.1)
+    status = await manager.get_status("cam-2")
+    assert status is not None and status.last_seen_ns is not None
+    first_answer_ns = status.last_seen_ns
+    await asyncio.sleep(0.2)
+
+    status = await manager.get_status("cam-2")
+    assert status is not None and status.last_seen_ns is not None
+    assert status.last_seen_ns > first_answer_ns
+    assert asked_of_hung_camera == 1, "a camera is asked again only after its answer or the time limit"
+    await manager.stop()
+    left_over = [task.get_name() for task in asyncio.all_tasks() if task.get_name().startswith("ptz-status-poll")]
+    assert left_over == []
+
+
+@pytest.mark.asyncio
 async def test_repeated_status_failures_rebuild_the_driver_and_keep_it_armed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

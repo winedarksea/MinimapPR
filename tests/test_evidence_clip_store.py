@@ -391,6 +391,15 @@ async def test_an_edited_retention_policy_reaches_clips_already_saved(settings, 
     assert by_id[alert_ids["dog"]]["audio_source"] == "evidence"
 
 
+async def test_no_saved_clip_is_judged_by_a_policy_with_unknown_keys(settings, storage, store) -> None:
+    from minimappr.cleanup_policy import CleanupPolicyError
+    from minimappr.evidence_clip_retention import run_evidence_clip_retention
+
+    settings.retention_policy_path.write_text('{"rules": [], "owner": "me"}', encoding="utf-8")
+    with pytest.raises(CleanupPolicyError, match="'owner'"):
+        await run_evidence_clip_retention(settings=settings, storage=storage, now_ns=time.time_ns(), dry_run=False)
+
+
 async def test_full_cleanup_removes_the_evidence_directory(settings, storage, store) -> None:
     await save(store, request())
     summary = await CleanupService(settings=settings, storage=storage).run_full_cleanup()

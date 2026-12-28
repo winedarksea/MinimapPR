@@ -74,7 +74,7 @@ test("the waveform is drawn after a pasted link, a reload and an in-app visit", 
   await expectDrawnClip(page);
 });
 
-test("the play button follows the player", async ({ page, open }) => {
+test("the play button follows the player", async ({ page, open, sound }) => {
   await open("/audio/d/call-0");
   await expectDrawnClip(page);
   const play = page.getByTitle("Play / Pause audio");

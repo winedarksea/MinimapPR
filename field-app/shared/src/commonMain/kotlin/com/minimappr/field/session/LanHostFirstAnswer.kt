@@ -15,3 +15,12 @@ suspend fun requireFirstAnswerFromLanHost(status: Flow<FieldSessionStatus>, noAn
     withTimeoutOrNull(timeoutMilliseconds) { status.first { it.transport.connectedPeerCount > 0 || it.sync?.joined == true } }
         ?: throw SessionEntryFailedException(noAnswer)
 }
+
+/**
+ * The same for a join by code. The relay's socket says nothing about the host
+ * there, so only being taken into the session counts as an answer.
+ */
+suspend fun requireAdmissionByRelayHost(status: Flow<FieldSessionStatus>, timeoutMilliseconds: Long) {
+    withTimeoutOrNull(timeoutMilliseconds) { status.first { it.sync?.joined == true } }
+        ?: throw SessionEntryFailedException(SessionEntryFailure.RelayHostGaveNoAnswer)
+}

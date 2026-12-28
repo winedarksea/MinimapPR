@@ -4,7 +4,7 @@ use super::page_links::ReviewLink;
 use super::parts::{or_not_recorded, words_of, ActionRow, NameAndFacts, TechnicalDetails};
 use super::place::{place_of_call, place_of_track, PlaceBlock};
 use crate::event_text::age_text;
-use crate::panels::alert_text::{alert_destination, alert_message, rule_outcome_text};
+use crate::panels::alert_text::{alert_destination_text, alert_message, rule_outcome_text};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::state::{Alert, AppState, CopItemKind};
 use crate::ui::{alert_status_badge_class, severity_badge_class};
@@ -15,7 +15,7 @@ fn technical_rows(alert: &Alert) -> Vec<(&'static str, String)> {
         ("Alert ID", alert.alert_id.clone()),
         ("Detection ID", or_not_recorded(alert.detection_id.clone())),
         ("Track ID", or_not_recorded(alert.track_id.clone())),
-        ("Destination", alert_destination(alert).to_string()),
+        ("Destination", alert_destination_text(alert).to_string()),
     ]
 }
 

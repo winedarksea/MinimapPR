@@ -84,11 +84,11 @@ const FINGER_REST_MS = 300;
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
-  test("a zone is added and a point moved with a finger on a phone", async ({ page, open, api, scene, context }) => {
+  test("a zone is added and a point moved with a finger on a phone", async ({ page, open, api, scene, finger }) => {
     serveZones(api, scene);
     await open("/cop");
     await waitForStillMap(page);
-    await showPanel(page, "Birds & calls");
+    await showPanel(page, "Sounds");
     const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
     await heading.scrollIntoViewIfNeeded();
     if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.tap();
@@ -109,7 +109,6 @@ test.describe("touch", () => {
     await waitForStillMap(page);
     const target = await geoAt(page, 60, below + 230);
     const from = await centerOf(points(page).nth(0));
-    const finger = await context.newCDPSession(page);
     const touch = (type, at) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
     await touch("touchStart", from);
     for (const part of [0.3, 0.6, 1]) {

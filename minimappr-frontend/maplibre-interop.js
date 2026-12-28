@@ -14,6 +14,9 @@
   // Set while the heatmap page has the map (`map-heatmap-page.js`).
   let _heatmapPage = null;
   let _liveMapHasNoCamera = false;
+  // From the first movement by a person or to something on: then it stays where it is left, also over other pages.
+  let _liveMapHasItsPlace = false;
+  let _liveMapMovesByPerson = 0;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
   let _copHighlightData = { type: "FeatureCollection", features: [] };
@@ -479,6 +482,11 @@
 
   function init(lat, lon, zoom) {
     closeHeatmapPage();
+    if (_liveMapHasItsPlace && ensureMap()) {
+      const center = _map.getCenter();
+      placeMap(center.lat, center.lng, _map.getZoom());
+      return;
+    }
     placeMap(lat, lon, zoom);
     if (_liveMapHasNoCamera && ensureMap()) _map.jumpTo({ center: [lon, lat], zoom });
     _liveMapHasNoCamera = false;
@@ -541,7 +549,19 @@
     installCallAndBirdPointerHandlers(_map);
     _map.on("contextmenu", openMapPointMenu);
     _map.on("resize", aimAgainAtPanGoal);
+    // Only a person's movement has an event of the page behind it.
+    _map.on("movestart", function (event) {
+      if (event.originalEvent) keepPlaceOfLiveMap();
+    });
+    // MapLibre does not pass the event of a wheel on to "movestart".
+    _map.on("wheel", keepPlaceOfLiveMap);
     showMapPointPicking();
+  }
+
+  function keepPlaceOfLiveMap() {
+    if (_heatmapPage) return;
+    _liveMapHasItsPlace = true;
+    _liveMapMovesByPerson += 1;
   }
 
   function openMapPointMenu(event) {
@@ -577,13 +597,13 @@
     return '<div style="width:' + width + 'px;height:' + height + 'px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.42));">' + html + "</div>";
   }
 
-  function makeNodeElement(color) {
+  /** Colour and symbol come from the class (`styles/node-health.css`). */
+  function makeNodeElement(healthClass) {
     const c = palette();
-    return markerElement("mmpr-map-icon mmpr-map-icon-node", divSvg(
+    return markerElement("mmpr-map-icon mmpr-map-icon-node " + healthClass, divSvg(
       '<svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">' +
-        '<rect x="6" y="6" width="22" height="22" rx="7" fill="' + c.surface + '" stroke="' + color + '" stroke-width="2.4"></rect>' +
-        '<circle cx="17" cy="17" r="4.2" fill="' + color + '"></circle>' +
-      "</svg>", 34, 34));
+        '<rect x="6" y="6" width="22" height="22" rx="7" fill="' + c.surface + '" stroke-width="2.4"></rect>' +
+      '</svg><span class="node-health-symbol"></span>', 34, 34));
   }
 
   function makeTrackElement(color, tqi, opacity, trackKind, provisional) {
@@ -676,8 +696,7 @@
   }
 
   function setNodeMarker(nodeId, lat, lon, healthClass) {
-    const color = healthClass === "ok" || healthClass === "active" ? palette().node : palette().warn;
-    setMarker("node:" + nodeId, new maplibregl.Marker({ element: makeNodeElement(color) }).setLngLat([lon, lat]), "node", nodeId, 0, healthClass);
+    setMarker("node:" + nodeId, new maplibregl.Marker({ element: makeNodeElement(healthClass) }).setLngLat([lon, lat]), "node", nodeId, 0, healthClass);
   }
 
   function removeNodeMarker(nodeId) { removeMarker("node:" + nodeId); }
@@ -1048,6 +1067,7 @@
   function panTo(lat, lon) {
     const map = ensureMap();
     if (!map) return;
+    _liveMapHasItsPlace = true;
     // Ends the movement before it, and with that its goal.
     map.panTo([lon, lat], { duration: 500 });
     _panGoal = { lat, lon };
@@ -1057,11 +1077,6 @@
   // On the map's own event: MapLibre also resizes by itself, before our observer does.
   function aimAgainAtPanGoal() {
     if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
-  }
-
-  function flyTo(lat, lon, zoom) {
-    const map = ensureMap();
-    if (map) map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 700 });
   }
 
   function highlightCopItem(kind, id) {
@@ -1587,6 +1602,7 @@
   function fitMapToZoneDraft() {
     if (!_zoneDraft || !_zoneDraft.map || _zoneDraft.points.length === 0) return;
     const map = _zoneDraft.map;
+    _liveMapHasItsPlace = true;
     const bounds = new maplibregl.LngLatBounds();
     _zoneDraft.points.forEach(function (point) { bounds.extend([point[1], point[0]]); });
     const free = freeMapBox(map);
@@ -1606,7 +1622,7 @@
   }
 
   globalThis.mapInterop = {
-    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, panTo, flyTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, liveMapMovesByPerson: () => _liveMapMovesByPerson, panTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,

@@ -1,5 +1,6 @@
 use crate::api::aim_ptz_node_at_track;
 use crate::audio::track_actions::TrackAudioActions;
+use crate::camera_movements::use_camera_movements;
 use crate::event_text::{age_class, age_text, id_score_text, location_confidence_text, location_evidence_text};
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::{row_record_memo, LiveRow};
@@ -27,6 +28,10 @@ pub fn track_score_text(track: &Track) -> String {
     }
 }
 
+fn track_name(track: &Track) -> String {
+    track.label.clone().unwrap_or_else(|| format!("Track {}", short_id(&track.track_id, 8)))
+}
+
 #[component]
 pub fn TracksPane() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
@@ -51,7 +56,7 @@ pub fn TracksPane() -> impl IntoView {
                 when=move || tracks.with(|tracks| !tracks.is_empty())
                 fallback=|| view! { <div class="empty-state">"No active tracks"</div> }
             >
-                <ul class="compact-list">
+                <ul class="compact-list track-list">
                     <For
                         each=move || {
                             keep_focus_while_rows_move();
@@ -102,9 +107,7 @@ fn track_summary(
     update_age_class: Memo<&'static str>,
 ) -> impl IntoView {
     let quality = move || record.with(|track| track.tqi.unwrap_or(0.0));
-    let name = move || {
-        record.with(|track| track.label.clone().unwrap_or_else(|| format!("Track {}", short_id(&track.track_id, 8))))
-    };
+    let name = move || record.with(track_name);
     view! {
         <span class=move || track_status_chip_class(record.with(|track| track.status.clone()).as_deref())>
             {move || track_status_label(record.with(|track| track.status.clone()).as_deref())}
@@ -136,15 +139,17 @@ fn TrackRowActions(record: Memo<Track>, active_live_view: ActiveLiveView) -> imp
     view! {
         <div class="compact-detail live-row-actions">
             <TrackAudioActions track_id=track_id.clone() />
-            <TrackCameraControls track_id active_live_view />
+            <TrackCameraControls record active_live_view />
         </div>
     }
 }
 
 /// Absent unless a camera-capable node is registered.
 #[component]
-fn TrackCameraControls(track_id: String, active_live_view: ActiveLiveView) -> impl IntoView {
+fn TrackCameraControls(record: Memo<Track>, active_live_view: ActiveLiveView) -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
+    let cameras = use_camera_movements();
+    let track_id = record.with_untracked(|track| track.track_id.clone());
     let aim_error: RwSignal<Option<String>> = RwSignal::new(None);
     // Only the id: `ptz_nodes` changes on every camera status update.
     let first_ptz_node_id =
@@ -158,14 +163,14 @@ fn TrackCameraControls(track_id: String, active_live_view: ActiveLiveView) -> im
         };
         let aim_camera = move |_| {
             let (track_id, node_id) = (aimed_track_id.clone(), node_id.clone());
+            let text = format!("Aim at {}", record.with_untracked(track_name));
             aim_error.set(None);
             spawn_local(async move {
-                match aim_ptz_node_at_track(&node_id, &track_id).await {
-                    Ok(()) => active_live_view.set(Some((track_id, node_id))),
-                    // The row may have closed meanwhile; then nobody reads it.
-                    Err(error) => {
-                        let _ = aim_error.try_set(Some(error));
-                    }
+                // The row, or the whole page, may be gone by the time of the answer.
+                let tell = move |reason| aim_error.try_set(Some(reason)).is_none();
+                let request = aim_ptz_node_at_track(&node_id, &track_id);
+                if cameras.request_move(&node_id, &text, request, tell).await {
+                    active_live_view.try_set(Some((track_id, node_id)));
                 }
             });
         };

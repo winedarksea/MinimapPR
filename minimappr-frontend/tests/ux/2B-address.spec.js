@@ -185,14 +185,14 @@ test("another choice, or leaving the page, aborts the request that is no longer 
   };
   api.override(LABELS, holdFor("365d", scene.analytics_labels));
   await open("/analysis/labels?window=365d");
-  await expect(page.getByText("Loading…")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Loading…" })).toBeVisible();
   await page.getByRole("button", { name: "7d", exact: true }).click();
   await expect(page.locator(".label-share-text").first()).toBeVisible();
   await expect.poll(() => abortedWindows("/labels")).toEqual(["365d"]);
   // The page is left while it loads.
   api.override(HEATMAP, holdFor("1h", scene.analytics_heatmap));
   await open("/analysis/heatmap?tz=America%2FChicago");
-  await expect(page.getByText("Loading…")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Loading…" })).toBeVisible();
   await topBarLink(page, "Review").click();
   await expect.poll(() => abortedWindows("/heatmap")).toEqual(["1h"]);
   // The next page of a list.

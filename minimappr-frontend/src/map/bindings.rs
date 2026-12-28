@@ -113,8 +113,13 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "panTo")]
     pub fn pan_to(lat: f64, lon: f64);
 
-    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "flyTo")]
-    pub fn fly_to(lat: f64, lon: f64, zoom: Option<f64>);
+    /// Whether the live map was moved, by a person or to something, since the app was opened.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapHasItsPlace")]
+    pub fn live_map_has_its_place() -> bool;
+
+    /// Goes up with every movement of the live map by a person, so that two readings tell of one between them.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapMovesByPerson")]
+    pub fn live_map_moves_by_person() -> u32;
 
     /// GeoJSON text to draw as the highlight; an empty collection removes it.
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopHighlight")]

@@ -4,6 +4,7 @@
 //! Whoever shows it loads the record into that store (`detection_record`), says how that load
 //! stands, and may listen for the outcome of a save.
 
+use super::held_buttons::HeldButtons;
 use super::label_suggestions::{suggested_category_for_label, LabelSuggestionSignals};
 use super::queue_host::{listen_for_decision_keys, DecisionKey, DecisionKeyHint, ReviewQueueHost};
 use super::review_request::{
@@ -11,7 +12,8 @@ use super::review_request::{
 };
 use super::review_save::{save_review, ReviewSaveOutcome};
 use super::review_state_badge::ReviewStateBadge;
-use super::review_status_text::{changed_elsewhere_text, draft_status_text, has_decision_text, refused_save_text};
+use super::save_outcome_message::{MessageClosed, SaveOutcomeMessage};
+use super::review_status_text::{changed_elsewhere_text, draft_status_text, has_decision_text, save_outcome_text};
 use crate::state::review_drafts::{ReviewDraft, ReviewDraftStatus, TrainingUse};
 use crate::state::{AppState, ReviewState};
 use leptos::prelude::*;
@@ -48,6 +50,7 @@ pub fn DetectionReviewForm(
     let id = StoredValue::new(detection_id);
     let datalist_id = format!("{element_id_prefix}-review-label-options");
     let decision_buttons = NodeRef::<leptos::html::Div>::new();
+    let decision_bar = NodeRef::<leptos::html::Div>::new();
     let label_input = NodeRef::<leptos::html::Input>::new();
 
     let known_labels = LabelSuggestionSignals::new();
@@ -79,6 +82,24 @@ pub fn DetectionReviewForm(
     };
     // Possible with an empty label: it then asks for one.
     let cannot_correct = move || cannot_send(ReviewDecision::Reject) || asks_for_a_missing_clip();
+    let is_message_closed = RwSignal::new(false);
+    let save_outcome = Memo::new(move |_| {
+        save_outcome_text(&status.get(), unsaved_fields.with(|fields| !fields.is_empty()))
+    });
+    // Another outcome is told even after the last one was closed.
+    Effect::new(move |_| {
+        status.track();
+        is_message_closed.set(false);
+    });
+    let is_message_open = Memo::new(move |_| save_outcome.with(Option::is_some) && !is_message_closed.get());
+    let focus_decision_buttons = move || {
+        if let Some(buttons) = decision_buttons.get_untracked() {
+            // They are in view as far as they were; the page must not jump.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            let _ = buttons.focus_with_options(&options);
+        }
+    };
     let shown_label = move || draft.with(|draft| draft.as_ref().map(|draft| draft.label.clone()).unwrap_or_default());
     let shown_category =
         move || draft.with(|draft| draft.as_ref().map(|draft| draft.category.clone()).unwrap_or_default());
@@ -117,13 +138,20 @@ pub fn DetectionReviewForm(
     let release_decision = move || {
         changeable_decision_ns.set(stored_decision.get_untracked().map(|(_, updated_ns)| updated_ns));
     };
+    let clash_text = Memo::new(move |_| {
+        let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
+        changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
+    });
+    let held = HeldButtons::new(Memo::new(move |_| (stored_decision.get(), is_decision_locked.get())), clash_text);
     let on_saved = Callback::new(move |()| {
+        held.release();
         was_just_saved.set(true);
         release_decision();
     });
     let looks_disabled = move || (is_saving() || is_decision_locked.get()).to_string();
     let submit = move |decision: ReviewDecision| {
         if !is_decision_locked.get_untracked() {
+            held.hold();
             was_just_saved.set(false);
             save_review(drafts, id.get_value(), decision, on_saved, on_outcome);
         }
@@ -165,6 +193,38 @@ pub fn DetectionReviewForm(
             DecisionKey::Confirm | DecisionKey::Correct | DecisionKey::Reject => {}
         });
     }
+
+    let decision_notice = move || {
+        let (decision, _) = stored_decision.get()?;
+        let is_locked = is_decision_locked.get();
+        (is_locked || is_hosted).then(|| view! {
+            <div class="review-decision-notice" role="note">
+                <span>{has_decision_text(decision)}</span>
+                {is_locked.then(|| view! {
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        disabled=move || record_load.with(|load| *load != ReviewRecordLoad::Loaded)
+                        on:click=move |_| {
+                            release_decision();
+                            // This button goes; the keys and the decision buttons work now.
+                            focus_decision_buttons();
+                        }
+                    >
+                        "Change decision"
+                    </button>
+                })}
+                {queue_host.map(|host| view! {
+                    <button type="button" class="btn-sm" on:click=move |_| host.on_next.run(())>
+                        "Next call"
+                    </button>
+                })}
+            </div>
+        })
+    };
+    let clash_notice = move || {
+        clash_text.get().map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
+    };
 
     view! {
         <aside class="audio-meta detection-review-card">
@@ -311,42 +371,49 @@ pub fn DetectionReviewForm(
                         .map(|text| view! { <p class="muted detection-review-explanation">{text}</p> })
                 }}
             </div>
-            {move || {
-                let (decision, _) = stored_decision.get()?;
-                let is_locked = is_decision_locked.get();
-                (is_locked || is_hosted).then(|| view! {
-                    <div class="review-decision-notice" role="note">
-                        <span>{has_decision_text(decision)}</span>
-                        {is_locked.then(|| view! {
-                            <button
-                                type="button"
-                                class="btn-sm"
-                                disabled=move || record_load.with(|load| *load != ReviewRecordLoad::Loaded)
-                                on:click=move |_| {
-                                    release_decision();
-                                    // This button goes; the keys and the buttons below work now.
-                                    if let Some(buttons) = decision_buttons.get_untracked() {
-                                        let _ = buttons.focus();
-                                    }
-                                }
-                            >
-                                "Change decision"
-                            </button>
-                        })}
-                        {queue_host.map(|host| view! {
-                            <button type="button" class="btn-sm" on:click=move |_| host.on_next.run(())>
-                                "Next call"
-                            </button>
-                        })}
-                    </div>
-                })
-            }}
-            {move || {
-                let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
-                changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
-                    .map(|text| view! { <div class="daily-error" role="alert">{text}</div> })
-            }}
-            <div class="detection-review-decision">
+            <div
+                class="detection-review-notices"
+                node_ref=held.above
+                style:min-height=move || held.least_height_above()
+            >
+                {move || (!held.has_new_decision.get()).then_some(decision_notice)}
+                {move || (!held.has_new_clash.get()).then_some(clash_notice)}
+            </div>
+            <div class="detection-review-decision" node_ref=decision_bar>
+                // Before the buttons, so that Shift+Tab from them leads into it.
+                {move || is_message_open.get().then(|| view! {
+                    <SaveOutcomeMessage
+                        bar=decision_bar
+                        contents_changed=Signal::derive(move || {
+                            save_outcome.track();
+                            changed_elsewhere.track();
+                            is_decision_locked.track();
+                        })
+                        on_close=Callback::new(move |closed| {
+                            is_message_closed.set(true);
+                            let MessageClosed::ByPerson { had_focus } = closed else { return };
+                            if had_focus {
+                                focus_decision_buttons();
+                            }
+                            // While the buttons are locked, what unlocks them is below them.
+                            if is_decision_locked.get_untracked() && held.has_new_decision.get_untracked() {
+                                held.show_decision_below();
+                            }
+                        })
+                    >
+                        <div role="alert">
+                            {move || save_outcome.get()}
+                            {move || matches!(status.get(), ReviewDraftStatus::SaveUnanswered { .. }).then(|| view! {
+                                " "
+                                <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
+                                    "Check"
+                                </button>
+                            })}
+                        </div>
+                        {move || held.has_new_clash.get().then_some(clash_notice)}
+                        {move || held.has_new_decision.get().then_some(decision_notice)}
+                    </SaveOutcomeMessage>
+                })}
                 // `aria-disabled` while saving, or while the stored decision is locked: a disabled
                 // button would lose the keyboard focus. `submit` and the store do nothing then.
                 <div
@@ -416,49 +483,30 @@ pub fn DetectionReviewForm(
                         "Save unconfirmed"
                     </button>
                 </div>
-                // In the bar: on a phone the bar stays in view and what lies below it does not.
-                <div class="detection-review-outcome">
-                    {move || match status.get() {
-                        ReviewDraftStatus::SaveRefused => Some(view! {
-                            <div class="daily-error" role="alert">
-                                {move || refused_save_text(unsaved_fields.with(|fields| !fields.is_empty()))}
-                            </div>
-                        }.into_any()),
-                        ReviewDraftStatus::SaveFailed { reason } => Some(view! {
-                            <div class="daily-error" role="alert">
-                                {format!("Not saved: {reason}. What you entered is kept; try again.")}
-                            </div>
-                        }.into_any()),
-                        ReviewDraftStatus::SaveUnanswered { reason } => Some(view! {
-                            <div class="daily-error" role="alert">
-                                {format!(
-                                    "Not known if saved: {reason}. What you entered is kept. Check what the server has, or \
-                                     send it again; it is not stored twice."
-                                )}
-                                " "
-                                <button type="button" class="btn-sm" on:click=move |_| on_reload_requested.run(())>
-                                    "Check"
-                                </button>
-                            </div>
-                        }.into_any()),
-                        _ => None,
+            </div>
+            <div
+                class="detection-review-below"
+                node_ref=held.below
+                style:min-height=move || held.least_height_below()
+            >
+                {move || (held.has_new_clash.get() && !is_message_open.get()).then_some(clash_notice)}
+                {move || (held.has_new_decision.get() && !is_message_open.get()).then_some(decision_notice)}
+                <div role="status" class="detection-review-explanation">
+                    {move || is_message_closed.get().then(|| save_outcome.get().map(|text| format!("{text} ")))}
+                    {move || was_just_saved.get().then_some("Review saved. ")}
+                    {move || saved.with(|saved| saved.as_ref().map(stored_review_text))}
+                    " "
+                    {move || match record_load.get() {
+                        ReviewRecordLoad::Loading => Some("Loading the latest review…".to_string()),
+                        ReviewRecordLoad::Failed { .. } => None,
+                        ReviewRecordLoad::Loaded => draft_status_text(
+                            &status.get(),
+                            saved.with(|saved| saved.as_ref().map(|saved| saved.review_state)).unwrap_or_default(),
+                            &unsaved_fields.get(),
+                            &shown_label(),
+                        ),
                     }}
                 </div>
-            </div>
-            <div role="status" class="detection-review-explanation">
-                {move || was_just_saved.get().then_some("Review saved. ")}
-                {move || saved.with(|saved| saved.as_ref().map(stored_review_text))}
-                " "
-                {move || match record_load.get() {
-                    ReviewRecordLoad::Loading => Some("Loading the latest review…".to_string()),
-                    ReviewRecordLoad::Failed { .. } => None,
-                    ReviewRecordLoad::Loaded => draft_status_text(
-                        &status.get(),
-                        saved.with(|saved| saved.as_ref().map(|saved| saved.review_state)).unwrap_or_default(),
-                        &unsaved_fields.get(),
-                        &shown_label(),
-                    ),
-                }}
             </div>
         </aside>
     }

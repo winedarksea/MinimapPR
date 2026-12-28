@@ -8,6 +8,8 @@ pub struct NodeStatus {
     pub health: String,
     #[serde(alias = "last_seen_ns")]
     pub last_seen_ns: Option<i64>,
+    /// Whether its heartbeats arrive, which a failed self-test does not say.
+    pub in_contact: Option<bool>,
     pub last_seen_seconds_ago: Option<f64>,
     pub node_type: Option<String>,
     pub mobility: Option<String>,
@@ -379,6 +381,13 @@ pub struct ConfigSnapshot {
     pub retention_alert_audio_seconds: f64,
     #[serde(default)]
     pub retention_detection_metadata_seconds: f64,
+    /// Not on the settings page, only said there. `None`: this server does not say.
+    #[serde(default)]
+    pub object_recording_rendered_retention_days: Option<f64>,
+    #[serde(default)]
+    pub object_recording_raw_retention_days: Option<f64>,
+    #[serde(default)]
+    pub calibration_bundle_retention_days: Option<f64>,
     #[serde(default)]
     pub omni_scan_enabled: bool,
     #[serde(default)]

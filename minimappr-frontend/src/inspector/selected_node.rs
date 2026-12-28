@@ -3,13 +3,13 @@
 use super::parts::{or_not_recorded, words_of, ActionRow, NameAndFacts, TechnicalDetails};
 use crate::components::encoded_link::EncodedLink;
 use crate::event_text::age_text;
+use crate::node_health::NodeHealth;
 use crate::panels::live_clock::ticking_now_ms;
 use crate::panels::live_row::CenterOnMapButton;
 use crate::panels::node_status::{
     audio_status_label, local_position_text, node_position_text, time_quality_label_and_color,
 };
 use crate::state::NodeStatus;
-use crate::ui::health_chip_class;
 use crate::url_encoding::encode_uri_component_pure;
 use leptos::prelude::*;
 
@@ -35,7 +35,7 @@ pub fn SelectedNode(node: Memo<NodeStatus>) -> impl IntoView {
     let now_ms = ticking_now_ms();
     let node_id = node.with_untracked(|node| node.node_id.clone());
     let settings_href = format!("/settings/nodes/{}", encode_uri_component_pure(&node_id));
-    let health = move || node.with(|node| node.health.clone());
+    let health = move || node.with(NodeHealth::of);
     let map_anchor =
         Memo::new(move |_| node.with(|node| node.position_geo.as_ref().map(|geo| (geo.lat, geo.lon))));
     let clock = move || {
@@ -46,7 +46,7 @@ pub fn SelectedNode(node: Memo<NodeStatus>) -> impl IntoView {
     view! {
         <NameAndFacts name=node_id>
             <span>{move || format!("Last contact {}", age_text(node.with(|node| node.last_seen_ns), now_ms.get()))}</span>
-            <span class=move || health_chip_class(&health())>{health}</span>
+            <span class=move || health().chip_class()>{move || health().text()}</span>
             <span>{move || node.with(audio_status_label).unwrap_or("Audio not reported")}</span>
             <span>{clock}</span>
         </NameAndFacts>

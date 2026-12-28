@@ -10,7 +10,7 @@ use super::action_text::{
 };
 use super::work::use_alert_work;
 use crate::api::{ActionAnswer, ActionOffer, ActionRecord};
-use crate::camera_movements::use_camera_movements;
+use crate::camera_movements::{use_camera_movements, BEING_STOPPED_TEXT};
 use crate::event_text::age_text;
 use crate::state::CopItemKind;
 use crate::ui::cop_sidebar_element_id;
@@ -170,7 +170,7 @@ fn ActionOfferRow(
     let explanation = move || {
         offer.with(|offer| {
             if offer.available && is_being_stopped.get() {
-                "Not now: this camera is being stopped.".to_string()
+                BEING_STOPPED_TEXT.to_string()
             } else if offer.available && runs_already.get() {
                 "Not now: this runs already.".to_string()
             } else if offer.available {

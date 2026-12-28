@@ -89,7 +89,8 @@ test("an address without an answer and a foreign host are reported", async ({ pa
   await open("/cop");
   await page.evaluate(() => fetch("/api/v1/not-in-the-scene?x=1"));
   expect(api.unanswered).toEqual(["GET /api/v1/not-in-the-scene?x=1"]);
-  await expect(page.evaluate(() => fetch("https://example.com/"))).rejects.toThrow();
+  // Caught in the page: Firefox reports what fails in `evaluate` as an error of the page too.
+  expect(await page.evaluate(() => fetch("https://example.com/").then(() => "answered", () => "refused"))).toBe("refused");
   expect(api.outsideRequests).toEqual(["https://example.com/"]);
   // Otherwise the harness fails this test, as it should every other.
   api.unanswered.length = 0;

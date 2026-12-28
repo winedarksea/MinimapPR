@@ -42,6 +42,14 @@ object LiveUserFacingText {
         1 -> "1 phone connected"
         else -> "$connectedPeerCount phones connected"
     }
+
+    /** Browsers are named only when there are some: most sessions never have one. */
+    fun phonesAndBrowsersConnected(connectedPhoneCount: Int, connectedBrowserCount: Int): String {
+        if (connectedBrowserCount == 0) return phonesConnected(connectedPhoneCount)
+        val browsers = if (connectedBrowserCount == 1) "1 browser" else "$connectedBrowserCount browsers"
+        val phones = if (connectedPhoneCount == 1) "1 phone" else "$connectedPhoneCount phones"
+        return if (connectedPhoneCount == 0) "$browsers connected" else "$phones and $browsers connected"
+    }
     const val STARTING_TITLE = "Starting…"
     const val HOSTING_ROLE = "Hosting"
     const val JOINING_ROLE = "Joining"
@@ -123,6 +131,8 @@ object LiveUserFacingText {
     const val PHONE_WARM = "Phone warm: not naming sounds"
     const val SPEAKER_MUTED = "Speaker muted or too quiet"
     const val CONNECTION_LOST = "Connection lost"
+    fun noSoundsSharedWithBrowsers(connectedBrowserCount: Int) =
+        if (connectedBrowserCount == 1) "A browser is connected. No sounds are shared with it" else "$connectedBrowserCount browsers are connected. No sounds are shared with them"
     const val PARTNER_FALLBACK_NAME = "Partner"
     fun modelMissing(modelNoun: String) = "$modelNoun missing"
     fun modelFailedToLoad(modelNoun: String) = "$modelNoun failed to load"

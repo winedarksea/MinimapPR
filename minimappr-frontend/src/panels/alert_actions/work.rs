@@ -5,7 +5,7 @@ use super::action_text::{
     answer_text, offer_movement_text, offer_name, record_action_words, record_target_name, OutcomeTone, CAMERA_DESTINATION,
 };
 use super::lost_answers::{ending_by_camera_status, look_up_in_history, FollowBefore, KnownBefore, LostRequest};
-use crate::api::{get_alert_actions, patch_alert_status, run_alert_action};
+use crate::api::{get_alert_actions, is_camera_state_unknown_after, patch_alert_status, run_alert_action};
 use crate::api::{ActionAnswer, ActionOffer, ActionRecord, AlertActions, RequestProblem};
 use crate::camera_movements::{use_camera_movements, CameraMovement, CameraMovements, MovementPhase};
 use crate::state::alert_feed::is_open_alert;
@@ -28,7 +28,7 @@ pub enum StatusChange {
 }
 
 impl StatusChange {
-    fn next_status(self) -> &'static str {
+    pub fn next_status(self) -> &'static str {
         match self {
             Self::Acknowledge => "acknowledged",
             Self::Dismiss => "dismissed",
@@ -140,6 +140,12 @@ fn is_unknown(request: &RequestedAction, answer: &ActionAnswer) -> bool {
 /// Nothing says yet how it ended.
 fn is_open(request: &RequestedAction, answer: &ActionAnswer) -> bool {
     matches!(answer_text(answer, request.is_camera).tone, OutcomeTone::Unknown | OutcomeTone::Running)
+}
+
+/// Then its card says why it failed, and the strip keeps the camera until a Stop is confirmed.
+fn may_still_turn(record: &ActionRecord) -> bool {
+    let has_aimed = record.detail.as_deref() == Some("aimed_without_still");
+    !has_aimed && is_camera_state_unknown_after(&record.status, record.failure_class.as_deref())
 }
 
 /// The row of an action that goes on after its answer, as Follow does.
@@ -313,7 +319,7 @@ impl AlertWorkBoard {
                     }
                 }
                 // The server ended before it stored how it went.
-                LostRequest::Found(_) if is_unknown(&request, &answer) => {}
+                LostRequest::Found(record) if is_unknown(&request, &answer) || may_still_turn(&record) => {}
                 LostRequest::Found(_) | LostRequest::EndedSomehow => self.cameras.end(&key),
             }
         }
@@ -347,7 +353,12 @@ impl AlertWorkBoard {
             .filter_map(|record| movement_of_row(record, &actions.actions))
             .collect();
         for ended in known.iter().filter(|movement| !running.iter().any(|other| other.key == movement.key)) {
-            self.cameras.end(&ended.key);
+            let row = actions.history.iter().find(|record| row_key(&record.id) == ended.key);
+            if row.is_some_and(may_still_turn) && self.cameras.is_shown(&ended.key) {
+                self.cameras.show(CameraMovement { phase: MovementPhase::Unknown, ..ended.clone() });
+            } else {
+                self.cameras.end(&ended.key);
+            }
         }
         for movement in &running {
             self.cameras.show(movement.clone());
@@ -412,7 +423,7 @@ impl AlertWorkBoard {
             if let Some(movement) = movement {
                 if let Some(going_on) = &going_on {
                     self.cameras.take_over(&movement.key, going_on.clone());
-                } else if is_unknown(&request, &answer) {
+                } else if is_unknown(&request, &answer) || matches!(&answer, ActionAnswer::Recorded(record) if may_still_turn(record)) {
                     self.cameras.show(CameraMovement { phase: MovementPhase::Unknown, ..movement });
                 } else {
                     self.cameras.end(&movement.key);

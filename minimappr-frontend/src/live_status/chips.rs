@@ -87,8 +87,9 @@ fn NodeChips(now_ms: ReadSignal<f64>, href: Option<&'static str>) -> impl IntoVi
         FeedAvailability::Current => counts.get().online_tone(),
         FeedAvailability::Stale { .. } => counts.get().online_tone().when_old(),
     });
-    let problems: [(&'static str, StatusTone, fn(NodeCounts) -> usize); 3] = [
+    let problems: [(&'static str, StatusTone, fn(NodeCounts) -> usize); 4] = [
         ("Offline", StatusTone::Danger, |counts| counts.offline),
+        ("Self-test failed", StatusTone::Danger, |counts| counts.self_test_failed),
         ("Degraded", StatusTone::Warning, |counts| counts.degraded),
         ("Health unknown", StatusTone::Warning, |counts| counts.unknown),
     ];

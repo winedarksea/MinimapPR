@@ -3,6 +3,7 @@ mod location_legend;
 mod map_point_button;
 
 use crate::layers::{all_layer_defs, LayerDef};
+use crate::node_health::NodeHealth;
 use crate::state::MapLayerVisibility;
 use crate::state::{AppState, MapContextMenuState};
 use bindings::*;
@@ -99,16 +100,17 @@ pub fn MapPanel() -> impl IntoView {
         context_callback.dispose();
     });
 
-    // Auto-center the map on first load to the most relevant geo data, instead of
+    // Auto-center the map on the first visit to the most relevant geo data, instead of
     // leaving it parked at the hardcoded default. Priority:
     //   1. most recent track with a geo position,
     //   2. most recent detection with a geo position,
     //   3. otherwise a node position (most recently seen).
+    // Later visits, and whoever has moved it before, find it where it was left.
     // Runs on every data update until it succeeds once, so it works regardless of
     // whether tracks, detections, or only node positions arrive first.
     {
         Effect::new(move |already_centered: Option<bool>| {
-            if already_centered.unwrap_or(false) {
+            if already_centered.unwrap_or(false) || live_map_has_its_place() {
                 return true;
             }
 
@@ -184,23 +186,17 @@ pub fn MapPanel() -> impl IntoView {
                     </button>
                     {move || legend_open.get().then(|| view! {
                     <section class="map-floating-panel">
-                        <div class="map-floating-title">"Overlay Legend"</div>
+                        <div class="map-floating-title">"Legend"</div>
                         <div class="legend">
                             // Nodes
                             <div class="legend-group">
                                 <div class="legend-group-label">"Nodes"</div>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node"></span>
-                                    "Online"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node degraded"></span>
-                                    "Degraded"
-                                </span>
-                                <span class="legend-item">
-                                    <span class="legend-shape-node offline"></span>
-                                    "Offline"
-                                </span>
+                                {NodeHealth::BY_URGENCY.into_iter().rev().map(|health| view! {
+                                    <span class="legend-item">
+                                        <span class=format!("legend-shape-node {}", health.style_class())></span>
+                                        <span class="legend-node-health">{health.text()}</span>
+                                    </span>
+                                }).collect_view()}
                             </div>
                             // Tracks
                             <div class="legend-group">

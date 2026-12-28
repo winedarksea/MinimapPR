@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from minimappr.core.effectors.closed_loop_slew import PAN_AXIS
+from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS
 from minimappr.core.effectors.given_up_starts import GivenUpStarts
 from minimappr.core.effectors.motor_count_monitor import MotorCountMonitor
 from minimappr.core.effectors.motor_order_sequence import MotorOrderSequence
@@ -23,6 +23,13 @@ from minimappr.core.effectors.reolink_http import (
     ReolinkHttpClient,
     ReolinkPosition,
 )
+from minimappr.core.effectors.upward_move_limit import (
+    UPWARD,
+    UpwardMoveConfig,
+    UpwardMoveLimit,
+    UpwardMoveRefused,
+)
+from minimappr.core.effectors.upward_reach import UpwardReach
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +40,8 @@ class ReolinkMovementConfig:
     # Tilt 460 is taken as straight up (90 degrees). Good enough for click-to-center;
     # calibration measures it.
     zenith_tilt_counts: int = 460
-    # Holding "up" ends this many seconds of travel below the top: one position
-    # read, the wait for the next one, and the Stop.
-    hold_up_reaction_seconds: float = 0.7
     # A move in progress already reads the position; status reuses reads this fresh.
     status_reuse_seconds: float = 0.6
-    # A read slower than this ends an upward hold, before the motor reaches the top.
-    hold_up_read_limit_seconds: float = 0.4
     hold_check_seconds: float = 0.05
     # An unanswered start may already turn the motor, so a hold does not wait longer for it.
     # Answers normally take 0.2 to 0.45 s.
@@ -69,6 +71,11 @@ class ReolinkMotorOrdersMixin:
     _motor_count: MotorCountMonitor
 
     def _init_motor_orders(self) -> None:
+        self._upward = UpwardMoveConfig()
+        self._upward_reach = UpwardReach(TILT_AXIS)
+        self._upward_watch: asyncio.Task[None] | None = None
+        # Why the last upward move was stopped before anybody asked for it.
+        self.upward_move_ended_by: str | None = None
         self._orders = MotorOrderSequence()
         # Called when the camera has accepted a start.
         self.on_motor_started: Callable[[], None] = lambda: None
@@ -89,17 +96,62 @@ class ReolinkMotorOrdersMixin:
         self._refuse_when_closing()
         await self._let_late_stop_finish()
         self._refuse_when_closing()
+        limit = self._upward_limit(speed) if direction in UPWARD else None
+        if limit is not None and (reason := limit.why_not_start()) is not None:
+            raise UpwardMoveRefused(reason)
         self._cancel_resting_read()
+        self._end_upward_watch()
         self._motor_count.movement_started(speed, direction, now=time.monotonic())
         try:
             with self._orders.start():
+                if limit is not None:
+                    self._upward_watch = asyncio.create_task(
+                        self._stop_at_upward_limit(limit), name=f"ptz-upward-limit-{self._effector_id}"
+                    )
                 await self._client.start_moving(direction, speed=speed, send=self._given_up_starts.send)
+            self._motor_count.start_accepted()
+            if limit is not None:
+                limit.motor_started()
             self.on_motor_started()
         finally:
             if self._given_up_starts.may_land and self._late_start_watch is None and not self._closing.is_set():
                 self._late_start_watch = asyncio.create_task(
                     self._watch_for_late_starts(), name=f"ptz-late-start-{self._effector_id}"
                 )
+
+    # -- up --------------------------------------------------------------
+
+    def _upward_limit(self, speed: int) -> UpwardMoveLimit:
+        return UpwardMoveLimit(self._motor_count, speed=speed, config=self._upward, reach=self._upward_reach)
+
+    async def _stop_at_upward_limit(self, limit: UpwardMoveLimit) -> None:
+        """Beside whatever ordered the move, which may be waiting for a late answer."""
+        while (reason := limit.why_not_go_on()) is None:
+            await asyncio.sleep(self._upward.check_seconds)
+        self.upward_move_ended_by, self._upward_watch = reason, None
+        # A failed one is repeated by the next status read, and whoever ordered the move sends its own.
+        with contextlib.suppress(ReolinkCameraError):
+            await self.stop()
+
+    def _end_upward_watch(self) -> None:
+        self.upward_move_ended_by = None
+        if self._upward_watch is not None:
+            self._upward_watch.cancel()
+            self._upward_watch = None
+
+    @property
+    def was_stopped_below_top(self) -> bool:
+        return self.upward_move_ended_by is not None
+
+    async def wait_until_up_is_safe(self, speed: int) -> None:
+        """For an aim, whose own last move may not show in the position yet."""
+        deadline = time.monotonic() + self._upward.clear_limit_seconds
+        limit = self._upward_limit(speed)
+        while (reason := limit.why_not_start()) is not None:
+            if not limit.is_height_uncertain() or time.monotonic() >= deadline:
+                raise UpwardMoveRefused(reason)
+            await asyncio.sleep(self._upward.clear_check_seconds)
+            await self._read_position()
 
     def _refuse_when_closing(self) -> None:
         if self._closing.is_set():
@@ -154,6 +206,9 @@ class ReolinkMotorOrdersMixin:
 
     async def stop(self) -> None:
         """Returns early when the driver closes: ``close`` then stops the motor, within one limit for all."""
+        if self._upward_watch is not None:
+            self._upward_watch.cancel()
+            self._upward_watch = None
         if self._closing.is_set():
             # So that ``close`` knows of a Stop that is still owed.
             self._orders.next_order()
@@ -188,6 +243,7 @@ class ReolinkMotorOrdersMixin:
             raise ReolinkCameraError("superseded")
         self._failed_stop_order = None
         self._given_up_starts.stop_confirmed(sent_monotonic, watch_seconds=self._movement.late_start_watch_seconds)
+        self._motor_count.stop_answered(sent=sent_monotonic)
         if can_be_overtaken:
             # The motor may turn once more, and another Stop follows.
             return

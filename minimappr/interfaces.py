@@ -27,6 +27,7 @@ from minimappr.models import (
 from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 if TYPE_CHECKING:
+    from minimappr.storage.expired_row_scan import KeptRowScanProgress
     from minimappr.storage.retention_batching import PolicyScanProgress
     from minimappr.api.binary_ingest import BinaryIngestPayload
     from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
@@ -445,8 +446,11 @@ class StorageBackend(Protocol):
         now_ns: int,
         tier_ttls_seconds: dict[str, int],
         operational_ttls_seconds: dict[str, int] | None = None,
+        policy: CleanupPolicy | None = None,
+        kept_row_progress: KeptRowScanProgress | None = None,
+        held_back_rows: frozenset[str] = frozenset(),
         dry_run: bool = False,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         ...
 
     async def run_sqlite_maintenance(self) -> dict[str, int]:

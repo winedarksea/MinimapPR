@@ -15,6 +15,16 @@ const LOST_AFTER_SECONDS: f64 = 300.0;
 
 /// What the list leaves out. The limits are the server's; the ID score limit does
 /// not apply to live events, so a fainter call may show until the next poll.
+/// What shows without opening the note: that not every call is here, and the limit that hides most.
+fn list_scope_summary(config: Option<&ConfigSnapshot>) -> String {
+    let lowest_score = config
+        .map(|config| config.detection_min_confidence)
+        .filter(|score| *score > 0.0)
+        .map(|score| format!(", ID score {} or more", percent_text(score)))
+        .unwrap_or_default();
+    format!("Newest calls{lowest_score}")
+}
+
 fn list_scope_text(config: Option<&ConfigSnapshot>) -> String {
     let max_age = config
         .and_then(|config| config.cop.as_ref())
@@ -44,14 +54,18 @@ pub fn DetectionsPane() -> impl IntoView {
 
     view! {
         <div class="tab-pane">
-            <p class="list-scope-note" role="note" aria-label="What this list shows">
-                {move || config.with(|config| list_scope_text(config.as_ref()))}
-            </p>
+            // One line, so that it takes no room from the calls.
+            <details class="list-scope-note">
+                <summary>{move || config.with(|config| list_scope_summary(config.as_ref()))}</summary>
+                <p role="note" aria-label="What this list shows">
+                    {move || config.with(|config| list_scope_text(config.as_ref()))}
+                </p>
+            </details>
             <Show
                 when=move || detections.with(|calls| !calls.is_empty())
                 fallback=|| view! { <div class="empty-state">"No recent detections"</div> }
             >
-                <ul class="compact-list">
+                <ul class="compact-list call-list">
                     <For
                         each=move || {
                             keep_focus_while_rows_move();
@@ -126,7 +140,7 @@ fn detection_actions(call: Memo<Detection>, similar_results: SimilarDetectionsBy
     let event_id = call.with_untracked(|call| call.event_id.clone());
     move || view! {
         <div class="compact-detail live-row-actions">
-            <DetectionAudioActions event_id=event_id.clone() has_audio=has_audio.get() />
+            <DetectionAudioActions event_id=event_id.clone() has_audio=has_audio.get() has_full_page_link=false />
             // Embeddings live only as long as the snippet.
             {has_audio.get().then(|| view! {
                 <SimilarDetections event_id=event_id.clone() results=similar_results />

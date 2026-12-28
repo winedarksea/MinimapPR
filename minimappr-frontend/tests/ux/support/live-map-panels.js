@@ -2,7 +2,7 @@
 const { expect } = require("@playwright/test");
 
 const switcher = (page) => page.getByRole("navigation", { name: "Live map panels" });
-/** `name`: "Map", "Birds & calls", "Alerts" (which goes on with their number) or "Nodes". */
+/** `name`: "Map", "Sounds", "Alerts" (which goes on with their number) or "Nodes". */
 const panelButton = (page, name) => switcher(page).getByRole("button", { name: new RegExp(`^${name}`) });
 
 /** Brings the panel into view, where that is needed. */

@@ -33,7 +33,7 @@ async function openRow(page, kind, id) {
   return row(page, kind, id);
 }
 
-test("a second clip stops the first; the player names it and stops it", async ({ page, open, api }) => {
+test("a second clip stops the first; the player names it and stops it", async ({ page, open, api, sound }) => {
   api.override(DETECTION_AUDIO, LONG_CLIP);
   await open("/cop");
   const alert = row(page, "alert", "alert-open");
@@ -49,7 +49,7 @@ test("a second clip stops the first; the player names it and stops it", async ({
   await expect(player(page)).toHaveCount(0);
 });
 
-test("the review view and the shared player never sound together", async ({ page, open, api }) => {
+test("the review view and the shared player never sound together", async ({ page, open, api, sound }) => {
   api.override(DETECTION_AUDIO, LONG_CLIP);
   await open("/cop");
   const call = await openRow(page, "detection", "call-2");
@@ -66,7 +66,7 @@ test("the review view and the shared player never sound together", async ({ page
   await expect.poll(() => sounding(page)).toEqual([]);
 });
 
-test("it goes on through polls and list changes, and stops when the page is left", async ({ page, open, api, scene }) => {
+test("it goes on through polls and list changes, and stops when the page is left", async ({ page, open, api, scene, sound }) => {
   api.override(DETECTION_AUDIO, LONG_CLIP);
   await open("/cop");
   await play(await openRow(page, "detection", "call-2")).click();
@@ -102,7 +102,7 @@ test("a missing clip, a server fault and a lost connection read differently", as
   await expect(player(page)).toHaveCount(0);
 });
 
-test("alerts say why their clip is unavailable; every sound control has a name", async ({ page, open, api, scene }) => {
+test("alerts say why their clip is unavailable; every sound control has a name", async ({ page, open, api, scene, sound }) => {
   const like = (id, changes) => ({ ...structuredClone(loadScene().alerts[0]), id, ...changes });
   scene.alerts.push(
     like("alert-kept", { audio_source: "evidence", payload: { evidence: { label: "coyote", label_confidence: 0.8 } } }),
@@ -115,6 +115,6 @@ test("alerts say why their clip is unavailable; every sound control has a name",
   await expect(player(page)).toContainText("Playing: coyote");
   await expect.poll(() => sounding(page)).toEqual(["/api/v1/alerts/alert-kept/audio"]);
   const call = await openRow(page, "detection", "call-2");
-  await expect(call.getByRole("link", { name: "Full page" })).toBeVisible();
+  await expect(page.locator(".selected-item").getByRole("link", { name: "Full page" })).toBeVisible();
   await expect(call.getByRole("button", { name: /^Play Song Sparrow/ })).toBeVisible();
 });

@@ -22,15 +22,6 @@ pub fn is_cop_item_selected(selection: &Option<CopSelection>, kind: CopItemKind,
         .is_some_and(|selected| selected.kind == kind && selected.id == id)
 }
 
-pub fn health_chip_class(health: &str) -> &'static str {
-    match health {
-        "online" => "health-chip online",
-        "degraded" => "health-chip degraded",
-        "offline" => "health-chip offline",
-        _ => "health-chip unknown",
-    }
-}
-
 pub fn track_status_chip_class(status: Option<&str>) -> &'static str {
     match status {
         Some("active") | Some("confirmed") => "health-chip online",
@@ -42,12 +33,12 @@ pub fn track_status_chip_class(status: Option<&str>) -> &'static str {
 
 pub fn track_status_label(status: Option<&str>) -> &'static str {
     match status {
-        Some("active") => "ACT",
-        Some("confirmed") => "CFM",
-        Some("coasting") => "CST",
-        Some("lost") => "LST",
-        Some("dropped") => "DRP",
-        _ => "UNK",
+        Some("active") => "Active",
+        Some("confirmed") => "Confirmed",
+        Some("coasting") => "Coasting",
+        Some("lost") => "Lost",
+        Some("dropped") => "Dropped",
+        _ => "Unknown",
     }
 }
 

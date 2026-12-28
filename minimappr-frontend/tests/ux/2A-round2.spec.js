@@ -159,7 +159,8 @@ test("a slow record is waited for before a call decided elsewhere could be confi
   api.override(DETAIL, ({ params }) =>
     params.id === "call-1" && { status: 200, json: findDetection(scene, "call-1")[0], delayMs: 1500 });
   await button(panelOf(page), "Confirm").click();
-  // The panel names the call only when its record is there; the list marks it at once.
+  // The heading and the facts wait for the record; the panel itself says at once whose they will be.
+  await expect(panelOf(page).locator("[data-detection-id]")).toHaveAttribute("data-detection-id", "call-1");
   await expect(rows(page).nth(1).locator('[aria-current="true"]')).toHaveCount(1);
   await page.waitForTimeout(700);
   await expect(button(panelOf(page), "Confirm")).toBeDisabled();

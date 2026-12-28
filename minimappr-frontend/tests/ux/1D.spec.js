@@ -192,15 +192,14 @@ test("docks resize with the arrow keys, within limits, and keep the width", asyn
 test.describe("touch", () => {
   test.use({ hasTouch: true });
 
-  test("docks resize with a finger", async ({ page, open }) => {
+  test("docks resize with a finger", async ({ page, open, finger }) => {
     await open("/cop");
     const handle = separator(page, "right");
     const start = Number(await handle.getAttribute("aria-valuenow"));
     const box = await handle.boundingBox();
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-    const devtools = await page.context().newCDPSession(page);
     const touch = (type, touchX) =>
-      devtools.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: touchX, y }] });
+      finger.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: touchX, y }] });
     await touch("touchStart", x);
     for (const moved of [10, 20, 30, 40]) await touch("touchMove", x - moved);
     await touch("touchEnd");
@@ -438,7 +437,7 @@ test("at 720 × 450 a selected call leaves the open alerts' count in view and th
   const analyze = item.getByRole("button", { name: "Open clip" });
   const alerts = panelButton(page, "Alerts");
   for (const id of ["call-0", "call-3"]) {
-    await showPanel(page, "Birds & calls");
+    await showPanel(page, "Sounds");
     await select(page, "detection", id);
     await expect(analyze).toBeVisible();
     await page.waitForTimeout(300);

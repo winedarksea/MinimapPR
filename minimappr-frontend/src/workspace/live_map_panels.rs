@@ -2,7 +2,9 @@
 //! window shows them all, and the choice then has no effect. Every panel stays in the page, so a
 //! change of panel or of window size loses nothing: the styles only hide the others (`phone-live-map.css`).
 
+use crate::inspector::one_line::SelectedItemOneLine;
 use crate::pages::analysis::keyboard_place::wait_until_in_document;
+use crate::shell::phone_window::is_low_phone_window;
 use crate::state::AppState;
 use crate::workspace::warnings_out_of_view::provide_warnings_out_of_view;
 use crate::workspace::zones::draft::ZoneDraft;
@@ -41,10 +43,15 @@ impl LiveMapPanel {
         }
     }
 
+    /// Opened for its own content, not for the item selected before.
+    fn has_selected_item_as_one_line(self) -> bool {
+        matches!(self, Self::Alerts | Self::Nodes)
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Map => "Map",
-            Self::BirdsAndCalls => "Birds & calls",
+            Self::BirdsAndCalls => "Sounds",
             Self::Alerts => "Alerts",
             Self::Nodes => "Nodes",
         }
@@ -67,18 +74,36 @@ struct ScrollPlace {
     list_px: i32,
 }
 
+/// One for each way a panel scrolls, so that turning the phone and back does not lose it.
+#[derive(Clone, Copy, Default)]
+struct ScrollPlaces {
+    upright: ScrollPlace,
+    low: ScrollPlace,
+}
+
+impl ScrollPlaces {
+    fn in_this_window(&mut self) -> &mut ScrollPlace {
+        if is_low_phone_window() { &mut self.low } else { &mut self.upright }
+    }
+}
+
 /// The panel in view. It belongs to the app, not to the page: links on other pages choose it too.
 #[derive(Clone, Copy)]
 pub struct ShownLiveMapPanel {
     panel: RwSignal<LiveMapPanel>,
-    places: StoredValue<[ScrollPlace; LiveMapPanel::ALL.len()]>,
+    places: StoredValue<[ScrollPlaces; LiveMapPanel::ALL.len()]>,
+    pub selected_item_one_line: SelectedItemOneLine,
 }
 
 pub fn provide_shown_live_map_panel() {
-    provide_context(ShownLiveMapPanel {
+    let state = use_context::<AppState>().expect("AppState");
+    let shown = ShownLiveMapPanel {
         panel: RwSignal::new(LiveMapPanel::default()),
         places: StoredValue::new(Default::default()),
-    });
+        selected_item_one_line: SelectedItemOneLine::new(state.selected_cop_item),
+    };
+    provide_context(shown);
+    shown.return_to_place_when_the_phone_is_turned();
     provide_warnings_out_of_view();
 }
 
@@ -92,6 +117,10 @@ fn live_map_page() -> Option<web_sys::Element> {
 
 fn list_in(page: &web_sys::Element, panel: LiveMapPanel) -> Option<web_sys::Element> {
     page.query_selector(panel.list_selector()?).ok().flatten()
+}
+
+fn is_typing() -> bool {
+    document().active_element().is_some_and(|element| element.matches("input, textarea, select").unwrap_or(false))
 }
 
 /// `(panel to show now, panel to return to when the drawing ends)`.
@@ -121,6 +150,7 @@ impl ShownLiveMapPanel {
         }
         self.remember_place();
         self.panel.set(panel);
+        self.selected_item_one_line.set(panel.has_selected_item_as_one_line());
         // As soon as the page has the new panel, not in the next frame: on a slow screen the reader
         // may have scrolled by then, and would be taken back.
         spawn_local(async move {
@@ -133,13 +163,30 @@ impl ShownLiveMapPanel {
         let panel = self.panel.get_untracked();
         let Some(page) = live_map_page() else { return };
         let list_px = list_in(&page, panel).map_or(0, |list| list.scroll_top());
-        self.places.update_value(|places| places[panel as usize] = ScrollPlace { page_px: page.scroll_top(), list_px });
+        let place = ScrollPlace { page_px: page.scroll_top(), list_px };
+        self.places.update_value(|places| *places[panel as usize].in_this_window() = place);
+    }
+
+    fn return_to_place_when_the_phone_is_turned(self) {
+        let was_low = StoredValue::new(is_low_phone_window());
+        // Before the scroll events of the new layout, which would be taken for the reader's.
+        let on_resize = window_event_listener(leptos::ev::resize, move |_| {
+            let is_low = is_low_phone_window();
+            if was_low.get_value() != is_low {
+                was_low.set_value(is_low);
+                // The keyboard makes the window low too; then the browser shows the field typed in.
+                if !is_typing() {
+                    self.return_to_place();
+                }
+            }
+        });
+        on_cleanup(move || on_resize.remove());
     }
 
     fn return_to_place(self) {
         let panel = self.panel.get_untracked();
         let Some(page) = live_map_page() else { return };
-        let place = self.places.with_value(|places| places[panel as usize]);
+        let Some(place) = self.places.try_update_value(|places| *places[panel as usize].in_this_window()) else { return };
         page.set_scroll_top(place.page_px);
         if let Some(list) = list_in(&page, panel) {
             list.set_scroll_top(place.list_px);

@@ -14,6 +14,7 @@ from minimappr.audio_processing.profiles import (
     profile_fingerprint,
 )
 from minimappr.config import Settings
+from minimappr.core.retention_limits import long_tier_retention_seconds_in_force
 from minimappr.interfaces import StorageBackend
 
 
@@ -124,7 +125,7 @@ class DiagnosticsService:
                 "snippet_retention_seconds": self._settings.snippet_retention_seconds,
                 "ephemeral_seconds": self._settings.retention_ephemeral_seconds,
                 "short_seconds": self._settings.retention_short_seconds,
-                "long_seconds": self._settings.retention_long_seconds,
+                "long_seconds": long_tier_retention_seconds_in_force(self._settings),
                 "experiment_seconds": self._settings.retention_experiment_seconds,
             },
         }

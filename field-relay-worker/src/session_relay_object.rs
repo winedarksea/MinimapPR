@@ -276,7 +276,7 @@ impl SessionRelayObject {
                 host_peer_id: if role == RelayRole::Host { Some(peer_id) } else { self.host_peer_id() },
                 usage,
                 limits: config.limits,
-                connected_peer_ids: self.connected_peer_ids_except(&peer_tag),
+                connected_peer_ids: Some(self.connected_peer_ids_except(&peer_tag)),
             },
         );
         let joined = RelayControlNotice::PeerJoined { peer_id, role };

@@ -1,0 +1,135 @@
+/* ═══ Phones: Stop for moving cameras and for the player ════════
+   One tap must stop any camera without scrolling, so a phone shows the Stop buttons side by side.
+   Only a tall phone with one or two cameras has room to say what each of them does. */
+.camera-strip-short-state { display: none; }
+
+@media (max-width: 819.98px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .page-strips {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    flex: none;
+    align-items: stretch;
+    gap: 0;
+    width: auto;
+    max-width: none;
+    background: var(--md-sys-color-surface-container-high);
+  }
+  .page-strips > * { flex: none; }
+  .camera-strip,
+  .shared-player {
+    padding: 6px;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .shared-player {
+    justify-content: space-between;
+    padding-left: 12px;
+  }
+  .shared-player .btn-sm {
+    min-width: 72px;
+    min-height: 44px;
+  }
+
+  .camera-strip {
+    gap: 6px;
+    max-height: none;
+  }
+  .camera-strip-lines {
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    gap: 6px;
+    overflow: visible;
+  }
+  .camera-strip-lines > .camera-strip-line {
+    position: relative;
+    display: block;
+  }
+  /* For screen readers only. */
+  .camera-strip-lines .camera-strip-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .camera-strip .btn-sm {
+    max-width: none;
+    min-height: 44px;
+  }
+  .camera-strip-lines .btn-sm {
+    width: 100%;
+    min-height: 48px;
+    /* The room below the name is for the state: with it the button would grow under the finger. */
+    padding: 5px 6px 14px;
+    border-radius: var(--md-sys-shape-corner-md);
+    font-size: 12px;
+    line-height: 1.15;
+    /* "Stop" above "cam-1", not "Stop cam-" above "1". */
+    text-wrap: balance;
+  }
+  .camera-strip-short-state {
+    position: absolute;
+    inset: auto 2px 3px;
+    display: block;
+    color: var(--md-sys-color-on-error);
+    font-size: 10px;
+    line-height: 1.1;
+    text-align: center;
+    pointer-events: none;
+  }
+  .camera-strip:not(.has-hidden-lines) > .camera-strip-all { display: none; }
+  /* The lane for scrolling goes on beside it: it would take the touches just below its edge. */
+  .camera-strip.has-hidden-lines > .camera-strip-all { margin-right: 48px; }
+  /* Two rows and the edge of the next one. "Stop all" stays above them. */
+  .camera-strip.has-hidden-lines > .camera-strip-lines {
+    max-height: 114px;
+    overflow-y: auto;
+    /* A press on a button stops its camera at once: a finger scrolls in the outer 32 px. The other
+       16 px keep the buttons away: Chromium gives them touches that miss them by up to that much. */
+    padding-right: 48px;
+    background: linear-gradient(var(--md-sys-color-outline-variant), var(--md-sys-color-outline-variant)) right 13px top / 6px 100% no-repeat;
+  }
+}
+
+@media (max-width: 819.98px) and (min-height: 700.02px) {
+  .camera-strip.has-whole-lines { padding-inline: 12px; }
+  .has-whole-lines > .camera-strip-lines { grid-template-columns: minmax(0, 1fr); }
+  .has-whole-lines > .camera-strip-lines > .camera-strip-line { display: flex; }
+  .has-whole-lines .camera-strip-text {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .has-whole-lines .camera-strip-lines .btn-sm {
+    width: auto;
+    min-width: 72px;
+    max-width: 50%;
+    min-height: 44px;
+    padding: 4px 12px;
+    border-radius: var(--md-sys-shape-corner-full);
+    font-size: var(--md-sys-typescale-label-medium-size);
+  }
+  .has-whole-lines .camera-strip-short-state { display: none; }
+}
+
+/* A phone on its side is wide and low: cameras and the player stand beside each other. */
+@media (min-width: 560px) and (max-width: 819.98px) and (max-height: 560px), (min-width: 560px) and (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .page-strips { flex-direction: row; }
+  .page-strips > .camera-strip {
+    flex: 3 1 300px;
+    min-width: 0;
+  }
+  .page-strips > :not(.camera-strip, :empty) {
+    flex: 1 1 210px;
+    min-width: 0;
+  }
+}
+
+/* With a keyboard, or on its side, two rows and "Stop all" would leave little of the page. */
+@media (max-width: 819.98px) and (max-height: 560px), (max-width: 1023.98px) and (max-height: 500px) and (pointer: coarse) {
+  .camera-strip.has-hidden-lines > .camera-strip-lines { max-height: 68px; }
+}

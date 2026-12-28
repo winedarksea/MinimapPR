@@ -52,7 +52,6 @@ EVIDENCE_PAYLOAD_KEY = "evidence"
 
 WITHHELD_DISABLED = "disabled"
 WITHHELD_BY_ZONE = "suppressed_by_zone"
-WITHHELD_BY_UNREADABLE_POLICY = "retention_policy_unreadable"
 WITHHELD_BELOW_DISPLAY = "below_display_threshold"
 WITHHELD_MEMORY_LIMIT = "memory_limit"
 
@@ -199,9 +198,10 @@ class AlertEvidenceRecorder:
         try:
             policy = await asyncio.to_thread(EvidenceRetentionPolicy.load, self._host.settings)
         except (OSError, ValueError) as error:
-            # What the operator meant to exclude is unknown, so nothing is kept until the file is right.
-            logger.warning("evidence clips: not saved, the retention policy cannot be read: %s", error)
-            return WITHHELD_BY_UNREADABLE_POLICY
+            # A lost recording cannot be brought back; one the operator meant to exclude goes in the
+            # cleanups after the file is repaired. Quota and free-space floor still limit them.
+            logger.warning("evidence clips: saved without the retention policy, which cannot be read: %s", error)
+            return None
         lifetime_seconds = policy.lifetime_seconds(ALERT_EVIDENCE_CATEGORY, context)
         return WITHHELD_BY_RETENTION if lifetime_seconds == 0 else None
 

@@ -219,6 +219,11 @@ test("the list says which calls it leaves out", async ({ page, open, scene }) =>
   scene.config.detection_min_confidence = 0.55;
   await openWithAllLists(page, open);
   const scope = page.getByRole("note", { name: "What this list shows" });
+  // Without opening it: that the list leaves something out, and the limit that hides most.
+  const summary = page.locator(".list-scope-note > summary");
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText("Newest calls, ID score 55% or more");
+  await summary.click();
   await expect(scope).toContainText("ID score below 55%");
   await expect(scope).toContainText("reviewed or not");
   // The server's own limit, as it sends it (600 s in the scene).
@@ -311,5 +316,8 @@ test("the open row leaves the details to the selected item, and room for other r
   await expect(robin.getByRole("button", { name: "Open clip" })).toBeVisible();
   await expect(robin.getByRole("button", { name: "Find similar" })).toBeVisible();
   for (const repeated of ["40.00016", "Location confidence", "Heard by"]) await expect(robin).not.toContainText(repeated);
+  expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);
+  // The harness hides scrollbars; on a desktop they take this much of the dock.
+  await robin.evaluate((element) => { element.style.marginRight = "12px"; });
   expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);
 });

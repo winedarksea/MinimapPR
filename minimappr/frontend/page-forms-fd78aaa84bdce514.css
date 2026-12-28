@@ -1,0 +1,303 @@
+/* ═══ Config form ═══════════════════════════════════════════════ */
+.config-notice {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  color: var(--md-sys-color-on-surface-variant);
+  margin-bottom: var(--mmp-density-gap-md);
+}
+.config-group {
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-sm);
+  margin-bottom: var(--mmp-density-gap-md);
+  overflow: hidden;
+}
+.config-group-header {
+  padding: 8px 12px;
+  background: var(--md-sys-color-surface-container);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--md-sys-color-on-surface-variant);
+  display: flex;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+}
+.dirty-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--mmp-sys-color-warn);
+  display: none;
+}
+.dirty-dot.visible { display: inline-block; }
+
+.config-fields { padding: var(--mmp-density-pad-panel); display: flex; flex-direction: column; gap: var(--mmp-density-gap-sm); }
+.config-subsection {
+  margin-top: var(--mmp-density-gap-sm);
+  padding-top: var(--mmp-density-gap-sm);
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-primary);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.config-subsection:first-of-type {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.config-routing-note {
+  padding: 8px 10px;
+  background: var(--md-sys-color-surface-container);
+  border-left: 3px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-xs);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.4;
+}
+.config-routing-note strong { color: var(--md-sys-color-on-surface); }
+.retention-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mmp-density-gap-sm);
+}
+.retention-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+  padding: 10px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-xs);
+}
+.retention-field label { min-width: 0; }
+.retention-field-title,
+.retention-field-description { display: block; }
+.retention-field-title {
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: 700;
+}
+.retention-field-description {
+  margin-top: 2px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.3;
+}
+.retention-input-wrap { display: flex; align-items: center; gap: 5px; }
+.retention-input-wrap .number-field { width: 8rem; }
+.retention-input-wrap input {
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-xs);
+  color: var(--md-sys-color-on-surface);
+  padding: 6px 8px;
+  font: inherit;
+}
+.retention-input-wrap input:focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 25%, transparent);
+}
+.retention-input-wrap span {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.retention-protection-note {
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--mmp-sys-color-ok) 35%, transparent);
+  border-radius: var(--md-sys-shape-corner-xs);
+  background: color-mix(in srgb, var(--mmp-sys-color-ok) 10%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.4;
+}
+.retention-protection-note strong { color: var(--md-sys-color-on-surface); }
+.config-field,
+.settings-field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: var(--mmp-density-gap-sm);
+}
+/* The name to use in config.yml, the API and the documentation. */
+.config-key {
+  display: block;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--md-sys-typescale-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.config-field label,
+.settings-field-row label {
+  font-size: var(--md-sys-typescale-label-large-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.config-field input[type="number"],
+.config-field input[type="text"],
+.config-field select,
+.settings-field-row input,
+.settings-field-row select,
+.settings-field-row textarea,
+.settings-field-input,
+.detection-review-grid :is(input, select, textarea) {
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-xs);
+  color: var(--md-sys-color-on-surface);
+  padding: 6px 10px;
+  font-size: var(--md-sys-typescale-label-large-size);
+  width: 100%;
+  font-family: inherit;
+}
+/* Firefox gives a select no line height of the page: as high as the inputs, unless another rule says more. */
+:where(.config-field, .settings-field-row, .detection-review-grid) :where(select),
+:where(select.settings-field-input) {
+  min-height: calc(1.4em + 14px);
+}
+.config-field input[type="number"]:focus,
+.config-field input[type="text"]:focus,
+.config-field select:focus,
+.settings-field-row input:focus,
+.settings-field-row select:focus,
+.settings-field-row textarea:focus,
+.settings-field-input:focus,
+.detection-review-grid :is(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 25%, transparent);
+}
+.config-field input[type="checkbox"],
+.settings-field-input[type="checkbox"] {
+  accent-color: var(--md-sys-color-primary);
+  width: 16px; height: 16px;
+  cursor: pointer;
+}
+
+.settings-field-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-sm);
+}
+.settings-field-textarea {
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-xs);
+  color: var(--md-sys-color-on-surface);
+  padding: 6px 10px;
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-family: inherit;
+  width: 100%;
+}
+.settings-field-textarea:focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-sys-color-primary) 25%, transparent);
+}
+
+.config-group-footer {
+  padding: var(--mmp-density-pad-panel);
+  display: flex;
+  gap: var(--mmp-density-gap-sm);
+  align-items: center;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.save-error { font-size: var(--md-sys-typescale-label-medium-size); color: var(--mmp-sys-color-danger); }
+.save-ok    { font-size: var(--md-sys-typescale-label-medium-size); color: var(--mmp-sys-color-ok); }
+
+@media (max-width: 560px) {
+  .config-field,
+  .settings-field-row { grid-template-columns: 1fr; }
+  .config-field input[type="checkbox"] { justify-self: start; }
+  .config-group-footer { align-items: flex-start; flex-wrap: wrap; }
+  .retention-settings,
+  .retention-field { grid-template-columns: 1fr; }
+}
+
+/* ═══ Audio player ══════════════════════════════════════════════ */
+/* The shared player has a bar of its own; the review view uses the browser's controls. */
+audio:not([controls]) { display: none; }
+
+/* ═══ Empty states ══════════════════════════════════════════════ */
+.empty-state {
+  text-align: center;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 32px 16px;
+  font-size: var(--md-sys-typescale-body-medium-size);
+}
+
+/* ═══ Placeholder page panel (stubs) ════════════════════════════ */
+.page-stub {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mmp-density-gap-md);
+  padding: 48px;
+  color: var(--md-sys-color-on-surface-variant);
+  text-align: center;
+}
+:is(.page-stub, .settings-page) h2 {
+  font-size: var(--md-sys-typescale-headline-small-size);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+:is(.page-stub, .settings-page) p { max-width: 42rem; font-size: var(--md-sys-typescale-body-medium-size); line-height: 1.6; }
+
+/* ═══ Subnav (nested layout tabs on Analysis/Settings) ══════════ */
+.subnav {
+  display: flex;
+  gap: 0;
+  background: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding: 0 var(--mmp-density-pad-panel);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+.subnav a {
+  padding: 10px 16px;
+  color: var(--md-sys-color-on-surface-variant);
+  text-decoration: none;
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+  transition: color 0.12s ease, border-color 0.12s ease;
+  white-space: nowrap;
+}
+.subnav a:hover { color: var(--md-sys-color-on-surface); }
+.subnav a.active {
+  color: var(--md-sys-color-primary);
+  border-bottom-color: var(--md-sys-color-primary);
+}
+
+/* ═══ Page content area (below shell + subnav) ═════════════════ */
+.page-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: var(--mmp-density-pad-panel);
+  min-height: 0;
+  background: var(--md-sys-color-surface);
+}
+
+.number-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.number-field input { width: 100%; }
+.number-field input[aria-invalid="true"] { border-color: var(--mmp-sys-color-danger); }
+.number-field-error {
+  color: var(--mmp-sys-color-danger);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: 1.3;
+}
+.restart-notice {
+  margin: 0;
+  padding: 9px 16px;
+  border-left: 3px solid var(--mmp-sys-color-warn);
+  background: color-mix(in srgb, var(--mmp-sys-color-warn) 12%, var(--md-sys-color-surface-container));
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-small-size);
+}

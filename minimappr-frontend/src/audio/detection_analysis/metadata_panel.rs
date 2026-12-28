@@ -15,6 +15,8 @@ const NOT_RECORDED_TEXT: &str = "Not recorded";
 pub(super) fn DetectionMetaPanel(
     detection_id: String,
     record_load: RwSignal<DetectionRecordLoad>,
+    /// `None`: that of this browser.
+    time_zone: Memo<Option<String>>,
 ) -> impl IntoView {
     let drafts = use_context::<AppState>().expect("AppState").review_drafts;
     // From the store, so that a decision made in the form shows here at once.
@@ -29,13 +31,13 @@ pub(super) fn DetectionMetaPanel(
                 DetectionRecordLoad::Failed { reason } => view! {
                     <div class="daily-error">{format!("The detection could not be loaded: {reason}")}</div>
                 }.into_any(),
-                DetectionRecordLoad::Loaded(detection) => detection_facts(detection, decision).into_any(),
+                DetectionRecordLoad::Loaded(detection) => detection_facts(detection, decision, time_zone).into_any(),
             }}
         </aside>
     }
 }
 
-fn detection_facts(detection: Detection, decision: Memo<String>) -> impl IntoView {
+fn detection_facts(detection: Detection, decision: Memo<String>, time_zone: Memo<Option<String>>) -> impl IntoView {
     let quality = detection.audio_quality();
     let scores = detection.classifier_scores();
     let or_not_recorded = |value: Option<String>| value.unwrap_or_else(|| NOT_RECORDED_TEXT.to_string());
@@ -43,7 +45,7 @@ fn detection_facts(detection: Detection, decision: Memo<String>) -> impl IntoVie
         <h3>"Metadata"</h3>
         <dl class="audio-meta-dl">
             <dt>"Event"</dt><dd><code>{detection.event_id}</code></dd>
-            <dt>"Heard"</dt><dd><ShownTime time_ns=Some(detection.timestamp_ns) /></dd>
+            <dt>"Heard"</dt><dd>{move || view! { <ShownTime time_ns=Some(detection.timestamp_ns) time_zone=time_zone.get() /> }}</dd>
             <dt>"Node"</dt><dd>{or_not_recorded(detection.source_node_id)}</dd>
             <dt>"Model label"</dt>
             <dd>

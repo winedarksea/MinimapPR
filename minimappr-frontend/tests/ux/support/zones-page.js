@@ -38,7 +38,7 @@ function serveZones(api, scene, usage = {}) {
 const zoneRow = (page, name) => zonesSection(page).locator("details").filter({ has: page.getByText(name, { exact: true }) });
 
 async function openZones(page) {
-  await showPanel(page, "Birds & calls");
+  await showPanel(page, "Sounds");
   const heading = page.getByRole("heading", { name: /Zones/ }).getByRole("button");
   await expect(heading).toContainText(/\d|None/);
   if ((await heading.getAttribute("aria-expanded")) !== "true") await heading.click();

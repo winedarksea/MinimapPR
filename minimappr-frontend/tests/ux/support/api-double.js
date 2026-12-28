@@ -126,6 +126,7 @@ const SCENE_ROUTES = {
   "GET /api/v1/cop/status": (scene) => json(scene.cop_status),
   "GET /api/v1/fusion/status": (scene) => json(scene.fusion_status),
   "GET /api/v1/config": (scene) => json(scene.config),
+  "GET /api/v1/system/diagnostics": () => json({ housekeeping: { last_cycle_seconds: 0.1, steps: {} } }),
   "GET /api/v1/zones": (scene) => json(scene.zones),
   "GET /api/v1/zones/occupancy": (scene) => json(scene.zone_occupancy),
   "GET /api/v1/overlays": (scene) => json(scene.overlays),
