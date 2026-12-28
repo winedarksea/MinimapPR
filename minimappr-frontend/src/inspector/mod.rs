@@ -17,6 +17,7 @@ mod uncertainty_text;
 use crate::audio::detection_actions::audio_analysis_href;
 use crate::components::encoded_link::EncodedLink;
 use crate::panels::live_row::row_record_memo;
+use crate::state::selection::CallLookup;
 use crate::state::{AppState, CopItemKind, CopRecord, CopSelection, PolledFeed, SelectedCopItem};
 use crate::ui::cop_sidebar_element_id;
 use crate::workspace::dock_section::{section_status_memo, FeedNotice};
@@ -241,9 +242,45 @@ fn selected_record_view(
     }
 }
 
-/// Selected from an alert that refers to something older than the lists.
+/// Selected from an alert or an address that refers to something older than the lists.
 #[component]
 fn NotInTheLists(selection: CopSelection) -> impl IntoView {
+    let call_from_address = use_context::<AppState>().expect("AppState").call_from_address;
+    let (kind_is_call, selected_id) = (selection.kind == CopItemKind::Detection, selection.id.clone());
+    let lookup = Memo::new(move |_| {
+        call_from_address.with(|call| {
+            call.as_ref().filter(|call| kind_is_call && call.id == selected_id).map(|call| call.lookup.clone())
+        })
+    });
+    let ask_again = move |_| {
+        call_from_address.update(|call| {
+            if let Some(call) = call {
+                call.try_again();
+            }
+        });
+    };
+    let selection = StoredValue::new(selection);
+    move || match lookup.get() {
+        Some(CallLookup::Loading) => view! { <p class="selected-item-message">"Loading this call…"</p> }.into_any(),
+        Some(CallLookup::Gone) => view! {
+            <p class="selected-item-message">"This call is no longer stored, so there is nothing to play or review."</p>
+            <p class="selected-item-message"><code>{selection.with_value(|selection| selection.id.clone())}</code></p>
+        }
+        .into_any(),
+        Some(CallLookup::Failed { reason }) => view! {
+            <p class="selected-item-message" role="alert">{format!("This call could not be loaded: {reason}")}</p>
+            <button type="button" class="btn-sm" on:click=ask_again>"Try again"</button>
+            <NotInTheLiveLists selection=selection.get_value() />
+        }
+        .into_any(),
+        Some(CallLookup::Found(_)) | None => {
+            view! { <NotInTheLiveLists selection=selection.get_value() /> }.into_any()
+        }
+    }
+}
+
+#[component]
+fn NotInTheLiveLists(selection: CopSelection) -> impl IntoView {
     let kind = selection.kind.as_label().to_lowercase();
     let call_id = (selection.kind == CopItemKind::Detection).then(|| selection.id.clone());
     view! {

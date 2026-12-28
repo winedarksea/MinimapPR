@@ -8,21 +8,50 @@ use gloo_net::http::Request;
 const ACTION_TIMEOUT_MS: u32 = 150_000;
 /// While a button is held the next renewal waits for the answer to the last one.
 const HELD_MOVE_TIMEOUT_MS: u32 = 10_000;
+
+/// Why a requested move did not end with the camera on its target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MoveFailure {
+    /// The server said so.
+    NotDone(String),
+    /// No answer, none that tells, or a fault of the camera: it may still turn.
+    OutcomeUnknown(String),
+}
+
+/// Failures after which the camera is known to rest, from `minimappr/core/effectors`: found before
+/// any motor order, or given only after the final Stop was confirmed; `superseded` has a newer move,
+/// with a Stop of its own. Every other one can come from a motor order or from that Stop itself.
+const FAILURES_WITH_CAMERA_AT_REST: [&str; 8] = [
+    "not_found",
+    "not_connected",
+    "no_movement_strategy",
+    "target_out_of_range",
+    "position_jumped",
+    "stalled",
+    "did_not_converge",
+    "superseded",
+];
+
+/// `REJECTED` is always decided by the server itself; `FAILED` is mostly a fault on the way to the camera.
+pub fn is_camera_state_unknown_after(status: &str, failure_class: Option<&str>) -> bool {
+    status == "FAILED" && !failure_class.is_some_and(|class| FAILURES_WITH_CAMERA_AT_REST.contains(&class))
+}
+
 /// Slew a registered camera at a track's current position.
-pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), String> {
+pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), MoveFailure> {
     let encoded = js_sys::encode_uri_component(node_id)
         .as_string()
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/aim");
     let body = serde_json::json!({ "track_id": track_id });
-    ptz_action(&url, &body).await.map(|_| ())
+    request_move(&url, &body).await
 }
 
 /// Aim a camera at a map point (east, north in site meters). The server adds
 /// the ground height near the camera. Returns once the camera has arrived.
-pub async fn aim_ptz_node_at_ground(node_id: &str, east_north_m: [f64; 2]) -> Result<(), String> {
+pub async fn aim_ptz_node_at_ground(node_id: &str, east_north_m: [f64; 2]) -> Result<(), MoveFailure> {
     let body = serde_json::json!({ "ground_target": east_north_m });
-    ptz_action(&effector_url(node_id, "aim"), &body).await.map(|_| ())
+    request_move(&effector_url(node_id, "aim"), &body).await
 }
 
 /// Start moving, or keep moving, while a button is held (`hold_id` per press).
@@ -60,9 +89,9 @@ pub async fn stop_ptz_node(node_id: &str, reason: &StopReason, limit_ms: u32) ->
 }
 
 /// Turn the camera so this point of its picture is in the middle.
-pub async fn center_ptz_node(node_id: &str, x_fraction: f64, y_fraction: f64) -> Result<(), String> {
+pub async fn center_ptz_node(node_id: &str, x_fraction: f64, y_fraction: f64) -> Result<(), MoveFailure> {
     let body = serde_json::json!({ "x": x_fraction, "y": y_fraction });
-    ptz_action(&effector_url(node_id, "center"), &body).await.map(|_| ())
+    request_move(&effector_url(node_id, "center"), &body).await
 }
 
 pub async fn ptz_has_manual_controls(node_id: &str) -> bool {
@@ -128,6 +157,25 @@ async fn ptz_action_within(limit_ms: u32, url: &str, body: &serde_json::Value) -
     completed_action(&send_within(limit_ms, Request::post(url), Some(body.to_string())).await?)
 }
 
+async fn request_move(url: &str, body: &serde_json::Value) -> Result<(), MoveFailure> {
+    let answer = send_within(ACTION_TIMEOUT_MS, Request::post(url), Some(body.to_string()))
+        .await
+        .map_err(MoveFailure::OutcomeUnknown)?;
+    read_move_answer(&answer)
+}
+
+fn read_move_answer(answer: &Answer) -> Result<(), MoveFailure> {
+    let Err(reason) = completed_action(answer) else { return Ok(()) };
+    let result = serde_json::from_str::<serde_json::Value>(&answer.body).unwrap_or_default();
+    let text_of = |key: &str| result.get(key).and_then(|value| value.as_str());
+    let is_told = match text_of("status") {
+        Some(status @ ("REJECTED" | "FAILED")) => !is_camera_state_unknown_after(status, text_of("failure_class")),
+        _ => (400..500).contains(&answer.status),
+    };
+    // A server or proxy fault can come after the camera began to turn.
+    Err(if is_told { MoveFailure::NotDone(reason) } else { MoveFailure::OutcomeUnknown(reason) })
+}
+
 fn completed_action(answer: &Answer) -> Result<serde_json::Value, String> {
     let result: serde_json::Value = serde_json::from_str(&answer.body).map_err(|_| answer.failure_text())?;
     if result.get("status").and_then(|v| v.as_str()) == Some("COMPLETED") {
@@ -135,4 +183,29 @@ fn completed_action(answer: &Answer) -> Result<serde_json::Value, String> {
     }
     let reason = ["failure_class", "detail"].iter().find_map(|key| result.get(*key).and_then(|v| v.as_str()));
     Err(reason.map(describe_ptz_failure).unwrap_or_else(|| answer.failure_text()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_told_outcome_ends_a_requested_move() {
+        let read = |status, body: &str| read_move_answer(&Answer { status, body: body.to_string() });
+        assert_eq!(read(200, r#"{"status":"COMPLETED"}"#), Ok(()));
+        assert_eq!(
+            read(409, r#"{"status":"REJECTED","failure_class":"superseded"}"#),
+            Err(MoveFailure::NotDone("Replaced by another move.".into()))
+        );
+        let failed = |class: &str| read(409, &format!(r#"{{"status":"FAILED","failure_class":"{class}"}}"#));
+        for class in ["timeout", "unreachable", "command_refused", "camera_busy", "not_settled", "SomeNewError"] {
+            assert!(matches!(failed(class), Err(MoveFailure::OutcomeUnknown(_))), "{class}");
+        }
+        for class in FAILURES_WITH_CAMERA_AT_REST {
+            assert!(matches!(failed(class), Err(MoveFailure::NotDone(_))), "{class}");
+        }
+        assert!(matches!(read(404, r#"{"detail":"Track not found"}"#), Err(MoveFailure::NotDone(_))));
+        assert!(matches!(read(502, "<html>"), Err(MoveFailure::OutcomeUnknown(_))));
+        assert!(matches!(read(200, "{}"), Err(MoveFailure::OutcomeUnknown(_))));
+    }
 }

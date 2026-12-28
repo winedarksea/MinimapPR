@@ -91,6 +91,43 @@ pub struct SelectedCopItem {
     pub is_in_feed: bool,
 }
 
+/// What the server answered about the call an address names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallLookup {
+    Loading,
+    Found(Box<Detection>),
+    /// No longer stored.
+    Gone,
+    Failed { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallFromAddress {
+    pub id: String,
+    attempt: u32,
+    pub lookup: CallLookup,
+}
+
+impl CallFromAddress {
+    pub fn new(id: String) -> Self {
+        Self { id, attempt: 0, lookup: CallLookup::Loading }
+    }
+
+    /// Another value for each request that is to be sent.
+    pub fn request(&self) -> (String, u32) {
+        (self.id.clone(), self.attempt)
+    }
+
+    pub fn try_again(&mut self) {
+        self.attempt = self.attempt.wrapping_add(1);
+        self.lookup = CallLookup::Loading;
+    }
+
+    fn is_selected_by(&self, selection: &CopSelection) -> bool {
+        selection.kind == CopItemKind::Detection && selection.id == self.id
+    }
+}
+
 /// The feeds a selected record is looked up in.
 #[derive(Clone, Copy)]
 pub struct CopRecordFeeds {
@@ -147,15 +184,18 @@ fn keep_last_known_record(
     previous: Option<&SelectedCopItem>,
     selection: Option<CopSelection>,
     record_in_feed: Option<CopRecord>,
-    record_from_another_page: Option<CopRecord>,
+    lookup: Option<&CallLookup>,
 ) -> Option<SelectedCopItem> {
     let selection = selection?;
     let is_in_feed = record_in_feed.is_some();
-    let record = record_in_feed.or_else(|| {
-        previous
-            .filter(|previous| previous.selection == selection)
-            .and_then(|previous| previous.record.clone())
-            .or(record_from_another_page)
+    let last_known = || {
+        previous.filter(|previous| previous.selection == selection).and_then(|previous| previous.record.clone())
+    };
+    let record = record_in_feed.or_else(|| match lookup {
+        Some(CallLookup::Found(call)) => Some(CopRecord::Detection((**call).clone())),
+        // A record of what is no longer stored would offer to play and review it.
+        Some(CallLookup::Gone) => None,
+        Some(CallLookup::Loading | CallLookup::Failed { .. }) | None => last_known(),
     });
     Some(SelectedCopItem { selection, record, is_in_feed })
 }
@@ -165,16 +205,18 @@ fn keep_last_known_record(
 pub fn selected_item_memo(
     selected: RwSignal<Option<CopSelection>>,
     feeds: CopRecordFeeds,
-    call_from_another_page: RwSignal<Option<Detection>>,
+    call_from_address: RwSignal<Option<CallFromAddress>>,
 ) -> Memo<Option<SelectedCopItem>> {
     Memo::new(move |previous: Option<&Option<SelectedCopItem>>| {
         let selection = selected.get();
         let record_in_feed = selection.as_ref().and_then(|selection| feeds.find(selection));
-        let from_another_page = call_from_another_page
-            .get()
-            .filter(|call| selection == Some(CopSelection::new(CopItemKind::Detection, call.event_id.clone())))
-            .map(CopRecord::Detection);
-        keep_last_known_record(previous.and_then(Option::as_ref), selection, record_in_feed, from_another_page)
+        call_from_address.with(|call| {
+            let lookup = call
+                .as_ref()
+                .filter(|call| selection.as_ref().is_some_and(|selection| call.is_selected_by(selection)))
+                .map(|call| &call.lookup);
+            keep_last_known_record(previous.and_then(Option::as_ref), selection.clone(), record_in_feed, lookup)
+        })
     })
 }
 
@@ -187,14 +229,6 @@ fn hover_after_leaving(hovered: Option<CopSelection>, left: &CopSelection) -> Op
 impl AppState {
     pub fn select_cop_item(&self, kind: CopItemKind, id: impl Into<String>) {
         self.selected_cop_item.set(Some(CopSelection::new(kind, id)));
-    }
-
-    /// Selects a call of another page, which the live lists may not hold any more. The live map
-    /// centers on it when it opens (`pages/cop.rs`).
-    pub fn show_call_on_live_map(&self, call: Detection) {
-        let event_id = call.event_id.clone();
-        self.call_to_show_on_map.set(Some(call));
-        self.select_cop_item(CopItemKind::Detection, event_id);
     }
 
     pub fn clear_cop_selection(&self) {
@@ -276,16 +310,22 @@ mod tests {
     }
 
     #[test]
-    fn a_call_from_another_page_is_known_without_the_feed_and_stays() {
+    fn a_call_from_the_address_is_known_without_the_feed_until_the_server_no_longer_has_it() {
         Owner::new().with(|| {
-            let (selected, brought) = (RwSignal::new(None), RwSignal::new(Some(detection("old", "Veery"))));
-            let item = selected_item_memo(selected, feeds(), brought);
+            let named = |lookup| Some(CallFromAddress { lookup, ..CallFromAddress::new("old".to_string()) });
+            let found = CallLookup::Found(Box::new(detection("old", "Veery")));
+            let (selected, from_address) = (RwSignal::new(None), RwSignal::new(named(found)));
+            let item = selected_item_memo(selected, feeds(), from_address);
             selected.set(Some(CopSelection::new(CopItemKind::Detection, "other")));
             assert_eq!(item.get_untracked().unwrap().record, None);
             selected.set(Some(CopSelection::new(CopItemKind::Detection, "old")));
             assert!(item.get_untracked().unwrap().record.is_some());
-            brought.set(None);
-            assert!(item.get_untracked().unwrap().record.is_some());
+            for lookup in [None, named(CallLookup::Loading), named(CallLookup::Failed { reason: "busy".into() })] {
+                from_address.set(lookup);
+                assert!(item.get_untracked().unwrap().record.is_some());
+            }
+            from_address.set(named(CallLookup::Gone));
+            assert_eq!(item.get_untracked().unwrap().record, None);
         });
     }
 

@@ -285,7 +285,8 @@ class EvidenceClipStoreMixin:
     async def evidence_policy_page(self, *, after_id: str, max_rows: int) -> list[dict[str, Any]]:
         """What the retention policy judges a clip by; the detection may have been reviewed or be gone."""
         rows = await self.fetch_between_batches(
-            "SELECT e.id, e.category, e.created_ns, e.label, e.label_confidence, e.details_json, d.review_state "
+            "SELECT e.id, e.category, e.created_ns, e.label, e.label_confidence, e.details_json, d.review_state, "
+            "d.review_label "
             "FROM evidence_clips e LEFT JOIN detections d ON d.id = e.detection_id WHERE e.id > ? ORDER BY e.id LIMIT ?",
             (after_id, max_rows),
         )

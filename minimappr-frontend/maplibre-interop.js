@@ -550,9 +550,15 @@
     _map.on("resize", aimAgainAtPanGoal);
     // Only a person's movement has an event of the page behind it.
     _map.on("movestart", function (event) {
-      if (event.originalEvent && !_heatmapPage) _liveMapHasItsPlace = true;
+      if (event.originalEvent) keepPlaceOfLiveMap();
     });
+    // MapLibre does not pass the event of a wheel on to "movestart".
+    _map.on("wheel", keepPlaceOfLiveMap);
     showMapPointPicking();
+  }
+
+  function keepPlaceOfLiveMap() {
+    if (!_heatmapPage) _liveMapHasItsPlace = true;
   }
 
   function openMapPointMenu(event) {
@@ -1068,11 +1074,6 @@
   // On the map's own event: MapLibre also resizes by itself, before our observer does.
   function aimAgainAtPanGoal() {
     if (_panGoal) panTo(_panGoal.lat, _panGoal.lon);
-  }
-
-  function flyTo(lat, lon, zoom) {
-    const map = ensureMap();
-    if (map) map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 700 });
   }
 
   function highlightCopItem(kind, id) {
@@ -1618,7 +1619,7 @@
   }
 
   globalThis.mapInterop = {
-    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, flyTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,

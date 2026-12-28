@@ -317,4 +317,7 @@ test("the open row leaves the details to the selected item, and room for other r
   await expect(robin.getByRole("button", { name: "Find similar" })).toBeVisible();
   for (const repeated of ["40.00016", "Location confidence", "Heard by"]) await expect(robin).not.toContainText(repeated);
   expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);
+  // The harness hides scrollbars; on a desktop they take this much of the dock.
+  await robin.evaluate((element) => { element.style.marginRight = "12px"; });
+  expect((await robin.boundingBox()).height).toBeLessThan(2 * closedHeight);
 });

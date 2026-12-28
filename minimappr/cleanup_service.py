@@ -36,6 +36,7 @@ from minimappr.evidence_clip_retention import (
 )
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
+from minimappr.storage.expired_row_scan import KeptRowScanProgress
 from minimappr.storage.retention_batching import PolicyScanProgress
 from minimappr.storage.retention_cleanup_store import ROWS_A_POLICY_CAN_PROTECT
 
@@ -148,7 +149,8 @@ def load_cleanup_policy(settings: Settings, policy_path: Path | None = None) -> 
 
     Shared by the cleanup pass and by ``DetectionAssembler`` so the
     ``snippet_expires_ns`` written at detection time reflects the same decision
-    the deleter will later make.
+    the deleter will later make. Unknown keys are ignored here; whoever deletes
+    must call ``require_no_ignored_keys`` on the result.
     """
 
     path = policy_path or settings.retention_policy_path
@@ -164,6 +166,7 @@ def load_cleanup_policy(settings: Settings, policy_path: Path | None = None) -> 
         version=policy.version,
         defaults=policy.defaults,
         rules=[*builtin_rules, *policy.rules],
+        ignored_file_keys=policy.ignored_file_keys,
     )
     # --- Field Mode W3-birdnet-cutover --- v2.4-keyed user rules keep matching
     # V3 rows (in memory; builtins are already per-scale). Migrated on the
@@ -192,6 +195,7 @@ class CleanupService:
         self._last_evidence_orphan_sweep_ns: int | None = None
         self._evidence_policy_scan = EvidencePolicyScan(rows_per_cycle=settings.retention_policy_rows_per_cycle)
         self._policy_scan_progress = PolicyScanProgress(rows_per_call=settings.retention_policy_rows_per_cycle)
+        self._kept_row_progress = KeptRowScanProgress()
         self._last_cycle_seconds: float | None = None
         self._last_cycle_completed_ns: int | None = None
         self._last_cycle_finished_ns: int | None = None
@@ -223,10 +227,10 @@ class CleanupService:
         )
 
     def load_policy(self, policy_path: Path | None = None) -> CleanupPolicy:
-        return load_cleanup_policy(
-            self._settings,
-            policy_path or self._settings.retention_policy_path,
-        )
+        path = policy_path or self._settings.retention_policy_path
+        policy = load_cleanup_policy(self._settings, path)
+        policy.require_no_ignored_keys(path)
+        return policy
 
     async def run_partial_cleanup(
         self,
@@ -283,7 +287,7 @@ class CleanupService:
             raise RuntimeError("Housekeeping requires an initialized storage backend")
         effective_now_ns = now_ns if now_ns is not None else time.time_ns()
         cycle_started_seconds = time.monotonic()
-        # What the operator wants kept is unknown while the file cannot be read. Until then
+        # What the operator wants kept is unknown while the file is broken or has unknown keys. Until then
         # nothing goes that a policy could protect, nor the alerts that evidence belongs to.
         loaded_policy = await self._steps.run("retention policy file", asyncio.to_thread(self.load_policy))
         policy = loaded_policy if isinstance(loaded_policy, CleanupPolicy) else None
@@ -297,6 +301,7 @@ class CleanupService:
         ))
         retention_summary = await self._steps.run("row retention", self._storage.cleanup_retention(
             policy=policy,
+            kept_row_progress=self._kept_row_progress,
             held_back_rows=ROWS_A_POLICY_CAN_PROTECT if policy is None else frozenset(),
             now_ns=effective_now_ns,
             dry_run=dry_run,

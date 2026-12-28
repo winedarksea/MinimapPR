@@ -1,5 +1,6 @@
 // Birds close together on the map, what stands in for a call, and what a selected bird says later.
 const { expect, test } = require("./support/harness");
+const { waitForMap } = require("./support/map-probe");
 const { detectionLike, entityEvent, secondsAgoNs } = require("./support/scene");
 
 const CREEK = { lat: 40.0, lon: -88.0, alt_m: 220 };
@@ -46,6 +47,7 @@ async function setLayer(page, id, isShown) {
 }
 
 async function centerMapOn(page, { lat, lon }) {
+  await waitForMap(page);
   await page.evaluate((center) => globalThis.__uxMaps.at(-1).jumpTo({ center, zoom: 18 }), [lon, lat]);
 }
 

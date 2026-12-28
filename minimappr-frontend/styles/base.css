@@ -13,6 +13,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Browsers give links a colour of their own, for each theme and for visited ones. */
+:where(a) { color: var(--md-sys-color-primary); }
+
 /* Browsers give controls a font of their own. */
 button, input, select, textarea, ::file-selector-button { font: inherit; }
 /* A field in a bold label is not bold itself. */

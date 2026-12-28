@@ -58,8 +58,10 @@ impl CleanupState {
         let mut sentences = Vec::new();
         if let Some(policy) = steps.get(POLICY_FILE_STEP).filter(|step| step.is_failing) {
             sentences.push(format!(
-                "The retention policy file cannot be used, so no detections, audio or alerts are deleted, and no new \
-                 alert recordings are saved, until it is repaired: {}.",
+                "The retention policy file needs a repair: {}. Until then, detections with their audio and files, \
+                 ended tracks, alerts and alert recordings are not deleted, so they take up more and more space. New \
+                 ones are still saved. Your recordings, transcripts with their audio, and camera pictures are still \
+                 deleted at their age.",
                 error_of(policy)
             ));
         }
@@ -117,7 +119,7 @@ mod tests {
             "retention policy file":{"is_failing":true,"last_error":"line 1"},
             "row retention":{"is_failing":true,"last_error":null}}}}"#;
         let CleanupState::Failing(text) = state(200, failing) else { panic!("not failing") };
-        assert!(text.contains("repaired: line 1.") && text.contains("row retention (no reason given)"), "{text}");
+        assert!(text.contains("needs a repair: line 1.") && text.contains("row retention (no reason given)"), "{text}");
         assert_eq!(text.matches("retention policy file").count(), 1);
     }
 }

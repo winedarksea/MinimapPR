@@ -51,11 +51,11 @@ async function clickMapAt(page, geo) {
     const projected = mapOnScreen.project([lon, lat]);
     const canvas = mapOnScreen.getCanvas().getBoundingClientRect();
     return new Promise((resolve) => {
-      mapOnScreen.once("render", () => resolve({ x: canvas.left + projected.x, y: canvas.top + projected.y }));
+      // The ring is drawn some frames after the jump; a click before that hits nothing.
+      mapOnScreen.once("idle", () => resolve({ x: canvas.left + projected.x, y: canvas.top + projected.y }));
       mapOnScreen.triggerRepaint();
     });
   }, geo);
-  await page.waitForTimeout(500);
   await page.mouse.click(point.x, point.y);
 }
 

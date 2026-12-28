@@ -221,11 +221,8 @@
   border-color: var(--mmp-sys-color-warn);
   color: var(--mmp-sys-color-on-warn-container);
 }
-.alert-card-actions > .btn-sm[aria-disabled="true"],
-.btn-ack:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
+.alert-card-actions > .btn-sm[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+.btn-ack:disabled { cursor: progress; }
 .alert-card-id {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-small-size);
@@ -316,10 +313,7 @@
   white-space: normal;
   text-align: left;
 }
-.alert-action-list .btn-sm[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: progress;
-}
+.alert-action-list .btn-sm[aria-disabled="true"] { cursor: progress; }
 .alert-action-explanation {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-label-medium-size);

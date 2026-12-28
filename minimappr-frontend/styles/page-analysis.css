@@ -16,11 +16,6 @@
 .classifier-chip {
   padding-left: 10px;
 }
-.classifier-chip.active {
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  border-color: transparent;
-}
 .classifier-chip.active::before {
   content: "✓";
   font-weight: 700;
@@ -231,12 +226,6 @@
   font-size: var(--md-sys-typescale-label-small-size);
 }
 
-.btn-sm.active {
-  background: var(--md-sys-color-primary);
-  color: var(--md-sys-color-on-primary);
-  border-color: transparent;
-}
-
 .label-detail-grid {
   display: grid;
   gap: var(--mmp-density-gap-md);
@@ -291,6 +280,14 @@
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--md-sys-color-outline); background-clip: content-box; }
+
+/* Firefox does not know the rules above, and draws the wide scrollbar of the system. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+  }
+}
 
 /* The hour that occurs twice when the clock goes back */
 .hour-offset {

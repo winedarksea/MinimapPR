@@ -507,6 +507,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - [docs/classifier_routing.md](docs/classifier_routing.md) — how audio reaches which classifier
 - [docs/home_assistant_integration.md](docs/home_assistant_integration.md) — MQTT entity contract
 - [field-app/README.md](field-app/README.md) — the Field app for phones: use, sessions, permissions, building
+- [docs/retention_policy.md](docs/retention_policy.md) — the retention policy file: keys, and what happens when it is wrong
 - [docs/tracking.md](docs/tracking.md) — track lifecycle, coast guard, class-aware association, dormant reacquisition
 - [docs/effectors.md](docs/effectors.md) — PTZ driver behavior, dwell/return, safety interlocks
 - [docs/distributed_localization_verification.md](docs/distributed_localization_verification.md) — multi-node accuracy

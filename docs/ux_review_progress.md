@@ -833,7 +833,7 @@ For 1K, 1L, 2E, 2F and wave 4. WSL cannot see the phone: build APKs in WSL, inst
 
 ## UX harness
 
-`minimappr-frontend/tests/ux/`: the built app in Chromium against recorded server answers. No server, network or live data is used.
+`minimappr-frontend/tests/ux/`: the built app in Chromium, or in Firefox, against recorded server answers. No server, network or live data is used.
 
 ```
 source ~/ux_review/env.sh ~/ux_review/wt/<pkg>
@@ -843,6 +843,21 @@ LD_LIBRARY_PATH="$PW_LD" ~/ux_review/bin/slot e2e npm run test:ux -- [file or -g
 UX_SHOW_FAULTS=1 … npm run test:ux -- known-faults   # shows how each known fault fails today
 node tests/ux/support/serve.js 19000                 # the same scene by hand; no live socket
 ```
+
+In Firefox, with the same tests:
+
+```
+FF=$PLAYWRIGHT_BROWSERS_PATH/firefox-1532/firefox    # its own libraries come first
+UX_BROWSER=firefox LD_LIBRARY_PATH="$FF:$PW_LD" ~/ux_review/bin/slot e2e \
+  ~/ux_review/tools/pulse/with_null_sound npm run test:ux -- [file or -g title]
+```
+
+- `with_null_sound` runs a private PulseAudio that plays into nothing (Ubuntu packages, unpacked without root). Without a sound device
+  Firefox reports an error for every clip; the tests that use the fixture `sound` are then skipped.
+- Tests that use the fixture `finger` (raw touch events) are skipped: Playwright can send those only to Chromium.
+- `support/firefox.js` replaces two calls of Playwright that do not do in Firefox what a person does: its `page.reload()` skips
+  `beforeunload` and adds a history entry, and `setViewportSize` hangs on an empty page with `isMobile`.
+- Firefox often shows the page before the app has made its map: use `map`, or `waitForMap` from `support/map-probe.js`, before `__uxMaps`.
 
 `UX_BUNDLE_DIR` selects another bundle. Rebuild after a frontend change: the harness tests the bundle, not the source.
 Each worker serves on its own free port on 127.0.0.1.
@@ -858,6 +873,8 @@ Each worker serves on its own free port on 127.0.0.1.
 | `live.send(event)`, `live.drop({refuse})`, `live.allow()` | `/ws/live`. `detectionEvent`, `entityEvent`, `detectionLike` in `support/scene.js` build events. |
 | `map.requestedDetectionIds()` | raw calls the app chose to draw |
 | `map.featureIds(sourceId)`, `map.sourceFeatures(sourceId)`, `map.sourceIds()` | what is really on the map |
+| `sound` | ask for it in a test in which a clip must sound; skipped without a sound device (Firefox only) |
+| `finger` | raw touch events, `finger.send("Input.dispatchTouchEvent", …)`; Chromium only |
 | `clock.advance(ms)`, `clock.set(ms)` | what the page takes for "now". Timers keep running. |
 
 Default size is 1440 × 900; `describeEachViewport` runs a block at 390, 768, 1440 and 1920 px. The page's time zone is America/Chicago.

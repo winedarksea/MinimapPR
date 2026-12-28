@@ -13,11 +13,14 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class RetentionBatchConfig:
     # Rows read, judged and released together by the policy pass. Each row binds
-    # up to 9 parameters in the re-check; SQLite's oldest default limit is 999.
-    policy_rows_per_batch: int = 100
+    # up to 11 parameters in the re-check; SQLite's oldest default limit is 999.
+    policy_rows_per_batch: int = 90
     rows_per_delete_batch: int = 100
     # Deleting a detection also touches six referencing tables.
     file_owning_rows_per_delete_batch: int = 25
+    # Rows past their age limit that a policy rule keeps, judged again per cycle and
+    # age scan: about a tenth of a second, and 300,000 of them within 40 minutes.
+    kept_rows_judged_per_cycle: int = 2000
     # A dropped track takes its updates with it and is unset on its detections.
     tracks_per_delete_batch: int = 5
     # The other process holds SQLite's write lock: how long one attempt may keep

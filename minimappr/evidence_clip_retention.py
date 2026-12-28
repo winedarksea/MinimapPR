@@ -117,8 +117,9 @@ async def _apply_retention_policy(
 async def run_evidence_clip_retention(
     *, settings, storage, now_ns: int, dry_run: bool, policy_scan: EvidencePolicyScan | None = None
 ) -> dict[str, int]:
-    """Without ``policy_scan`` the policy is asked for every clip. Raises, with nothing deleted, if it cannot be read."""
-    policy = await asyncio.to_thread(EvidenceRetentionPolicy.load, settings)
+    """Without ``policy_scan`` the policy is asked for every clip. Raises, with nothing deleted, if
+    the file cannot be read or has unknown keys."""
+    policy = await asyncio.to_thread(EvidenceRetentionPolicy.load_for_deletion, settings)
     config = settings.evidence_clip_config()
     clips_deleted = delete_errors = 0
     for where_sql, params in _expiry_conditions(config, now_ns):

@@ -13,6 +13,8 @@ pub(super) fn AudioAnalysisHeader(
     #[prop(into)] title: Signal<String>,
     /// When the sound was heard; `None` until the record is loaded, or for audio without one.
     #[prop(into)] heard_ns: Signal<Option<i64>>,
+    /// `None`: that of this browser.
+    time_zone: Memo<Option<String>>,
     analysis_id: String,
     clip_availability: Memo<ClipAvailability>,
     clip_load: RwSignal<ClipLoad>,
@@ -20,7 +22,7 @@ pub(super) fn AudioAnalysisHeader(
     player_id: String,
     download_url: String,
     /// `None`: this is already the full page, or there is none.
-    expand_href: Option<String>,
+    expand_href: Option<Signal<String>>,
     /// More ways on, after the buttons for the clip.
     children: Children,
 ) -> impl IntoView {
@@ -52,14 +54,14 @@ pub(super) fn AudioAnalysisHeader(
                 {title}
                 {move || heard_ns.get().map(|heard_ns| view! {
                     " "
-                    <span class="audio-header-time"><ShownTime time_ns=Some(heard_ns) /></span>
+                    <span class="audio-header-time"><ShownTime time_ns=Some(heard_ns) time_zone=time_zone.get() /></span>
                 })}
             </h2>
             {transport}
             {children()}
             {expand_href.map(|href| view! {
                 // Takes the place of the drawer's own history entry (`drawer_history.rs`).
-                <a class="btn-sm" href=href prop:replace=true>"Full page"</a>
+                <a class="btn-sm" href=move || href.get() prop:replace=true>"Full page"</a>
             })}
         </div>
     }
