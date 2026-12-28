@@ -98,3 +98,105 @@ test("the message can be closed; the form still says that nothing was saved", as
   await button(actionBar(page), "Confirm").click();
   await expect(messageOf(page), "the next failure is told again").toContainText(text);
 });
+
+const yOf = async (locator) => Math.round((await locator.boundingBox()).y);
+const storeRejection = (scene, updated_ns) => findDetection(scene, "call-0").forEach((call) => Object.assign(call, {
+  review_state: "rejected", review_notes: `written at ${updated_ns}`, review_updated_ns: updated_ns,
+}));
+
+for (const [width, height] of [[1440, 900], [1280, 600], [390, 844]]) {
+  for (const [place, reach] of Object.entries(PLACES)) {
+    test(`${width}x${height}, ${place}: from the press to the closed message and a second try no button moves`, async ({ page, open, api, scene }) => {
+      await page.setViewportSize({ width, height });
+      storeRejection(scene, LATER_NS);
+      await reach(page, open);
+      await button(page, "Change decision").click();
+      const undo = api.override(REVIEW, () => ({ status: 503, json: { detail: "The database is busy" } }));
+      const reject = button(actionBar(page), "Reject");
+      await expect(reject).toBeEnabled();
+      await reject.evaluate((element) => element.scrollIntoView({ block: "end" }));
+      await page.waitForTimeout(300);
+      const before = await yOf(reject);
+      const press = async () => {
+        const box = await reject.boundingBox();
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect(messageOf(page)).toBeVisible();
+        await page.waitForTimeout(200);
+      };
+      await press();
+      expect(await yOf(reject), "after a failure").toBe(before);
+      await button(messageOf(page), "Close message").click();
+      await expect(messageOf(page)).toHaveCount(0);
+      expect(await yOf(reject), "after closing").toBe(before);
+      undo();
+      storeRejection(scene, LATER_NS + 1e9);
+      await press();
+      await expect(messageOf(page)).toContainText("changed elsewhere");
+      expect(await yOf(reject), "after a newer decision").toBe(before);
+      await button(messageOf(page), "Close message").click();
+      expect(await yOf(reject), "after closing that").toBe(before);
+      await button(page, "Change decision").click();
+      await expect(button(page, "Change decision")).toHaveCount(0);
+      await button(actionBar(page), "Confirm").click();
+      await expect.poll(() => findDetection(scene, "call-0")[0].review_state).toBe("confirmed");
+    });
+  }
+}
+
+test("on a phone the message goes with the sticky buttons when the page is scrolled", async ({ page, open, api }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await PLACES["/review"](page, open);
+  await expect(button(actionBar(page), "Confirm")).toBeEnabled();
+  const text = FAILURES.failed({ api });
+  const reviewPage = page.locator(".review-page");
+  await reviewPage.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await page.keyboard.press("c");
+  const alert = messageOf(page).getByRole("alert");
+  await expect(alert).toContainText(text);
+  let sticky = 0;
+  for (let step = 0; step < 12; step += 1) {
+    await reviewPage.evaluate((element) => element.scrollBy(0, -100));
+    await page.waitForTimeout(60);
+    if ((await hiddenPoints(button(actionBar(page), "Confirm"))).length > 0) continue;
+    sticky += 1;
+    expect(await hiddenPoints(alert), `step ${step}`).toEqual([]);
+  }
+  expect(sticky).toBeGreaterThan(5);
+});
+
+test("Escape closes the message alone, and the focus stays", async ({ page, open, api }) => {
+  await PLACES["the drawer"](page, open);
+  const confirm = button(actionBar(page), "Confirm");
+  await expect(confirm).toBeEnabled();
+  FAILURES.failed({ api });
+  await confirm.focus();
+  await page.keyboard.press("Enter");
+  await expect(messageOf(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(messageOf(page)).toHaveCount(0);
+  await expect(confirm).toBeFocused();
+  const drawer = page.getByRole("dialog", { name: "Audio analysis drawer" });
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+});
+
+for (const [place, reach] of Object.entries(PLACES)) {
+  test(`${place}: going back with Shift+Tab, what has the focus is never under the message`, async ({ page, open, api }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await reach(page, open);
+    const confirm = button(actionBar(page), "Confirm");
+    await expect(confirm).toBeEnabled();
+    FAILURES.failed({ api });
+    await confirm.evaluate((element) => element.scrollIntoView({ block: "end" }));
+    await confirm.focus();
+    await page.keyboard.press("Enter");
+    await expect(messageOf(page)).toBeVisible();
+    await page.keyboard.press("Shift+Tab");
+    await expect(button(messageOf(page), "Close message")).toBeFocused();
+    for (let step = 0; step < 4; step += 1) {
+      await page.keyboard.press("Shift+Tab");
+      expect(await hiddenPoints(page.locator(":focus")), `step ${step}`).toEqual([]);
+    }
+  });
+}

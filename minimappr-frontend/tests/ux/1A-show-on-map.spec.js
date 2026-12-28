@@ -1,6 +1,7 @@
 // From the page of a call to its place on the live map.
 const { expect, test } = require("./support/harness");
 const { findDetection } = require("./support/scene");
+const { waitForStillMap } = require("./support/zones-page");
 
 const DETAIL = "GET /api/v1/detections/:id";
 const actionBar = (page) => page.getByRole("group", { name: "Decision" });
@@ -92,4 +93,77 @@ test("a call that cannot be loaded is still named, by its id", async ({ page, op
   api.override(DETAIL, { status: 503, json: { detail: "busy" } });
   await open("/audio/d/call-0");
   await expect(page.getByRole("heading", { level: 2 })).toHaveText("Call call-0");
+});
+
+const center = (page) => page.evaluate(() => {
+  const { lng, lat } = globalThis.__uxMaps.at(-1).getCenter();
+  return [lng.toFixed(5), lat.toFixed(5)];
+});
+async function dragMap(page) {
+  const box = await page.locator("#mmp-map").boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const atFirst = await center(page);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 90, y + 60, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => center(page)).not.toEqual(atFirst);
+  await waitForStillMap(page);
+}
+
+test("a map moved while the call was loading stays there; the next “Show on map” goes to the call", async ({ page, open, api, scene }) => {
+  const [stored] = findDetection(scene, "call-2");
+  scene.analytics_label_detail.recent.push(stored);
+  scene.detections = scene.detections.filter((call) => call.id !== "call-2");
+  await open("/review?call=call-2");
+  await expect(mapLink(page)).toBeVisible();
+  let answer;
+  const undo = api.override(DETAIL, () => new Promise((resolve) => { answer = () => resolve({ status: 200, json: stored }); }));
+  await mapLink(page).click();
+  await expect(inspector(page)).toContainText("Loading this call");
+  await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+  await waitForStillMap(page);
+  await dragMap(page);
+  const moved = await center(page);
+  answer();
+  undo();
+  await expect(inspector(page)).toContainText("Song Sparrow");
+  await page.waitForTimeout(800);
+  expect(await center(page)).toEqual(moved);
+  await inspector(page).getByRole("link", { name: "Review" }).click();
+  await mapLink(page).click();
+  const near = (value) => Number(value).toFixed(3);
+  await expect.poll(async () => (await center(page)).map(near))
+    .toEqual([near(stored.position_geo.lon), near(stored.position_geo.lat)]);
+});
+
+test("a map moved while the node of a call was loading stays there", async ({ page, open, scene }) => {
+  const { nodes, detections, tracks } = scene;
+  const [heard] = findDetection(scene, "call-1");
+  scene.analytics_label_detail.recent.push(heard);
+  Object.assign(scene, { nodes: [], detections: [], tracks: [] });
+  await open("/cop?call=call-1");
+  await expect(inspector(page)).toContainText("American Robin");
+  await waitForStillMap(page);
+  await dragMap(page);
+  const moved = await center(page);
+  Object.assign(scene, { nodes, detections, tracks });
+  await expect(page.locator("#mmp-map .mmpr-map-icon-node").first()).toBeAttached();
+  await page.waitForTimeout(800);
+  expect(await center(page)).toEqual(moved);
+});
+
+test("a call that is gone stays gone after a visit to another page", async ({ page, open, api, scene }) => {
+  scene.detections = scene.detections.filter((call) => call.id !== "call-2");
+  api.override(DETAIL, ({ params }) => params.id === "call-2" && { status: 404, json: { detail: "Detection not found" } });
+  await open("/cop?call=call-2");
+  const gone = "This call is no longer stored, so there is nothing to play or review.";
+  await expect(inspector(page)).toContainText(gone);
+  const goTo = (name) => page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name }).click();
+  await goTo(/Review/);
+  await expect(page).toHaveURL(/\/review/);
+  await goTo(/Live/);
+  await expect(page).toHaveURL(/\/cop$/);
+  await expect(inspector(page)).toContainText(gone);
+  await expect(inspector(page).getByRole("link")).toHaveCount(0);
 });

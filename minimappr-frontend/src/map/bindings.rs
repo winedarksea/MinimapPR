@@ -117,6 +117,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapHasItsPlace")]
     pub fn live_map_has_its_place() -> bool;
 
+    /// Goes up with every movement of the live map by a person, so that two readings tell of one between them.
+    #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "liveMapMovesByPerson")]
+    pub fn live_map_moves_by_person() -> u32;
+
     /// GeoJSON text to draw as the highlight; an empty collection removes it.
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setCopHighlight")]
     pub fn set_cop_highlight(feature_collection: &str);

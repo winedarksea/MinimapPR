@@ -5,8 +5,10 @@
 mod classifier_scores;
 mod clip_load;
 mod detection_record;
+mod held_buttons;
 mod label_suggestions;
 mod metadata_panel;
+mod page_listener;
 mod queue_host;
 pub mod review_form;
 mod review_request;
