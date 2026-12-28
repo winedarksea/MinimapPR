@@ -39,16 +39,6 @@
   align-items: center;
   gap: var(--mmp-density-gap-sm);
 }
-.topbar-brand-tag {
-  padding: 2px 8px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
-  color: var(--md-sys-color-primary);
-  font-size: var(--md-sys-typescale-label-small-size);
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
 
 .topbar-nav {
   display: flex;

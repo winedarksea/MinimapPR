@@ -1,0 +1,36 @@
+/* ═══ Who gets the height of the right dock ═════════════════════
+   When there is too little: first the alerts give way, down to the first one with its buttons,
+   then the lists, each down to a part that still can be used, then the selected item.
+   `:where` keeps these rules weaker than those for closed sections and for phones. */
+.workspace-dock > .workspace-drawer { flex-shrink: 1000000; }
+.workspace-dock > .workspace-dock-sections { flex-shrink: 1000; }
+
+.workspace-dock-right > .workspace-dock-sections { min-height: min(6.5rem, 25%); }
+
+/* In a high window two calls stay in view beside the selected item, whose facts scroll. */
+.workspace-dock-right:where(:has(.selected-item)) > .workspace-dock-sections {
+  min-height: max(min(6.5rem, 25%), min(18.25rem, 100% - 33.5rem));
+}
+
+/* The heading, the filter, and the name, message and buttons of the first alert. A low window
+   (or one at 200% zoom) shows less of it, at the least the heading with the count. */
+.workspace-drawer:where(:has(.alerts-triage-pane)) {
+  --first-alert-height: clamp(2.5rem, 82vh - 22.6rem, 14.25rem);
+  min-height: var(--first-alert-height);
+}
+.workspace-drawer:where(:has(.alerts-triage-pane):has(> .feed-notice)) {
+  --first-alert-height: clamp(5.5rem, 82vh - 20.6rem, 16.25rem);
+}
+
+/* Also there the buttons of the first alert show, as long as a call does below the tracks. */
+.workspace-dock:where(:not(:has(.selected-item))) > .workspace-drawer:where(:has(.alert-card):not(:has(> .feed-notice))) {
+  --first-alert-height: max(clamp(2.5rem, 82vh - 22.6rem, 14.25rem), min(12.3rem, 100% - 14.5rem));
+}
+
+/* More alerts share a high window with the tracks, four calls and the headings below them. */
+.workspace-dock:where(:not(:has(.selected-item))) > .workspace-drawer:where(:has(.alert-card:nth-child(2))) {
+  min-height: max(var(--first-alert-height), min(50%, 100% - 31rem));
+}
+
+/* The heading, what the list leaves out, and four calls. */
+.workspace-drawer:where(:has(.call-list > :nth-child(4))) { min-height: 18.5rem; }

@@ -26,6 +26,10 @@
 #mmp-map .maplibregl-ctrl button {
   color: var(--md-sys-color-on-surface);
 }
+/* MapLibre's icons are dark pictures, not letters that take a colour. */
+:root:not([data-theme="light"]) #mmp-map :is(.maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button) {
+  filter: invert(1);
+}
 .mmpr-map-pulse {
   animation: mmpr-map-pulse 800ms var(--mmp-motion-easing-standard);
 }
@@ -113,28 +117,6 @@
 }
 
 /* ── Legend shapes (CSS-only, match actual map icons) ── */
-/* Node: rounded square with center dot */
-.legend-shape-node {
-  width: 11px; height: 11px;
-  border: 1.5px solid var(--mmp-sys-color-map-node);
-  border-radius: 3px;
-  position: relative;
-  flex-shrink: 0;
-}
-.legend-shape-node::after {
-  content: "";
-  position: absolute;
-  top: 50%; left: 50%;
-  width: 3.5px; height: 3.5px;
-  background: var(--mmp-sys-color-map-node);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.legend-shape-node.degraded { border-color: var(--mmp-sys-color-warn); }
-.legend-shape-node.degraded::after { background: var(--mmp-sys-color-warn); }
-.legend-shape-node.offline  { border-color: var(--mmp-sys-color-danger); }
-.legend-shape-node.offline::after  { background: var(--mmp-sys-color-danger); }
-
 /* Track: rotated square (diamond) with center dot */
 .legend-shape-track {
   width: 9px; height: 9px;
