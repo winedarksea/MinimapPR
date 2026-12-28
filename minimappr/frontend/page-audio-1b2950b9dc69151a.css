@@ -115,13 +115,30 @@
   .detection-review-grid :is(input, select, textarea) { min-height: 44px; }
 }
 
-/* The buttons and what became of the last press. Below them, so that they stay where they are. */
+/* What became of the last press lies over the form (`save_outcome_message.rs` finds the place). */
 .detection-review-decision {
+  position: relative;
+  z-index: 2;
+}
+.review-save-message {
+  position: absolute;
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--mmp-sys-color-danger);
+  border-radius: var(--md-sys-shape-corner-md);
+  background: var(--md-sys-color-surface-container-highest);
+  box-shadow: var(--md-sys-elevation-3);
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  overflow-wrap: anywhere;
 }
-.detection-review-decision:not(:has(.detection-review-outcome > *)) { gap: 0; }
+.review-save-message > * { flex: none; max-width: 100%; }
 
 .review-status-ok {
   color: var(--mmp-sys-color-ok);
@@ -129,14 +146,12 @@
   font-weight: 700;
 }
 
-.detection-review-actions [aria-disabled="true"] {
-  opacity: 0.6;
-  cursor: progress;
-}
+.detection-review-actions:not(.is-locked) [aria-disabled="true"] { cursor: progress; }
 
-.detection-review-actions.is-locked [aria-disabled="true"] {
-  cursor: not-allowed;
-}
+/* The gap to what is above belongs to each notice, so that without any there is none. */
+.detection-review-notices { display: flow-root; margin-top: -0.75rem; }
+.detection-review-notices > * { margin-top: 0.75rem; }
+.detection-review-below { display: flex; flex-direction: column; gap: 0.75rem; }
 
 .review-decision-notice {
   display: flex;
@@ -270,6 +285,10 @@
 /* Four lines with all they can say fit into half of a higher window. */
 @media (min-height: 700.02px) {
   .camera-strip:not(.has-many-lines) > .camera-strip-all { display: none; }
+}
+/* A long list would lie over the map and its menus. "Stop all" stays above the lines that scroll. */
+@media (min-width: 1024px) {
+  .camera-strip.has-many-lines { max-height: min(50vh, 190px); }
 }
 .camera-strip-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .camera-strip-text { display: grid; min-width: 0; overflow-wrap: anywhere; font-size: var(--md-sys-typescale-label-medium-size); }
