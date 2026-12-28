@@ -260,6 +260,7 @@
   .map-context-close,
   .map-context-actions button,
   .map-context-effector-list button { min-width: 44px; min-height: 44px; }
+  .map-context-effector-list { max-height: 13rem; }
 }
 
 /* No room for the kind beside a name of two words: for screen readers only. */

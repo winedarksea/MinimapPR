@@ -256,8 +256,9 @@
 .map-context-effector-list {
   display: grid;
   gap: 0.35rem;
-  /* Every camera is listed; half of the sixth shows that there are more. */
-  max-height: 13rem;
+  /* Every camera is listed. Room for four, so that the menu stays clear of the Stop buttons below;
+     the label above says how many there are. */
+  max-height: 9.3rem;
   overflow-y: auto;
 }
 

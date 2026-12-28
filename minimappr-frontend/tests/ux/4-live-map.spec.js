@@ -219,7 +219,7 @@ test("the menu of a map point lists every camera that has a place", async ({ pag
   await open("/cop");
   await page.locator("#mmp-map").click({ button: "right", position: { x: 700, y: 500 } });
   const menu = page.locator(".map-context-menu");
-  await expect(menu).toContainText("Aim a camera here");
+  await expect(menu).toContainText("Aim a camera here: 6, nearest first");
   for (let number = 1; number <= 6; number += 1) {
     const camera = menu.getByRole("button", { name: `cam-${number}` });
     await camera.scrollIntoViewIfNeeded();

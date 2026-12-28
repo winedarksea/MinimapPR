@@ -110,7 +110,12 @@ pub fn MapContextMenu() -> impl IntoView {
                     </div>
 
                     <div class="map-context-section">
-                        <span class="map-context-label">"Aim a camera here, nearest first"</span>
+                        <span class="map-context-label">
+                            {match positioned_ptz_nodes.len() {
+                                0 | 1 => "Aim a camera here".to_string(),
+                                count => format!("Aim a camera here: {count}, nearest first"),
+                            }}
+                        </span>
                         {if positioned_ptz_nodes.is_empty() {
                             view! { <div class="map-context-empty">"No camera has a place on the map"</div> }.into_any()
                         } else {
