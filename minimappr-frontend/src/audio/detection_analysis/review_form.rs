@@ -12,7 +12,7 @@ use super::review_request::{
 };
 use super::review_save::{save_review, ReviewSaveOutcome};
 use super::review_state_badge::ReviewStateBadge;
-use super::save_outcome_message::SaveOutcomeMessage;
+use super::save_outcome_message::{MessageClosed, SaveOutcomeMessage};
 use super::review_status_text::{changed_elsewhere_text, draft_status_text, has_decision_text, save_outcome_text};
 use crate::state::review_drafts::{ReviewDraft, ReviewDraftStatus, TrainingUse};
 use crate::state::{AppState, ReviewState};
@@ -142,9 +142,7 @@ pub fn DetectionReviewForm(
         let on_server = saved.with(|saved| saved.as_ref().map(ReviewDraft::from_saved))?;
         changed_elsewhere_text(&changed_elsewhere.get(), &on_server)
     });
-    let held = HeldButtons::new(Memo::new(move |_| {
-        (stored_decision.get(), is_decision_locked.get(), clash_text.get())
-    }));
+    let held = HeldButtons::new(Memo::new(move |_| (stored_decision.get(), is_decision_locked.get())), clash_text);
     let on_saved = Callback::new(move |()| {
         held.release();
         was_just_saved.set(true);
@@ -376,9 +374,10 @@ pub fn DetectionReviewForm(
             <div
                 class="detection-review-notices"
                 node_ref=held.above
-                style:height=move || held.height_above()
+                style:min-height=move || held.least_height_above()
             >
-                {move || (!held.has_new_notices.get()).then_some((decision_notice, clash_notice))}
+                {move || (!held.has_new_decision.get()).then_some(decision_notice)}
+                {move || (!held.has_new_clash.get()).then_some(clash_notice)}
             </div>
             <div class="detection-review-decision" node_ref=decision_bar>
                 // Before the buttons, so that Shift+Tab from them leads into it.
@@ -390,10 +389,15 @@ pub fn DetectionReviewForm(
                             changed_elsewhere.track();
                             is_decision_locked.track();
                         })
-                        on_close=Callback::new(move |had_focus| {
+                        on_close=Callback::new(move |closed| {
                             is_message_closed.set(true);
+                            let MessageClosed::ByPerson { had_focus } = closed else { return };
                             if had_focus {
                                 focus_decision_buttons();
+                            }
+                            // The buttons are locked, and what unlocks them is below them.
+                            if held.has_new_decision.get_untracked() {
+                                held.show_decision_below();
                             }
                         })
                     >
@@ -406,7 +410,8 @@ pub fn DetectionReviewForm(
                                 </button>
                             })}
                         </div>
-                        {move || held.has_new_notices.get().then_some((clash_notice, decision_notice))}
+                        {move || held.has_new_clash.get().then_some(clash_notice)}
+                        {move || held.has_new_decision.get().then_some(decision_notice)}
                     </SaveOutcomeMessage>
                 })}
                 // `aria-disabled` while saving, or while the stored decision is locked: a disabled
@@ -484,7 +489,8 @@ pub fn DetectionReviewForm(
                 node_ref=held.below
                 style:min-height=move || held.least_height_below()
             >
-                {move || (held.has_new_notices.get() && !is_message_open.get()).then_some((clash_notice, decision_notice))}
+                {move || (held.has_new_clash.get() && !is_message_open.get()).then_some(clash_notice)}
+                {move || (held.has_new_decision.get() && !is_message_open.get()).then_some(decision_notice)}
                 <div role="status" class="detection-review-explanation">
                     {move || is_message_closed.get().then(|| save_outcome.get().map(|text| format!("{text} ")))}
                     {move || was_just_saved.get().then_some("Review saved. ")}
