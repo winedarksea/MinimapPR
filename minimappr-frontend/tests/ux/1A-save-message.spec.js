@@ -134,7 +134,8 @@ for (const [width, height] of [[1440, 900], [1280, 600], [390, 844]]) {
       await expect(messageOf(page)).toContainText("changed elsewhere");
       expect(await yOf(reject), "after a newer decision").toBe(before);
       await button(messageOf(page), "Close message").click();
-      expect(await yOf(reject), "after closing that").toBe(before);
+      // The buttons are locked now, so what unlocks them may take their place in view.
+      await expect.poll(() => hiddenPoints(button(page, "Change decision")), "“Change decision” is in view").toEqual([]);
       await button(page, "Change decision").click();
       await expect(button(page, "Change decision")).toHaveCount(0);
       await button(actionBar(page), "Confirm").click();
@@ -200,3 +201,50 @@ for (const [place, reach] of Object.entries(PLACES)) {
     }
   });
 }
+
+test("after the window is turned, the notice above the buttons is not cut off", async ({ page, open, api, scene }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  storeRejection(scene, LATER_NS);
+  await PLACES["/review"](page, open);
+  await button(page, "Change decision").click();
+  FAILURES.failed({ api });
+  await button(actionBar(page), "Reject").click();
+  await button(messageOf(page), "Close message").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const gap = () => page.evaluate(() => {
+    const [notice, bar] = [".detection-review-notices > *", ".detection-review-decision"]
+      .map((selector) => document.querySelector(selector).getBoundingClientRect());
+    const card = document.querySelector(".detection-review-notices").getBoundingClientRect();
+    return Math.min(card.bottom - notice.bottom, bar.height);
+  });
+  await expect(page.locator(".detection-review-notices")).toContainText("This call has a decision: rejected.");
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
+  // Without the room of the other width.
+  expect(await gap()).toBeLessThanOrEqual(1);
+});
+
+test("a clash that is gone leaves the unchanged notice of the decision above the buttons", async ({ page, open, api, scene }) => {
+  await PLACES["/review"](page, open);
+  const notes = page.getByRole("region", { name: "Call under review" }).getByLabel("Notes");
+  await expect(button(actionBar(page), "Confirm")).toBeEnabled();
+  await notes.fill("mine");
+  storeRejection(scene, LATER_NS);
+  await button(actionBar(page), "Confirm").click();
+  await expect(messageOf(page)).toContainText("Notes was also changed elsewhere");
+  // Opened again, both are told above the buttons from the start.
+  await button(messageOf(page), "Next call").click();
+  await page.getByRole("button", { name: "Go back to it" }).click();
+  const above = page.locator(".detection-review-notices");
+  await expect(above).toContainText("Notes was also changed elsewhere");
+  await button(page, "Change decision").click();
+  FAILURES.failed({ api });
+  const reject = button(actionBar(page), "Reject");
+  await reject.click();
+  await button(messageOf(page), "Close message").click();
+  const before = await yOf(reject);
+  await notes.fill(`written at ${LATER_NS}`);
+  await expect(above).not.toContainText("Notes was also changed elsewhere");
+  await expect(above).toContainText("This call has a decision: rejected.");
+  await expect(page.locator(".detection-review-below")).not.toContainText("This call has a decision");
+  expect(await yOf(reject)).toBe(before);
+});

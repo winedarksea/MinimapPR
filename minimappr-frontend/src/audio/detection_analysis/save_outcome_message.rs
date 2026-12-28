@@ -105,14 +105,21 @@ fn hides(message: &web_sys::HtmlElement, focused: &web_sys::Element) -> bool {
         && under.left() < over.right()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum MessageClosed {
+    /// `had_focus`: the focus was in the message and goes with it.
+    ByPerson { had_focus: bool },
+    /// The focus went to a field that the message lay over.
+    ForFieldBelow,
+}
+
 /// `bar`: the positioned element around the decision buttons that this is shown in.
 #[component]
 pub(super) fn SaveOutcomeMessage(
     bar: NodeRef<Div>,
     /// Read again whenever the height of the message may have changed.
     #[prop(into)] contents_changed: Signal<()>,
-    /// `true`: the focus was in the message and goes with it.
-    on_close: Callback<bool>,
+    on_close: Callback<MessageClosed>,
     children: Children,
 ) -> impl IntoView {
     let message = NodeRef::<Div>::new();
@@ -136,7 +143,7 @@ pub(super) fn SaveOutcomeMessage(
     let parts = move || Some((bar.try_get_untracked()??, message.try_get_untracked()??));
     let close = move || {
         let has_focus = parts().is_some_and(|(_, message)| message.contains(document().active_element().as_deref()));
-        on_close.run(has_focus);
+        on_close.run(MessageClosed::ByPerson { had_focus: has_focus });
     };
     listen_before_the_page("scroll", move |event| {
         let Some((bar, message)) = parts() else { return };
@@ -161,7 +168,7 @@ pub(super) fn SaveOutcomeMessage(
         let Some((bar, message)) = parts() else { return };
         let Some(focused) = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()) else { return };
         if !bar.contains(Some(focused.as_ref())) && hides(&message, &focused) {
-            on_close.run(false);
+            on_close.run(MessageClosed::ForFieldBelow);
         }
     });
 
