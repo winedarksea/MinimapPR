@@ -2,12 +2,15 @@
 //!
 //! It takes no room of its own: a message in the flow would push the buttons away from the finger
 //! that pressed them. Where there is room for it depends on how far the page is scrolled, which
-//! styles cannot know, so its place is worked out when it appears.
+//! styles cannot know, so its place is worked out when it appears and again on every scroll: the
+//! buttons may be sticky, and the message goes with them.
 
+use super::page_listener::listen_before_the_page;
 use leptos::ev;
 use leptos::html::Div;
 use leptos::prelude::*;
 use leptos::task::{spawn_local, tick};
+use wasm_bindgen::JsCast;
 
 const GAP_PX: f64 = 8.0;
 const MESSAGE_MARGIN_PX: f64 = 4.0;
@@ -28,6 +31,10 @@ impl Edges {
     fn height(self) -> f64 {
         self.bottom - self.top
     }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.top < other.bottom && other.top < self.bottom
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +47,7 @@ struct MessagePlace {
 /// Below the buttons, else above them, else on the side with more room; never over them.
 /// Buttons out of view were pressed by a key: then at the edge of the view nearest to them.
 fn place_of_message(buttons: Edges, view: Edges, message_height: f64) -> MessagePlace {
-    if buttons.bottom <= view.top || buttons.top >= view.bottom {
+    if !buttons.overlaps(view) {
         let max_height = (view.height() - 2.0 * MESSAGE_MARGIN_PX).max(0.0);
         let top = if buttons.bottom <= view.top {
             view.top + MESSAGE_MARGIN_PX
@@ -79,12 +86,23 @@ fn view_around(element: &web_sys::Element) -> Option<Edges> {
 fn put_in_place(bar: &web_sys::HtmlElement, message: &web_sys::HtmlElement) {
     let Some(view) = view_around(bar) else { return };
     let style = message.style();
+    let scrolled_px = message.scroll_top();
     let _ = style.set_property("max-height", "none");
     let bar_edges = Edges::of(bar);
     let place = place_of_message(bar_edges, view, Edges::of(message).height());
     // Within the bar, so that it goes with the buttons when the page is scrolled.
     let _ = style.set_property("top", &format!("{}px", place.top - bar_edges.top));
     let _ = style.set_property("max-height", &format!("{}px", place.max_height));
+    message.set_scroll_top(scrolled_px);
+}
+
+/// Whether the focus went to something that the message lies over.
+fn hides(message: &web_sys::HtmlElement, focused: &web_sys::Element) -> bool {
+    let (over, under) = (message.get_bounding_client_rect(), focused.get_bounding_client_rect());
+    !focused.contains(Some(message.as_ref()))
+        && Edges::of(message).overlaps(Edges::of(focused))
+        && over.left() < under.right()
+        && under.left() < over.right()
 }
 
 /// `bar`: the positioned element around the decision buttons that this is shown in.
@@ -93,7 +111,8 @@ pub(super) fn SaveOutcomeMessage(
     bar: NodeRef<Div>,
     /// Read again whenever the height of the message may have changed.
     #[prop(into)] contents_changed: Signal<()>,
-    on_close: Callback<()>,
+    /// `true`: the focus was in the message and goes with it.
+    on_close: Callback<bool>,
     children: Children,
 ) -> impl IntoView {
     let message = NodeRef::<Div>::new();
@@ -114,11 +133,42 @@ pub(super) fn SaveOutcomeMessage(
     });
     let on_resize = window_event_listener(ev::resize, move |_| place());
     on_cleanup(move || on_resize.remove());
+    let parts = move || Some((bar.try_get_untracked()??, message.try_get_untracked()??));
+    let close = move || {
+        let has_focus = parts().is_some_and(|(_, message)| message.contains(document().active_element().as_deref()));
+        on_close.run(has_focus);
+    };
+    listen_before_the_page("scroll", move |event| {
+        let Some((bar, message)) = parts() else { return };
+        let scrolled = event.target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+        let is_the_message = message.contains(scrolled.as_ref());
+        // Buttons scrolled out of view take the message with them; it was read there.
+        if !is_the_message && view_around(&bar).is_some_and(|view| view.overlaps(Edges::of(&bar))) {
+            put_in_place(&bar, &message);
+        }
+    });
+    listen_before_the_page("keydown", move |event| {
+        let is_escape = event
+            .dyn_ref::<web_sys::KeyboardEvent>()
+            .is_some_and(|event| event.key() == "Escape" && !event.is_composing());
+        if is_escape {
+            // The drawer around the form would close as well.
+            event.stop_propagation();
+            close();
+        }
+    });
+    listen_before_the_page("focusin", move |event| {
+        let Some((bar, message)) = parts() else { return };
+        let Some(focused) = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()) else { return };
+        if !bar.contains(Some(focused.as_ref())) && hides(&message, &focused) {
+            on_close.run(false);
+        }
+    });
 
     view! {
         <div class="review-save-message" node_ref=message>
             {children()}
-            <button type="button" class="btn-sm" on:click=move |_| on_close.run(())>"Close message"</button>
+            <button type="button" class="btn-sm" on:click=move |_| close()>"Close message"</button>
         </div>
     }
 }
