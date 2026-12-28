@@ -163,7 +163,7 @@ fn NodeRow(node_id: String, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
             .unwrap_or_else(|| "unknown".to_string())
     };
     let health = move || node.with(|node| node.as_ref().map_or(NodeHealth::Unknown, NodeHealth::of));
-    let is_in_contact = Memo::new(move |_| matches!(health(), NodeHealth::Online | NodeHealth::Degraded));
+    let can_be_deleted = Memo::new(move |_| node.with(|node| node.as_ref().is_some_and(NodeStatus::can_be_deleted)));
     let pinned = move || node.with(|node| node.as_ref().is_some_and(is_pinned));
     let capabilities = move || node.with(|node| node.as_ref().map(capability_list)).unwrap_or_default();
 
@@ -187,8 +187,7 @@ fn NodeRow(node_id: String, nodes: RwSignal<Vec<NodeStatus>>) -> impl IntoView {
                 <EncodedLink class="btn-sm" href=detail_href>"Configure"</EncodedLink>
             </td>
             <td>
-                // The server refuses it for a node that is in contact.
-                {move || (!is_in_contact.get()).then(|| view! {
+                {move || can_be_deleted.get().then(|| view! {
                     <NodeDeleteControl node_id=node_id.clone() button_text="Delete" />
                 })}
             </td>

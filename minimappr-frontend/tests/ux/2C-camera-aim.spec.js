@@ -314,7 +314,7 @@ for (const [width, height] of [[1280, 720], [1024, 768], [1440, 900]]) {
       for (const y of [0.35, 0.5]) {
         await openMenuAt(page, map, 0.45, y);
         const buttons = menu(page).locator(".map-context-effector-list button");
-        await expect(buttons).toHaveCount(4);
+        await expect(buttons).toHaveCount(count + 1);
         for (const button of [...await buttons.all(), menu(page).getByRole("button", { name: "Close context menu" })]) {
           await button.click({ trial: true, timeout: 5_000 });
         }

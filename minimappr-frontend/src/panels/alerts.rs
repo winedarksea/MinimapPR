@@ -140,7 +140,11 @@ pub fn AlertsPane(active_filter: RwSignal<AlertFilter>) -> impl IntoView {
                 {move || (critical_count() > 0).then(|| view! {
                     // Short, so that it stays beside the choice in the narrow dock of a small window.
                     <span class="tone-badge danger" title="Open alerts of critical or high severity">
-                        {format!("{} critical or high", critical_count())}
+                        {format!(
+                            "{} {}critical or high",
+                            critical_count(),
+                            if active_filter.get() == AlertFilter::Open { "" } else { "open " },
+                        )}
                     </span>
                 })}
             </div>

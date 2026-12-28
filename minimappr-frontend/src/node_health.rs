@@ -62,6 +62,17 @@ impl NodeHealth {
 }
 
 impl NodeStatus {
+    /// The server refuses it for sensors in contact, which would come back with their next
+    /// heartbeat. A camera does not come back by itself.
+    pub fn can_be_deleted(&self) -> bool {
+        let is_in_contact = match NodeHealth::of(self) {
+            NodeHealth::Online | NodeHealth::Degraded => true,
+            NodeHealth::Offline => false,
+            NodeHealth::SelfTestFailed | NodeHealth::Unknown => self.in_contact.unwrap_or(false),
+        };
+        self.is_camera_only() || !is_in_contact
+    }
+
     /// It hears nothing, and its contact is that of its camera (`minimappr/core/node_contact.py`).
     pub fn is_camera_only(&self) -> bool {
         self.has_capability(PTZ_CAMERA) && self.capabilities.as_ref().is_some_and(|all| all.len() == 1)

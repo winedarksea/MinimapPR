@@ -222,7 +222,7 @@ test("the list says which calls it leaves out", async ({ page, open, scene }) =>
   // Without opening it: that the list leaves something out, and the limit that hides most.
   const summary = page.locator(".list-scope-note > summary");
   await expect(summary).toBeVisible();
-  await expect(summary).toContainText("Only the newest calls, ID score 55% or more");
+  await expect(summary).toContainText("Newest calls, ID score 55% or more");
   await summary.click();
   await expect(scope).toContainText("ID score below 55%");
   await expect(scope).toContainText("reviewed or not");

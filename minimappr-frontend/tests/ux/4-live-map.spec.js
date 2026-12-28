@@ -227,7 +227,7 @@ test("the menu of a map point lists every camera that has a place", async ({ pag
   }
 });
 
-test("the server says whether a camera is in contact, and one that is cannot be deleted in Settings", async ({ page, open, scene }) => {
+test("the server says whether a camera is in contact, and a camera can be deleted in Settings all the same", async ({ page, open, scene, api }) => {
   const [sensor] = scene.nodes;
   const camera = {
     ...structuredClone(sensor), id: "cam-1", capabilities: ["ptz_camera"], health_status: "degraded",
@@ -239,6 +239,7 @@ test("the server says whether a camera is in contact, and one that is cannot be 
     ptz_status: { state: "idle", armed: true, last_seen_ns: secondsAgoNs(4) },
   });
   scene.nodes = [sensor, camera];
+  api.override("DELETE /api/v1/nodes/:id", { json: { ok: true, node_id: "cam-1" } });
   await open("/cop");
   const groups = page.locator(".node-health-group");
   await expect(groups.filter({ hasText: "both" })).toContainText("offline");
@@ -247,7 +248,47 @@ test("the server says whether a camera is in contact, and one that is cannot be 
   await expect(page.locator('[data-warning="NoSensorOnline"]')).toBeVisible();
   await open("/settings/nodes");
   await expect(page.locator("tr", { hasText: "both" }).getByRole("button", { name: /^Delete/ })).toBeVisible();
-  await expect(page.locator("tr", { hasText: "cam-1" }).getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  const row = page.locator("tr", { hasText: "cam-1" });
+  const ask = row.getByRole("button", { name: "Delete camera cam-1" });
+  const cancel = row.getByRole("button", { name: "Cancel" });
+  await ask.click();
+  await expect(row).toContainText("Stop and remove the camera cam-1 and its records?");
+  // The question follows what the camera does while it is open.
+  camera.health_status = "offline";
+  await expect(row).toContainText("Delete the camera cam-1 and its records?", { timeout: 15_000 });
+  camera.ptz_status.state = "slewing";
+  await expect(row).toContainText("Stop and remove the camera cam-1 and its records?", { timeout: 15_000 });
+  await cancel.click();
+  await ask.click();
+  await row.getByRole("button", { name: "Confirm delete" }).click();
+  await expect.poll(() => api.requestsTo("DELETE /api/v1/nodes/:id").map(({ params }) => params.id)).toEqual(["cam-1"]);
+});
+
+test("a node with sensors that is in contact is not offered for deletion", async ({ page, open, scene }) => {
+  const sensor = { ...scene.nodes[0], id: "sensor-1", health_status: "online" };
+  scene.nodes = [sensor];
+  await open("/settings/nodes");
+  const row = page.locator("tr", { hasText: "sensor-1" });
+  await expect(row.getByRole("link", { name: "Configure" })).toBeVisible();
+  await expect(row.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  // A failed self-test does not say whether the node is in contact; the server does.
+  Object.assign(sensor, { health_status: "bit_fail", in_contact: true });
+  await expect(row).toContainText("self-test failed", { timeout: 15_000 });
+  await expect(row.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  sensor.in_contact = false;
+  await expect(row.getByRole("button", { name: /^Delete/ })).toBeVisible({ timeout: 15_000 });
+});
+
+test("the alerts' badge says that it counts open ones where others are listed too", async ({ page, open }) => {
+  await open("/cop");
+  const badge = page.getByTitle("Open alerts of critical or high severity");
+  await expect(badge).toHaveText(/^\d+ critical or high$/);
+  await page.getByLabel("Which alerts to show").selectOption("All");
+  await expect(badge).toHaveText(/^\d+ open critical or high$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await showPanel(page, "Alerts");
+  const [choice, count] = [await page.getByLabel("Which alerts to show").boundingBox(), await badge.boundingBox()];
+  expect(count.y, "beside the choice").toBeLessThan(choice.y + choice.height);
 });
 
 for (const viewport of [{ width: 960, height: 600 }, { width: 911, height: 512 }]) {

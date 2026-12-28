@@ -8,6 +8,8 @@ pub struct NodeStatus {
     pub health: String,
     #[serde(alias = "last_seen_ns")]
     pub last_seen_ns: Option<i64>,
+    /// Whether its heartbeats arrive, which a failed self-test does not say.
+    pub in_contact: Option<bool>,
     pub last_seen_seconds_ago: Option<f64>,
     pub node_type: Option<String>,
     pub mobility: Option<String>,
