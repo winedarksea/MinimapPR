@@ -1,6 +1,6 @@
 use crate::api::{get_linked_call, LinkedCallAnswer};
 use crate::layers::cop_highlight::detection_map_anchor;
-use crate::map::bindings::pan_to;
+use crate::map::bindings::{live_map_moves_by_person, pan_to};
 use crate::state::selection::{CallFromAddress, CallLookup};
 use crate::state::{AppState, CopItemKind, CopRecord, CopSelection, SelectedCopItem};
 use crate::url_encoding::{decode_query_component, encode_uri_component_pure};
@@ -45,12 +45,16 @@ fn select_call_of_the_address() {
     let query = use_location().search;
     let call_id = Memo::new(move |_| query.with(|query| call_in_query(query)));
     Effect::new(move |_| {
-        let call_id = call_id.get();
-        state.call_from_address.set(call_id.clone().map(CallFromAddress::new));
-        if let Some(call_id) = call_id {
-            state.select_cop_item(CopItemKind::Detection, call_id);
-            shown_panel.show(LiveMapPanel::Map);
-        }
+        let Some(call_id) = call_id.get() else {
+            // The selection stays, and with it that its call is no longer stored.
+            state.call_from_address.update(|call| {
+                call.take_if(|call| call.lookup != CallLookup::Gone);
+            });
+            return;
+        };
+        state.call_from_address.set(Some(CallFromAddress::new(call_id.clone())));
+        state.select_cop_item(CopItemKind::Detection, call_id);
+        shown_panel.show(LiveMapPanel::Map);
     });
 }
 
@@ -58,7 +62,11 @@ fn select_call_of_the_address() {
 fn load_call_of_the_address() {
     let state = use_context::<AppState>().expect("AppState");
     let (call_from_address, review_drafts) = (state.call_from_address, state.review_drafts);
-    let request = Memo::new(move |_| call_from_address.with(|call| call.as_ref().map(CallFromAddress::request)));
+    let request = Memo::new(move |_| {
+        call_from_address.with(|call| {
+            call.as_ref().filter(|call| call.lookup == CallLookup::Loading).map(CallFromAddress::request)
+        })
+    });
     Effect::new(move |_| {
         let Some(this_request) = request.get() else { return };
         spawn_local(async move {
@@ -88,8 +96,14 @@ fn load_call_of_the_address() {
 fn center_on_call_of_the_address() {
     let state = use_context::<AppState>().expect("AppState");
     let centered_on = StoredValue::new(None::<String>);
+    let call_id = Memo::new(move |_| state.call_from_address.with(|call| call.as_ref().map(|call| call.id.clone())));
+    let moves_before = StoredValue::new(0);
     Effect::new(move |_| {
-        let Some(id) = state.call_from_address.with(|call| call.as_ref().map(|call| call.id.clone())) else { return };
+        call_id.track();
+        moves_before.set_value(live_map_moves_by_person());
+    });
+    Effect::new(move |_| {
+        let Some(id) = call_id.get() else { return };
         if centered_on.with_value(|centered_on| centered_on.as_ref() == Some(&id)) {
             return;
         }
@@ -102,7 +116,10 @@ fn center_on_call_of_the_address() {
         };
         // A place in a node's position may still be on its way with the first list.
         let Some((lat, lon)) = state.nodes.with(|nodes| detection_map_anchor(&call, nodes)) else { return };
-        pan_to(lat, lon); // From then on the map does not center itself either.
+        // Whoever has moved the map while the call or its node loaded looks at something else by now.
+        if live_map_moves_by_person() == moves_before.get_value() {
+            pan_to(lat, lon); // From then on the map does not center itself either.
+        }
         // Only once: each list would take the map back from whoever has moved it.
         centered_on.set_value(Some(id));
     });

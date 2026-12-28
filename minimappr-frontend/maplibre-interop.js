@@ -16,6 +16,7 @@
   let _liveMapHasNoCamera = false;
   // From the first movement by a person or to something on: then it stays where it is left, also over other pages.
   let _liveMapHasItsPlace = false;
+  let _liveMapMovesByPerson = 0;
   let _markerStackSequence = 0;
   let _highlightedCopItem = null;
   let _copHighlightData = { type: "FeatureCollection", features: [] };
@@ -558,7 +559,9 @@
   }
 
   function keepPlaceOfLiveMap() {
-    if (!_heatmapPage) _liveMapHasItsPlace = true;
+    if (_heatmapPage) return;
+    _liveMapHasItsPlace = true;
+    _liveMapMovesByPerson += 1;
   }
 
   function openMapPointMenu(event) {
@@ -1620,7 +1623,7 @@
   }
 
   globalThis.mapInterop = {
-    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, panTo, fitBoundsLatLons, setTheme,
+    init, initHeatmapPage, closeHeatmapPage, disposeCopMap, resize, invalidateMapSize: resize, liveMapHasItsPlace: () => _liveMapHasItsPlace, liveMapMovesByPerson: () => _liveMapMovesByPerson, panTo, fitBoundsLatLons, setTheme,
     setSelectionCallback: setCopSelectionCallback,
     setCopSelectionCallback,
     setContextMenuCallback, setMapPointPicking,
