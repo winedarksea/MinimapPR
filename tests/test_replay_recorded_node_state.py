@@ -202,6 +202,6 @@ async def test_a_position_recorded_without_accuracy_stays_without_one(tmp_path: 
     assert recorded_position_fix_section(bundle.node_manifest(GPS_NODE_ID)) is None
 
     async def inspect(fusion, _capture):
-        return fusion.registry.node_position_std_m(GPS_NODE_ID)
+        return await fusion.registry.node_position_std_m(GPS_NODE_ID)
 
     assert await _replayed(tmp_path, bundle, inspect) is None
