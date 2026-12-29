@@ -78,6 +78,7 @@ from minimappr.storage import storage_limits as storage_limit_defaults
 from minimappr.storage.review_queue_limits import DEFAULT_REVIEW_QUEUE_CLOCK_TOLERANCE_SECONDS
 from minimappr.storage.storage_limits import StorageLimits
 from minimappr.utils.platform_compatibility import executable_file_name
+from minimappr.yamnet_input_gain_defaults import YAMNET_DEFAULT_MAX_INPUT_GAIN, YAMNET_DEFAULT_TARGET_RMS
 
 if TYPE_CHECKING:
     from minimappr.core.effectors.registry import EffectorManagerConfig
@@ -1462,8 +1463,8 @@ class Settings:
     # half and a quarter of it. 0 = noise floor only.
     t3t4_pulse_level_ratio: float = 0.4
     yamnet_min_confidence: float = 0.25
-    yamnet_input_target_rms: float = 0.10
-    yamnet_max_input_gain: float = 64.0
+    yamnet_input_target_rms: float = YAMNET_DEFAULT_TARGET_RMS
+    yamnet_max_input_gain: float = YAMNET_DEFAULT_MAX_INPUT_GAIN
     # Noise-floor texture gate. Classification windows that contain only the
     # node's noise floor are boosted ~30 dB by the bounded-RMS AGC and confidently
     # mislabeled ("Zipper (clothing)", "Fireworks", ...). Flat, featureless hiss
@@ -3800,8 +3801,8 @@ class Settings:
             t3t4_hysteresis_lo_ratio=_env_float("MINIMAPPR_T3T4_HYSTERESIS_LO_RATIO", 2.5),
             t3t4_pulse_level_ratio=_env_float("MINIMAPPR_T3T4_PULSE_LEVEL_RATIO", 0.4),
             yamnet_min_confidence=_env_float("MINIMAPPR_YAMNET_MIN_CONFIDENCE", 0.25),
-            yamnet_input_target_rms=_env_float("MINIMAPPR_YAMNET_INPUT_TARGET_RMS", 0.10),
-            yamnet_max_input_gain=_env_float("MINIMAPPR_YAMNET_MAX_INPUT_GAIN", 64.0),
+            yamnet_input_target_rms=_env_float("MINIMAPPR_YAMNET_INPUT_TARGET_RMS", YAMNET_DEFAULT_TARGET_RMS),
+            yamnet_max_input_gain=_env_float("MINIMAPPR_YAMNET_MAX_INPUT_GAIN", YAMNET_DEFAULT_MAX_INPUT_GAIN),
             classification_texture_gate_enabled=_env_bool(
                 "MINIMAPPR_CLASSIFICATION_TEXTURE_GATE_ENABLED",
                 True,

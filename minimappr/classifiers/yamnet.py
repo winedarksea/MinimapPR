@@ -35,12 +35,18 @@ from minimappr.classifiers.yamnet_model import (
     load_bundled_yamnet_model,
     yamnet_model_asset_directory,
 )
+from minimappr.yamnet_input_gain_defaults import (
+    YAMNET_DEFAULT_MAX_INPUT_GAIN,
+    YAMNET_DEFAULT_PEAK_CEILING,
+    YAMNET_DEFAULT_TARGET_RMS,
+    yamnet_max_gain_db,
+)
 
 
 logger = logging.getLogger(__name__)
 
-_YAMNET_TARGET_RMS = 0.10
-_YAMNET_MAX_INPUT_GAIN = 64.0
+_YAMNET_TARGET_RMS = YAMNET_DEFAULT_TARGET_RMS
+_YAMNET_MAX_INPUT_GAIN = YAMNET_DEFAULT_MAX_INPUT_GAIN
 _EPSILON = 1e-12
 _YAMNET_SAMPLE_RATE_HZ = 16_000
 _YAMNET_SCORES_MAP_TOP_K = 5
@@ -52,7 +58,7 @@ YAMNET_EMBEDDING_MODEL_ID = "yamnet/1"
 
 # Bumped whenever `_prepare_waveform_for_yamnet` changes so embedding caches and
 # model metadata can invalidate on preprocessing drift (train/serve consistency).
-YAMNET_PREPROCESS_VERSION = "yamnet-prep-v2"
+YAMNET_PREPROCESS_VERSION = "yamnet-prep-v1"
 def yamnet_preprocess_fingerprint(
     target_rms: float = _YAMNET_TARGET_RMS,
     max_input_gain: float = _YAMNET_MAX_INPUT_GAIN,
@@ -64,8 +70,8 @@ def yamnet_preprocess_fingerprint(
             {
                 "type": "bounded_rms_gain",
                 "target_rms_dbfs": 20.0 * float(np.log10(target_rms)),
-                "max_gain_db": 20.0 * float(np.log10(max_input_gain)),
-                "peak_ceiling_dbfs": 20.0 * float(np.log10(0.98)),
+                "max_gain_db": yamnet_max_gain_db(float(max_input_gain)),
+                "peak_ceiling_dbfs": 20.0 * float(np.log10(YAMNET_DEFAULT_PEAK_CEILING)),
                 "boost_only": True,
             },
         ],
@@ -104,7 +110,7 @@ def _prepare_waveform_for_yamnet(
             waveform,
             target_rms=float(target_rms),
             max_gain=float(max_input_gain),
-            peak_ceiling=0.98,
+            peak_ceiling=YAMNET_DEFAULT_PEAK_CEILING,
             center=True,
             boost_only=True,
         )
