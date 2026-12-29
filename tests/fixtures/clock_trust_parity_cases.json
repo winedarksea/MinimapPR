@@ -3291,6 +3291,279 @@
      "timing_uncertainty_seconds": 0.002
     }
    ]
+  },
+  {
+   "name": "first_packet_time_after_receipt_time_moves_the_timeline_onto_it",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.5,
+    "localization_timeline_step_reanchor_enabled": true,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 1536,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000096000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000124000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000156000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000188000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000220000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000252000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": -4000000,
+     "packet_timestamp_ns": 1764000000284000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 5120,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000320000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 5632,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000352000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 6144,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000384000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000366000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000398000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000430000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000462000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8704,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000494000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": -50000000,
+     "packet_timestamp_ns": 1764000000526000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": 0.004,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.004
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.004,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    },
+    {
+     "step_penalty_held_seconds": 0.046,
+     "step_penalty_reported_seconds": 0.046,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.046
+    }
+   ]
   }
  ]
 }

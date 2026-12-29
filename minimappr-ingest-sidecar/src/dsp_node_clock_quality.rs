@@ -131,6 +131,8 @@ struct NodeClockState {
     step_penalty: Option<StepPenalty>,
     timeline_control: NodeTimelineControl,
     latest_segment_on_packet_time: bool,
+    /// Until a packet-time frame moves it (`move_onto_packet_time`).
+    timeline_placed_by_receipt: bool,
     latest_segment_clock_skew_exceeds_trust: bool,
     last_heard_ns: u128,
 }
@@ -149,6 +151,7 @@ impl NodeClockState {
             step_penalty: None,
             timeline_control: NodeTimelineControl::new(policy.timeline),
             latest_segment_on_packet_time: true,
+            timeline_placed_by_receipt: false,
             latest_segment_clock_skew_exceeds_trust: false,
             last_heard_ns: 0,
         }
@@ -270,6 +273,10 @@ impl NodeClockState {
         let Some(timeline) = timeline.as_mut() else {
             return;
         };
+        if std::mem::take(&mut self.timeline_placed_by_receipt) {
+            self.timeline_control
+                .move_onto_packet_time(timeline, &point, corrections);
+        }
         if self
             .timeline_control
             .reanchor_on_step(timeline, &point, detected_step_ns, corrections)
@@ -419,6 +426,9 @@ impl NodeClockQualityTracker {
         if !observation.segment_on_packet_time {
             state.clear_residual();
             state.timeline_control.forget_clock();
+            state.timeline_placed_by_receipt = true;
+        } else if observation.buffer_reanchored {
+            state.timeline_placed_by_receipt = false;
         }
         if observation.buffer_reanchored {
             // Mirrors Python's buffer restart (`audio_buffer.py`): a fitted
