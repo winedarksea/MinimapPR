@@ -1083,8 +1083,14 @@ class FusionNode:
     # Ingest — delegates to IngestProcessor
     # ------------------------------------------------------------------
 
-    async def ingest(self, request: IngestFrameRequest) -> IngestFrameResponse:
-        return await self._ingest_request(request, decoded_audio=None)
+    async def ingest(
+        self, request: IngestFrameRequest, *, clock_trust_receipt_ns: int | None = None
+    ) -> IngestFrameResponse:
+        """``clock_trust_receipt_ns``: a replayed frame's recorded receipt time
+        (``IngestProcessor.process_frame``); None = received now."""
+        return await self._ingest_request(
+            request, decoded_audio=None, clock_trust_receipt_ns=clock_trust_receipt_ns
+        )
 
     async def ingest_decoded(
         self, request: IngestFrameRequest, decoded_audio: np.ndarray, *, decoded_full_scale: float = 1.0
@@ -1311,6 +1317,7 @@ class FusionNode:
         *,
         decoded_audio: np.ndarray | None,
         decoded_full_scale: float = 1.0,
+        clock_trust_receipt_ns: int | None = None,
     ) -> IngestFrameResponse:
         if self._stopping:
             raise ValueError("Fusion node is stopping")
@@ -1321,6 +1328,7 @@ class FusionNode:
                 storage_batch_ctx=self._storage_batch,
                 decoded_audio=decoded_audio,
                 decoded_full_scale=decoded_full_scale,
+                clock_trust_receipt_ns=clock_trust_receipt_ns,
             )
         except ValueError:
             self._metrics.frames_rejected += 1

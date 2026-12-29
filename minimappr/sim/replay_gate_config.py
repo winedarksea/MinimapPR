@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from minimappr.sim.replay_truth_accuracy import DEFAULT_TRUTH_POSITION_STD_MULTIPLIER, validated_truth_std_multiplier
+
 LABEL_MATCH_MODE_EXACT = "exact"
 LABEL_MATCH_MODE_CATEGORY = "category"
 
@@ -25,7 +27,8 @@ class TierScoringConfig:
     node position, or the array centroid for cross-node solves with no single
     observer). Range tolerance is ``max(absolute, relative * true_range)``:
     TDOA range error grows with distance, so a fixed metre bound would fail
-    every honest far fix and pass every sloppy near one.
+    every honest far fix and pass every sloppy near one. Both limits grow by the
+    truth's own stated accuracy times ``truth_position_std_multiplier``.
     """
 
     association_time_slop_seconds: float = 2.0
@@ -40,8 +43,10 @@ class TierScoringConfig:
     min_classified_range_resolved_recall: float | None = None
     max_false_range_claim_rate: float | None = None
     max_false_range_claim_count: int | None = None
+    truth_position_std_multiplier: float = DEFAULT_TRUTH_POSITION_STD_MULTIPLIER
 
     def __post_init__(self) -> None:
+        validated_truth_std_multiplier(self.truth_position_std_multiplier)
         if not self.association_time_slop_seconds >= 0.0:
             raise ValueError("association_time_slop_seconds must be >= 0")
         if not self.bearing_correct_max_error_deg > 0.0:
@@ -91,7 +96,8 @@ class TrackMetricsConfig:
     """Track continuity scoring against continuous ground-truth trajectories.
 
     A track update is attributed to the truth individual nearest to it (within
-    ``association_radius_m``) among those active at the update time.
+    ``association_radius_m``, plus the truth's own stated accuracy times
+    ``truth_position_std_multiplier``) among those active at the update time.
     ``fragment_break_gap_seconds`` is the update silence that splits one
     individual's coverage into separate fragments.
     """
@@ -105,8 +111,10 @@ class TrackMetricsConfig:
     max_identity_switches: int | None = None
     max_fragmentations: int | None = None
     min_tracked_time_fraction: float | None = None
+    truth_position_std_multiplier: float = DEFAULT_TRUTH_POSITION_STD_MULTIPLIER
 
     def __post_init__(self) -> None:
+        validated_truth_std_multiplier(self.truth_position_std_multiplier)
         if not self.association_radius_m > 0.0:
             raise ValueError("association_radius_m must be > 0")
         if not self.association_time_slop_seconds >= 0.0:

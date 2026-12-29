@@ -9,7 +9,8 @@ Association rule (every detection is assigned at most one ground-truth event):
    "omni"``) also need a *spatial gate* against ``E.position_at(d.timestamp_ns)``:
    near-field events (truth within ``far_field_distance_m`` of the array
    centroid) need ``‖d − truth‖ <= association_radius_m``; far-field events need
-   centroid-bearing error ``<= far_field_bearing_gate_deg``. Among passing
+   centroid-bearing error ``<= far_field_bearing_gate_deg``. Both gates grow by
+   the event's own stated accuracy (``replay_truth_accuracy.py``). Among passing
    candidates the smallest gate ratio (error / gate) wins. Real (non-echo)
    events are tried first; only when none pass are ``is_echo_source`` events
    tried, giving an *echo* association. Otherwise the detection is unassociated.
@@ -33,6 +34,11 @@ from typing import Any
 import numpy as np
 
 from minimappr.calibration.ground_truth_events import GroundTruthEvent
+from minimappr.sim.replay_truth_accuracy import (
+    DEFAULT_TRUTH_POSITION_STD_MULTIPLIER,
+    truth_bearing_allowance_deg,
+    truth_position_allowance_m,
+)
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 ASSOCIATION_KIND_CALL = "call"
@@ -66,6 +72,7 @@ class EntityAssociationConfig:
     match_mode: str
     array_centroid_m: np.ndarray
     horizontal_only: bool = False
+    truth_position_std_multiplier: float = DEFAULT_TRUTH_POSITION_STD_MULTIPLIER
 
     @classmethod
     def from_expectations(
@@ -75,6 +82,7 @@ class EntityAssociationConfig:
         far_field_distance_m: float,
         match_mode: str,
         array_centroid_m: np.ndarray,
+        truth_position_std_multiplier: float = DEFAULT_TRUTH_POSITION_STD_MULTIPLIER,
     ) -> "EntityAssociationConfig":
         merged = {**DEFAULT_ENTITY_EXPECTATIONS, **(entity_expectations or {})}
         association_time_slop_s = float(merged["association_time_slop_s"])
@@ -96,6 +104,7 @@ class EntityAssociationConfig:
             match_mode=match_mode,
             array_centroid_m=np.asarray(array_centroid_m, dtype=np.float64),
             horizontal_only=bool(merged["horizontal_only"]),
+            truth_position_std_multiplier=truth_position_std_multiplier,
         )
 
 
@@ -192,15 +201,19 @@ def _spatial_gate_ratio(
 ) -> float:
     truth_m = event.position_at(timestamp_ns)
     centroid = config.array_centroid_m
+    allowance_m = truth_position_allowance_m(event, config.truth_position_std_multiplier)
     if float(np.linalg.norm(truth_m - centroid)) > config.far_field_distance_m:
         bearing_error = angular_difference_deg(
             bearing_deg(centroid, position_m), bearing_deg(centroid, truth_m)
         )
-        return bearing_error / config.far_field_bearing_gate_deg
+        bearing_allowance_deg = truth_bearing_allowance_deg(
+            allowance_m, float(np.linalg.norm((truth_m - centroid)[:2]))
+        )
+        return bearing_error / (config.far_field_bearing_gate_deg + bearing_allowance_deg)
     delta = position_m - truth_m
     if config.horizontal_only:
         delta = delta[:2]
-    return float(np.linalg.norm(delta)) / config.association_radius_m
+    return float(np.linalg.norm(delta)) / (config.association_radius_m + allowance_m)
 
 
 def _best_spatial_match(

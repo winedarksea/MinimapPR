@@ -47,11 +47,12 @@ What happens:
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,7 @@ from minimappr.sim.replay_app_environment import (
     bundle_site_environment,
     scoped_environment,
 )
+from minimappr.sim.replay_app_recorded_nodes import store_recorded_node_state, write_recorded_audio_config
 from minimappr.sim.replay_app_session import (
     HTTP_OK,
     UploadReceipt,
@@ -73,6 +75,8 @@ from minimappr.sim.replay_app_session import (
     poll_until_complete_then_settle,
     wait_for_sidecar_site_frame,
 )
+from minimappr.sim.replay_clock import unreported_clock_class
+from minimappr.sim.replay_node_geometry import apply_recorded_position_accuracy
 from minimappr.sim.replay_frames import BundleReplayError, ReplayUpload, ReplayUploadFraming, earliest_packet_time_ns
 from minimappr.sim.replay_sidecar import (
     ReplayPacing,
@@ -109,6 +113,7 @@ SSE_REPLAY_RING_IDLE_SECONDS = 1.0
 SOLVE_MANIFEST_TYPES = frozenset({"localization_result", "classifier_render"})
 SIM_RENDER_TIMEOUT_SECONDS = 600
 NANOSECONDS_PER_SECOND = 1_000_000_000
+RECORDED_AUDIO_CONFIG_FILE_NAME = "recorded_audio_config.yml"
 DIRECT_INGEST_PATH = "/api/v1/ingest/binary"
 
 # ``device_kind`` of simulator bundle nodes -> the node type their uploads declare.
@@ -157,7 +162,9 @@ class BundleReplayRequest:
     node_type_by_node_id: Mapping[str, NodeType] | None = None
     frames_per_upload: int = DEFAULT_FRAMES_PER_UPLOAD
     legacy_frame_samples: int = DEFAULT_LEGACY_FRAME_SAMPLES
-    unreported_time_quality: TimeQuality = TimeQuality.GPS_LOCKED
+    # Clock class for frames that record none. None: the one in the bundle's
+    # expectations, else a simulator's; any other bundle is refused (replay_clock.py).
+    unreported_time_quality: TimeQuality | None = None
     packet_time_shift_ns: int | None = None
     packet_time_behind_receipt_ns: int = DEFAULT_PACKET_TIME_BEHIND_RECEIPT_NS
     pacing: ReplayPacing | None = field(default_factory=lambda: ReplayPacing(speedup=DEFAULT_REPLAY_SPEEDUP))
@@ -252,6 +259,13 @@ def _app_environment(request: BundleReplayRequest, bundle: CalibrationBundle) ->
         environment["MINIMAPPR_INGEST_SIDECAR_BINARY_PATH"] = str(locate_or_build_sidecar_binary())
         environment["MINIMAPPR_SIDECAR_PORT"] = str(_pick_free_tcp_port())
     environment.update(request.app_environment)
+    recorded_audio_config_path = request.work_directory / RECORDED_AUDIO_CONFIG_FILE_NAME
+    if write_recorded_audio_config(
+        bundle.manifest["nodes"],
+        base_config_path=Path(environment["MINIMAPPR_CONFIG_PATH"]),
+        output_path=recorded_audio_config_path,
+    ):
+        environment["MINIMAPPR_CONFIG_PATH"] = str(recorded_audio_config_path)
     return environment
 
 
@@ -297,7 +311,12 @@ def replay_bundle_through_full_app(request: BundleReplayRequest) -> BundleReplay
     unshifted_framing = ReplayUploadFraming(
         frames_per_upload=request.frames_per_upload,
         legacy_frame_samples=request.legacy_frame_samples,
-        unreported_time_quality=request.unreported_time_quality,
+        unreported_time_quality=unreported_clock_class(bundle, request.unreported_time_quality),
+    )
+    asyncio.run(
+        store_recorded_node_state(
+            bundle, Path(environment["MINIMAPPR_DB_PATH"]), {node_id: node_types[node_id] for node_id in node_ids}
+        )
     )
     receipts: list[UploadReceipt] = []
 
@@ -320,6 +339,12 @@ def replay_bundle_through_full_app(request: BundleReplayRequest) -> BundleReplay
     ):
         if sidecar_port is not None:
             wait_for_sidecar_site_frame(sidecar_port, SIDECAR_SITE_FRAME_WAIT_SECONDS)
+        # A restored estimate has no accuracy in the registry until live fixes re-evaluate it.
+        client.portal.call(
+            apply_recorded_position_accuracy,
+            app.state.registry,
+            [node for node in bundle.manifest["nodes"] if node["node_id"] in node_ids],
+        )
         effective_settings = settings_snapshot(app.state.settings)
         for observer in request.observers:
             observer.on_app_started(client, request)
@@ -342,12 +367,7 @@ def replay_bundle_through_full_app(request: BundleReplayRequest) -> BundleReplay
         replay_started = time.monotonic()
         summary = replay_bundle_uploads(
             bundle,
-            ReplayUploadFraming(
-                frames_per_upload=request.frames_per_upload,
-                packet_time_shift_ns=packet_time_shift_ns,
-                legacy_frame_samples=request.legacy_frame_samples,
-                unreported_time_quality=request.unreported_time_quality,
-            ),
+            replace(unshifted_framing, packet_time_shift_ns=packet_time_shift_ns),
             post_payload,
             node_order=node_ids,
             node_type_by_node_id=node_types,

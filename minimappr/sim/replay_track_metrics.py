@@ -33,6 +33,7 @@ import numpy as np
 
 from minimappr.calibration.ground_truth_events import GroundTruthEvent
 from minimappr.sim.replay_gate_config import TrackMetricsConfig
+from minimappr.sim.replay_truth_accuracy import truth_position_allowance_m
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -103,7 +104,8 @@ def _attribute_update(
         if not event.is_active_at(update.timestamp_ns, slop_ns):
             continue
         distance = float(np.linalg.norm((position - event.position_at(update.timestamp_ns))[axes]))
-        if distance <= config.association_radius_m and (best_distance is None or distance < best_distance):
+        radius_m = config.association_radius_m + truth_position_allowance_m(event, config.truth_position_std_multiplier)
+        if distance <= radius_m and (best_distance is None or distance < best_distance):
             best_event, best_distance = event, distance
     return best_event
 

@@ -77,8 +77,8 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
   rotation as a unit quaternion, written whenever `orientation` is known, so
   identity is explicit) and `cluster_id` (nodes without it share the site-wide
   cluster). Calibration capture writes the first three;
-  `minimappr/calibration/bundle_validation.py` checks them. Replay does not
-  read them yet. For `reported_gps`, `position_std_m` is the receiver's own
+  `minimappr/calibration/bundle_validation.py` checks them; replay uses them
+  (§2.2). For `reported_gps`, `position_std_m` is the receiver's own
   accuracy or HDOP x `position_fix_gps_uere_m`, whichever is larger; the range
   error used is in `position_std_gps_uere_m` (`null` when not derived that way).
 - **Optional `mount_height`.** `near_ground` or `elevated`, the operator's
@@ -150,7 +150,34 @@ are lost packets. `minimappr/sim/replay_frames.py` turns each entry back into
 one binary-upload frame with its own timing, and
 `minimappr/sim/replay_sidecar.py` posts the uploads to a running sidecar in
 live arrival order. A bundle without the table replays as evenly cut frames on
-the flat timeline, with the frame size and clock class stated by the caller.
+the flat timeline, with the frame size stated by the caller and the clock class
+as in §2.2.
+
+### 2.2 What a replay does with the recorded facts
+
+Two replays: in-process (`minimappr/sim/replay.py`) and full app
+(`minimappr/sim/use_case_replay_bridge.py`, real sidecar or Python ingest). Both
+hand the facts to the live code; a missing or `null` one changes nothing.
+
+- **Geometry.** Operator positions, accuracies, orientation, mount height and
+  temperature become node overrides; a settled estimate becomes the estimator's
+  stored state. The full app gets both in its database before it starts, so its own
+  site geometry push reaches the sidecar. Any recorded rotation is entered as an
+  override, because an upload cannot carry one.
+- **GPS label.** Only a `reported_gps` node (or one without `position_source`) is
+  sent with a GPS fix. Its accuracy travels in the position-fix section, which the
+  full app uses only with `reported_position_fix_enabled`, like the live server.
+- **Offsets and filters.** `effective_sensor_offsets_m` when present. With
+  `audio_processing.stages` recorded, ingest filtering is off for that node;
+  polarity is never applied again.
+- **Clocks.** Boot session, boot id and holdover go back where ingest reads them. An
+  upload never spans a reboot. A frame with `start_time_is_packet_time` false is
+  timed by receipt again.
+- **No clock class.** A simulator bundle replays as `gps_locked`. For any other the
+  operator states it, as `unreported_time_quality` in the call or under
+  `runtime` in `expectations.json`; without it the replay is refused.
+- **Not carried by an upload:** `cluster_id` (the in-process replay has it) and a
+  boot session that is a label instead of a counter.
 
 ## 3. ground_truth.json v2
 
@@ -196,8 +223,9 @@ given `position_m` wins). Either geometry may carry an optional
 `position_std_m`, the 1-sigma per-axis accuracy of the truth position (finite,
 non-negative; absent when unstated). Validation reads it. Per-event scoring
 allows each event `truth_position_std_multiplier` (default 1) times it beyond
-the position and bearing limits, and uncertainty coverage adds it to the stated
-covariance; entity and tier scoring do not use it yet:
+the position and bearing limits. Entity association, tier limits and the track
+association radius grow the same way (`minimappr/sim/replay_truth_accuracy.py`),
+and uncertainty coverage adds it to the stated covariance:
 
 ```json
 {"type": "static", "position_geo": {"lat": 45.0001, "lon": -93.0001, "alt_m": 252.0}}
@@ -296,7 +324,7 @@ Scoring reads replay detections as dicts (`Storage.list_detections` rows): `time
 ```json
 {
   "schema_version": 2,
-  "runtime": {"classifier_backend": "yamnet", "settings_overrides": {}, "replay_reference_nodes": false},
+  "runtime": {"classifier_backend": "yamnet", "settings_overrides": {}, "replay_reference_nodes": false, "unreported_time_quality": null},
   "classification": {"min_label_accuracy": 0.5, "match": "category", "per_label": {}},
   "localization": {"min_event_recall": 0.5, "max_median_position_error_m": 20.0,
                    "max_p90_position_error_m": 40.0, "far_field_distance_m": 120.0,

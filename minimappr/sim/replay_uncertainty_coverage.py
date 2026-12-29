@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.stats import binomtest, chi2
 
+from minimappr.calibration.ground_truth_events import GroundTruthEvent
 from minimappr.sim.replay_gate_config import UncertaintyCoverageConfig
 
 COVERAGE_VERDICT_CONSISTENT = "consistent"
@@ -79,6 +80,20 @@ def coverage_sample_from_detection(
         covariance_m2=tuple(tuple(float(value) for value in row[:3]) for row in covariance[:3]),
         truth_position_std_m=truth_position_std_m,
     )
+
+
+def coverage_samples_from_replay(
+    seed: int, detections: Iterable[dict], event: GroundTruthEvent
+) -> list[CoverageSample]:
+    """Samples of the detections associated with one truth event, each against the
+    truth where it was at that time and at the accuracy the truth states."""
+    samples = (
+        coverage_sample_from_detection(
+            seed, detection, event.position_at(int(detection["timestamp_ns"])), event.position_std_m
+        )
+        for detection in detections
+    )
+    return [sample for sample in samples if sample is not None]
 
 
 def partition_held_out_seeds(seeds: Iterable[int], held_out_every_nth: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
