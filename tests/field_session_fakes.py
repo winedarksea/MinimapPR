@@ -41,7 +41,11 @@ if verb == "get-state":
 if verb == "pull":
     source, destination = rest
     name = source.rsplit("/", 1)[1]
-    events = [{"type": "emission", "played": True, "emission_index": i} for i in range(phone["extras"]["emission_count"])]
+    if name == faults.get("pull_breaks_at"):
+        Path(destination).write_text("RI")
+        sys.stderr.write("error: connection reset\n")
+        done(code=1)
+    events = [{"type": "emission", "played": True, "emission_index": i} for i in range(faults.get("played", phone["extras"]["emission_count"]))]
     events.append({"type": "gnss_state", "state": "listening"})
     text = "".join(json.dumps(event) + "\n" for event in events)
     Path(destination).write_text({"events.jsonl": text, "session.json": "{}", "capture.wav": "RIFFdata"}[name])
@@ -68,7 +72,7 @@ if command.startswith("am start"):
         phone.update(extras=extras)
     done(f"Status: ok\nActivity: {component}\n")
 if command.startswith("am broadcast"):
-    if "CHIRP_LAB_STOP" in command:
+    if "CHIRP_LAB_STOP" in command and not faults.get("ignores_stop"):
         phone["running"] = False
         phone["stopped_at"] = time.time()
     done("Broadcast completed: result=0\n")

@@ -16,7 +16,6 @@ from pathlib import Path
 from chirp_lab_devices import LabConfig
 from field_session_manifest import BUNDLE_NAME, SessionRecord
 from field_session_phones import (
-    BUNDLE_FILES,
     PHONE_ERRORS,
     SessionPhone,
     check_running,
@@ -183,11 +182,14 @@ def _watch(config: LabConfig, record: SessionRecord, server: CaptureServer, runn
                 server_recording = False
 
 
-def _stop_one(config: LabConfig, record: SessionRecord, phone: SessionPhone) -> None:
+def _stop_one(config: LabConfig, record: SessionRecord, phone: SessionPhone) -> bool:
+    """Whether the phone has closed its files."""
     try:
         stop_phone(config, phone.device)
     except PHONE_ERRORS as error:
         record.problem(phone.name, f"could not be stopped (it stops itself after the session): {error}")
+        return False
+    return True
 
 
 def stop_server_capture(record: SessionRecord, server: CaptureServer) -> None:
@@ -213,15 +215,15 @@ def _count_events(path: Path) -> tuple[int, int]:
     return played, fixes
 
 
-def pull_phone(config: LabConfig, record: SessionRecord, phone: SessionPhone) -> None:
+def pull_phone(config: LabConfig, record: SessionRecord, phone: SessionPhone, *, files_are_closed: bool) -> None:
+    """``pulled`` means whole: anything less is kept too, but recover pulls it again."""
     entry = record.phone(phone.name)
     destination = record.directory / entry["run_directory"]
     try:
         pull_run(config, phone.device, entry["run_id"], destination)
+        entry["pulled"] = files_are_closed
     except PHONE_ERRORS as error:
         record.problem(phone.name, f"{error} (the run stays on the phone; session-recover pulls it again)")
-    # A partial pull is still data worth using.
-    entry["pulled"] = all((destination / name).is_file() for name in BUNDLE_FILES)
     events = destination / "events.jsonl"
     if events.is_file():
         entry["emissions_played"], entry["gnss_fix_count"] = _count_events(events)
@@ -294,10 +296,9 @@ def run_field_session(config: LabConfig, server: CaptureServer, request: Session
     finally:
         # The capture first, so it ends right after the last sweep has arrived.
         stop_server_capture(record, server)
+        stopped = {phone.name for phone in launched if _stop_one(config, record, phone)}
         for phone in launched:
-            _stop_one(config, record, phone)
-        for phone in launched:
-            pull_phone(config, record, phone)
+            pull_phone(config, record, phone, files_are_closed=phone.name in stopped)
         fetch_bundle(record, server)
         status = finish(record)
     return status
@@ -319,8 +320,7 @@ def recover_field_session(config: LabConfig, directory: Path) -> int:
             record.problem(entry["device"], "not in devices.json")
             continue
         phone = SessionPhone(config.devices[entry["device"]])
-        _stop_one(config, record, phone)
-        pull_phone(config, record, phone)
+        pull_phone(config, record, phone, files_are_closed=_stop_one(config, record, phone))
     if needs_bundle:
         fetch_bundle(record, server)
     return finish(record)

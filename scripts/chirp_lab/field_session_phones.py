@@ -129,15 +129,21 @@ def stop_phone(config: LabConfig, device: Device) -> None:
 
 
 def pull_run(config: LabConfig, device: Device, run_id: str, destination: Path) -> None:
-    """Every file is tried, so one bad file does not leave the others on the phone."""
+    """Every file is tried, so one bad file does not leave the others on the phone.
+
+    A file gets its real name only when all of it arrived; a broken pull leaves ``<name>.partial``.
+    """
     destination.mkdir(parents=True, exist_ok=True)
     remote = external_files_directory(config, run_id)
     failures = []
     for name in BUNDLE_FILES:
         try:
-            adb(config, device, "pull", f"{remote}/{name}", str(destination / name), timeout_s=PULL_TIMEOUT_S)
-            if (destination / name).stat().st_size == 0:
+            partial = destination / f"{name}.partial"
+            adb(config, device, "pull", f"{remote}/{name}", str(partial), timeout_s=PULL_TIMEOUT_S)
+            if partial.stat().st_size == 0:
                 failures.append(f"{name} is empty")
+            else:
+                partial.replace(destination / name)
         except PHONE_ERRORS as error:
             failures.append(f"{name}: {error}")
     if failures:

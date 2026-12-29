@@ -43,6 +43,7 @@ def adb_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("ADB", str(install_fake_adb(tmp_path / "bin")))
     monkeypatch.setattr(field_session_runner, "HEALTH_CHECK_INTERVAL_S", 0.3)
     monkeypatch.setattr(field_session_phones, "RUNNING_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(field_session_phones, "STOPPED_TIMEOUT_S", 0.5)
     monkeypatch.setattr(field_session_phones, "STATUS_POLL_S", 0.05)
     monkeypatch.setattr(field_session_server, "BUNDLE_POLL_S", 0.05)
     return state
@@ -219,3 +220,58 @@ def test_millisecond_times_reach_the_app_as_long_extras(config, adb_state) -> No
     field_session_phones.start_activity(config, config.devices["alpha"], {"run_id": "r", "anchor_wall_ms": 1_800_000_000_000, "period_ms": 4000})
     command = phone_state(adb_state, "alpha")["calls"][-1]
     assert "--el anchor_wall_ms 1800000000000" in command and "--ei period_ms 4000" in command
+
+
+@pytest.mark.parametrize("broken_file", ["capture.wav", "events.jsonl"])
+def test_a_broken_pull_is_not_aligned_and_is_pulled_again(config, server, adb_state, tmp_path, broken_file) -> None:
+    inject(adb_state, {"bravo": {"pull_breaks_at": broken_file}})
+    status, folder, manifest = run(config, server, tmp_path)
+
+    assert status == 1
+    assert not manifest["phones"][1]["pulled"]
+    assert not (folder / "bravo" / broken_file).exists()  # half a file must not look like a whole one
+    assert [phone["node_id"] for phone in json.loads((folder / "alignment_session.json").read_text())["phones"]] == ["alpha", "charlie"]
+
+    inject(adb_state, {})
+    assert recover_field_session(config, folder) == 0
+    assert (folder / "bravo" / broken_file).stat().st_size > 2
+    assert len(json.loads((folder / "alignment_session.json").read_text())["phones"]) == 3
+
+
+def test_a_phone_that_ignores_the_stop_is_pulled_again_once_it_has_stopped(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"ignores_stop": True}})
+    status, folder, manifest = run(config, server, tmp_path)
+
+    assert status == 1
+    assert (folder / "bravo" / "capture.wav").exists()
+    assert not manifest["phones"][1]["pulled"]
+    # Its own stop time is the last resort: after the plan, and not long after.
+    extras = phone_state(adb_state, "bravo")["extras"]
+    planned_end_ms = extras["anchor_wall_ms"] + manifest["schedule"]["end_after_anchor_s"] * 1000
+    assert extras["stop_at_wall_ms"] == pytest.approx(planned_end_ms + FAST_TIMING.dead_man_grace_s * 1000, abs=2)
+
+    inject(adb_state, {})
+    assert recover_field_session(config, folder) == 0
+    assert json.loads((folder / "session_manifest.json").read_text())["phones"][1]["pulled"]
+
+
+def test_missing_sweeps_are_reported(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"played": 1}})
+    status, _folder, manifest = run(config, server, tmp_path)
+    assert status == 1
+    assert [problem["source"] for problem in manifest["problems"]] == ["bravo"]
+    assert "played 1 of" in manifest["problems"][0]["what"]
+
+
+def test_a_muted_phone_is_refused_before_anything_records(config, server, adb_state, tmp_path) -> None:
+    (adb_state / "SERIAL-bravo.json").write_text(json.dumps({"running": False, "volume": 0, "calls": []}))
+    with pytest.raises(SystemExit, match="bravo: .*volume"):
+        run(config, server, tmp_path)
+    assert server.posts() == []
+
+
+def test_a_session_never_writes_into_an_existing_folder(config, server, adb_state, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(field_session_runner, "_session_name", lambda _label: "same-name")
+    run(config, server, tmp_path)
+    with pytest.raises(FileExistsError):
+        run(config, server, tmp_path)
