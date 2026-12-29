@@ -65,8 +65,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 ### Nodes and server
 
 - [ ] **Live tetra re-score** — the intra-array GCC fix is merged. Re-run the live pink-noise bearings, ideally outdoors; the earlier `live_r7` score is unreliable. Notes: `data/live_test/2026-12-07_tetra_phones/findings.md`.
-- [ ] **Tetra 6b9b needs the current firmware** — it still reports the old mic order (`ee5700367` corrected it), so its bearings are wrong. Flash it over USB.
-- [ ] **Tetra 6b9b apex mic (ch2) is 11–21 dB low**, worst below 600 Hz, even after cleaning the port. Channel 2 is the raised mic in the old and the new order. Inspect the board.
+- [ ] **Tetra 6b9b apex mic (ch2) is 11–21 dB low**, worst below 600 Hz, even after cleaning the port. Both tetras report the corrected mic order, and channel 2 is the raised mic. Inspect the board.
 - [ ] **Heading of d100** — flashed with the current firmware on 2026-12-29, mic order correct. Its yaw is not checked: play a sweep from a measured spot (`docs/phone_tetra_session_recipe.md`).
 - [ ] **Tetra Wi-Fi frame loss** — 15–30 % in one live round, none in quiet captures or over USB. Same residual as the Pico CYW43 capacity bench.
 - [ ] **Hardware bench** (checklist in `docs/use_case_gate_results.md`) — wire modes 1/2, a 30-minute co-located timeline with a heat ramp and PPS unplug, GPS at 9600 baud, an unplaced node, a heading clap. Then pick the wire-mode build default (0 today).
@@ -155,7 +154,7 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Event span for free-running clocks** — the margin is sized for NTP-class pairs; revisit.
 - [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — species lists are not stored by the API; raw recordings lack boot, holdover and loss counts; the validator reports a reboot as a clock step; a full-app replay cannot send `cluster_id`.
 - [ ] **Uncertainty coverage gate for replays** — `coverage_samples_from_replay` exists, but no gate calls it.
-- [ ] **Short sounds misplaced on direct Python ingest** — 50 ms sweeps from two of three phones land 4–900 m off on a simulated five-node site, before and after the 2026-12 capture work. The sidecar places the same audio within 0.5 m. Suspect the solve window around a short event.
+- [ ] **Short sounds misplaced on direct Python ingest** (the path mini250 runs) — 50 ms sweeps from two of three phones land 4–900 m off on a simulated five-node site, before and after the 2026-12 capture work. The sidecar places the same audio within 0.5 m. Recordings are not affected. Suspect the solve window around a short event.
 - [ ] **Phone alignment, faint sweeps** — at −10 dB SNR arrivals are about 0.3 ms late against 0.03 ms stated. Try the phone's own recording of its sweep as the template.
 - [ ] **Phone alignment, phones placed by GNSS** — 2 of 48 good simulated sessions are refused.
 - [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.

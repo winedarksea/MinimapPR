@@ -320,6 +320,8 @@ _INGEST_PATH_PREFIXES = (
     # both roles of a split deployment.
     "/api/v1/diagnostics",
     "/api/v1/debug",
+    # Node audio overrides act on the live filters, so the API process forwards them.
+    "/api/v1/pipeline/nodes/",
     # The ingest process owns the MQTT bridge; the API process forwards here.
     f"{HASS_ROUTE_PREFIX}/",
 )
