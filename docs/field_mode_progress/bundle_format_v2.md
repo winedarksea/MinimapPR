@@ -78,10 +78,45 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
   identity is explicit) and `cluster_id` (nodes without it share the site-wide
   cluster). Calibration capture writes the first three;
   `minimappr/calibration/bundle_validation.py` checks them. Replay does not
-  read them yet.
+  read them yet. For `reported_gps`, `position_std_m` is the receiver's own
+  accuracy or HDOP x `position_fix_gps_uere_m`, whichever is larger; the range
+  error used is in `position_std_gps_uere_m` (`null` when not derived that way).
 - **Optional `mount_height`.** `near_ground` or `elevated`, the operator's
   Placement of a planar node at capture (`null` = not set). The in-process replay
   solves on that side; without the key it uses `localization_planar_half_space`.
+
+- **Optional `orientation_source`.** `operator_override`, `node_report` (the node
+  stated a rotation) or `default` (all zeros nobody entered; an array node then
+  gets the `node_orientation_missing` finding). `null` = no orientation stored.
+- **What the node reported** (`minimappr/calibration/node_report_record.py`; all
+  optional, `null` = not reported):
+
+  | Node key | Meaning |
+  |---|---|
+  | `firmware`, `hardware` | strings from the upload header |
+  | `cluster_id` | the operator's cluster, else the one the node declares |
+  | `reported_position_geo` | raw position of the last upload, degrees and metres |
+  | `reported_gps` | the node's `gps` metadata (signal, position source, ...) |
+  | `reported_position_fix` | raw fix section: position, `hdop`, `horizontal_accuracy_m`, `satellites_used`, `gga_fix_quality`, `baked_heading_deg` |
+  | `reported_sensor_offsets_m` | mic offsets as sent, metres |
+  | `effective_sensor_offsets_m` | offsets the live solves rotate by `orientation`: operator offsets, else the sent ones with the baked heading removed when it applies |
+  | `audio_processing` | `ingest_path` (`python`, `rust_sidecar`), `stages` (filters in order, `[]` = none), `inverted_channel_indices`, `changed_during_capture`. **Already applied to the WAV**: do not apply it again |
+  | `environment` | the node's own `temperature_c`, `humidity_fraction`, `timestamp_ns` |
+  | `temperature_override_c` | operator's air temperature for this node |
+
+  `sensor_offsets_m` stays the stored row's value; an offline solve should prefer
+  `effective_sensor_offsets_m`.
+- **`audio_losses`.** What the node's WAV lacks, per channel, 0 = none:
+  `timeline_resets` (clock jumps that wiped the audio before them),
+  `samples_beyond_bound`, `samples_before_start` (late packets from before the first
+  one) and `samples_not_placed` (their time cannot belong to the capture: the build
+  date before GPS/NTP is back, or after a reboot a time before the earlier boot
+  stopped or past the bound).
+- **`nodes_without_audio`** (manifest key beside `nodes`): `node_id`, `reason`
+  (`no_packets_received`, `no_possible_packet_time`, `no_audio_in_time_window`,
+  `extraction_failed`) and `audio_losses` of every selected node that has no WAV.
+- **Wind.** `environment` adds `wind_speed_mps`, `wind_dir_deg`, `wind_node_id` and
+  `wind_timestamp_ns` from the newest fresh reading with wind, else `null`.
 
 ### 2.1 Per-frame timing (`frame_timing/{node_id}.json`)
 
@@ -90,11 +125,22 @@ clock-class change inside an upload. Capture keeps one entry per firmware
 frame (`minimappr/calibration/frame_timing.py`):
 
 ```json
-{"schema_version": 1, "node_id": "node-a", "sample_rate_hz": 48000,
+{"schema_version": 2, "node_id": "node-a", "sample_rate_hz": 48000,
  "frames": [{"sample_offset": 0, "sample_count": 960,
              "start_time_ns": 1800000000000000000,
-             "time_quality": "gps_locked", "sequence": 41}]}
+             "time_quality": "gps_locked", "sequence": 41,
+             "boot_session": "boot-7", "holdover_active": false,
+             "holdover_age_ms": null, "predicted_clock_error_ns": null,
+             "start_time_is_packet_time": true, "boot_id": 305419896}]}
 ```
+
+Schema 2 added the last six fields. Schema 1 files still load, with them `null`.
+`boot_session` is the firmware's boot counter, which restarts after a power cut;
+`boot_id` is random per start, so a change of either is a reboot. Holdover age (ms since GPS was
+lost) and predicted clock error (ns) are the firmware's, and `null` unless
+`holdover_active` is true. `start_time_is_packet_time` is false when the packet
+time was unusable and `start_time_ns` is a server receipt time instead. `null`
+always means "not reported".
 
 `sample_offset` indexes the node's WAV; `start_time_ns` is the packet
 timestamp as received (it may disagree with `audio_start_time_ns + n / rate`,
@@ -147,8 +193,11 @@ exist so that a localized detection there can be recognized as an echo promotion
 
 Static point (v1 shape, `position_geo`; v2 also accepts `position_m`; if both are
 given `position_m` wins). Either geometry may carry an optional
-`position_std_m`, the 1-sigma accuracy of the truth position (E9; validation
-reads it, scoring does not yet):
+`position_std_m`, the 1-sigma per-axis accuracy of the truth position (finite,
+non-negative; absent when unstated). Validation reads it. Per-event scoring
+allows each event `truth_position_std_multiplier` (default 1) times it beyond
+the position and bearing limits, and uncertainty coverage adds it to the stated
+covariance; entity and tier scoring do not use it yet:
 
 ```json
 {"type": "static", "position_geo": {"lat": 45.0001, "lon": -93.0001, "alt_m": 252.0}}

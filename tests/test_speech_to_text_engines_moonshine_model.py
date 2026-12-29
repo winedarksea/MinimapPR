@@ -27,7 +27,6 @@ from minimappr.classifiers.speech_to_text_engines import (  # noqa: E402
 
 ROOM_AUDIO_DIR = Path(__file__).parent / "fixtures" / "room_audio"
 MODEL_ID = "onnx-community/moonshine-base-ONNX"
-_MAIN_CHECKOUT_MODEL_CACHE = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/data/models/huggingface")
 _REPO_MODEL_CACHE = Path(__file__).resolve().parents[1] / "data" / "models" / "huggingface"
 # Clean read speech: Moonshine-base measured 0.04 / 0.07 WER on these clips.
 CLEAN_SPEECH_MAX_WORD_ERROR_RATE = 0.15
@@ -35,9 +34,8 @@ NOISE_SEED = 20261129
 
 
 def _model_cache_dir() -> Path:
-    for candidate in (_REPO_MODEL_CACHE, _MAIN_CHECKOUT_MODEL_CACHE):
-        if (candidate / "models--onnx-community--moonshine-base-ONNX").is_dir():
-            return candidate
+    if (_REPO_MODEL_CACHE / "models--onnx-community--moonshine-base-ONNX").is_dir():
+        return _REPO_MODEL_CACHE
     pytest.skip("Moonshine ONNX snapshot not cached under data/models/huggingface")
 
 

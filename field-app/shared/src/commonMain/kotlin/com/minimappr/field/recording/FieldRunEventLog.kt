@@ -32,6 +32,9 @@ object FieldRunEventTypes {
     const val WRITER_OVERFLOW = "writer_overflow"
     const val SESSION_ROUND = "session_round"
     const val SELF_CHIRP = "self_chirp"
+    /** Satellite receiver fixes, and why a run has none (`location/GnssRunEvents.kt`). */
+    const val GNSS_FIX = "gnss_fix"
+    const val GNSS_STATE = "gnss_state"
     const val ACTIVE_MICROPHONES = "active_microphones"
     /** Model availability change (load, missing, failure, release). */
     const val CLASSIFIER_STATE = "classifier_state"

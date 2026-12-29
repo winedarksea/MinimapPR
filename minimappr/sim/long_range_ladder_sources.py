@@ -26,7 +26,7 @@ from minimappr.sim.long_range_ladder_config import (
 )
 
 DRONE_DATASET_DIRECTORY_ENVIRONMENT_VARIABLE = "MINIMAPPR_DRONE_DATASET_DIR"
-DEFAULT_DRONE_DATASET_DIRECTORY = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/drone_dataset/wav")
+DEFAULT_DRONE_DATASET_DIRECTORY = Path(__file__).resolve().parents[2] / "drone_dataset" / "wav"
 COYOTE_SUBDIRECTORY = "coyote"
 # Peak of a written WAV; the simulator renormalises every call to unit active RMS anyway.
 WAV_PEAK_AMPLITUDE = 0.9

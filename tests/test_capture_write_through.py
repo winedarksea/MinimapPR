@@ -29,6 +29,17 @@ NODE_ID = "node-a"
 SENSOR_IDS = [f"{NODE_ID}:ch{index}" for index in range(4)]
 
 
+@pytest.fixture(autouse=True)
+def packets_on_a_made_up_timeline(monkeypatch) -> None:
+    """Packet times here are not today's and run faster than the clock: a session would call them impossible."""
+    start_capture = MultiSensorBuffer.start_capture
+
+    async def start_without_server_time(self, *args, session_started_ns=None, **kwargs):
+        return await start_capture(self, *args, **kwargs)
+
+    monkeypatch.setattr(MultiSensorBuffer, "start_capture", start_without_server_time)
+
+
 class _FakeMonotonicClock:
     def __init__(self) -> None:
         self.seconds = 0.0

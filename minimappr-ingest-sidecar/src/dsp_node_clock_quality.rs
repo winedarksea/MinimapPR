@@ -247,7 +247,7 @@ impl NodeClockState {
     ) {
         self.time_quality = frame.time_quality;
         self.reported_holdover_error_seconds = frame
-            .reported_holdover_error_ns
+            .reported_holdover_error_ns()
             .map(|error_ns| error_ns as f64 / NANOSECONDS_PER_SECOND_F64);
         let Some(point) = point else {
             return;

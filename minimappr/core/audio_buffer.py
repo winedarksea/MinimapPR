@@ -6,12 +6,15 @@ import asyncio
 import itertools
 import logging
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import numpy as np
 
 from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+from minimappr.core.captured_node_report import CapturedNodeReport
+from minimappr.core.captured_packet_timing import CapturedFrameTiming
 from minimappr.core.sample_timeline_mapping import (
     NANOSECONDS_PER_SECOND,
     SampleTimelineMapping,
@@ -795,10 +798,13 @@ class MultiSensorBuffer:
         sensor_ids: list[str],
         *,
         max_duration_seconds: float,
+        session_started_ns: int | None = None,
     ) -> ChunkedCaptureSessionBuffer:
+        """``session_started_ns`` (server time) lets the session leave out packets from a wrong clock."""
         capture_buffer = ChunkedCaptureSessionBuffer(
             sensor_ids=sensor_ids,
             max_duration_seconds=max_duration_seconds,
+            session_started_ns=session_started_ns,
         )
         async with self._lock:
             self._capture_sessions[session_id] = capture_buffer
@@ -1036,8 +1042,9 @@ class MultiSensorBuffer:
         time_quality: str | None = None,
         sequence: int | None = None,
         timeline_on_packet_time: bool = True,
+        packet_timings: Sequence[CapturedFrameTiming] | None = None,
     ) -> None:
-        # ``time_quality`` / ``sequence`` only reach capture sessions (per-frame
+        # ``time_quality`` / ``sequence`` / ``packet_timings`` only reach capture sessions (per-frame
         # timing for calibration bundles); the live buffer does not use them.
         #
         # Per-sensor concurrency: same-sensor appends serialize, but appends
@@ -1125,7 +1132,28 @@ class MultiSensorBuffer:
                 end_sample_index=end_sample_index,
                 time_quality=time_quality,
                 sequence=sequence,
+                packet_timings=packet_timings,
             )
+
+    @property
+    def has_capture_sessions(self) -> bool:
+        return bool(self._capture_sessions)
+
+    def record_captured_node_report(self, node_id: str, build_report: Callable[[], CapturedNodeReport]) -> None:
+        """Hand a node's own report to every capture session (event-loop thread only).
+
+        The frame it came with is already stored, so a failure is logged and
+        never raised: the sender would be told the frame was lost. Without a
+        session the report is not even built.
+        """
+        if not self._capture_sessions:
+            return
+        try:
+            report = build_report()
+            for capture_buffer in self._capture_sessions.values():
+                capture_buffer.record_node_report(report)
+        except Exception:
+            logger.exception("node %s: its report is missing from the running capture", node_id)
 
     async def get_synchronized_window(
         self,

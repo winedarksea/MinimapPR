@@ -193,10 +193,15 @@ class HassBridge:
         unsubscribe, self._unsubscribe_from_live_events = self._unsubscribe_from_live_events, None
         if unsubscribe is not None:
             unsubscribe()
+
+    def _discard_inbound(self) -> None:
         while not self._inbound.empty():
             self._inbound.get_nowait()
 
-    async def stop(self) -> None:
+    async def stop(self, *, flush_timeout_seconds: float | None = None) -> None:
+        """``flush_timeout_seconds``: first send what is already queued, for at
+        most this long. Server shutdown needs it: the alerts of calls the fusion
+        node releases then are queued after the publisher's last cycle."""
         self._detach_from_live_events()
         task = self._task
         self._task = None
@@ -204,6 +209,9 @@ class HassBridge:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        if flush_timeout_seconds is not None:
+            await self._send_queued(flush_timeout_seconds)
+        self._discard_inbound()
         transport = self._transport
         if transport is not None:
             # Graceful shutdown: say offline explicitly rather than relying on the
@@ -216,6 +224,16 @@ class HassBridge:
                 await transport.disconnect()
         self._transport = None
         self._set_connection_state("disabled" if not self._config.enabled else "disconnected")
+
+    async def _send_queued(self, timeout_seconds: float) -> None:
+        self._drain_inbound()
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                await self._flush_outbound()
+        except TimeoutError:
+            logger.warning("hass bridge could not send everything queued within %.1f s", timeout_seconds)
+        if self._outbound.depth and self._config.enabled:
+            logger.warning("hass bridge stops with %d messages unsent", self._outbound.depth)
 
     # -- ingest -------------------------------------------------------------
 
@@ -452,7 +470,14 @@ class HassBridge:
             # and the rest of this batch predates it.
             if self._suppressed_by_purge(message):
                 continue
-            if not await self._publish_one(message):
+            try:
+                is_sent = await self._publish_one(message)
+            except asyncio.CancelledError:
+                # stop() cancels the publisher mid-batch and then flushes; a
+                # repeat of the one in flight beats losing the batch.
+                self._outbound.requeue_unsent(ready[index:])
+                raise
+            if not is_sent:
                 self._outbound.requeue_unsent(ready[index:])
                 return
 

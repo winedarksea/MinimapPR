@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import subprocess
+import sys
 import time
 import wave
 from collections.abc import Callable
@@ -21,7 +22,9 @@ import numpy as np
 
 from tetra_bearing_math import compass_bearing_deg
 
-ADB_PATH = Path.home() / "Library" / "Android" / "sdk" / "platform-tools" / "adb"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from adb_executable import find_adb_executable  # noqa: E402
+
 REMOTE_CLIP_DIRECTORY = "/sdcard/Download/mmpr_live"
 MUSIC_STREAM_INDEX = 3
 ADB_COMMAND_TIMEOUT_S = 30.0
@@ -128,7 +131,7 @@ def write_pink_noise_wav(output_directory: Path) -> Stimulus:
 
 
 def connected_serials(runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> set[str]:
-    output = runner([str(ADB_PATH), "devices"], capture_output=True, text=True, check=True, timeout=ADB_COMMAND_TIMEOUT_S).stdout
+    output = runner([find_adb_executable(), "devices"], capture_output=True, text=True, check=True, timeout=ADB_COMMAND_TIMEOUT_S).stdout
     serials = set()
     for line in output.splitlines()[1:]:
         parts = line.split("\t")
@@ -153,7 +156,8 @@ class AdbPhone:
         self.issued_commands: list[list[str]] = []
 
     def _adb(self, *arguments: str) -> str:
-        command = [str(ADB_PATH), "-s", self.placement.serial, *arguments]
+        executable = "adb" if self.dry_run else find_adb_executable()
+        command = [executable, "-s", self.placement.serial, *arguments]
         self.issued_commands.append(command)
         if self.dry_run:
             return ""

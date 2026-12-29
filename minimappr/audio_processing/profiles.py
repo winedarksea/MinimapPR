@@ -10,6 +10,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from minimappr.yamnet_input_gain_defaults import (
+    YAMNET_DEFAULT_MAX_INPUT_GAIN,
+    YAMNET_DEFAULT_PEAK_CEILING,
+    YAMNET_DEFAULT_TARGET_RMS,
+    yamnet_max_gain_db,
+)
+
 YAMNET_PROFILE_NAME = "yamnet"
 LISTENING_PROFILE_NAME = "listening"
 
@@ -60,9 +67,9 @@ _DEFAULT_DOCUMENT = {
                 {"type": "mean_center"},
                 {
                     "type": "bounded_rms_gain",
-                    "target_rms_dbfs": -20.0,
-                    "max_gain_db": 20.0 * math.log10(64.0),
-                    "peak_ceiling_dbfs": 20.0 * math.log10(0.98),
+                    "target_rms_dbfs": 20.0 * math.log10(YAMNET_DEFAULT_TARGET_RMS),
+                    "max_gain_db": yamnet_max_gain_db(YAMNET_DEFAULT_MAX_INPUT_GAIN),
+                    "peak_ceiling_dbfs": 20.0 * math.log10(YAMNET_DEFAULT_PEAK_CEILING),
                     "boost_only": True,
                 },
             ]

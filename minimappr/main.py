@@ -1685,22 +1685,29 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
 
         if detach_live_event_relay_outbox is not None:
             detach_live_event_relay_outbox()
-        await hass_bridge.stop()
         await app.state.server_stopping.first_steps_done()
         await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
-        await stop_alert_actions(app.state)
         await _stop_combined_runtime_background_tasks(
             app,
             task_handles,
             clear_transient_ingest_runtime_state=_clear_transient_ingest_runtime_state,
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
+
+        async def stop_alert_delivery() -> None:
+            # Actions first: a running one may still hand a message to the bridge.
+            try:
+                await stop_alert_actions(app.state)
+            finally:
+                await hass_bridge.stop(flush_timeout_seconds=shutdown_timeout_s)
+
         await _shutdown_combined_runtime_services(
             classifier=combined_runtime_core_services.classifier,
             federation=federation,
             fusion_node=combined_runtime_core_services.fusion_node,
             shutdown_timeout_seconds=shutdown_timeout_s,
             storage=storage,
+            stop_alert_delivery=stop_alert_delivery,
         )
 
         # Regression tripwire: if a non-daemon, non-main thread is still
@@ -5649,6 +5656,8 @@ def _calibration_gt_row_to_event(row: dict) -> CalibrationGroundTruthEvent:
         start_ns=row["start_ns"],
         end_ns=row["end_ns"],
         notes=row.get("notes"),
+        position_std_m=row.get("position_std_m"),
+        waypoints=json.loads(row["trajectory_json"]) if row.get("trajectory_json") else None,
         created_ns=row.get("created_ns") or 0,
         updated_ns=row.get("updated_ns") or 0,
     )
@@ -5727,6 +5736,8 @@ async def calibration_ground_truth_add(
         start_ns=body.start_ns,
         end_ns=body.end_ns,
         notes=body.notes,
+        position_std_m=body.position_std_m,
+        waypoints=None if body.waypoints is None else [point.model_dump() for point in body.waypoints],
     )
     return _calibration_gt_row_to_event(row)
 
@@ -5748,6 +5759,8 @@ async def calibration_ground_truth_update(
     if existing is None:
         raise HTTPException(status_code=404, detail=f"ground-truth event {event_id} not found")
     updates = body.model_dump(exclude_none=True)
+    if "position_std_m" in body.model_fields_set:
+        updates["position_std_m"] = body.position_std_m  # An explicit null means "unstated" again.
     start_ns = updates.get("start_ns", existing["start_ns"])
     end_ns = updates.get("end_ns", existing["end_ns"])
     if end_ns < start_ns:
@@ -5759,7 +5772,10 @@ async def calibration_ground_truth_update(
             request, session_row or {}, new_node_id
         )
         updates.update(lat=lat, lon=lon, alt_m=alt_m)
-    row = await storage.update_calibration_ground_truth(event_id, updates)
+    try:
+        row = await storage.update_calibration_ground_truth(event_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _calibration_gt_row_to_event(row)
 
 

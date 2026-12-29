@@ -8,16 +8,20 @@ Wi-Fi addresses and the app's component names live in ``devices.json``.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from adb_executable import find_adb_executable  # noqa: E402
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIRECTORY.parent.parent
 DEVICES_FILE = SCRIPT_DIRECTORY / "devices.json"
 DEFAULT_ADB_TIMEOUT_S = 60
+LARGEST_AM_INT_EXTRA = 2**31 - 1
 # What ``am start -W`` prints about the screen that came to the front.
 START_REPORT_PATTERN = re.compile(r"^(Status|Activity): (\S+)\s*$", re.MULTILINE)
 STATUS_LINE_PATTERN = re.compile(r"^(CHIRP_LAB_STATUS|SYNC_STATUS) (\{.*\})\s*$")
@@ -42,10 +46,14 @@ class LabConfig:
     script_launch_activity: str
     service: str
     debug_receiver: str
-    adb: str
     devices: dict[str, Device]
     roles: dict[str, str]
     session_roles: dict[str, str]
+
+    @property
+    def adb(self) -> str:
+        """Looked up on use, so reading the config needs no adb."""
+        return find_adb_executable()
 
     def device_for_role(self, role: str) -> Device:
         return self.devices[self.roles[role]]
@@ -72,7 +80,6 @@ def load_lab_config(use_wifi: bool = False) -> LabConfig:
         script_launch_activity=raw["script_launch_activity"],
         service=raw["service"],
         debug_receiver=raw["debug_receiver"],
-        adb=os.path.expanduser(os.environ.get("ADB", raw["adb"])),
         devices=devices,
         roles=raw["roles"],
         session_roles=raw["session_roles"],
@@ -97,7 +104,7 @@ def is_connected(config: LabConfig, device: Device) -> bool:
 
 
 def start_activity(config: LabConfig, device: Device, extras: dict[str, object]) -> str:
-    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei, float → --ef.
+    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei (--el when too big), float → --ef.
 
     Raises RuntimeError unless the script screen got them: ``am`` also reports success when
     another screen did, and then no run starts."""
@@ -108,7 +115,7 @@ def start_activity(config: LabConfig, device: Device, extras: dict[str, object])
         if isinstance(value, bool):
             parts += ["--ez", key, "true" if value else "false"]
         elif isinstance(value, int):
-            parts += ["--ei", key, str(value)]
+            parts += ["--el" if abs(value) > LARGEST_AM_INT_EXTRA else "--ei", key, str(value)]
         elif isinstance(value, float):
             parts += ["--ef", key, repr(value)]
         else:

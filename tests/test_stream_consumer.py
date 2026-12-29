@@ -294,14 +294,14 @@ async def test_stream_consumer_drops_bad_raw_coverage_and_advances_event_cursor(
 async def test_stream_consumer_contains_raw_buffer_value_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    class _RejectingAudioBuffer:
+    class _RejectingAudioBuffer(MultiSensorBuffer):
         async def append(self, **_kwargs) -> None:
             raise ValueError("synthetic append rejection")
 
     consumer = IngestStreamConsumer(
         config=StreamConsumerConfig(sidecar_base_url="http://127.0.0.1:8081"),
         ingest_transport=_RecordingIngestTransport(),
-        audio_buffer=_RejectingAudioBuffer(),  # type: ignore[arg-type]
+        audio_buffer=_RejectingAudioBuffer(max_duration_seconds=2.0),
     )
     samples = np.array([[0.10, 0.20]], dtype=np.float32)
     payload = json.dumps(

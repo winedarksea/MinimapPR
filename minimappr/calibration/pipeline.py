@@ -9,8 +9,10 @@ Runs after a `capture_kind == "calibration"` session stops:
                 (calibration/frame_timing.py).
   2. Manifest — node geometry (geo + local ENU + sensor offsets + orientation,
                 position_source / position_std_m as the live solve used them),
-                site origin/coordinate mode, environment snapshot, per-node
-                sync diagnostics.
+                what the node reported about itself and the filters already in
+                its audio (calibration/node_report_record.py), site
+                origin/coordinate mode, environment snapshot, per-node sync
+                diagnostics.
   3. Detections — system outputs recorded live during the window (reference
                 only; never replayed as inputs).
   4. Register — promote the work dir to data/artifacts/{session_id}_calibration
@@ -30,16 +32,30 @@ import logging
 import shutil
 import time
 import wave
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
 
+from minimappr.calibration.environment_record import (
+    node_environment_manifest_fields,
+    site_environment_manifest_fields,
+)
 from minimappr.calibration.frame_timing import frame_timing_bundle_path, frame_timing_table_from_capture
 from minimappr.calibration.node_placement_record import calibration_node_placement_record
+from minimappr.calibration.node_audio_loss_record import (
+    NodeWithoutAudioReason,
+    audio_losses_manifest_fields,
+    node_without_audio_manifest_entry,
+    node_without_audio_reason,
+)
+from minimappr.calibration.node_report_record import node_report_manifest_fields
+from minimappr.core.capture_completeness import CaptureAudioLosses, NoCapturedAudioError
 from minimappr.core.capture_session import CaptureSessionRecord
+from minimappr.core.captured_node_report import CapturedNodeReport
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.sound_speed import speed_of_sound_mps
+from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.recording_store.raw_store_layout import SessionDirectoryLayout, node_audio_relative_path
 
 logger = logging.getLogger(__name__)
@@ -76,7 +92,14 @@ class CalibrationPipeline:
         self._coordinate_frame = coordinate_frame
         self._environment_provider = environment_provider
         self._artifact_dir = Path(artifact_dir)
-        self._settings = settings
+        self._position_fix_policy = (
+            ReportedPositionFixPolicy() if settings is None else ReportedPositionFixPolicy.from_settings(settings)
+        )
+        self._operator_cluster_id_lookup: Callable[[str], Awaitable[str | None]] | None = None
+
+    def set_operator_cluster_id_lookup(self, lookup: Callable[[str], Awaitable[str | None]]) -> None:
+        """``node_id`` -> the operator-defined cluster holding it (clusters live only in the runtime registry)."""
+        self._operator_cluster_id_lookup = lookup
 
     async def run(self, record: CaptureSessionRecord) -> None:
         if record.capture_audio_buffer is None:
@@ -92,35 +115,41 @@ class CalibrationPipeline:
         # bundle records the geometry the live solve used.
         estimator_states_by_node_id = await self._storage.list_node_position_estimator_states()
         node_manifests: list[dict[str, Any]] = []
+        nodes_without_audio: list[dict[str, Any]] = []
         for node_id, sensor_ids in record.node_channel_map.items():
             if not sensor_ids:
                 continue
+            # One node's reset or over-long stream must not cost the other nodes' audio.
+            losses = record.capture_audio_buffer.audio_losses(sensor_ids)
             try:
-                channels, sample_rate_hz, sync_diag = await asyncio.to_thread(
-                    record.capture_audio_buffer.extract_range,
+                channels, sample_rate_hz, sync_diag, _coverage = await asyncio.to_thread(
+                    record.capture_audio_buffer.extract_held_range,
                     list(sensor_ids),
                     start_ns,
                     end_ns,
                 )
-            except RuntimeError as exc:
-                logger.warning(
-                    "calibration session %s: node %s omitted (no audio coverage): %s",
-                    record.session_id,
+                # Every channel of a node arrives in the same frames, so the first
+                # sensor's packet timing is the node's.
+                frame_timing_table = frame_timing_table_from_capture(
                     node_id,
-                    exc,
+                    sample_rate_hz,
+                    record.capture_audio_buffer.frame_timings_in_range(sensor_ids[0], start_ns, end_ns),
+                    total_samples=int(channels.shape[1]),
                 )
+                holds_audio = any(ratio > 0.0 for ratio in sync_diag["channel_coverage_ratios"])
+                reason = None if holds_audio else node_without_audio_reason(losses, holds_samples=True)
+            except NoCapturedAudioError:
+                reason = node_without_audio_reason(losses, holds_samples=False)
+            except (RuntimeError, ValueError):
+                logger.exception("calibration session %s: node %s could not be extracted", record.session_id, node_id)
+                reason = NodeWithoutAudioReason.EXTRACTION_FAILED
+            if reason is not None:
+                logger.warning("calibration session %s: node %s has no audio: %s", record.session_id, node_id, reason)
+                nodes_without_audio.append(node_without_audio_manifest_entry(node_id, reason, losses))
                 continue
 
             wav_path = work_layout.node_audio_path(node_id)
             await asyncio.to_thread(write_multichannel_wav, wav_path, channels, sample_rate_hz)
-            # Every channel of a node arrives in the same frames, so the first
-            # sensor's packet timing is the node's.
-            frame_timing_table = frame_timing_table_from_capture(
-                node_id,
-                sample_rate_hz,
-                record.capture_audio_buffer.frame_timings_in_range(sensor_ids[0], start_ns, end_ns),
-                total_samples=int(channels.shape[1]),
-            )
             frame_timing_path = work_layout.node_frame_timing_table_path(node_id)
             frame_timing_path.parent.mkdir(parents=True, exist_ok=True)
             frame_timing_path.write_text(json.dumps(frame_timing_table.to_json_payload()))
@@ -131,13 +160,16 @@ class CalibrationPipeline:
                     sample_rate_hz=sample_rate_hz,
                     sync_diag=sync_diag,
                     estimator_state_row=estimator_states_by_node_id.get(node_id),
+                    report=record.capture_audio_buffer.node_report(node_id),
+                    losses=losses,
                 )
             )
 
         if not node_manifests:
-            raise RuntimeError("calibration session captured no audio from any node")
+            reasons = {entry["node_id"]: entry["reason"].value for entry in nodes_without_audio}
+            raise RuntimeError(f"calibration session captured no audio from any node: {reasons}")
 
-        manifest = self._build_manifest(record, node_manifests, start_ns=start_ns, end_ns=end_ns)
+        manifest = self._build_manifest(record, node_manifests, nodes_without_audio, start_ns=start_ns, end_ns=end_ns)
         work_layout.manifest_path.write_text(json.dumps(manifest, indent=2))
 
         detections = await self._storage.list_detections(
@@ -190,9 +222,20 @@ class CalibrationPipeline:
         sample_rate_hz: int,
         sync_diag: dict,
         estimator_state_row: Optional[dict],
+        report: CapturedNodeReport | None,
+        losses: CaptureAudioLosses,
     ) -> dict[str, Any]:
         node_row: Optional[dict] = await self._storage.get_node_by_id(node_id)
-        placement = calibration_node_placement_record(node_row, estimator_state_row, self._coordinate_frame)
+        placement = calibration_node_placement_record(
+            node_row,
+            estimator_state_row,
+            self._coordinate_frame,
+            position_fix_section=None if report is None else report.position_fix_section,
+            gps_uere_m=self._position_fix_policy.gps_uere_m,
+        )
+        operator_cluster_id = (
+            await self._operator_cluster_id_lookup(node_id) if self._operator_cluster_id_lookup is not None else None
+        )
         raw_orientation = node_row.get("orientation") if node_row is not None else None
         return {
             "node_id": node_id,
@@ -205,6 +248,14 @@ class CalibrationPipeline:
             **placement.manifest_fields(),
             "sensor_offsets_m": (node_row.get("sensor_offsets_m") or []) if node_row is not None else [],
             "orientation": raw_orientation if isinstance(raw_orientation, dict) else {},
+            **node_report_manifest_fields(
+                node_row,
+                report,
+                operator_cluster_id=operator_cluster_id,
+                position_fix_policy=self._position_fix_policy,
+            ),
+            **node_environment_manifest_fields(node_id, node_row, self._environment_provider),
+            "audio_losses": audio_losses_manifest_fields(losses),
             "sync_diag": sync_diag,
         }
 
@@ -212,20 +263,11 @@ class CalibrationPipeline:
         self,
         record: CaptureSessionRecord,
         node_manifests: list[dict[str, Any]],
+        nodes_without_audio: list[dict[str, Any]],
         *,
         start_ns: int,
         end_ns: int,
     ) -> dict[str, Any]:
-        conditions = self._environment_provider.get_conditions(location_m=None)
-        environment = {
-            "temperature_c": float(conditions.temperature_c),
-            "humidity_fraction": float(conditions.humidity_fraction),
-            "speed_of_sound_mps": speed_of_sound_mps(
-                temperature_c=conditions.temperature_c,
-                humidity_fraction=conditions.humidity_fraction,
-            ),
-            "source": "live" if conditions.metadata.get("source") == "live" else "fallback",
-        }
         origin = self._coordinate_frame.origin
         return {
             "schema_version": SCHEMA_VERSION,
@@ -237,8 +279,9 @@ class CalibrationPipeline:
                 "origin": {"lat": origin.lat, "lon": origin.lon, "alt_m": origin.alt_m},
                 "coordinate_mode": self._coordinate_frame.mode,
             },
-            "environment": environment,
+            "environment": site_environment_manifest_fields(self._environment_provider),
             "nodes": node_manifests,
+            "nodes_without_audio": nodes_without_audio,
             # RESERVED for a future ground-truth reference recording: audio from
             # a node flagged as reference (placed at the source, excluded from
             # localization) or an operator-uploaded omni WAV, used as a

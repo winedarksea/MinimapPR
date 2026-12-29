@@ -22,6 +22,7 @@ import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.loadBirdnetLabelTable
 import com.minimappr.field.classify.launchHostLabelNameLogging
 import com.minimappr.field.classify.loadFieldSessionLabelNameLookup
+import com.minimappr.field.location.AndroidGnssEventRecorder
 import com.minimappr.field.location.FieldLocationStatus
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
@@ -118,6 +119,7 @@ class AndroidFieldSessionRunner(
     @Volatile private var opened: OpenedSessionTransport? = null
     private var rig: AndroidDuplexAudioRig? = null
     private var recording: FieldRunRecording? = null
+    @Volatile private var gnssRecorder: AndroidGnssEventRecorder? = null
     private var advertiser: AndroidNsdHostAdvertiser? = null
     private var browser: AndroidNsdHostBrowser? = null
     /** Set once audio runs; until then [startSession] still reads every permission itself. */
@@ -292,6 +294,8 @@ class AndroidFieldSessionRunner(
             onMotion = { samples, stepMonotonicNanoseconds -> sessionController.onMotion(samples, stepMonotonicNanoseconds) },
         ).also { it.start(scope) }
         runRecording?.writeSessionSurvey(context, parameters, tuning, identity, duplexRig)
+        gnssRecorder = runRecording?.let { AndroidGnssEventRecorder(context, configuration.chirpLab.gnssRecordingIntervalMilliseconds, it) }
+            ?.also { it.start() }
     }
 
     /** Hosts (and solo) share their fix as the session region; every phone reads it back from the settings it runs. */
@@ -361,6 +365,7 @@ class AndroidFieldSessionRunner(
         // A fix delivered earlier would reach a controller that does not exist yet and has no capture anchor.
         if (!captureHasStarted) return
         locationAndRegion?.startLocation()
+        gnssRecorder?.start()
         conditionMonitor?.startStepDetector()
     }
 
@@ -390,6 +395,8 @@ class AndroidFieldSessionRunner(
             openedTransport?.relayHost != null -> retireRelayJoinCodeAndClose(openedTransport)
             runningController == null -> openedTransport?.close()
         }
+        gnssRecorder?.stop()
+        gnssRecorder = null
         recording?.close()
         recording = null
         mutableEntryState.update { current -> current as? SessionEntryState.Failed ?: SessionEntryState.Idle }

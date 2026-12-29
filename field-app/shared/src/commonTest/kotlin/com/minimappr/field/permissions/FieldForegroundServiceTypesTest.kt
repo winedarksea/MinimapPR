@@ -14,7 +14,7 @@ class FieldForegroundServiceTypesTest {
         assertEquals(setOf(MICROPHONE), foregroundServiceTypesFor(FieldServiceMode.CAPTURE, locationGranted = false))
         assertEquals(setOf(MICROPHONE, LOCATION), foregroundServiceTypesFor(FieldServiceMode.CAPTURE, locationGranted = true))
         assertEquals(setOf(MICROPHONE, MEDIA_PLAYBACK, LOCATION), foregroundServiceTypesFor(FieldServiceMode.SESSION, locationGranted = true))
-        assertEquals(setOf(MICROPHONE, MEDIA_PLAYBACK), foregroundServiceTypesFor(FieldServiceMode.CHIRP_LAB, locationGranted = true))
+        assertEquals(setOf(MICROPHONE, MEDIA_PLAYBACK, LOCATION), foregroundServiceTypesFor(FieldServiceMode.CHIRP_LAB, locationGranted = true))
     }
 
     @Test
@@ -29,6 +29,9 @@ class FieldForegroundServiceTypesTest {
     fun nothingIsAdoptedWithoutANewGrantAndNoTypeIsEverDropped() {
         assertNull(foregroundServiceTypesToAdopt(setOf(MICROPHONE), FieldServiceMode.CAPTURE, locationGranted = false))
         assertNull(foregroundServiceTypesToAdopt(setOf(MICROPHONE, LOCATION), FieldServiceMode.CAPTURE, locationGranted = false))
-        assertNull(foregroundServiceTypesToAdopt(setOf(MICROPHONE, MEDIA_PLAYBACK), FieldServiceMode.CHIRP_LAB, locationGranted = true))
+        assertEquals(
+            setOf(MICROPHONE, MEDIA_PLAYBACK, LOCATION),
+            foregroundServiceTypesToAdopt(setOf(MICROPHONE, MEDIA_PLAYBACK), FieldServiceMode.CHIRP_LAB, locationGranted = true),
+        )
     }
 }

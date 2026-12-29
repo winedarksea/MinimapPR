@@ -11,6 +11,9 @@
   pull                 pull both bundles, write run_manifest.json, validate
   analyse <run_dir>    run the offline analyser
 
+  session              N phones in time slots plus the server capture, one command
+  session-recover <d>  pull and fetch what a session folder still lacks
+
 The run in progress is remembered in data/field_phase1/.current_run.json so
 mark/lock/stop/pull need no run id. Standard library only.
 """
@@ -26,12 +29,12 @@ import time
 from pathlib import Path
 
 from chirp_lab_devices import REPO_ROOT, Device, LabConfig, adb, broadcast, external_files_directory, is_connected, load_lab_config, service_status, shell, start_activity
+from field_session_cli import SESSION_COMMANDS, add_session_parsers
+from field_session_phones import BUNDLE_FILES, MUSIC_STREAM, media_volume, phone_minus_laptop_clock_s
 
 DATA_ROOT = REPO_ROOT / "data" / "field_phase1"
 CURRENT_RUN_FILE = DATA_ROOT / ".current_run.json"
-MUSIC_STREAM = 3
 DEFAULT_MEDIA_VOLUME_INDEX = 12
-BUNDLE_FILES = ("capture.wav", "session.json", "events.jsonl")
 
 
 def both_devices(config: LabConfig):
@@ -44,12 +47,6 @@ def dump_hardening(config: LabConfig, tag: str, output_directory: Path) -> None:
         text = shell(config, device, "dumpsys audio", check=False)
         (output_directory / f"dumpsys_audio_{device.name}_{tag}.txt").write_text(text)
         print(f"{role} {device.name}: saved dumpsys audio ({tag}, {len(text)} bytes)")
-
-
-def read_stream_volume(config: LabConfig, device: Device, query: str) -> int:
-    """`cmd audio get-stream-volume|get-max-volume` prints `... -> <index>`."""
-    output = shell(config, device, f"cmd audio {query} {MUSIC_STREAM}")
-    return int(output.strip().rsplit("->", 1)[-1])
 
 
 def command_prep(config: LabConfig, arguments: argparse.Namespace) -> int:
@@ -65,8 +62,8 @@ def command_prep(config: LabConfig, arguments: argparse.Namespace) -> int:
         # on Android 17 (Pixel 7a sat at 19/25 through the 2026-11-25 soak);
         # `cmd audio set-volume` sets the stream index directly. Read it back.
         shell(config, device, f"cmd audio set-volume {MUSIC_STREAM} {arguments.volume}")
-        volume_index = read_stream_volume(config, device, "get-stream-volume")
-        volume_maximum = read_stream_volume(config, device, "get-max-volume")
+        volume_index = media_volume(config, device)
+        volume_maximum = media_volume(config, device, "get-max-volume")
         if volume_index != arguments.volume:
             print(f"{role} {device.name}: media volume reads {volume_index}/{volume_maximum} after setting {arguments.volume}", file=sys.stderr)
             return 1
@@ -84,20 +81,6 @@ PHASE_CHECK_EMISSIONS = 2
 PHASE_CHECK_TIMEOUT_S = 30.0
 PHASE_CHECK_ATTEMPTS = 4
 MINIMUM_SPACING_FRACTION_OF_PERIOD = 0.25
-CLOCK_OFFSET_SAMPLES = 5
-
-
-def phone_minus_laptop_clock_s(config: LabConfig, device: Device) -> float:
-    """Phone wall clock − laptop clock, from the lowest-RTT `date` sample."""
-    best: tuple[float, float] | None = None
-    for _ in range(CLOCK_OFFSET_SAMPLES):
-        sent = time.time()
-        phone_ns = int(shell(config, device, "date +%s%N").strip())
-        received = time.time()
-        sample = (phone_ns / 1e9 - (sent + received) / 2, received - sent)
-        if best is None or sample[1] < best[1]:
-            best = sample
-    return best[0]
 
 
 def emission_laptop_times_s(config: LabConfig, device: Device, run_id: str, clock_offset_s: float) -> list[float]:
@@ -370,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     pull.add_argument("--notes", default="")
     analyse = sub.add_parser("analyse")
     analyse.add_argument("run_directory")
+    add_session_parsers(sub)
     return parser
 
 
@@ -383,6 +367,7 @@ COMMANDS = {
     "stop": command_stop,
     "pull": command_pull,
     "analyse": command_analyse,
+    **SESSION_COMMANDS,
 }
 
 

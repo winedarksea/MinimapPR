@@ -3,13 +3,16 @@
 `evaluate_bundle` returns a `CalibrationReport` whose `errors` list is empty on
 pass, mirroring `minimappr/sim/soak.py`. Per-event metrics are unchanged from
 v1 for v1 bundles; echo-source events (ground truth v2) are excluded from them
-and trajectories are evaluated at each detection's timestamp. Entity metrics
+and trajectories are evaluated at each detection's timestamp. Reported errors
+are as measured; the per-event limits are widened by the truth's own stated
+accuracy (``geometry.position_std_m``). Entity metrics
 (`replay_entity_metrics.py`) are always computed and gated only when the
 bundle's expectations set a threshold under ``entities``.
 """
 
 from __future__ import annotations
 
+import math
 import statistics
 from dataclasses import dataclass, field
 from typing import Any
@@ -53,6 +56,9 @@ DEFAULT_EXPECTATIONS: dict[str, Any] = {
         "far_field_distance_m": 120.0,
         # Position error on (E, N) only (see entities.horizontal_only).
         "horizontal_position_error": False,
+        # Error an event may have beyond a limit, in multiples of its stated
+        # truth position_std_m; no stated accuracy gives no allowance.
+        "truth_position_std_multiplier": 1.0,
         "far_field": {"max_median_bearing_error_deg": 10.0},
         "per_algorithm": {},
     },
@@ -73,6 +79,9 @@ class EventResult:
     bearing_error_deg: float | None = None
     far_field: bool = False
     algorithm: str | None = None
+    # How much of the error the truth's own uncertainty can explain.
+    truth_position_allowance_m: float = 0.0
+    truth_bearing_allowance_deg: float = 0.0
 
 
 @dataclass
@@ -118,6 +127,15 @@ def _merged_section(expectations: dict[str, Any], section: str) -> dict[str, Any
     return {**DEFAULT_EXPECTATIONS[section], **(expectations.get(section) or {})}
 
 
+def _bearing_allowance_deg(position_allowance_m: float, truth_range_m: float) -> float:
+    """Half-angle the truth's position allowance subtends as seen from the array."""
+    if position_allowance_m <= 0.0:
+        return 0.0
+    if position_allowance_m >= truth_range_m:
+        return 180.0
+    return math.degrees(math.asin(position_allowance_m / truth_range_m))
+
+
 def _threshold_errors(
     report: CalibrationReport,
     classification_cfg: dict[str, Any],
@@ -144,22 +162,37 @@ def _threshold_errors(
             errors.append(
                 f"label '{label}' accuracy {accuracy:.2f} below {cfg['min_label_accuracy']}"
             )
-    if report.median_position_error_m is not None:
-        if report.median_position_error_m > float(localization_cfg["max_median_position_error_m"]):
+    position_excess_m = [
+        max(0.0, r.position_error_m - r.truth_position_allowance_m)
+        for r in report.event_results
+        if r.position_error_m is not None
+    ]
+    widened = any(r.truth_position_allowance_m > 0.0 for r in report.event_results)
+    note = " beyond truth accuracy" if widened else ""
+    if position_excess_m:
+        median_excess_m = float(statistics.median(position_excess_m))
+        if median_excess_m > float(localization_cfg["max_median_position_error_m"]):
             errors.append(
-                f"median position error {report.median_position_error_m:.1f} m above "
+                f"median position error{note} {median_excess_m:.1f} m above "
                 f"{localization_cfg['max_median_position_error_m']} m"
             )
-        if report.p90_position_error_m > float(localization_cfg["max_p90_position_error_m"]):
+        p90_excess_m = float(np.percentile(position_excess_m, 90))
+        if p90_excess_m > float(localization_cfg["max_p90_position_error_m"]):
             errors.append(
-                f"p90 position error {report.p90_position_error_m:.1f} m above "
+                f"p90 position error{note} {p90_excess_m:.1f} m above "
                 f"{localization_cfg['max_p90_position_error_m']} m"
             )
     far_field_cfg = localization_cfg.get("far_field") or {}
-    if report.median_bearing_error_deg is not None and "max_median_bearing_error_deg" in far_field_cfg:
-        if report.median_bearing_error_deg > float(far_field_cfg["max_median_bearing_error_deg"]):
+    bearing_excess_deg = [
+        max(0.0, r.bearing_error_deg - r.truth_bearing_allowance_deg)
+        for r in report.event_results
+        if r.bearing_error_deg is not None
+    ]
+    if bearing_excess_deg and "max_median_bearing_error_deg" in far_field_cfg:
+        median_excess_deg = float(statistics.median(bearing_excess_deg))
+        if median_excess_deg > float(far_field_cfg["max_median_bearing_error_deg"]):
             errors.append(
-                f"median far-field bearing error {report.median_bearing_error_deg:.1f}° above "
+                f"median far-field bearing error{note} {median_excess_deg:.1f}° above "
                 f"{far_field_cfg['max_median_bearing_error_deg']}°"
             )
     for algorithm, cfg in (localization_cfg.get("per_algorithm") or {}).items():
@@ -169,7 +202,7 @@ def _threshold_errors(
         median_error = float(statistics.median(algorithm_errors))
         limit = float(cfg.get("max_median_position_error_m", float("inf")))
         if median_error > limit:
-            errors.append(f"{algorithm} median position error {median_error:.1f} m above {limit} m")
+            errors.append(f"{algorithm} median position error{note} {median_error:.1f} m above {limit} m")
     return errors
 
 
@@ -203,6 +236,10 @@ def evaluate_bundle(
     match_mode = classification_cfg.get("match", "category")
     error_axes = slice(0, 2) if bool(localization_cfg.get("horizontal_position_error")) else slice(0, 3)
 
+    truth_std_multiplier = float(localization_cfg["truth_position_std_multiplier"])
+    if not (math.isfinite(truth_std_multiplier) and truth_std_multiplier >= 0.0):
+        # NaN or infinity would pass every error, stated accuracy or not.
+        raise ValueError(f"truth_position_std_multiplier must be finite and >= 0, not {truth_std_multiplier}")
     position_errors: list[float] = []
     bearing_errors: list[float] = []
     errors_by_algorithm: dict[str, list[float]] = {}
@@ -236,6 +273,11 @@ def evaluate_bundle(
             if best_det is not None:
                 result.algorithm = _detection_algorithm(best_det)
                 det_position = np.asarray(best_det["position_m"], dtype=np.float64)
+                allowance_m = truth_std_multiplier * (event.position_std_m or 0.0)
+                result.truth_position_allowance_m = allowance_m
+                result.truth_bearing_allowance_deg = _bearing_allowance_deg(
+                    allowance_m, float(np.linalg.norm((best_truth - centroid)[:2]))
+                )
                 if result.far_field:
                     result.bearing_error_deg = angular_difference_deg(
                         bearing_deg(centroid, det_position), bearing_deg(centroid, best_truth)
@@ -245,7 +287,9 @@ def evaluate_bundle(
                     result.position_error_m = best_error
                     position_errors.append(best_error)
                     if result.algorithm:
-                        errors_by_algorithm.setdefault(result.algorithm, []).append(best_error)
+                        errors_by_algorithm.setdefault(result.algorithm, []).append(
+                            max(0.0, best_error - allowance_m)
+                        )
         report.event_results.append(result)
 
     if not report.event_results:

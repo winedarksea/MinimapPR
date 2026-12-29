@@ -6,6 +6,7 @@ use serde_json::json;
 use super::decode_audio_payload_segments;
 use super::tests::{push_binary_node, push_binary_section};
 use crate::localization_sensor_entry::NodeTimeQuality;
+use crate::packet_frame_timing::ReportedClockHoldover;
 
 const SAMPLE_RATE_HZ: u32 = 16_000;
 const SAMPLES_PER_FRAME: u64 = 512;
@@ -134,7 +135,7 @@ fn merged_binary_segment_keeps_every_frames_timestamp_including_an_in_upload_ste
             );
             assert_eq!(timing.time_quality, NodeTimeQuality::GpsLocked);
             assert_eq!(timing.boot_session, Some(FIXTURE_BOOT_SESSION));
-            assert_eq!(timing.reported_holdover_error_ns, None);
+            assert_eq!(timing.reported_holdover_error_ns(), None);
         }
         let step_ns = segment.frame_timing[3].packet_timestamp_ns.unwrap()
             - segment.frame_timing[2].packet_timestamp_ns.unwrap();
@@ -170,9 +171,45 @@ fn mmb3_holdover_section_reports_predicted_error_only_while_holdover_is_active()
     let segments = decode_audio_payload_segments(&binary_upload(3, &frames)).unwrap();
     let timing = &segments[0].frame_timing;
     assert_eq!(timing[0].time_quality, NodeTimeQuality::GpsHoldover);
-    assert_eq!(timing[0].reported_holdover_error_ns, Some(85_000));
+    assert_eq!(timing[0].reported_holdover_error_ns(), Some(85_000));
     assert_eq!(timing[1].time_quality, NodeTimeQuality::GpsLocked);
-    assert_eq!(timing[1].reported_holdover_error_ns, None);
+    assert_eq!(timing[1].reported_holdover_error_ns(), None);
+    let holdover = timing[0].reported_clock_holdover.unwrap();
+    assert_eq!((holdover.active, holdover.age_ms), (true, Some(34_000)));
+    // Out of holdover the wire's age and error are placeholders, not measurements.
+    assert_eq!(
+        timing[1].reported_clock_holdover,
+        Some(ReportedClockHoldover::new(false, None, None))
+    );
+    assert_eq!([timing[0].sequence, timing[1].sequence], [Some(1), Some(2)]);
+}
+
+#[test]
+fn store_forward_frames_keep_their_sequence_and_holdover_and_survive_odd_ones() {
+    let frame = |start_sample_index: u64, extra: serde_json::Value| {
+        let mut frame = json!({"sample_rate_hz": 16_000, "channels": 1, "start_time_ns": 1_000,
+            "start_sample_index": start_sample_index, "samples_b64": STANDARD.encode([0_u8; 4])});
+        frame.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        json!({ "frame": frame })
+    };
+    let payload = json!({"buffered_frames": [
+        frame(0, json!({"sequence": 41, "timing_diagnostics": {"clock_holdover": {
+            "holdover_active": true, "holdover_age_ms": 1_500, "predicted_error_ns": 900},
+            "transport_health": {"boot_id": 77}}})),
+        frame(2, json!({"sequence": "x", "timing_diagnostics": {
+            "clock_holdover": 3, "transport_health": {"boot_id": -1}}})),
+        frame(4, json!({"timing_diagnostics": null})),
+    ]});
+    let segments = decode_audio_payload_segments(&serde_json::to_vec(&payload).unwrap()).unwrap();
+    let timing = &segments[0].frame_timing;
+    assert_eq!((timing[0].sequence, timing[0].boot_id), (Some(41), Some(77)));
+    assert_eq!(
+        timing[0].reported_clock_holdover,
+        Some(ReportedClockHoldover::new(true, Some(1_500), Some(900)))
+    );
+    for frame in &timing[1..] {
+        assert_eq!((frame.sequence, frame.reported_clock_holdover, frame.boot_id), (None, None, None));
+    }
 }
 
 #[test]

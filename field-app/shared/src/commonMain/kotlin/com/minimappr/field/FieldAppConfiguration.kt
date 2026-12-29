@@ -83,6 +83,8 @@ data class FieldNodeConfiguration(
 
 /** Defaults for a chirp lab run when the launch intent omits an extra. */
 data class FieldChirpLabConfiguration(
+    /** Satellite fix interval logged into run recordings. */
+    val gnssRecordingIntervalMilliseconds: Long = 1_000,
     val defaultPeriodMilliseconds: Int = 4_000,
     val defaultLeadMilliseconds: Int = 300,
     /** Matches the core scheduler's `chirp_band_hz` (12–18 kHz since 2026-11-26). */

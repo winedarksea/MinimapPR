@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import java.io.File
@@ -52,7 +53,11 @@ interface FieldServiceRun {
     fun adoptGrantedPermissions() = Unit
 }
 
-class ChirpLabServiceRun(private val controller: ChirpLabController) : FieldServiceRun {
+class ChirpLabServiceRun(
+    private val controller: ChirpLabController,
+    /** A field session's own end time passed with nothing having stopped it. */
+    private val onExpired: () -> Unit,
+) : FieldServiceRun {
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun start(scope: CoroutineScope) {
         scope.launch {
@@ -61,6 +66,12 @@ class ChirpLabServiceRun(private val controller: ChirpLabController) : FieldServ
             }
         }
         controller.start(scope)
+        controller.parameters.sharedSchedule?.let { schedule ->
+            scope.launch {
+                delay(schedule.stopAtWallMilliseconds - System.currentTimeMillis())
+                onExpired()
+            }
+        }
     }
 
     override fun stop() = controller.stop()

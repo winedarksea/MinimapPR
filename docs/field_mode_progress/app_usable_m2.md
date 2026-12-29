@@ -36,7 +36,7 @@ identical SHA-256 values.
 |---|---|---|
 | `yamnet.onnx` | 16052327 | `399b8ed4d022f0f92889573512aaab296ce53713943dfeab4651e710fea6e245` |
 | `drone_head.onnx` | 138937 | `e68e90041acb66eb3cc1c918799f800f402acef32c6b72c2c1456d04a0e24ba4` |
-| `drone_head.metadata.json` | 2233 | `fc766ff2a22398489f8febc0d9beec1918e1982c72bf79566367b6ac973321e8` |
+| `drone_head.metadata.json` | 2233 | `ee86fefad618a1541de593f5030fd43cfdee8542f8bc6e22d659d6303d4f97bd` |
 
 Licences:
 - YAMNet: Apache-2.0 (`minimappr/assets/yamnet/LICENSE`).

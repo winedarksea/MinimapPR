@@ -3,7 +3,7 @@
 Events are ``ground_truth.json`` v1/v2 (``calibration/ground_truth_events.py``).
 The protocol adds one optional key, ``geometry.position_std_m``: the 1-sigma
 accuracy of the truth position (tape from a surveyed peg, phone GPS, drone
-GPS log). Scoring does not read it yet; validation uses it to flag truth too
+GPS log). Scoring widens its limits by it; validation uses it to flag truth too
 coarse to grade a range-resolved fix at that event's range.
 
 Range-ladder rungs match the E5 matrix (``tests/range_matrix_cells.py``); an

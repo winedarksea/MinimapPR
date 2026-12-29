@@ -87,6 +87,8 @@ mod dsp_manifest_buffering;
 mod dsp_owned_manifest_audio;
 #[path = "dsp_manifest_publish.rs"]
 mod dsp_manifest_publish;
+#[path = "raw_audio_frame_packet_timing.rs"]
+mod raw_audio_frame_packet_timing;
 #[path = "dsp_node_array_geometry_gate.rs"]
 mod dsp_node_array_geometry_gate;
 #[path = "dsp_node_clock_assessment.rs"]

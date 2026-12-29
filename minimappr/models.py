@@ -1493,15 +1493,30 @@ class PipelineGraph(BaseModel):
 
 # ── Calibration ground truth (training-data bundles) ─────────────────────────
 
+class CalibrationGroundTruthWaypoint(BaseModel):
+    """One time-stamped point of a moving source's logged path."""
+
+    t_ns: int
+    lat: float = Field(ge=-90.0, le=90.0, allow_inf_nan=False)
+    lon: float = Field(ge=-180.0, le=180.0, allow_inf_nan=False)
+    alt_m: float = Field(default=0.0, allow_inf_nan=False)
+
+
+def _require_increasing_waypoint_times(
+    waypoints: list[CalibrationGroundTruthWaypoint] | None,
+) -> list[CalibrationGroundTruthWaypoint] | None:
+    if waypoints and any(later.t_ns <= earlier.t_ns for earlier, later in zip(waypoints, waypoints[1:])):
+        raise ValueError("waypoint t_ns must be strictly increasing")
+    return waypoints
+
+
 class CalibrationGroundTruthIn(BaseModel):
     """Operator-entered ground-truth event for a calibration capture session.
 
-    v1 supports static sources only; the bundle schema reserves a trajectory
-    geometry kind for future GPX/CSV import.
-
-    Position comes from either an explicit lat/lon or `source_node_id` — a
-    capture node placed at the source, whose position (and mono-mixed audio
-    as reference_audio) the server resolves at insert time.
+    Position is one of: a fixed lat/lon, a `source_node_id` (a capture node
+    placed at the source, whose position and mono-mixed audio the server
+    resolves at insert time), or `waypoints` for a moving source.
+    `position_std_m` is the 1-sigma per-axis accuracy; null is unstated.
     """
 
     label: str
@@ -1513,13 +1528,20 @@ class CalibrationGroundTruthIn(BaseModel):
     start_ns: int
     end_ns: int
     notes: str | None = None
+    position_std_m: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    waypoints: list[CalibrationGroundTruthWaypoint] | None = Field(default=None, min_length=2)
+
+    _increasing_waypoints = field_validator("waypoints")(_require_increasing_waypoint_times)
 
     @model_validator(mode="after")
     def _validate_window(self) -> "CalibrationGroundTruthIn":
         if self.end_ns < self.start_ns:
             raise ValueError("end_ns must be >= start_ns")
-        if self.source_node_id is None and (self.lat is None or self.lon is None):
-            raise ValueError("either source_node_id or lat+lon is required")
+        if self.waypoints is not None:
+            if self.source_node_id is not None or self.lat is not None or self.lon is not None:
+                raise ValueError("waypoints cannot be combined with lat/lon or source_node_id")
+        elif self.source_node_id is None and (self.lat is None or self.lon is None):
+            raise ValueError("either source_node_id, lat+lon or waypoints is required")
         return self
 
 
@@ -1533,6 +1555,17 @@ class CalibrationGroundTruthUpdate(BaseModel):
     start_ns: int | None = None
     end_ns: int | None = None
     notes: str | None = None
+    position_std_m: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    waypoints: list[CalibrationGroundTruthWaypoint] | None = Field(default=None, min_length=2)
+
+    _increasing_waypoints = field_validator("waypoints")(_require_increasing_waypoint_times)
+
+    @model_validator(mode="after")
+    def _validate_single_position_kind(self) -> "CalibrationGroundTruthUpdate":
+        fixed_position = (self.source_node_id, self.lat, self.lon)
+        if self.waypoints is not None and any(value is not None for value in fixed_position):
+            raise ValueError("waypoints cannot be combined with lat/lon or source_node_id")
+        return self
 
 
 class CalibrationGroundTruthEvent(BaseModel):
@@ -1548,5 +1581,7 @@ class CalibrationGroundTruthEvent(BaseModel):
     start_ns: int
     end_ns: int
     notes: str | None = None
+    position_std_m: float | None = None
+    waypoints: list[CalibrationGroundTruthWaypoint] | None = None
     created_ns: int = 0
     updated_ns: int = 0

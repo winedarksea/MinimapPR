@@ -52,8 +52,10 @@ impl DisciplinedNode {
                     START_NS + i128::from(frame) * FRAME_NS + extra_ns(frame),
                 ),
                 time_quality: NodeTimeQuality::GpsLocked,
-                reported_holdover_error_ns: None,
+                reported_clock_holdover: None,
+                sequence: None,
                 boot_session: Some(BOOT),
+                boot_id: None,
             })
             .collect();
         let corrections = self.tracker.observe(NodeFrameTimingObservation {
