@@ -36,6 +36,7 @@ fn two_frames() -> Vec<PacketFrameTiming> {
             reported_clock_holdover: Some(ReportedClockHoldover::new(true, Some(34_000), Some(85_000))),
             sequence: Some(41),
             boot_session: Some(7),
+            boot_id: Some(0x1234_5678),
         },
         PacketFrameTiming {
             sample_offset: FRAME_SAMPLES,
@@ -44,6 +45,7 @@ fn two_frames() -> Vec<PacketFrameTiming> {
             reported_clock_holdover: None,
             sequence: None,
             boot_session: Some(7),
+            boot_id: None,
         },
     ]
 }
@@ -66,11 +68,13 @@ fn every_packet_keeps_its_own_time_and_what_it_did_not_say_is_null() {
         json!([
             {"sample_offset": 0, "sample_count": 160, "start_time_ns": START_NS as u64,
              "start_time_is_packet_time": true, "time_quality": "gps_holdover", "sequence": 41,
-             "holdover_active": true, "holdover_age_ms": 34_000, "predicted_clock_error_ns": 85_000},
+             "holdover_active": true, "holdover_age_ms": 34_000, "predicted_clock_error_ns": 85_000,
+             "boot_id": 0x1234_5678},
             {"sample_offset": 160, "sample_count": 40,
              "start_time_ns": (START_NS + FRAME_NS + STEP_NS) as u64,
              "start_time_is_packet_time": true, "time_quality": null, "sequence": null,
-             "holdover_active": null, "holdover_age_ms": null, "predicted_clock_error_ns": null},
+             "holdover_active": null, "holdover_age_ms": null, "predicted_clock_error_ns": null,
+             "boot_id": null},
         ])
     );
 }

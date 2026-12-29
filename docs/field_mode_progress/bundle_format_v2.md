@@ -79,7 +79,8 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
   cluster). Calibration capture writes the first three;
   `minimappr/calibration/bundle_validation.py` checks them. Replay does not
   read them yet. For `reported_gps`, `position_std_m` is the receiver's own
-  accuracy or HDOP x `position_fix_gps_uere_m`, whichever is larger.
+  accuracy or HDOP x `position_fix_gps_uere_m`, whichever is larger; the range
+  error used is in `position_std_gps_uere_m` (`null` when not derived that way).
 - **Optional `mount_height`.** `near_ground` or `elevated`, the operator's
   Placement of a planar node at capture (`null` = not set). The in-process replay
   solves on that side; without the key it uses `localization_planar_half_space`.
@@ -105,6 +106,9 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
 
   `sensor_offsets_m` stays the stored row's value; an offline solve should prefer
   `effective_sensor_offsets_m`.
+- **`samples_not_placed_after_reboot`.** Samples per channel the WAV lacks because the
+  node rebooted and then sent a time this capture cannot hold: the build date before
+  GPS/NTP is back, a time before the earlier boot stopped, or past the capture's bound.
 - **Wind.** `environment` adds `wind_speed_mps`, `wind_dir_deg`, `wind_node_id` and
   `wind_timestamp_ns` from the newest fresh reading with wind, else `null`.
 
@@ -121,11 +125,12 @@ frame (`minimappr/calibration/frame_timing.py`):
              "time_quality": "gps_locked", "sequence": 41,
              "boot_session": "boot-7", "holdover_active": false,
              "holdover_age_ms": null, "predicted_clock_error_ns": null,
-             "start_time_is_packet_time": true}]}
+             "start_time_is_packet_time": true, "boot_id": 305419896}]}
 ```
 
-Schema 2 added the last five fields. Schema 1 files still load, with them `null`.
-`boot_session` changes when the node rebooted. Holdover age (ms since GPS was
+Schema 2 added the last six fields. Schema 1 files still load, with them `null`.
+`boot_session` is the firmware's boot counter, which restarts after a power cut;
+`boot_id` is random per start, so a change of either is a reboot. Holdover age (ms since GPS was
 lost) and predicted clock error (ns) are the firmware's, and `null` unless
 `holdover_active` is true. `start_time_is_packet_time` is false when the packet
 time was unusable and `start_time_ns` is a server receipt time instead. `null`

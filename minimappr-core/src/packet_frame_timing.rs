@@ -29,6 +29,9 @@ pub struct PacketFrameTiming {
     pub sequence: Option<u64>,
     /// Firmware boot counter of the upload; `None` for transports without one.
     pub boot_session: Option<u32>,
+    /// Random per firmware start (transport health section); a power cut
+    /// restarts the boot counter but not this. `None` when not sent.
+    pub boot_id: Option<u32>,
 }
 
 /// GPS holdover as one frame reports it. Firmware writes zero age and error
@@ -66,6 +69,12 @@ impl ReportedClockHoldover {
             reported_u32("predicted_error_ns"),
         ))
     }
+}
+
+/// `transport_health.boot_id` of a JSON frame's `timing_diagnostics`; malformed reads as absent.
+pub fn boot_id_from_timing_diagnostics_json(timing_diagnostics: &serde_json::Value) -> Option<u32> {
+    let boot_id = timing_diagnostics.get("transport_health")?.get("boot_id")?.as_u64()?;
+    u32::try_from(boot_id).ok()
 }
 
 impl PacketFrameTiming {

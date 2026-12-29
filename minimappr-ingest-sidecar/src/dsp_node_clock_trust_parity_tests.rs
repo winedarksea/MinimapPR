@@ -107,6 +107,7 @@ fn clock_trust_state_matches_the_python_parity_fixture() {
                 reported_clock_holdover: None,
                 sequence: None,
                 boot_session: Some(BOOT),
+                boot_id: None,
             }];
             let buffer_timeline = if on_packet_time { timeline } else { None };
             let corrections = tracker.observe(NodeFrameTimingObservation {

@@ -26,6 +26,7 @@ pub(super) struct RawAudioPacketFrame {
     holdover_active: Option<bool>,
     holdover_age_ms: Option<u32>,
     predicted_clock_error_ns: Option<u32>,
+    boot_id: Option<u32>,
 }
 
 pub(super) fn raw_audio_frame_packet_frames(
@@ -62,6 +63,7 @@ pub(super) fn raw_audio_frame_packet_frames(
                 holdover_active: holdover.map(|holdover| holdover.active),
                 holdover_age_ms: holdover.and_then(|holdover| holdover.age_ms),
                 predicted_clock_error_ns: holdover.and_then(|holdover| holdover.predicted_error_ns),
+                boot_id: frame.boot_id,
             }
         })
         .collect()

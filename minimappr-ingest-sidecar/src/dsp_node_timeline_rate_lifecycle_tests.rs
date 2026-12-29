@@ -76,6 +76,7 @@ impl LifecycleNode {
                     reported_clock_holdover: None,
                     sequence: None,
                     boot_session: Some(boot_session),
+                    boot_id: None,
                 })
                 .collect();
             let corrections = self.tracker.observe(NodeFrameTimingObservation {

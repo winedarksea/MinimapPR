@@ -71,6 +71,7 @@ def _packet_frame(first_ns: int, index: int) -> dict:
         "holdover_active": True,
         "holdover_age_ms": 34_000,
         "predicted_clock_error_ns": 85_000,
+        "boot_id": 7,
     }
 
 

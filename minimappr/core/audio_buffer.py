@@ -6,7 +6,7 @@ import asyncio
 import itertools
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
@@ -802,6 +802,7 @@ class MultiSensorBuffer:
         capture_buffer = ChunkedCaptureSessionBuffer(
             sensor_ids=sensor_ids,
             max_duration_seconds=max_duration_seconds,
+            session_started_ns=time.time_ns(),
         )
         async with self._lock:
             self._capture_sessions[session_id] = capture_buffer
@@ -1136,10 +1137,21 @@ class MultiSensorBuffer:
     def has_capture_sessions(self) -> bool:
         return bool(self._capture_sessions)
 
-    def record_captured_node_report(self, report: CapturedNodeReport) -> None:
-        """Hand a node's own report to every capture session (event-loop thread only)."""
-        for capture_buffer in self._capture_sessions.values():
-            capture_buffer.record_node_report(report)
+    def record_captured_node_report(self, node_id: str, build_report: Callable[[], CapturedNodeReport]) -> None:
+        """Hand a node's own report to every capture session (event-loop thread only).
+
+        The frame it came with is already stored, so a failure is logged and
+        never raised: the sender would be told the frame was lost. Without a
+        session the report is not even built.
+        """
+        if not self._capture_sessions:
+            return
+        try:
+            report = build_report()
+            for capture_buffer in self._capture_sessions.values():
+                capture_buffer.record_node_report(report)
+        except Exception:
+            logger.exception("node %s: its report is missing from the running capture", node_id)
 
     async def get_synchronized_window(
         self,

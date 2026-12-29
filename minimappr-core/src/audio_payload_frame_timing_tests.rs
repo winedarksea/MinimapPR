@@ -194,19 +194,21 @@ fn store_forward_frames_keep_their_sequence_and_holdover_and_survive_odd_ones() 
     };
     let payload = json!({"buffered_frames": [
         frame(0, json!({"sequence": 41, "timing_diagnostics": {"clock_holdover": {
-            "holdover_active": true, "holdover_age_ms": 1_500, "predicted_error_ns": 900}}})),
-        frame(2, json!({"sequence": "x", "timing_diagnostics": {"clock_holdover": 3}})),
+            "holdover_active": true, "holdover_age_ms": 1_500, "predicted_error_ns": 900},
+            "transport_health": {"boot_id": 77}}})),
+        frame(2, json!({"sequence": "x", "timing_diagnostics": {
+            "clock_holdover": 3, "transport_health": {"boot_id": -1}}})),
         frame(4, json!({"timing_diagnostics": null})),
     ]});
     let segments = decode_audio_payload_segments(&serde_json::to_vec(&payload).unwrap()).unwrap();
     let timing = &segments[0].frame_timing;
-    assert_eq!(timing[0].sequence, Some(41));
+    assert_eq!((timing[0].sequence, timing[0].boot_id), (Some(41), Some(77)));
     assert_eq!(
         timing[0].reported_clock_holdover,
         Some(ReportedClockHoldover::new(true, Some(1_500), Some(900)))
     );
     for frame in &timing[1..] {
-        assert_eq!((frame.sequence, frame.reported_clock_holdover), (None, None));
+        assert_eq!((frame.sequence, frame.reported_clock_holdover, frame.boot_id), (None, None, None));
     }
 }
 

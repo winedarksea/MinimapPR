@@ -162,16 +162,18 @@ def _audio_debug_from_context(node_context: dict[str, Any]) -> tuple[int | None,
 
 
 def _packet_timings_from_raw_audio_frame(
-    frame_payload: dict[str, Any], node: NodeSpec
+    frame_payload: dict[str, Any], node: NodeSpec, sample_count: int
 ) -> tuple[CapturedFrameTiming, ...] | None:
     packet_frames = frame_payload.get("packet_frames")
     if not packet_frames:
         return None
     try:
         return captured_frame_timings_from_sidecar(
-            packet_frames, boot_session=boot_session_from_node_metadata(node.metadata) or None
+            packet_frames,
+            sample_count=sample_count,
+            boot_session=boot_session_from_node_metadata(node.metadata) or None,
         )
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         # Losing a capture's timing detail is better than losing its audio.
         logger.warning("raw_audio_frame packet_frames of node %s unreadable: %r", node.id, exc)
         return None
@@ -537,7 +539,11 @@ class IngestStreamConsumer:
             "rms": peak_rms,
         }
         if self._audio_buffer is not None:
-            packet_timings = _packet_timings_from_raw_audio_frame(frame_payload, node)
+            packet_timings = (
+                _packet_timings_from_raw_audio_frame(frame_payload, node, decoded_sample_count)
+                if self._audio_buffer.has_capture_sessions
+                else None
+            )
             try:
                 for channel_index, samples in enumerate(channels_first):
                     await self._audio_buffer.append(
@@ -566,15 +572,15 @@ class IngestStreamConsumer:
                     },
                 )
                 return
-            if self._audio_buffer.has_capture_sessions:
-                self._audio_buffer.record_captured_node_report(
-                    CapturedNodeReport.from_upload(
-                        node,
-                        ingest_path=CaptureIngestPath.RUST_SIDECAR,
-                        stages=frame_payload.get("preprocess_stages"),
-                        inverted_channel_indices=frame_payload.get("inverted_channel_indices"),
-                    )
-                )
+            self._audio_buffer.record_captured_node_report(
+                node.id,
+                lambda: CapturedNodeReport.from_upload(
+                    node,
+                    ingest_path=CaptureIngestPath.RUST_SIDECAR,
+                    stages=frame_payload.get("preprocess_stages"),
+                    inverted_channel_indices=frame_payload.get("inverted_channel_indices"),
+                ),
+            )
 
         self._record_node_snapshot(
             node=node,

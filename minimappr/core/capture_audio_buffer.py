@@ -15,14 +15,15 @@ store instead.
 
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from minimappr.core.captured_boot_placement import CapturedBootPlacement
 from minimappr.core.captured_node_report import CapturedNodeReport
+from minimappr.core.captured_packet_overlaps import frame_timings_with_later_writes_winning
 from minimappr.core.captured_packet_timing import CapturedFrameTiming
 
 if TYPE_CHECKING:
@@ -43,16 +44,24 @@ class InMemoryCaptureCompleteness:
     # Samples of frames that arrived placed before the buffer's first sample
     # (a late/reordered first frame); the mirror cannot grow backwards.
     samples_before_start: int = 0
+    # After a reboot: samples whose time was wrong or past the bound.
+    samples_not_placed_after_reboot: int = 0
+
+    @property
+    def extractable(self) -> bool:
+        """What is held lies where it belongs; only audio from after a reboot may be missing."""
+        return self.samples_beyond_bound == 0 and self.timeline_resets == 0 and self.samples_before_start == 0
 
     @property
     def complete(self) -> bool:
-        return self.samples_beyond_bound == 0 and self.timeline_resets == 0 and self.samples_before_start == 0
+        return self.extractable and self.samples_not_placed_after_reboot == 0
 
     def describe(self) -> str:
         return (
             f"in-memory capture (bound {self.bound_seconds:.1f} s) is incomplete: "
             f"{self.samples_beyond_bound} samples past the bound, {self.samples_before_start} samples "
-            f"before its start, {self.timeline_resets} timeline resets"
+            f"before its start, {self.timeline_resets} timeline resets, "
+            f"{self.samples_not_placed_after_reboot} samples not placed after a reboot"
         )
 
 
@@ -60,6 +69,8 @@ class InMemoryCaptureCompleteness:
 class _CapturedSensorStream:
     sample_rate_hz: int
     max_duration_seconds: float
+    # Server time at the start of the session; only tells a wrong node clock from a possible one.
+    session_started_ns: int | None = None
     _max_samples: int = field(init=False, default=0)
     _timeline_origin_ns: int | None = field(init=False, default=None)
     _timeline_origin_sample_index: int = field(init=False, default=0)
@@ -74,16 +85,15 @@ class _CapturedSensorStream:
     # holds. Writes may overlap (re-delivered uploads, frames placed by time outside
     # the snap tolerance); ``frame_timings_in_range`` resolves them like the samples.
     _chunk_packet_timings: list[tuple[int, Sequence[CapturedFrameTiming]]] = field(init=False, default_factory=list)
-    _boot_session: str | None = field(init=False, default=None)
-    # Added to the node's sample index: it counts from zero again after a reboot,
-    # which would write the new audio over the old.
-    _sample_index_shift: int = field(init=False, default=0)
+    _boots: CapturedBootPlacement = field(init=False, default_factory=CapturedBootPlacement)
     # Samples that landed past the pre-allocated end (session longer than the bound).
     samples_beyond_bound: int = field(init=False, default=0)
     # Samples placed before the buffer start (dropped: the buffer cannot grow backwards).
     samples_before_start: int = field(init=False, default=0)
     # Timestamp jumps larger than the bound wipe the buffer; each one loses audio.
     timeline_resets: int = field(init=False, default=0)
+    # From a rebooted node, at a time this capture cannot hold; never fatal to the rest.
+    samples_not_placed_after_reboot: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         self._max_samples = max(1, int(round(self.max_duration_seconds * self.sample_rate_hz)))
@@ -114,13 +124,10 @@ class _CapturedSensorStream:
             if (end_sample_index - start_sample_index) != samples.size:
                 raise ValueError("Explicit sample coverage must match appended sample count")
 
-        boot_session = packet_timings[0].boot_session
-        if boot_session is not None and boot_session != self._boot_session:
-            if self._boot_session is not None and explicit_sample_coverage:
-                self._sample_index_shift = self._time_to_sample_index(start_time_ns) - start_sample_index
-            self._boot_session = boot_session
-        if explicit_sample_coverage:
-            start_sample_index += self._sample_index_shift
+        self._boots.observe_upload(packet_timings)
+        if self._boots.rebooted:
+            self._append_after_reboot(samples, start_sample_index, packet_timings)
+            return
 
         if self._timeline_origin_ns is None:
             self._timeline_origin_ns = start_time_ns
@@ -134,11 +141,7 @@ class _CapturedSensorStream:
                 self.timeline_resets += 1
                 self._timeline_origin_ns = start_time_ns
                 self._timeline_origin_sample_index = start_sample_index or 0
-                self._samples[:] = 0
-                self._coverage[:] = False
-                self._buffer_start_sample_index = None
-                self._write_local_end = 0
-                self._chunk_packet_timings.clear()
+                self._clear()
             incoming_start_sample_index = start_sample_index
         else:
             incoming_start_sample_index = self._time_to_sample_index(start_time_ns)
@@ -153,16 +156,60 @@ class _CapturedSensorStream:
             self._buffer_start_sample_index = incoming_start_sample_index
 
         buf_offset = incoming_start_sample_index - self._buffer_start_sample_index
-        write_start = max(0, buf_offset)
-        write_end = min(self._max_samples, buf_offset + samples.size)
         self.samples_beyond_bound += max(0, buf_offset + samples.size - max(self._max_samples, buf_offset))
         self.samples_before_start += min(samples.size, max(0, -buf_offset))
+        self._write(incoming_start_sample_index, samples, packet_timings)
+        self._boots.note_written_until(self._buffer_start_sample_index + self._write_local_end)
+
+    def _append_after_reboot(
+        self, samples: np.ndarray, start_sample_index: int | None, packet_timings: Sequence[CapturedFrameTiming]
+    ) -> None:
+        if self._capture_began_on_a_wrong_clock() and self._is_possible_time(packet_timings[0].start_time_ns):
+            self.samples_not_placed_after_reboot += int(np.count_nonzero(self._coverage))
+            self._clear()
+            self._boots.restart_with_current_boot()
+            self._timeline_origin_ns = packet_timings[0].start_time_ns
+            self._timeline_origin_sample_index = self._buffer_start_sample_index = 0
+        # Packet by packet: the clock can jump to the true time inside an upload.
+        window = range(self._buffer_start_sample_index, self._buffer_start_sample_index + self._max_samples)
+        for packet in packet_timings:
+            packet_samples = samples[packet.sample_offset : packet.sample_offset + packet.sample_count]
+            index = self._boots.place_after_reboot(
+                packet,
+                index_by_time=self._time_to_sample_index(packet.start_time_ns),
+                node_sample_index=None if start_sample_index is None else start_sample_index + packet.sample_offset,
+                window=window,
+            )
+            if index is None:
+                self.samples_not_placed_after_reboot += packet_samples.size
+                continue
+            self.samples_not_placed_after_reboot += max(0, index + packet_samples.size - window.stop)
+            self._write(index, packet_samples, (packet._replace(sample_offset=0),))
+
+    def _capture_began_on_a_wrong_clock(self) -> bool:
+        return self.session_started_ns is not None and not self._is_possible_time(self._timeline_origin_ns)
+
+    def _is_possible_time(self, time_ns: int) -> bool:
+        return abs(time_ns - self.session_started_ns) <= self.max_duration_seconds * 1_000_000_000
+
+    def _clear(self) -> None:
+        self._samples[:] = 0
+        self._coverage[:] = False
+        self._buffer_start_sample_index = None
+        self._write_local_end = 0
+        self._chunk_packet_timings.clear()
+
+    def _write(self, start_index: int, samples: np.ndarray, packet_timings: Sequence[CapturedFrameTiming]) -> None:
+        """Keep the part of ``samples`` that lies inside the buffer."""
+        buf_offset = start_index - self._buffer_start_sample_index
+        write_start = max(0, buf_offset)
+        write_end = min(self._max_samples, buf_offset + samples.size)
         if write_start < write_end:
             src_start = write_start - buf_offset
             src_end = write_end - buf_offset
             self._samples[write_start:write_end] = samples[src_start:src_end]
             self._coverage[write_start:write_end] = True
-            self._chunk_packet_timings.append((incoming_start_sample_index, packet_timings))
+            self._chunk_packet_timings.append((start_index, packet_timings))
         if write_end > self._write_local_end:
             self._write_local_end = write_end
 
@@ -248,70 +295,16 @@ class _CapturedSensorStream:
         return -((-numerator + denominator // 2) // denominator)
 
 
-def frame_timings_with_later_writes_winning(
-    frames_in_write_order: Sequence[CapturedFrameTiming],
-    sample_rate_hz: int,
-) -> list[CapturedFrameTiming]:
-    """Non-overlapping frame timings, sorted by ``sample_offset``.
-
-    The sample buffer keeps the last write of every sample, so each sample's
-    timing comes from the frame that wrote it last: an earlier frame keeps only
-    the pieces no later frame overwrote (a fully re-delivered frame vanishes).
-    A piece cut from a frame's front keeps that frame's packet timestamp
-    advanced by the cut samples at the nominal rate. Walking newest-first with
-    a sorted list of already-claimed spans keeps this O(n log n) per extract.
-    """
-    claimed_span_starts: list[int] = []
-    claimed_span_ends: list[int] = []
-    surviving_pieces: list[CapturedFrameTiming] = []
-    for frame in reversed(frames_in_write_order):
-        frame_start = frame.sample_offset
-        frame_end = frame.sample_offset + frame.sample_count
-        first_overlapping_span = bisect_right(claimed_span_ends, frame_start)
-        span_index = first_overlapping_span
-        uncovered_start = frame_start
-        while span_index < len(claimed_span_starts) and claimed_span_starts[span_index] < frame_end:
-            if claimed_span_starts[span_index] > uncovered_start:
-                surviving_pieces.append(
-                    _frame_timing_piece(frame, uncovered_start, claimed_span_starts[span_index], sample_rate_hz)
-                )
-            uncovered_start = max(uncovered_start, claimed_span_ends[span_index])
-            span_index += 1
-        if uncovered_start < frame_end:
-            surviving_pieces.append(_frame_timing_piece(frame, uncovered_start, frame_end, sample_rate_hz))
-        merged_span_start = frame_start
-        merged_span_end = frame_end
-        if span_index > first_overlapping_span:
-            merged_span_start = min(frame_start, claimed_span_starts[first_overlapping_span])
-            merged_span_end = max(frame_end, claimed_span_ends[span_index - 1])
-        claimed_span_starts[first_overlapping_span:span_index] = [merged_span_start]
-        claimed_span_ends[first_overlapping_span:span_index] = [merged_span_end]
-    return sorted(surviving_pieces, key=lambda piece: piece.sample_offset)
-
-
-def _frame_timing_piece(
-    frame: CapturedFrameTiming,
-    piece_start: int,
-    piece_end: int,
-    sample_rate_hz: int,
-) -> CapturedFrameTiming:
-    if piece_start == frame.sample_offset and piece_end == frame.sample_offset + frame.sample_count:
-        return frame
-    leading_cut_samples = piece_start - frame.sample_offset
-    return frame._replace(
-        sample_offset=piece_start,
-        sample_count=piece_end - piece_start,
-        start_time_ns=frame.start_time_ns + round(leading_cut_samples * 1_000_000_000 / sample_rate_hz),
-    )
-
-
 class ChunkedCaptureSessionBuffer:
     """Per-session raw capture mirror with O(frame) append cost."""
 
-    def __init__(self, sensor_ids: list[str], max_duration_seconds: float) -> None:
+    def __init__(
+        self, sensor_ids: list[str], max_duration_seconds: float, *, session_started_ns: int | None = None
+    ) -> None:
         self.sensor_ids = list(sensor_ids)
         self._sensor_id_set = set(sensor_ids)
         self._max_duration_seconds = max_duration_seconds
+        self._session_started_ns = session_started_ns
         self._streams: dict[str, _CapturedSensorStream] = {}
         self._raw_store_writer: RawRecordingStoreWriter | None = None
         self._node_reports: dict[str, CapturedNodeReport] = {}
@@ -336,7 +329,15 @@ class ChunkedCaptureSessionBuffer:
             samples_beyond_bound=sum(stream.samples_beyond_bound for stream in self._streams.values()),
             timeline_resets=sum(stream.timeline_resets for stream in self._streams.values()),
             samples_before_start=sum(stream.samples_before_start for stream in self._streams.values()),
+            samples_not_placed_after_reboot=sum(
+                stream.samples_not_placed_after_reboot for stream in self._streams.values()
+            ),
         )
+
+    def samples_not_placed_after_reboot(self, sensor_id: str) -> int:
+        """Samples of one channel dropped after a reboot: their time was wrong or past the capture's bound."""
+        stream = self._streams.get(sensor_id)
+        return 0 if stream is None else stream.samples_not_placed_after_reboot
 
     def append(
         self,
@@ -371,6 +372,7 @@ class ChunkedCaptureSessionBuffer:
             stream = _CapturedSensorStream(
                 sample_rate_hz=sample_rate_hz,
                 max_duration_seconds=self._max_duration_seconds,
+                session_started_ns=self._session_started_ns,
             )
             self._streams[sensor_id] = stream
         elif stream.sample_rate_hz != sample_rate_hz:
@@ -412,7 +414,7 @@ class ChunkedCaptureSessionBuffer:
         """``extract_range`` plus the per-sample coverage mask (True only where every channel
         received a packet). Lost packets are zeros at their timeline position, never spliced."""
         completeness = self.in_memory_completeness()
-        if not completeness.complete:
+        if not completeness.extractable:
             raise IncompleteInMemoryCaptureError(completeness.describe() + "; render from the raw store")
         sample_rate_hz = 0
         actual_start_ns = start_ns

@@ -61,6 +61,8 @@ class LiveEnvironmentProvider(EnvironmentProvider):
     fallback_humidity_fraction: float
     max_reading_age_seconds: float = 300.0
     _samples_by_node: dict[str, EnvironmentSample] = field(default_factory=dict, init=False, repr=False)
+    # Kept apart: a node's next reading may hold only a temperature.
+    _wind_samples_by_node: dict[str, EnvironmentSample] = field(default_factory=dict, init=False, repr=False)
     _fallback_logged_ns: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     def bootstrap(self, samples: list[dict[str, Any]]) -> None:
@@ -92,10 +94,7 @@ class LiveEnvironmentProvider(EnvironmentProvider):
         location_m: tuple[float, float, float] | None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        existing = self._samples_by_node.get(node_id)
-        if existing is not None and timestamp_ns < existing.timestamp_ns:
-            return
-        self._samples_by_node[node_id] = EnvironmentSample(
+        sample = EnvironmentSample(
             node_id=node_id,
             timestamp_ns=timestamp_ns,
             temperature_c=temperature_c,
@@ -107,6 +106,9 @@ class LiveEnvironmentProvider(EnvironmentProvider):
             location_m=location_m,
             metadata=metadata or {},
         )
+        if wind_speed_mps is not None or wind_dir_deg is not None:
+            _keep_newest(self._wind_samples_by_node, sample)
+        _keep_newest(self._samples_by_node, sample)
 
     def get_speed_of_sound(self, location_m: tuple[float, float, float] | None = None) -> float:
         conditions = self.get_conditions(location_m=location_m)
@@ -186,21 +188,20 @@ class LiveEnvironmentProvider(EnvironmentProvider):
 
     def latest_node_sample(self, node_id: str) -> EnvironmentSample | None:
         """The node's own last reading, None once it is too old for a solve."""
-        return next((sample for sample in self._fresh_samples(time.time_ns()) if sample.node_id == node_id), None)
+        return next(
+            (sample for sample in self._fresh_samples(self._samples_by_node, time.time_ns()) if sample.node_id == node_id),
+            None,
+        )
 
     def latest_wind_sample(self) -> EnvironmentSample | None:
-        with_wind = [
-            sample
-            for sample in self._fresh_samples(time.time_ns())
-            if sample.wind_speed_mps is not None or sample.wind_dir_deg is not None
-        ]
+        with_wind = self._fresh_samples(self._wind_samples_by_node, time.time_ns())
         return max(with_wind, key=lambda sample: sample.timestamp_ns, default=None)
 
-    def _fresh_samples(self, now_ns: int) -> list[EnvironmentSample]:
+    def _fresh_samples(self, samples_by_node: dict[str, EnvironmentSample], now_ns: int) -> list[EnvironmentSample]:
         max_age_ns = int(max(0.0, self.max_reading_age_seconds) * 1_000_000_000)
         return [
             sample
-            for sample in self._samples_by_node.values()
+            for sample in samples_by_node.values()
             if max_age_ns == 0 or (now_ns - sample.timestamp_ns) <= max_age_ns
         ]
 
@@ -212,7 +213,7 @@ class LiveEnvironmentProvider(EnvironmentProvider):
     ) -> EnvironmentSample | None:
         if not self._samples_by_node:
             return None
-        candidates = self._fresh_samples(now_ns)
+        candidates = self._fresh_samples(self._samples_by_node, now_ns)
         if not candidates:
             return None
 
@@ -228,6 +229,12 @@ class LiveEnvironmentProvider(EnvironmentProvider):
             located,
             key=lambda sample: (_distance_sq(location_m, sample.location_m), -sample.timestamp_ns),
         )
+
+
+def _keep_newest(samples_by_node: dict[str, EnvironmentSample], sample: EnvironmentSample) -> None:
+    existing = samples_by_node.get(sample.node_id)
+    if existing is None or sample.timestamp_ns >= existing.timestamp_ns:
+        samples_by_node[sample.node_id] = sample
 
 
 def _distance_sq(a: tuple[float, float, float], b: tuple[float, float, float] | None) -> float:

@@ -67,6 +67,7 @@ impl Upload {
                         .map(|error_ns| ReportedClockHoldover::new(true, None, Some(error_ns))),
                     sequence: None,
                     boot_session: Some(self.boot_session),
+                    boot_id: None,
                 }
             })
             .collect()

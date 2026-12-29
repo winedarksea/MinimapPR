@@ -203,6 +203,9 @@ def choose_render_audio_source(
             return CaptureRenderAudioSource.CAPTURE_BUFFER
         if raw_store_holds_session(record):
             return CaptureRenderAudioSource.RAW_STORE
+        if completeness.extractable:
+            logger.warning("session %s: %s; rendering what it holds", record.session_id, completeness.describe())
+            return CaptureRenderAudioSource.CAPTURE_BUFFER
         raw_error = record.render_errors.get(EXPORT_FORMAT_RAW, "no raw store for this session")
         raise RuntimeError(f"{completeness.describe()} and the raw store is unusable ({raw_error})")
     if raw_store_holds_session(record):

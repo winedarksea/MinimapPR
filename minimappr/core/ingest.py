@@ -26,7 +26,7 @@ from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.audio_loss_events import ObservedFrame
 from minimappr.core.audio_outage_recorder import AudioOutageRecorder
 from minimappr.core.captured_node_report import CapturedNodeReport, CaptureIngestPath
-from minimappr.core.captured_packet_timing import CapturedFrameTiming, reported_clock_holdover
+from minimappr.core.captured_packet_timing import captured_frame_timing_from_packet
 from minimappr.core.cross_node_timing_trust import cross_node_timing_untrusted, node_clock_skew_exceeds_trust
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
@@ -752,20 +752,20 @@ class IngestProcessor:
         # failed insert releases its reservation so it cannot turn a transient
         # error into a permanent audio gap.
         try:
-            clock_holdover = reported_clock_holdover(frame.timing_diagnostics)
             packet_timings = (
-                CapturedFrameTiming(
-                    sample_offset=0,
-                    sample_count=int(processed.shape[1]),
-                    start_time_ns=buffer_start_time_ns,
-                    time_quality=frame.time_quality.value,
-                    sequence=frame.sequence,
-                    boot_session=boot_session or None,
-                    holdover_active=clock_holdover.active,
-                    holdover_age_ms=clock_holdover.age_ms,
-                    predicted_clock_error_ns=clock_holdover.predicted_error_ns,
-                    start_time_is_packet_time=not buffer_uses_receipt_time,
-                ),
+                (
+                    captured_frame_timing_from_packet(
+                        sample_count=int(processed.shape[1]),
+                        start_time_ns=buffer_start_time_ns,
+                        start_time_is_packet_time=not buffer_uses_receipt_time,
+                        time_quality=frame.time_quality.value,
+                        sequence=frame.sequence,
+                        boot_session=boot_session or None,
+                        timing_diagnostics=frame.timing_diagnostics,
+                    ),
+                )
+                if self._buffer.has_capture_sessions
+                else None
             )
             for channel_index, sensor_id in enumerate(runtime.sensor_ids):
                 await self._buffer.append(
@@ -790,15 +790,15 @@ class IngestProcessor:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
         await self._live_ingest_state.commit_reserved_frame(frame_identity)
-        if self._buffer.has_capture_sessions:
-            self._buffer.record_captured_node_report(
-                CapturedNodeReport.from_upload(
-                    request.node,
-                    ingest_path=CaptureIngestPath.PYTHON,
-                    stages=self._preprocessor_factory.effective_stage_specs_for_node(normalized_node),
-                    inverted_channel_indices=[] if polarity_signs is None else np.flatnonzero(polarity_signs < 0).tolist(),
-                )
-            )
+        self._buffer.record_captured_node_report(
+            normalized_node.id,
+            lambda: CapturedNodeReport.from_upload(
+                request.node,
+                ingest_path=CaptureIngestPath.PYTHON,
+                stages=self._preprocessor_factory.effective_stage_specs_for_node(normalized_node),
+                inverted_channel_indices=[] if polarity_signs is None else np.flatnonzero(polarity_signs < 0).tolist(),
+            ),
+        )
         if self._audio_outage_recorder is not None and frame.source_type == "raw_sensor":
             self._audio_outage_recorder.observe(
                 ObservedFrame(

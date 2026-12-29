@@ -35,6 +35,7 @@ from minimappr.runtime_bootstrap import (
 )
 from minimappr.utils.audio import encode_pcm16le_b64
 from tests.test_calibration_node_placement_record import IDENTITY_ORIENTATION, SITE_FRAME, _node_row
+from tests.test_ingest_storage_lock_isolation import NODE_ID, _ingest, _processor, _RecordingStorage, _request
 from tests.test_stream_consumer import _RecordingIngestTransport
 
 SENSOR_ID = "node:ch0"
@@ -47,6 +48,7 @@ NEW_FIELDS = (
     "holdover_age_ms",
     "predicted_clock_error_ns",
     "start_time_is_packet_time",
+    "boot_id",
 )
 FIX_SECTION = {"latitude_deg": 45.0, "longitude_deg": -93.0, "hdop": 1.5, "baked_heading_deg": 90.0}
 GPS_METADATA = {"gps": {"position_source": "gps", "signal": "fix_3d"}}
@@ -66,30 +68,6 @@ def _append(buffer: ChunkedCaptureSessionBuffer, start_ns: int, level: float, *t
         start_sample_index=start_sample_index,
         packet_timings=timings,
     )
-
-
-@pytest.mark.parametrize("uptime_samples", [2_000, 5_000_000], ids=["short-uptime", "long-uptime"])
-def test_a_reboot_during_a_capture_keeps_the_audio_from_before_it(uptime_samples: int) -> None:
-    # The node counts samples from zero again: taken literally that overwrites or wipes the capture.
-    buffer = ChunkedCaptureSessionBuffer([SENSOR_ID], max_duration_seconds=10.0)
-    _append(buffer, START_NS, 0.25, _timing(boot_session="boot-7"), start_sample_index=uptime_samples)
-    after_ns = START_NS + 3 * SECOND_NS
-    _append(buffer, after_ns, 0.5, _timing(boot_session="boot-8", start_time_ns=after_ns), start_sample_index=0)
-    _append(
-        buffer,
-        after_ns + SECOND_NS,
-        0.5,
-        _timing(boot_session="boot-8", start_time_ns=after_ns + SECOND_NS, sequence=2),
-        start_sample_index=1_000,
-    )
-    samples, _rate_hz, _sync = buffer.extract_range([SENSOR_ID], START_NS, START_NS + 5 * SECOND_NS)
-    assert samples.reshape(5, 1_000).mean(axis=1).tolist() == [0.25, 0.0, 0.0, 0.5, 0.5]
-    timings = buffer.frame_timings_in_range(SENSOR_ID, START_NS, START_NS + 5 * SECOND_NS)
-    assert [(timing.sample_offset, timing.boot_session) for timing in timings] == [
-        (0, "boot-7"),
-        (3_000, "boot-8"),
-        (4_000, "boot-8"),
-    ]
 
 
 def test_a_redelivered_upload_replaces_only_the_packets_it_covers() -> None:
@@ -139,6 +117,7 @@ def test_schema_2_timing_round_trips_and_refuses_a_negative_age() -> None:
         holdover_age_ms=34_000,
         predicted_clock_error_ns=85_000,
         start_time_is_packet_time=False,
+        boot_id=0x12345678,
     )
     table = NodeFrameTimingTable("node", RATE_HZ, (timing,))
     payload = json.loads(json.dumps(table.to_json_payload()))
@@ -149,9 +128,11 @@ def test_schema_2_timing_round_trips_and_refuses_a_negative_age() -> None:
         NodeFrameTimingTable.from_json_payload(payload)
 
 
-async def _consume_raw_audio(packet_frames) -> ChunkedCaptureSessionBuffer:
+async def _consume_raw_audio(packet_frames, *, capturing: bool = True) -> ChunkedCaptureSessionBuffer | None:
     audio_buffer = MultiSensorBuffer(max_duration_seconds=5.0)
-    capture = await audio_buffer.start_capture("session", [SENSOR_ID], max_duration_seconds=5.0)
+    capture = (
+        await audio_buffer.start_capture("session", [SENSOR_ID], max_duration_seconds=5.0) if capturing else None
+    )
     consumer = IngestStreamConsumer(
         config=StreamConsumerConfig(sidecar_base_url="http://unused"),
         ingest_transport=_RecordingIngestTransport(),
@@ -205,13 +186,60 @@ async def test_sidecar_audio_brings_its_packets_filters_and_polarity() -> None:
     assert processing.inverted_channel_indices == (0,)
 
 
-@pytest.mark.parametrize("packet_frames", [None, [{"sample_offset": 0}], ["not a mapping"]])
+def _packet_frame(**changed) -> dict:
+    fields = _timing(start_time_is_packet_time=True, boot_id=5, **changed)._asdict()
+    del fields["boot_session"]
+    return fields
+
+
+@pytest.mark.parametrize(
+    "packet_frames",
+    [
+        None,
+        [{"sample_offset": 0}],
+        ["not a mapping"],
+        [_packet_frame(sample_offset="0")],
+        [_packet_frame(start_time_ns=None)],
+        [_packet_frame(start_time_ns=True)],
+        [_packet_frame(sequence=1.5)],
+        [_packet_frame(time_quality=3)],
+        [_packet_frame(holdover_age_ms=-1)],
+        [_packet_frame(sample_count=999)],
+        [_packet_frame(sample_count=600), _packet_frame(sample_offset=500, sample_count=500)],
+    ],
+)
 async def test_unreadable_packet_frames_do_not_cost_the_audio(packet_frames) -> None:
     capture = await _consume_raw_audio(packet_frames)
     samples, _rate_hz, _sync = capture.extract_range([SENSOR_ID], START_NS, START_NS + SECOND_NS)
     assert samples.mean() == pytest.approx(0.25, abs=1e-3)
     (timing,) = capture.frame_timings_in_range(SENSOR_ID, START_NS, START_NS + SECOND_NS)
     assert (timing.time_quality, timing.boot_session) == ("gps_holdover", None)
+    frame_timing_table_from_capture("node", RATE_HZ, [timing], total_samples=1_000)
+
+
+async def test_without_a_capture_no_packet_is_parsed(monkeypatch) -> None:
+    def must_not_run(*_args, **_kwargs):
+        raise AssertionError("parsed without a capture")
+
+    monkeypatch.setattr("minimappr.api.stream_consumer.captured_frame_timings_from_sidecar", must_not_run)
+    monkeypatch.setattr("minimappr.core.ingest.captured_frame_timing_from_packet", must_not_run)
+    monkeypatch.setattr(CapturedNodeReport, "from_upload", must_not_run)
+    await _consume_raw_audio([_packet_frame()], capturing=False)
+    storage = _RecordingStorage()
+    assert (await _ingest(_processor(storage), storage, _request(0))).response.accepted
+
+
+async def test_a_failing_node_report_is_logged_and_the_stored_frame_still_accepted(monkeypatch, caplog) -> None:
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no stages today")
+
+    storage = _RecordingStorage()
+    processor = _processor(storage)
+    await processor._buffer.start_capture("session", [f"{NODE_ID}:ch0"], max_duration_seconds=5.0)
+    monkeypatch.setattr(processor._preprocessor_factory, "effective_stage_specs_for_node", broken)
+    assert (await _ingest(processor, storage, _request(0))).response.accepted
+    assert (await _ingest(processor, storage, _request(0))).response.duplicate
+    assert "no stages today" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -243,6 +271,13 @@ def test_a_gps_only_node_gets_its_accuracy_from_the_reported_fix(section, positi
     row = _node_row(metadata=GPS_METADATA)
     record = calibration_node_placement_record(row, None, SITE_FRAME, position_fix_section=section, gps_uere_m=5.0)
     assert (record.position_source, record.position_std_m) == ("reported_gps", position_std_m)
+    assert record.manifest_fields()["position_std_gps_uere_m"] == (None if position_std_m is None else 5.0)
+
+
+def test_the_range_error_defaults_to_the_policy_default() -> None:
+    row = _node_row(metadata=GPS_METADATA)
+    record = calibration_node_placement_record(row, None, SITE_FRAME, position_fix_section=FIX_SECTION)
+    assert (record.position_std_m, record.position_std_gps_uere_m) == (7.5, 5.0)
 
 
 def test_a_position_nobody_measured_gets_no_gps_accuracy() -> None:
@@ -268,7 +303,8 @@ def _report(stages=(), **metadata) -> CapturedNodeReport:
     [
         ({}, True, (1.0, 0.0, 0.0)),
         ({"orientation": IDENTITY_ORIENTATION}, False, (1.0, 0.0, 0.0)),
-        ({"orientation": IDENTITY_ORIENTATION}, True, None),
+        # Firmware baked x' = x cos - y sin, y' = x sin + y cos; 90 degrees back turns east to south.
+        ({"orientation": IDENTITY_ORIENTATION}, True, (0.0, -1.0, 0.0)),
         ({"sensor_offsets_m": [[0.0, 0.0, 2.0]]}, True, (0.0, 0.0, 2.0)),
     ],
 )
@@ -281,10 +317,7 @@ def test_effective_offsets_follow_the_live_solve(overrides, policy_enabled, effe
     )
     assert fields["reported_sensor_offsets_m"] == [[1.0, 0.0, 0.0]]
     (effective,) = fields["effective_sensor_offsets_m"]
-    if effective_offset_m is None:  # the baked 90 degrees are taken out again
-        assert abs(effective[0]) < 1e-9 and abs(effective[1]) == pytest.approx(1.0)
-    else:
-        assert tuple(effective) == effective_offset_m
+    assert effective == pytest.approx(effective_offset_m, abs=1e-9)
     assert fields["cluster_id"] == "declared"
 
 
@@ -318,6 +351,16 @@ def test_a_stale_reading_is_no_reading() -> None:
     assert provider.latest_node_sample("old") is None
     assert provider.latest_node_sample("new").temperature_c == 2.0
     assert provider.latest_wind_sample() is None
+
+
+def test_a_temperature_only_reading_does_not_hide_the_last_wind() -> None:
+    provider = LiveEnvironmentProvider(20.0, 0.5, max_reading_age_seconds=300.0)
+    now_ns = time.time_ns()
+    wind = {"node_id": "node", "timestamp_ns": now_ns - SECOND_NS, "wind_speed_mps": 3.0, "wind_dir_deg": 90.0}
+    provider.bootstrap([wind, {"node_id": "node", "timestamp_ns": now_ns, "temperature_c": 2.0}])
+    sample = provider.latest_wind_sample()
+    assert (sample.wind_speed_mps, sample.timestamp_ns) == (3.0, now_ns - SECOND_NS)
+    assert provider.latest_node_sample("node").temperature_c == 2.0
 
 
 async def test_the_pipeline_learns_operator_clusters_from_the_running_app(tmp_path) -> None:

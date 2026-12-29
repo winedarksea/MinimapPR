@@ -55,6 +55,7 @@ impl DisciplinedNode {
                 reported_clock_holdover: None,
                 sequence: None,
                 boot_session: Some(BOOT),
+                boot_id: None,
             })
             .collect();
         let corrections = self.tracker.observe(NodeFrameTimingObservation {

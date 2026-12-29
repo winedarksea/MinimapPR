@@ -23,7 +23,8 @@ use crate::binary_frame_sections::{
 };
 use crate::localization_sensor_entry::NodeTimeQuality;
 use crate::packet_frame_timing::{
-    time_quality_from_binary_wire_code, PacketFrameTiming, ReportedClockHoldover,
+    boot_id_from_timing_diagnostics_json, time_quality_from_binary_wire_code, PacketFrameTiming,
+    ReportedClockHoldover,
 };
 use crate::unusable_packet_time::first_unusable_time_ns;
 
@@ -204,6 +205,7 @@ fn decode_binary_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayloa
             reported_clock_holdover: frame.reported_clock_holdover,
             sequence: Some(frame.sequence),
             boot_session: Some(boot_session),
+            boot_id: frame.boot_id,
         });
         append_channels(&mut segment.channels, frame.channels, frame.samples);
         segment.end_sample_index = Some(frame_end_sample_index);
@@ -267,6 +269,7 @@ struct BinaryAudioFrame {
     time_quality: NodeTimeQuality,
     sequence: u64,
     reported_clock_holdover: Option<ReportedClockHoldover>,
+    boot_id: Option<u32>,
     audio_sample_format: Option<AudioSampleFormat>,
     reported_position_fix: Option<ReportedPositionFix>,
 }
@@ -303,6 +306,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
     let environment;
     let samples_per_channel;
     let mut reported_clock_holdover = None;
+    let mut boot_id = None;
     let mut audio_sample_format = None;
     let mut reported_position_fix = None;
     if version3_source_type.is_some() {
@@ -310,6 +314,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
         let sections = read_binary_v3_sections(reader)?;
         environment = sections.environment;
         reported_clock_holdover = sections.reported_clock_holdover;
+        boot_id = sections.boot_id;
         audio_sample_format = sections.audio_sample_format;
         reported_position_fix = sections.reported_position_fix;
     } else {
@@ -341,6 +346,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
         time_quality,
         sequence,
         reported_clock_holdover,
+        boot_id,
         audio_sample_format,
         reported_position_fix,
     })
@@ -350,6 +356,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
 struct BinaryV3Sections {
     environment: BinaryEnvironmentSample,
     reported_clock_holdover: Option<ReportedClockHoldover>,
+    boot_id: Option<u32>,
     audio_sample_format: Option<AudioSampleFormat>,
     reported_position_fix: Option<ReportedPositionFix>,
 }
@@ -365,6 +372,7 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
         source: None,
     };
     let mut reported_clock_holdover = None;
+    let mut boot_id = None;
     let mut audio_sample_format = None;
     let mut reported_position_fix = None;
     for bit_index in 0..16 {
@@ -378,7 +386,7 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
         match section_bit {
             0x0001 => skip_binary_timing_diagnostics_v3(&mut section_reader)?,
             0x0002 => environment = read_binary_environment(&mut section_reader)?,
-            0x0004 => skip_binary_transport_health(&mut section_reader)?,
+            0x0004 => boot_id = Some(read_binary_transport_health_boot_id(&mut section_reader)?),
             BINARY_V3_CLOCK_HOLDOVER_SECTION_BIT => {
                 reported_clock_holdover =
                     Some(read_binary_clock_holdover(&mut section_reader)?);
@@ -415,6 +423,7 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
     Ok(BinaryV3Sections {
         environment,
         reported_clock_holdover,
+        boot_id,
         audio_sample_format,
         reported_position_fix,
     })
@@ -463,7 +472,7 @@ fn skip_binary_timing_diagnostics_v3(reader: &mut BinaryReader<'_>) -> BoxedResu
     Ok(())
 }
 
-fn skip_binary_transport_health(reader: &mut BinaryReader<'_>) -> BoxedResult<()> {
+fn read_binary_transport_health_boot_id(reader: &mut BinaryReader<'_>) -> BoxedResult<u32> {
     let _ring_frames_high_water = reader.u16()?;
     let _ring_frames_capacity = reader.u16()?;
     let _queue_slots_high_water = reader.u16()?;
@@ -473,8 +482,7 @@ fn skip_binary_transport_health(reader: &mut BinaryReader<'_>) -> BoxedResult<()
     let _publish_latency_max_ms = reader.u16()?;
     let _wifi_rssi_dbm = reader.u8()?;
     let _heap_free_bytes = reader.u32()?;
-    let _boot_id = reader.u32()?;
-    Ok(())
+    reader.u32()
 }
 
 fn skip_binary_timing_diagnostics(reader: &mut BinaryReader<'_>) -> BoxedResult<()> {
@@ -685,6 +693,10 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
                 .and_then(ReportedClockHoldover::from_timing_diagnostics_json),
             sequence: frame.sequence.as_ref().and_then(serde_json::Value::as_u64),
             boot_session: None,
+            boot_id: frame
+                .timing_diagnostics
+                .as_ref()
+                .and_then(boot_id_from_timing_diagnostics_json),
         });
         append_channels(&mut segment.channels, frame.channels, decoded);
         current_segment_has_complete_indices &=
@@ -960,6 +972,7 @@ mod tests {
         assert_eq!(decoded.temperature_c, Some(21.5));
         assert_eq!(decoded.humidity_fraction, Some(0.55));
         assert_eq!(decoded.environment_source.as_deref(), Some("bme280"));
+        assert_eq!(decoded.frame_timing[0].boot_id, Some(0x1234_5678));
     }
 
     #[test]

@@ -56,6 +56,8 @@ class CalibrationNodePlacementRecord:
     mount_height: str | None = None
     # None when the row holds no orientation at all.
     orientation_source: NodeOrientationSource | None = None
+    # Set when ``position_std_m`` was derived from the reported fix with this range error.
+    position_std_gps_uere_m: float | None = None
 
     def manifest_fields(self) -> dict[str, Any]:
         return {
@@ -63,6 +65,7 @@ class CalibrationNodePlacementRecord:
             "position_m": self.position_m,
             "position_source": self.position_source,
             "position_std_m": self.position_std_m,
+            "position_std_gps_uere_m": self.position_std_gps_uere_m,
             "body_to_world_quaternion_wxyz": self.body_to_world_quaternion_wxyz,
             "mount_height": self.mount_height,
             "orientation_source": self.orientation_source,
@@ -126,7 +129,7 @@ def calibration_node_placement_record(
     coordinate_frame: LocalCoordinateFrame,
     *,
     position_fix_section: Mapping[str, Any] | None = None,
-    gps_uere_m: float = ReportedPositionFixPolicy.gps_uere_m,
+    gps_uere_m: float = ReportedPositionFixPolicy().gps_uere_m,
 ) -> CalibrationNodePlacementRecord:
     """``estimator_state_row`` is the node's ``list_node_position_estimator_states`` entry.
 
@@ -163,19 +166,21 @@ def calibration_node_placement_record(
         if position_geo is not None and node_has_trusted_gps_position(node_row.get("metadata"))
         else SensorPositionSource.FALLBACK_STATIC.value
     )
+    position_std_m = (
+        _reported_gps_position_std_m(
+            node_id,
+            position_fix_section or (node_row.get("metadata") or {}).get(POSITION_FIX_METADATA_KEY),
+            gps_uere_m,
+        )
+        if position_source == SensorPositionSource.REPORTED_GPS.value
+        else None
+    )
     return CalibrationNodePlacementRecord(
         position_m=position_m,
         position_geo=position_geo,
         position_source=position_source if position_m is not None else None,
-        position_std_m=(
-            _reported_gps_position_std_m(
-                node_id,
-                position_fix_section or (node_row.get("metadata") or {}).get(POSITION_FIX_METADATA_KEY),
-                gps_uere_m,
-            )
-            if position_source == SensorPositionSource.REPORTED_GPS.value
-            else None
-        ),
+        position_std_m=position_std_m,
+        position_std_gps_uere_m=None if position_std_m is None else gps_uere_m,
         body_to_world_quaternion_wxyz=quaternion,
         mount_height=mount_height,
         orientation_source=orientation_source,

@@ -148,6 +148,9 @@ class CalibrationPipeline:
                     sync_diag=sync_diag,
                     estimator_state_row=estimator_states_by_node_id.get(node_id),
                     report=record.capture_audio_buffer.node_report(node_id),
+                    samples_not_placed_after_reboot=max(
+                        record.capture_audio_buffer.samples_not_placed_after_reboot(sensor_id) for sensor_id in sensor_ids
+                    ),
                 )
             )
 
@@ -208,6 +211,7 @@ class CalibrationPipeline:
         sync_diag: dict,
         estimator_state_row: Optional[dict],
         report: CapturedNodeReport | None,
+        samples_not_placed_after_reboot: int,
     ) -> dict[str, Any]:
         node_row: Optional[dict] = await self._storage.get_node_by_id(node_id)
         placement = calibration_node_placement_record(
@@ -239,6 +243,8 @@ class CalibrationPipeline:
                 position_fix_policy=self._position_fix_policy,
             ),
             **node_environment_manifest_fields(node_id, node_row, self._environment_provider),
+            # Per channel: audio the WAV lacks because its time was wrong or past the bound.
+            "samples_not_placed_after_reboot": samples_not_placed_after_reboot,
             "sync_diag": sync_diag,
         }
 

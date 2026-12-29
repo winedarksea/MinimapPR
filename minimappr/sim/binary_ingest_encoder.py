@@ -7,9 +7,10 @@ from the wall clock here, so a test can deliberately set it apart from
 receipt time, and every frame carries its own ``time_quality`` so a clock-class
 change or timestamp step inside one upload can be expressed.
 
-Diagnostics sections (timing, transport health, aux sensors) are not
+Diagnostics sections (timing, aux sensors) are not
 emitted: v2 frames say "no timing diagnostics". v3 frames carry the environment
-section when set, the clock holdover section when a frame states its holdover,
+section when set, the transport health section when a frame states its boot id, the clock
+holdover section when it states its holdover,
 and the Wave 4 sections (``binary_ingest_sections.py``) when a
 frame asks for them: ``audio_sample_format`` (packed pcm24 and/or a gain shift)
 and ``reported_position_fix`` (firmware sends it on a batch's first frame).
@@ -59,9 +60,12 @@ _AUDIO_SOURCE_TYPE_WIRE_CODE = {"tdm": 0, "i2s_mono": 1, "pdm_direct": 2, "synth
 _ENVIRONMENT_HAS_TEMPERATURE = 0x01
 _ENVIRONMENT_HAS_HUMIDITY = 0x02
 _V3_ENVIRONMENT_SECTION_BIT = 0x0002
+_V3_TRANSPORT_HEALTH_SECTION_BIT = 0x0004
 _V3_CLOCK_HOLDOVER_SECTION_BIT = 0x0010
 _CLOCK_HOLDOVER_ACTIVE_FLAG = 0x01
 # u8 flags, u32 age ms, u32 predicted error ns, 4 x f32 drift-model terms (sent as zero).
+# Ring, queue, latency, RSSI and heap figures (sent as zero), then the u32 boot id.
+_TRANSPORT_HEALTH_STRUCT = struct.Struct("<7HbII")
 _CLOCK_HOLDOVER_STRUCT = struct.Struct("<BII4f")
 # PCM16 full scale; the positive clip keeps +1.0 from wrapping to -32768.
 _PCM16_FULL_SCALE = 32768.0
@@ -112,6 +116,8 @@ class BinaryIngestFrame:
     reported_position_fix: ReportedPositionFix | None = None
     # v3 only. ``active=None`` = no holdover section, as from firmware without one.
     clock_holdover: ReportedClockHoldover = ReportedClockHoldover()
+    # v3 only. Random per firmware start; None = no transport health section.
+    boot_id: int | None = None
 
     @property
     def samples_per_channel(self) -> int:
@@ -267,6 +273,8 @@ def _encode_v3_sections(frame: BinaryIngestFrame) -> bytes:
     sections_by_bit: dict[int, bytes] = {}
     if frame.temperature_c is not None or frame.humidity_fraction is not None:
         sections_by_bit[_V3_ENVIRONMENT_SECTION_BIT] = _encode_environment(frame)
+    if frame.boot_id is not None:
+        sections_by_bit[_V3_TRANSPORT_HEALTH_SECTION_BIT] = _TRANSPORT_HEALTH_STRUCT.pack(*(0,) * 9, frame.boot_id)
     if frame.clock_holdover.active is not None:
         sections_by_bit[_V3_CLOCK_HOLDOVER_SECTION_BIT] = _encode_clock_holdover(frame.clock_holdover)
     if frame.audio_sample_format is not None:
@@ -309,9 +317,10 @@ def _encode_frame(frame: BinaryIngestFrame, *, format_version: int) -> bytes:
             frame.audio_sample_format is not None
             or frame.reported_position_fix is not None
             or frame.clock_holdover.active is not None
+            or frame.boot_id is not None
         ):
             raise ValueError(
-                "audio_sample_format / reported_position_fix / clock_holdover sections need format_version 3"
+                "audio_sample_format / reported_position_fix / clock_holdover / boot_id sections need format_version 3"
             )
         encoded += struct.pack("<B", 0)  # no timing diagnostics
         encoded += _encode_environment(frame)

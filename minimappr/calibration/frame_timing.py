@@ -15,16 +15,17 @@ File layout (``schema_version`` 2)::
                  "time_quality": "gps_locked", "sequence": 41,
                  "boot_session": "boot-7", "holdover_active": false,
                  "holdover_age_ms": null, "predicted_clock_error_ns": null,
-                 "start_time_is_packet_time": true}, ...]}
+                 "start_time_is_packet_time": true, "boot_id": 305419896}, ...]}
 
 ``sample_offset`` indexes the node's WAV (sample 0 = the manifest's
 ``audio_start_time_ns``); ``time_quality`` is a ``TimeQuality`` value or null
 when the source did not report one; ``sequence`` may be null. ``boot_session``
-changes when the node rebooted. ``holdover_active`` is the firmware's GPS
+is the firmware's boot counter, which a power cut restarts; ``boot_id`` is
+random per start, so a change of either is a reboot. ``holdover_active`` is the firmware's GPS
 holdover flag; age and predicted clock error are null outside holdover.
 ``start_time_is_packet_time`` is false when the server timed the audio by
 receipt, so ``start_time_ns`` says nothing about the node's clock. Null always
-means "not reported"; schema 1 files lack the last five fields and load with
+means "not reported"; schema 1 files lack the last six fields and load with
 them null. Frames are
 sorted by ``sample_offset`` and never overlap; gaps (lost packets) are allowed.
 
@@ -104,6 +105,7 @@ class NodeFrameTimingTable:
                 holdover_age_ms=_optional_int(entry, "holdover_age_ms"),
                 predicted_clock_error_ns=_optional_int(entry, "predicted_clock_error_ns"),
                 start_time_is_packet_time=entry.get("start_time_is_packet_time"),
+                boot_id=_optional_int(entry, "boot_id"),
             )
             for entry in payload["frames"]
         )
