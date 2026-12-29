@@ -168,12 +168,12 @@ def runner_session(tmp_path_factory):
     _, truth = _simulate(folder, seconds=80.0, phone_changes={"capture_drop": (30.0, 0.5)})
     (folder / "tetras.zip").rename(folder / "calibration_bundle.zip")
     (folder / "session.json").unlink()
-    nothing = dict.fromkeys(("self_path_std_m", "speaker_offset_world_m"))
+    unstated = {"self_path_std_m": None, "speaker_offset_world_m": None, "phone_minus_laptop_clock_s": 0.0}
     phones = [
         {"device": "phone-a", "run_directory": "phone-a", "taped_position_m": PHONE_PLACE, "position_std_m": 0.05,
-         "self_path_m": 0.15, "pulled": True, **nothing},
+         "self_path_m": 0.15, "pulled": True, **unstated},
         {"device": "phone-b", "run_directory": "phone-b", "taped_position_m": None, "position_std_m": None,
-         "self_path_m": None, "pulled": False, **nothing},
+         "self_path_m": None, "pulled": False, **unstated},
     ]
     SessionRecord(folder, {"server": {"bundle": "calibration_bundle.zip"}, "phones": phones}).write_alignment_session()
     output = folder.parent / "aligned"
