@@ -42,6 +42,7 @@ def make_onset_stage_fake_fusion(
         localization_config=SimpleNamespace(
             gcc_phat_interp_factor=4,
             localization_far_field_default_range_m=50.0,
+            localization_far_field_max_range_m=5_000.0,
             beamformed_classification_min_sensor_count=4,
             classification_window_seconds=classification_window_seconds,
         ),

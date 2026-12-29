@@ -43,6 +43,7 @@ from minimappr.core.onset_cluster_classifier_clip import (
 from minimappr.core.onset_survey_classification import build_onset_survey_product
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
 from minimappr.core.onset_srp_grid import spatial_cluster_radius_m
+from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.range_projection import RANGE_ASYMPTOTIC
 from minimappr.core.onset_srp_types import (
     CLUSTER_STATUS_ACCEPTED,
@@ -180,6 +181,9 @@ class OnsetSrpLocalizationStage:
         coverage_masks = {sid: window_coverage_masks[sid][:length] for sid in signals if sid in window_coverage_masks}
         all_untrusted_sensor_ids = await fusion.registry.cross_node_untrusted_sensor_ids()
         cross_node_untrusted_sensor_ids = all_untrusted_sensor_ids.intersection(signals)
+        # A sensor with no clock report is an unknown clock, not a perfect one.
+        clock_policy = ClockUncertaintyPolicy.from_settings(fusion.settings)
+        sensor_clock_std_s = await fusion.registry.sensor_timing_uncertainty_seconds(clock_policy)
         result = await asyncio.to_thread(
             localize_onset_clusters,
             sensor_signals=signals,
@@ -197,6 +201,10 @@ class OnsetSrpLocalizationStage:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             sensor_coverage_masks=coverage_masks,
             pair_coverage_config=fusion.localization_config,
+            sensor_timing_uncertainty_seconds={
+                sid: sensor_clock_std_s.get(sid, clock_policy.unknown_uncertainty_seconds) for sid in signals
+            },
+            far_field_max_range_m=fusion.localization_config.localization_far_field_max_range_m,
         )
         self._remember(result, start_ns, candidate.sample_rate_hz, candidate.event_time_ns)
         metrics = fusion._metrics

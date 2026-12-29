@@ -181,12 +181,16 @@ def localize_onset_clusters(
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
     sensor_coverage_masks: Mapping[str, np.ndarray] | None = None,
     pair_coverage_config: object = None,
+    sensor_timing_uncertainty_seconds: Mapping[str, float] | None = None,
+    far_field_max_range_m: float | None = None,
 ) -> OnsetClusteringResult:
     """`attribution_audible_snr_db` set (W3-attribution on) attaches per-node level evidence to every cluster.
     `cross_node_untrusted_sensor_ids` join no cross-node curve (core/cross_node_timing_trust.py).
     `compact_array_guard`: Settings' compact-array collapse guard for single-array refinement.
     `sensor_coverage_masks` (aligned with the signals) gate and weight each frame's pairs under
-    `pair_coverage_config`'s pair policy (core/onset_frame_coverage.py)."""
+    `pair_coverage_config`'s pair policy (core/onset_frame_coverage.py).
+    `sensor_timing_uncertainty_seconds`: each sensor's node clock, 1 sigma; `None` states none.
+    `far_field_max_range_m` bounds the range search of a bearing solve that states clocks."""
     frame_samples = int(round(config.frame_seconds * sample_rate_hz))
     window_coverage = OnsetWindowCoverage.for_window(
         sensor_coverage_masks, pair_coverage_config, sample_rate_hz, sorted(sensor_signals)
@@ -341,6 +345,8 @@ def localize_onset_clusters(
             is_window_strongest=rank == 0,
             attribution_audible_snr_db=attribution_audible_snr_db,
             prior=prior,
+            sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+            far_field_max_range_m=far_field_max_range_m,
         )
         for rank, cluster in enumerate(clusters)
     ]
@@ -371,6 +377,8 @@ def _finalize_cluster(
     is_window_strongest: bool,
     attribution_audible_snr_db=None,
     prior=None,
+    sensor_timing_uncertainty_seconds: Mapping[str, float] | None = None,
+    far_field_max_range_m: float | None = None,
 ) -> LocalizedOnsetCluster:
     bearing_only = grid.is_direction_grid or all(peak.range_m >= grid.ranges_m.max() for peak in cluster.peaks)
     seed = (
@@ -393,6 +401,8 @@ def _finalize_cluster(
         minimum_position_std_m=minimum_std_m,
         vertical_bounds_m=None if prior.is_planar else prior.vertical_bounds_m(seed),
         compact_array_guard=compact_array_guard,
+        sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+        far_field_max_range_m=far_field_max_range_m,
     )
     geometry = resolve_cluster_geometry(
         refined, cluster=cluster, frames=frames, sensor_positions=positions, sound_speed_mps=sound_speed_mps,

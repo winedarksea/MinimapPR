@@ -23,6 +23,7 @@ from minimappr.core.localization_pair_coverage import (
     coverage_removed_every_pair,
     pair_coverage_result_update,
 )
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
@@ -220,6 +221,9 @@ def _localize_cartesian(
             cone_radial_std_floor_m=cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=tdoa_outlier_scale_seconds,
             sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
+            clock_offset_uncertainty=SensorClockOffsetUncertainty.for_solve_sensors(
+                sensor_ids, sensor_node_ids, sensor_timing_uncertainty_seconds
+            ),
             # A twin the fold below rules out must not widen the covariance as well.
             plane_mirror_ruled_out=None if fold is None else fold.rules_out_one_image,
         )
