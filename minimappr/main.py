@@ -1685,22 +1685,29 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
 
         if detach_live_event_relay_outbox is not None:
             detach_live_event_relay_outbox()
-        await hass_bridge.stop()
         await app.state.server_stopping.first_steps_done()
         await effector_manager.stop()  # Again: a request may have moved a camera or added one meanwhile.
-        await stop_alert_actions(app.state)
         await _stop_combined_runtime_background_tasks(
             app,
             task_handles,
             clear_transient_ingest_runtime_state=_clear_transient_ingest_runtime_state,
             shutdown_timeout_seconds=shutdown_timeout_s,
         )
+
+        async def stop_alert_delivery() -> None:
+            # Actions first: a running one may still hand a message to the bridge.
+            try:
+                await stop_alert_actions(app.state)
+            finally:
+                await hass_bridge.stop(flush_timeout_seconds=shutdown_timeout_s)
+
         await _shutdown_combined_runtime_services(
             classifier=combined_runtime_core_services.classifier,
             federation=federation,
             fusion_node=combined_runtime_core_services.fusion_node,
             shutdown_timeout_seconds=shutdown_timeout_s,
             storage=storage,
+            stop_alert_delivery=stop_alert_delivery,
         )
 
         # Regression tripwire: if a non-daemon, non-main thread is still
