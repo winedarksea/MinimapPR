@@ -193,6 +193,7 @@ class CaptureSessionManager:
             session_id,
             mirrored_sensor_ids,
             max_duration_seconds=in_memory_bound_seconds,
+            session_started_ns=now_ns,
         )
         # No await between registration and attach: no frame can slip past the writer.
         if record.raw_store_writer is not None:

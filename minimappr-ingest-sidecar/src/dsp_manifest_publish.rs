@@ -1,6 +1,9 @@
 //! Free publish/consume helpers shared by the ingest path and
 //! `actors/dsp_compute`.
 
+use super::raw_audio_frame_packet_timing::{
+    inverted_channel_indices, raw_audio_frame_packet_frames,
+};
 use super::*;
 
 pub(super) struct RawAudioFramePublishRequest<'a> {
@@ -14,6 +17,9 @@ pub(super) struct RawAudioFramePublishRequest<'a> {
     pub(super) created_ns: u128,
     pub(super) segment_index: usize,
     pub(super) segment_count: usize,
+    pub(super) timed_by_receipt: bool,
+    pub(super) applied_preprocess_stages: &'a [PreprocessStage],
+    pub(super) flipped_channel_mask: u64,
 }
 
 impl DspWorker {
@@ -170,6 +176,9 @@ pub(super) async fn publish_raw_audio_frame_event_encoded(
         created_ns,
         segment_index,
         segment_count,
+        timed_by_receipt,
+        applied_preprocess_stages,
+        flipped_channel_mask,
     } = request;
     let Some(publisher) = publisher else {
         return;
@@ -227,6 +236,15 @@ pub(super) async fn publish_raw_audio_frame_event_encoded(
             "start_sample_index": decoded.start_sample_index,
             "end_sample_index": decoded.end_sample_index,
             "source_manifest_id": source_manifest.manifest_id,
+            "packet_frames": raw_audio_frame_packet_frames(
+                &decoded.frame_timing,
+                sample_count,
+                sample_rate_hz,
+                start_time_ns,
+                timed_by_receipt,
+            ),
+            "preprocess_stages": applied_preprocess_stages,
+            "inverted_channel_indices": inverted_channel_indices(flipped_channel_mask, channel_count),
         })),
         raw_audio_bytes: Some(BASE64.encode(raw_pcm_bytes)),
     };

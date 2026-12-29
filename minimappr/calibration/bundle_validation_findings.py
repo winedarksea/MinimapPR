@@ -59,6 +59,8 @@ class BundleFindingCode(StrEnum):
     NODE_AUDIO_MISSING = "node_audio_missing"
     NODE_AUDIO_CHANNEL_MISMATCH = "node_audio_channel_mismatch"
     NODE_SAMPLE_RATE_INCONSISTENT = "node_sample_rate_inconsistent"
+    NODE_AUDIO_LOST = "node_audio_lost"
+    NODE_WITHOUT_AUDIO = "node_without_audio"
     NODE_WINDOW_COVERAGE_PARTIAL = "node_window_coverage_partial"
     CLUSTER_SAMPLE_RATE_MISMATCH = "cluster_sample_rate_mismatch"
     # Per-frame timing and clock

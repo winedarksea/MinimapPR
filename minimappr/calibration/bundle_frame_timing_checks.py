@@ -28,7 +28,7 @@ from minimappr.calibration.bundle_validation_findings import (
     BundleValidationConfig,
     BundleValidationFinding as Finding,
 )
-from minimappr.calibration.frame_timing import FRAME_TIMING_SCHEMA_VERSION
+from minimappr.calibration.frame_timing import READABLE_FRAME_TIMING_SCHEMA_VERSIONS
 from minimappr.models import TimeQuality
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -250,7 +250,7 @@ def check_node_frame_timing(
     """Checks one readable frame timing payload; absence is reported by the caller."""
     node_id = str(node.get("node_id"))
     try:
-        if int(timing_payload.get("schema_version", 0)) != FRAME_TIMING_SCHEMA_VERSION:
+        if int(timing_payload.get("schema_version", 0)) not in READABLE_FRAME_TIMING_SCHEMA_VERSIONS:
             raise ValueError(f"unsupported schema_version {timing_payload.get('schema_version')!r}")
         table_node_id = str(timing_payload["node_id"])
         sample_rate_hz = int(timing_payload["sample_rate_hz"])

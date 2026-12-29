@@ -154,6 +154,26 @@ _RERENDER_HANDLER_BY_CAPTURE_MANAGER: "weakref.WeakKeyDictionary[CaptureSessionM
 )
 
 
+_CALIBRATION_PIPELINE_BY_CAPTURE_MANAGER: "weakref.WeakKeyDictionary[CaptureSessionManager, CalibrationPipeline]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _give_calibration_pipeline_the_cluster_registry(app) -> None:
+    """Operator clusters exist only in ``app.state.cluster_registry``, built after the capture manager's arguments."""
+    capture_manager = getattr(app.state, "capture_manager", None)
+    cluster_registry = getattr(app.state, "cluster_registry", None)
+    pipeline = _CALIBRATION_PIPELINE_BY_CAPTURE_MANAGER.get(capture_manager) if capture_manager is not None else None
+    if pipeline is None or cluster_registry is None:
+        return
+
+    async def operator_cluster_id(node_id: str) -> str | None:
+        cluster = await cluster_registry.cluster_for_node(node_id)
+        return None if cluster is None else cluster.id
+
+    pipeline.set_operator_cluster_id_lookup(operator_cluster_id)
+
+
 def _register_capture_rerender_handler(app) -> None:
     """POST /api/v1/recordings/{id}/rerender -> this app's capture pipeline (``IamfPipeline.rerender``)."""
     capture_manager = getattr(app.state, "capture_manager", None)
@@ -197,6 +217,7 @@ def _build_capture_manager(
             artifact_dir=settings.large_artifact_dir,
             settings=settings,
         )
+        _CALIBRATION_PIPELINE_BY_CAPTURE_MANAGER[capture_manager] = calibration_pipeline
 
     async def _run_capture_post_processing(record):
         if getattr(record, "capture_kind", "recording") == "calibration":
@@ -539,6 +560,7 @@ async def _start_combined_runtime_background_tasks(
 ) -> _CombinedRuntimeTaskHandles:
     task_handles = _CombinedRuntimeTaskHandles()
     _register_capture_rerender_handler(app)
+    _give_calibration_pipeline_the_cluster_registry(app)
     environment_provider.bootstrap(await storage.list_latest_environment_per_node(limit=1024))
     # Before start(), which loads the labels table into the taxonomy.
     corrected_label_names = await correct_persisted_name_fallback_label_categories(

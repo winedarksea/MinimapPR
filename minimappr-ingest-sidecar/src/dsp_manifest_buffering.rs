@@ -122,13 +122,14 @@ impl DspWorker {
             if flipped_channel_mask != 0 {
                 apply_sensor_polarity(&mut decoded.channels, flipped_channel_mask);
             }
-            {
+            let applied_preprocess_stages = {
                 let node_id_key = stream_key.split("__").next().unwrap_or(&stream_key);
                 let st = self.state.read().await;
                 let cfg = st.node_audio_overrides.get(node_id_key).cloned();
                 drop(st);
                 let cfg = cfg.unwrap_or_else(|| self.config.default_audio_config.clone());
-                if !cfg.effective_stages().is_empty() {
+                let stages = cfg.effective_stages();
+                if !stages.is_empty() {
                     let node_state = self
                         .node_audio_state
                         .entry(node_id_key.to_string())
@@ -141,7 +142,8 @@ impl DspWorker {
                         decoded.end_sample_index,
                     );
                 }
-            }
+                stages
+            };
 
             let sr = decoded.sample_rate_hz.max(1);
             let (env_temp_c, env_humidity_fraction) =
@@ -219,6 +221,8 @@ impl DspWorker {
                 stream_key: stream_key.clone(),
                 buffer_key: route.buffer_key.clone(),
                 decoded,
+                applied_preprocess_stages,
+                flipped_channel_mask,
                 source_ids: source_ids.clone(),
                 sr,
                 now_ns,
@@ -259,6 +263,9 @@ impl DspWorker {
                 created_ns: owned.now_ns,
                 segment_index,
                 segment_count,
+                timed_by_receipt: owned.buffer_uses_receipt_time,
+                applied_preprocess_stages: &owned.applied_preprocess_stages,
+                flipped_channel_mask: owned.flipped_channel_mask,
             },
             crate::dsp_render_output::classifier_render_sample_encoding::raw_audio_frame_sample_encoding(
                 self.config.raw_audio_frame_pcm24le_enabled,

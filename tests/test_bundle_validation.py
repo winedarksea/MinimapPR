@@ -269,6 +269,12 @@ TARGETED_DEFECTS: list[tuple[str, BundleEdit, Code, str | None]] = [
     ("fallback", _set_node(POINT_NODE_ID, position_source="fallback_static"), Code.NODE_POSITION_UNTRUSTED, POINT_NODE_ID),
     ("no_orientation", _set_node(PLANAR_NODE_ID, orientation={}), Code.NODE_ORIENTATION_MISSING, PLANAR_NODE_ID),
     (
+        "orientation_nobody_entered",
+        _set_node(PLANAR_NODE_ID, orientation_source="default"),
+        Code.NODE_ORIENTATION_MISSING,
+        PLANAR_NODE_ID,
+    ),
+    (
         "bad_quaternion",
         _set_node(TETRA_NODE_ID, body_to_world_quaternion_wxyz=[1.0, 1.0, 0.0, 0.0]),
         Code.NODE_ORIENTATION_INVALID,
