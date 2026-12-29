@@ -75,6 +75,12 @@ class GroundTruthEvent:
     def midpoint_ns(self) -> int:
         return (self.start_ns + self.end_ns) // 2
 
+    @property
+    def position_std_m(self) -> float | None:
+        """1-sigma accuracy of the truth position per axis; None when unstated."""
+        value = self.raw.get("geometry", {}).get("position_std_m")
+        return None if value is None else float(value)
+
     def is_active_at(self, timestamp_ns: int, slop_ns: int) -> bool:
         return self.start_ns - slop_ns <= timestamp_ns <= self.end_ns + slop_ns
 
@@ -177,6 +183,9 @@ def validate_raw_ground_truth_event(event: dict) -> None:
     geometry_type = geometry.get("type")
     if geometry_type not in SUPPORTED_GEOMETRY_TYPES:
         raise ValueError(f"unsupported ground-truth geometry type: {geometry_type!r}")
+    position_std_m = geometry.get("position_std_m")
+    if position_std_m is not None and not (_is_finite_number(position_std_m) and position_std_m >= 0.0):
+        raise ValueError(f"ground-truth event {event_id} position_std_m must be a finite number >= 0")
     if geometry_type == "static":
         _validate_point(geometry, f"of event {event_id}")
         return

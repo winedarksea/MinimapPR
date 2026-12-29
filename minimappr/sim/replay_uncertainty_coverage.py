@@ -11,6 +11,9 @@ hand-measured ``position_std_m``) is fit on development seeds. Coverage is
 measured only on samples whose seed is in the held-out set, so the check is
 not graded on the data the uncertainty model was tuned to.
 
+The truth is itself uncertain (``truth_position_std_m``, per axis), so the
+error is compared against ``S + std^2 I``: the two errors are independent.
+
 A singular or non-finite covariance cannot contain anything: it is counted
 as *invalid* and as not covered, so a solver emitting degenerate covariances
 fails the gate instead of being silently skipped.
@@ -39,6 +42,7 @@ class CoverageSample:
     seed: int
     position_error_m: tuple[float, float, float]
     covariance_m2: tuple[tuple[float, float, float], ...]
+    truth_position_std_m: float | None = None
 
 
 @dataclass
@@ -60,7 +64,9 @@ class UncertaintyCoverageReport:
         return not self.errors
 
 
-def coverage_sample_from_detection(seed: int, detection: dict, truth_position_m: Iterable[float]) -> CoverageSample | None:
+def coverage_sample_from_detection(
+    seed: int, detection: dict, truth_position_m: Iterable[float], truth_position_std_m: float | None = None
+) -> CoverageSample | None:
     """Build a sample from a stored detection row; ``None`` when it states no covariance."""
     covariance = detection.get("position_covariance_m2")
     position = detection.get("position_m")
@@ -71,6 +77,7 @@ def coverage_sample_from_detection(seed: int, detection: dict, truth_position_m:
         seed=int(seed),
         position_error_m=tuple(float(axis) for axis in error),
         covariance_m2=tuple(tuple(float(value) for value in row[:3]) for row in covariance[:3]),
+        truth_position_std_m=truth_position_std_m,
     )
 
 
@@ -133,6 +140,12 @@ def measure_uncertainty_coverage(
         error = np.asarray(sample.position_error_m, dtype=np.float64)[:dimension_count]
         covariance = np.asarray(sample.covariance_m2, dtype=np.float64)[:dimension_count, :dimension_count]
         distance_squared = squared_mahalanobis_distance(error, covariance)
+        # Judged on the stated covariance first: truth uncertainty must not
+        # turn a degenerate solver covariance into a valid one.
+        if distance_squared is not None and sample.truth_position_std_m:
+            distance_squared = squared_mahalanobis_distance(
+                error, covariance + np.eye(len(error)) * sample.truth_position_std_m**2
+            )
         report.sample_count += 1
         if distance_squared is None:
             report.invalid_covariance_count += 1

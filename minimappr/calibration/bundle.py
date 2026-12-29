@@ -61,19 +61,26 @@ def build_ground_truth_payload(rows: list[dict]) -> dict:
     for row in rows:
         geometry_kind = row.get("geometry_kind") or "static"
         source_node_id = row.get("source_node_id")
+        geometry: dict = {"type": geometry_kind}
+        if geometry_kind == "trajectory":
+            geometry["waypoints"] = [
+                {"t_ns": int(point["t_ns"]), "position_geo": {key: point[key] for key in ("lat", "lon", "alt_m")}}
+                for point in json.loads(row["trajectory_json"])
+            ]
+        else:
+            geometry["position_geo"] = {
+                "lat": row.get("lat"),
+                "lon": row.get("lon"),
+                "alt_m": row.get("alt_m") or 0.0,
+            }
+        if row.get("position_std_m") is not None:
+            geometry["position_std_m"] = row["position_std_m"]
         event = {
             "event_id": row["id"],
             "label": row["label"],
             "label_category": row.get("label_category") or "unknown",
             "source": "node" if source_node_id else "manual",
-            "geometry": {
-                "type": geometry_kind,
-                "position_geo": {
-                    "lat": row.get("lat"),
-                    "lon": row.get("lon"),
-                    "alt_m": row.get("alt_m") or 0.0,
-                },
-            },
+            "geometry": geometry,
             "start_ns": int(row["start_ns"]),
             "end_ns": int(row["end_ns"]),
             "notes": row.get("notes"),
