@@ -123,3 +123,22 @@ async def test_unreadable_session_rows_remove_no_capture(tmp_path: Path, monkeyp
 
     assert _remaining() == {name for name, *_ in SESSIONS}
     assert summary["captures_dir"]["errors"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_vanishing_during_the_scan_keeps_that_capture_and_finishes_the_cleanup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    settings = await _settings_with_sessions([*SESSIONS, ("busy-recording", "recording", "completed", 200)])
+    real_lstat = os.lstat
+
+    def lstat_with_a_vanished_file(path, *args, **kwargs):
+        if "busy-recording" in str(path) and str(path).endswith("audio.wav"):
+            raise FileNotFoundError(path)
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr("minimappr.capture_dir_retention.os.lstat", lstat_with_a_vanished_file)
+    await CleanupService(settings=settings).run_full_cleanup()
+
+    assert "busy-recording" in _remaining() and "old-recording" not in _remaining()

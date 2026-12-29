@@ -46,7 +46,10 @@ def remove_expired_capture_entries(
     def is_older_than(entry: Path, ended_ns: int, retention_seconds: float | None) -> bool:
         if retention_seconds is None:
             return False
-        last_used_ns = max(ended_ns, _newest_modification_ns(entry))
+        try:
+            last_used_ns = max(ended_ns, _newest_modification_ns(entry))
+        except FileNotFoundError:
+            return False  # Something is removing files in it right now: in use.
         return now_ns - last_used_ns > retention_seconds * NANOSECONDS_PER_SECOND
 
     session_dirs: set[Path] = set()
