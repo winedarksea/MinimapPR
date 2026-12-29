@@ -177,7 +177,9 @@ class FieldCaptureForegroundService : Service() {
 
     private fun createRun(request: FieldLaunchRequest): FieldServiceRun = when (request) {
         is FieldLaunchRequest.ChirpLab ->
-            ChirpLabServiceRun(ChirpLabController(this, appConfiguration, request.parameters, chirpLabRootDirectory(this)))
+            ChirpLabServiceRun(ChirpLabController(this, appConfiguration, request.parameters, chirpLabRootDirectory(this))) {
+                mainThreadHandler.post { stopSelf() }
+            }
         is FieldLaunchRequest.Session -> SessionServiceRun(this, appConfiguration, request.parameters, BuildConfig.VERSION_NAME)
         is FieldLaunchRequest.Capture -> SessionServiceRun(this, appConfiguration, request.parameters, BuildConfig.VERSION_NAME)
     }

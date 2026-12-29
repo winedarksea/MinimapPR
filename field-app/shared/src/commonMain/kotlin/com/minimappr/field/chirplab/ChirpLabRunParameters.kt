@@ -81,8 +81,11 @@ data class ChirpLabRunParameters(
      * move self latency by thousands of samples). Empty = always [channel].
      */
     val channelCycle: List<FieldStereoChannel> = emptyList(),
+    /** Set for a field session: slots on a shared clock replace the role's offset on this phone's own timeline. */
+    val sharedSchedule: ChirpLabSharedSchedule? = null,
 ) {
-    val periodOffsetMilliseconds: Int get() = (periodMilliseconds * role.periodOffsetFraction).toInt()
+    val periodOffsetMilliseconds: Int
+        get() = sharedSchedule?.slotOffsetMilliseconds ?: (periodMilliseconds * role.periodOffsetFraction).toInt()
 
     /** Distinct channels this run plays, in first-use order. */
     val emissionChannels: List<FieldStereoChannel> get() = channelCycle.ifEmpty { listOf(channel) }.distinct()
@@ -130,7 +133,7 @@ data class PlannedChirpLabEmission(val emissionIndex: Long, val outputFrameIndex
 class ChirpLabEmissionPlanner(
     private val periodFrames: Long,
     private val offsetFrames: Long,
-) {
+) : ChirpLabEmissionSource {
     init {
         require(periodFrames > 0) { "period must be positive" }
         require(offsetFrames in 0 until periodFrames) { "offset must lie inside one period" }
@@ -138,12 +141,12 @@ class ChirpLabEmissionPlanner(
 
     fun outputFrameFor(emissionIndex: Long): Long = emissionIndex * periodFrames + offsetFrames
 
-    fun firstEmissionAtOrAfter(earliestFrame: Long): PlannedChirpLabEmission {
+    override fun firstEmissionAtOrAfter(earliestFrame: Long): PlannedChirpLabEmission {
         val shifted = earliestFrame - offsetFrames
         val index = if (shifted <= 0) 0 else (shifted + periodFrames - 1) / periodFrames
         return PlannedChirpLabEmission(index, outputFrameFor(index))
     }
 
-    fun next(after: PlannedChirpLabEmission): PlannedChirpLabEmission =
+    override fun next(after: PlannedChirpLabEmission): PlannedChirpLabEmission =
         PlannedChirpLabEmission(after.emissionIndex + 1, outputFrameFor(after.emissionIndex + 1))
 }

@@ -9,7 +9,7 @@ enum class FieldForegroundServiceType { MICROPHONE, MEDIA_PLAYBACK, LOCATION }
 fun foregroundServiceTypesFor(mode: FieldServiceMode, locationGranted: Boolean): Set<FieldForegroundServiceType> = buildSet {
     add(FieldForegroundServiceType.MICROPHONE)
     if (mode != FieldServiceMode.CAPTURE) add(FieldForegroundServiceType.MEDIA_PLAYBACK)
-    if (locationGranted && mode != FieldServiceMode.CHIRP_LAB) add(FieldForegroundServiceType.LOCATION)
+    if (locationGranted) add(FieldForegroundServiceType.LOCATION)
 }
 
 /** The types to promote a running service to, or null when it already holds everything it can use. Never drops a type. */

@@ -6,7 +6,8 @@
 //!   header may be incomplete (app killed): file length is trusted.
 //! - `session.json`: [`SessionDescription`].
 //! - `events.jsonl`: one [`BundleEvent`] per line, each with `t_ns`
-//!   (System.nanoTime) and `type`.
+//!   (System.nanoTime) and `type`. `gnss_fix` / `gnss_state` carry the
+//!   satellite receiver's fixes, or why there are none.
 //!
 //! Per run, written by the laptop at pull time: `run_manifest.json`
 //! ([`RunManifest`]), the ground truth (tape distance, temperature, pose,
@@ -89,6 +90,10 @@ pub enum BundleEvent {
     /// AudioRecordingCallback and periodically): which mics are live and
     /// which pre-processing effects run, to test the mic-switch hypothesis.
     ActiveMicrophones { t_ns: i64, state: MicrophonePathState },
+    /// A satellite receiver fix.
+    GnssFix(GnssFixEvent),
+    /// Whether the run was listening for fixes, and why not.
+    GnssState(GnssStateEvent),
     /// Anything else (newer app versions): kept so `validate` can count it.
     Other { t_ns: i64, kind: String },
 }
@@ -109,6 +114,8 @@ impl BundleEvent {
             | Self::WriterOverflow { t_ns, .. }
             | Self::ActiveMicrophones { t_ns, .. }
             | Self::Other { t_ns, .. } => *t_ns,
+            Self::GnssFix(fix) => fix.t_ns,
+            Self::GnssState(state) => state.t_ns,
         }
     }
 
@@ -149,6 +156,8 @@ impl BundleEvent {
             "thermal" => Self::Thermal { t_ns, status: i("status").unwrap_or(0), headroom: f("headroom") },
             "volume" => Self::Volume { t_ns, music_index: i("music_index").unwrap_or(-1), music_max: i("music_max").unwrap_or(-1) },
             "writer_overflow" => Self::WriterOverflow { t_ns, dropped_samples: u("dropped_samples").unwrap_or(0) },
+            "gnss_fix" => Self::GnssFix(serde_json::from_value(value).ok()?),
+            "gnss_state" => Self::GnssState(serde_json::from_value(value).ok()?),
             "active_microphones" => Self::ActiveMicrophones { t_ns, state: MicrophonePathState::from_event(&value) },
             _ => Self::Other { t_ns, kind },
         })
@@ -173,10 +182,48 @@ impl BundleEvent {
                 "client_effects": state.client_effects.iter().map(|n| serde_json::json!({"name": n})).collect::<Vec<_>>(),
                 "device_effects": state.device_effects.iter().map(|n| serde_json::json!({"name": n})).collect::<Vec<_>>(),
             }),
+            Self::GnssFix(fix) => tagged("gnss_fix", fix),
+            Self::GnssState(state) => tagged("gnss_state", state),
             other => serde_json::json!({"t_ns": other.t_ns(), "type": "other"}),
         };
         value.to_string()
     }
+}
+
+fn tagged<T: Serialize>(kind: &str, event: &T) -> serde_json::Value {
+    let mut value = serde_json::to_value(event).expect("plain struct serializes");
+    value["type"] = serde_json::Value::from(kind);
+    value
+}
+
+/// `gnss_fix`: what the receiver did not report stays `None`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GnssFixEvent {
+    pub t_ns: i64,
+    pub latitude_deg: Option<f64>,
+    pub longitude_deg: Option<f64>,
+    pub altitude_m: Option<f64>,
+    pub horizontal_accuracy_m: Option<f64>,
+    pub vertical_accuracy_m: Option<f64>,
+    pub utc_ms: Option<i64>,
+    pub elapsed_realtime_ns: Option<i64>,
+    /// Elapsed-realtime at `t_ns`, tying the fix to the capture timeline.
+    pub elapsed_realtime_now_ns: Option<i64>,
+    pub provider: Option<String>,
+    pub satellites_used: Option<u32>,
+    pub satellites_in_view: Option<u32>,
+}
+
+/// `gnss_state`: `listening`, `unavailable` or `stopped`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GnssStateEvent {
+    pub t_ns: i64,
+    pub state: String,
+    pub reason: Option<String>,
+    pub provider: Option<String>,
+    pub fix_count: Option<u64>,
+    pub satellites_used: Option<u32>,
+    pub satellites_in_view: Option<u32>,
 }
 
 /// What `active_microphones` reports; `reason` is not part of the state so
