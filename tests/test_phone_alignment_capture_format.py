@@ -6,12 +6,11 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from minimappr.calibration.bundle import load_bundle
 from minimappr.calibration.bundle_validation import validate_calibration_bundle
-from minimappr.calibration.phone_alignment.alignment_config import ClockSolveConfig, PhoneAlignmentConfig
+from minimappr.calibration.phone_alignment.alignment_config import ClockSolveConfig
 from minimappr.calibration.phone_alignment.phone_gnss_fixes import parse_gnss_fixes
 from minimappr.calibration.phone_alignment.session_alignment import align_session
 from minimappr.calibration.phone_alignment.session_description import load_session_file

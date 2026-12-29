@@ -16,7 +16,7 @@ from minimappr.calibration.phone_alignment.clock_position_solve import (
     scatter_parameter_count,
     solve_session,
 )
-from tests.test_phone_alignment_solver import CONFIG, OWN_PATH, RATE, SPEED, TETRAS, World
+from tests.test_phone_alignment_solver import CONFIG, OWN_PATH, RATE, SPEED, World
 
 EXCESS_PATH_M = 0.5
 ALL_PHONES = ("phone-a", "phone-b", "phone-c")
