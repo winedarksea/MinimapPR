@@ -40,6 +40,7 @@ pub mod localization_pair_coverage;
 pub mod localization_sensor_entry;
 // Localization overhaul R5: per-frame clock evidence and timestamp-step detection.
 pub mod packet_frame_timing;
+pub mod unusable_packet_time;
 pub mod timestamp_step_detector;
 // Owner decision 2026-11-25: step re-anchor and drift slew of a node's buffer timeline.
 pub mod timeline_discipline;

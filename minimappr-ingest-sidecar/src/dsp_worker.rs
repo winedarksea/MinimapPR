@@ -821,6 +821,9 @@ mod dsp_worker_never_streamed_member_tests;
 #[path = "dsp_worker_clock_evidence_tests.rs"]
 mod dsp_worker_clock_evidence_tests;
 #[cfg(test)]
+#[path = "dsp_worker_unusable_packet_time_tests.rs"]
+mod dsp_worker_unusable_packet_time_tests;
+#[cfg(test)]
 #[path = "dsp_worker_timeline_discipline_tests.rs"]
 mod dsp_worker_timeline_discipline_tests;
 

@@ -32,6 +32,7 @@ use crate::manifests::{DspManifest, ManifestStore};
 use crate::sequence_gap_tracker::SequenceTracker;
 pub use crate::sequence_gap_tracker::SequenceTrackerSnapshot;
 use crate::storage_class::{validate_journal_storage_class, StorageClassReport};
+use crate::unusable_packet_time::{time_first_frame_by_receipt, UnusablePacketTimeLog};
 
 type BoxedError = Box<dyn std::error::Error + Send + Sync>;
 type BoxedResult<T> = Result<T, BoxedError>;
@@ -264,6 +265,7 @@ struct SegmentJournalBackend {
     manifest_store: ManifestStore,
     state: Mutex<SegmentJournalState>,
     sequence_tracker: Arc<SequenceTracker>,
+    unusable_packet_time_log: UnusablePacketTimeLog,
 }
 
 #[derive(Debug)]
@@ -620,6 +622,7 @@ impl SegmentJournalBackend {
                 streams,
             }),
             sequence_tracker,
+            unusable_packet_time_log: UnusablePacketTimeLog::default(),
         })
     }
 
@@ -705,8 +708,10 @@ impl SegmentJournalBackend {
         if let Some(queue_permit) = preflight_queue_permit.as_mut() {
             queue_permit.try_resize(body_bytes.len())?;
         }
-        let (body_bytes, capture_envelope) =
+        let (body_bytes, mut capture_envelope) =
             parse_capture_envelope_for_enqueue(endpoint, body_bytes).await?;
+        self.unusable_packet_time_log.note_upload(&capture_envelope);
+        time_first_frame_by_receipt(&mut capture_envelope, received_ns);
         Ok(AdmittedEnqueueRequest {
             received_ns,
             content_type,
@@ -1352,7 +1357,7 @@ mod tests {
         .to_string()
     }
 
-    fn test_journal_runtime_config() -> JournalRuntimeConfig {
+    pub(super) fn test_journal_runtime_config() -> JournalRuntimeConfig {
         JournalRuntimeConfig {
             total_journal_budget_bytes: 268_435_456,
             admission_reserve_bytes: 16_777_216,
@@ -2116,3 +2121,7 @@ mod tests {
 #[cfg(test)]
 #[path = "ingest_backend_sequence_gap_tests.rs"]
 mod ingest_backend_sequence_gap_tests;
+
+#[cfg(test)]
+#[path = "ingest_backend_unusable_packet_time_tests.rs"]
+mod ingest_backend_unusable_packet_time_tests;

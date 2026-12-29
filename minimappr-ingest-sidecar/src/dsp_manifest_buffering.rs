@@ -182,13 +182,19 @@ impl DspWorker {
             let skew_ns = (start_time_ns - now_ns as i128).unsigned_abs();
             let max_skew_ns =
                 (self.config.max_trusted_node_clock_skew_seconds * 1_000_000_000.0).round() as u128;
-            let buffer_uses_receipt_time = should_use_receipt_time_alignment(
-                node_timestamp_is_available,
-                skew_ns,
-                max_skew_ns,
-            );
+            let buffer_uses_receipt_time = decoded.packet_time_unusable
+                || should_use_receipt_time_alignment(
+                    node_timestamp_is_available,
+                    skew_ns,
+                    max_skew_ns,
+                );
             let (buffer_start_time_ns, buffer_end_time_ns) = if buffer_uses_receipt_time {
-                let anchor_ns = first_handle.tor_ns.unwrap_or(now_ns as u64) as i128;
+                let anchor_ns = if decoded.packet_time_unusable {
+                    // `tor_ns` comes from the same wrong node clock.
+                    first_handle.received_ns.unwrap_or(now_ns) as i128
+                } else {
+                    first_handle.tor_ns.unwrap_or(now_ns as u64) as i128
+                };
                 let start_ns = anchor_ns.saturating_sub(render_duration_ns).max(1);
                 (start_ns, anchor_ns)
             } else {

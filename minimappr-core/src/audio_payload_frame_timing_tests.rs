@@ -16,6 +16,9 @@ const FIXTURE_BOOT_SESSION: u32 = 7;
 const IN_UPLOAD_STEP_NS: u64 = 21_000_000;
 const GPS_LOCKED_WIRE_CODE: u8 = 0;
 const GPS_HOLDOVER_WIRE_CODE: u8 = 1;
+const NTP_DISCIPLINED_WIRE_CODE: u8 = 2;
+/// Sent by a node that took a date in 1968 from a bad NTP reply.
+const UNUSABLE_TIME_NS: u64 = 18_385_255_305_990_712_087;
 const HOLDOVER_SECTION_BIT: u16 = 0x0010;
 
 struct TestFrame {
@@ -209,4 +212,68 @@ fn store_forward_frames_keep_their_own_time_quality_and_timestamp() {
     assert_eq!(timing[1].packet_timestamp_ns, Some(22_001_125));
     assert_eq!(timing[2].packet_timestamp_ns, None);
     assert!(timing.iter().all(|frame| frame.boot_session.is_none()));
+}
+
+fn frames_with_an_unusable_time_from(first_unusable_frame: usize) -> Vec<TestFrame> {
+    let mut frames = contiguous_frames_with_step(4, 4, 0);
+    for (frame_index, frame) in frames.iter_mut().enumerate() {
+        frame.time_quality_wire_code = NTP_DISCIPLINED_WIRE_CODE;
+        if frame_index >= first_unusable_frame {
+            frame.start_time_ns = UNUSABLE_TIME_NS + frame_index as u64 * FRAME_DURATION_NS;
+        }
+    }
+    frames
+}
+
+#[test]
+fn a_binary_frame_time_past_63_bits_is_no_time_and_its_audio_is_kept() {
+    for version in [2, 3] {
+        let frames = frames_with_an_unusable_time_from(0);
+        let segments = decode_audio_payload_segments(&binary_upload(version, &frames)).unwrap();
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].start_time_ns, None);
+        assert_eq!(
+            segments[0].channels[0].len(),
+            frames.len() * SAMPLES_PER_FRAME as usize
+        );
+        for timing in &segments[0].frame_timing {
+            assert_eq!(timing.packet_timestamp_ns, None);
+            assert_eq!(timing.time_quality, NodeTimeQuality::FreeRunning);
+        }
+    }
+}
+
+#[test]
+fn frames_with_a_usable_time_keep_it_when_the_clock_fails_inside_the_upload() {
+    let frames = frames_with_an_unusable_time_from(2);
+    let segments = decode_audio_payload_segments(&binary_upload(3, &frames)).unwrap();
+    assert_eq!(segments.len(), 2);
+    assert_eq!(
+        segments[0].start_time_ns,
+        Some(i128::from(FIRST_FRAME_TIME_NS))
+    );
+    assert_eq!(
+        segments[0].frame_timing[1].time_quality,
+        NodeTimeQuality::NtpDisciplined
+    );
+    assert_eq!(segments[1].start_time_ns, None);
+    assert_eq!(segments[1].start_sample_index, segments[0].end_sample_index);
+}
+
+#[test]
+fn a_store_forward_frame_time_past_63_bits_is_no_time() {
+    // Any time field of the frame shows the clock is wrong, as in Python.
+    for field in ["start_time_ns", "utc_start_ns", "utc_end_ns", "toa_ns", "tor_ns"] {
+        let mut frame = json!({"sample_rate_hz": 16_000, "channels": 1, "start_time_ns": 1_000,
+            "start_sample_index": 0, "end_sample_index": 2, "samples_per_channel": 2,
+            "samples_b64": STANDARD.encode([0_u8; 4]), "time_quality": "ntp_disciplined"});
+        frame[field] = json!(UNUSABLE_TIME_NS);
+        let payload = json!({"buffered_frames": [{"frame": frame}]});
+        let segments =
+            decode_audio_payload_segments(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert_eq!(segments[0].start_time_ns, None, "{field}");
+        let timing = &segments[0].frame_timing[0];
+        assert_eq!(timing.packet_timestamp_ns, None, "{field}");
+        assert_eq!(timing.time_quality, NodeTimeQuality::FreeRunning, "{field}");
+    }
 }
