@@ -137,6 +137,27 @@ def test_an_onset_bearing_counts_each_clock_once() -> None:
     assert 0.2 <= float(np.sqrt(np.mean(np.square(normalized_errors)))) <= 1.3
 
 
+def test_an_onset_bearing_on_weak_clocks_never_states_an_unmeasured_direction() -> None:
+    """An unbounded range search ends near 1e9 m, where the small clock weights read as no measurement."""
+    rng = np.random.default_rng(20261229)
+    centroid_m = np.mean(list(POINT_NETWORK.values()), axis=0)
+    clocks, node_ids = dict.fromkeys(POINT_NETWORK, NTP_OFFSET_STD_S), {sensor_id: sensor_id for sensor_id in POINT_NETWORK}
+    direction_std_rad = []
+    for _ in range(40):
+        azimuth = rng.uniform(0.0, 2.0 * math.pi)
+        source_m = centroid_m + 2_000.0 * np.array([math.cos(azimuth), math.sin(azimuth), 0.0])
+        votes = _votes(POINT_NETWORK, source_m, {sensor_id: rng.normal(0.0, NTP_OFFSET_STD_S) for sensor_id in POINT_NETWORK})
+        refined = _onset_bearing(POINT_NETWORK, votes, node_ids, clocks)
+        if refined is None:
+            continue
+        offset_m = refined.position_m - centroid_m
+        range_m = float(np.hypot(offset_m[0], offset_m[1]))
+        across = np.array([-offset_m[1], offset_m[0], 0.0]) / range_m
+        direction_std_rad.append(math.sqrt(across @ np.asarray(refined.covariance_m2) @ across) / range_m)
+    assert len(direction_std_rad) >= 20
+    assert max(direction_std_rad) < 1.0
+
+
 def test_an_onset_bearing_of_one_array_is_bit_for_bit_unchanged() -> None:
     votes = _votes(TETRA, np.array([30.0, 40.0, 10.0]), dict.fromkeys(TETRA, 0.0))
     node_ids = dict.fromkeys(TETRA, "t")
