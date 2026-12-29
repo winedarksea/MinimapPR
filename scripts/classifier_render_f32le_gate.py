@@ -41,10 +41,9 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 from minimappr.utils.audio import read_wav_mono  # noqa: E402
 from minimappr.utils.pcm_sample_codec import PcmSampleEncoding, decode_pcm_samples, encode_pcm_samples  # noqa: E402
 
-MAIN_CHECKOUT = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR")
-MODELS_DIR = Path(os.environ.get("MINIMAPPR_GATE_MODELS_DIR", MAIN_CHECKOUT / "data" / "models"))
+MODELS_DIR = Path(os.environ.get("MINIMAPPR_GATE_MODELS_DIR", REPOSITORY_ROOT / "data" / "models"))
 DRONE_DATASET_DIR = Path(
-    os.environ.get("MINIMAPPR_GATE_DRONE_DATASET_DIR", MAIN_CHECKOUT / "drone_dataset" / "wav")
+    os.environ.get("MINIMAPPR_GATE_DRONE_DATASET_DIR", REPOSITORY_ROOT / "drone_dataset" / "wav")
 )
 FIELD_AUDIO_DIR = REPOSITORY_ROOT / "tests" / "fixtures" / "field_audio"
 LEVELS_DB_BELOW_PEAK_NORMALISED = (0.0, -30.0, -50.0, -70.0)

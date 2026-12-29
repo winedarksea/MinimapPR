@@ -31,11 +31,7 @@ from minimappr.sim.speech_scenario_scenes import render_and_load_room_scene
 from tests.sim_scenario_binary import ensure_sim_binary
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-# The worktree's own cache first, then the main checkout's (read-only, git-ignored asset).
-MOONSHINE_CACHE_CANDIDATES = (
-    REPOSITORY_ROOT / "data" / "models" / "huggingface",
-    Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/data/models/huggingface"),
-)
+MOONSHINE_CACHE_CANDIDATES = (REPOSITORY_ROOT / "data" / "models" / "huggingface",)
 
 
 @functools.lru_cache(maxsize=1)
