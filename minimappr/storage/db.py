@@ -523,7 +523,8 @@ class Storage(
                 lon REAL,
                 alt_m REAL,
                 source_node_id TEXT,  -- node placed at the source; position resolved from it
-                trajectory_json TEXT,  -- reserved for future GPX/CSV trajectory import
+                trajectory_json TEXT,  -- waypoints of a moving source (geometry_kind 'trajectory')
+                position_std_m REAL,  -- 1-sigma truth accuracy; NULL = unstated
                 start_ns INTEGER NOT NULL,
                 end_ns INTEGER NOT NULL,
                 notes TEXT,
@@ -660,6 +661,7 @@ class Storage(
             "calibration_ground_truth",
             {
                 "source_node_id": "TEXT",
+                "position_std_m": "REAL",
             },
         )
         await self._ensure_source_trajectory_tables()  # source trajectory contract (C2)
@@ -3002,18 +3004,25 @@ class Storage(
         geometry_kind: str = "static",
         source_node_id: str | None = None,
         event_id: str | None = None,
+        position_std_m: float | None = None,
+        waypoints: list[dict] | None = None,
     ) -> dict:
         db = self._require_db()
         now_ns = time.time_ns()
         final_id = event_id or f"cgt-{uuid.uuid4().hex[:16]}"
+        trajectory_json = None
+        if waypoints is not None:
+            # A moving source has no single position; storing one would be a guess.
+            geometry_kind, lat, lon, alt_m = "trajectory", None, None, None
+            trajectory_json = _json_dumps(waypoints)
         async with self._write_guard():
             await db.execute(
                 """
                 INSERT INTO calibration_ground_truth (
                     id, session_id, label, label_category, geometry_kind,
                     lat, lon, alt_m, source_node_id, trajectory_json,
-                    start_ns, end_ns, notes, created_ns, updated_ns
-                ) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)
+                    start_ns, end_ns, notes, created_ns, updated_ns, position_std_m
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     final_id,
@@ -3025,11 +3034,13 @@ class Storage(
                     lon,
                     alt_m,
                     source_node_id,
+                    trajectory_json,
                     int(start_ns),
                     int(end_ns),
                     notes,
                     now_ns,
                     now_ns,
+                    position_std_m,
                 ),
             )
             await self._commit_if_needed(db)
@@ -3061,9 +3072,22 @@ class Storage(
     ) -> dict | None:
         allowed = {
             "label", "label_category", "lat", "lon", "alt_m",
-            "source_node_id", "start_ns", "end_ns", "notes",
+            "source_node_id", "start_ns", "end_ns", "notes", "position_std_m",
         }
         fields = {k: v for k, v in updates.items() if k in allowed}
+        waypoints = updates.get("waypoints")
+        if waypoints is not None:
+            fields.update(
+                geometry_kind="trajectory", trajectory_json=_json_dumps(waypoints),
+                lat=None, lon=None, alt_m=None, source_node_id=None,
+            )
+        elif any(key in fields for key in ("lat", "lon", "source_node_id")):
+            existing = await self.get_calibration_ground_truth(event_id)
+            if existing is not None and existing["geometry_kind"] == "trajectory":
+                if "lat" not in fields or "lon" not in fields:
+                    raise ValueError("turning a moving source into a static one needs both lat and lon")
+                fields.setdefault("alt_m", 0.0)
+                fields.update(geometry_kind="static", trajectory_json=None)
         if not fields:
             return await self.get_calibration_ground_truth(event_id)
         db = self._require_db()

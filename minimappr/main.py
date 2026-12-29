@@ -5649,6 +5649,8 @@ def _calibration_gt_row_to_event(row: dict) -> CalibrationGroundTruthEvent:
         start_ns=row["start_ns"],
         end_ns=row["end_ns"],
         notes=row.get("notes"),
+        position_std_m=row.get("position_std_m"),
+        waypoints=json.loads(row["trajectory_json"]) if row.get("trajectory_json") else None,
         created_ns=row.get("created_ns") or 0,
         updated_ns=row.get("updated_ns") or 0,
     )
@@ -5727,6 +5729,8 @@ async def calibration_ground_truth_add(
         start_ns=body.start_ns,
         end_ns=body.end_ns,
         notes=body.notes,
+        position_std_m=body.position_std_m,
+        waypoints=None if body.waypoints is None else [point.model_dump() for point in body.waypoints],
     )
     return _calibration_gt_row_to_event(row)
 
@@ -5748,6 +5752,8 @@ async def calibration_ground_truth_update(
     if existing is None:
         raise HTTPException(status_code=404, detail=f"ground-truth event {event_id} not found")
     updates = body.model_dump(exclude_none=True)
+    if "position_std_m" in body.model_fields_set:
+        updates["position_std_m"] = body.position_std_m  # An explicit null means "unstated" again.
     start_ns = updates.get("start_ns", existing["start_ns"])
     end_ns = updates.get("end_ns", existing["end_ns"])
     if end_ns < start_ns:
@@ -5759,7 +5765,10 @@ async def calibration_ground_truth_update(
             request, session_row or {}, new_node_id
         )
         updates.update(lat=lat, lon=lon, alt_m=alt_m)
-    row = await storage.update_calibration_ground_truth(event_id, updates)
+    try:
+        row = await storage.update_calibration_ground_truth(event_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _calibration_gt_row_to_event(row)
 
 

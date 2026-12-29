@@ -147,8 +147,11 @@ exist so that a localized detection there can be recognized as an echo promotion
 
 Static point (v1 shape, `position_geo`; v2 also accepts `position_m`; if both are
 given `position_m` wins). Either geometry may carry an optional
-`position_std_m`, the 1-sigma accuracy of the truth position (E9; validation
-reads it, scoring does not yet):
+`position_std_m`, the 1-sigma per-axis accuracy of the truth position (finite,
+non-negative; absent when unstated). Validation reads it. Per-event scoring
+allows each event `truth_position_std_multiplier` (default 1) times it beyond
+the position and bearing limits, and uncertainty coverage adds it to the stated
+covariance; entity and tier scoring do not use it yet:
 
 ```json
 {"type": "static", "position_geo": {"lat": 45.0001, "lon": -93.0001, "alt_m": 252.0}}
