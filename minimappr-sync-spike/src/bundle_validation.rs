@@ -91,6 +91,8 @@ pub fn validate_phone(directory: &Path, label: &str, outcome: &mut ValidationOut
     if microphone_events == 0 {
         outcome.notes.push(format!("{label}: no active_microphones events (app predates mic-path logging)"));
     }
+    let gnss_fixes = bundle.events.iter().filter(|e| matches!(e, BundleEvent::GnssFix(_))).count();
+    outcome.notes.push(format!("{label}: {gnss_fixes} GNSS fixes"));
     if bundle.session.platform_name.is_empty() {
         outcome.warnings.push(format!("{label}: session.json has no platform_name"));
     }

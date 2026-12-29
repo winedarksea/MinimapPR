@@ -11,6 +11,7 @@ import com.minimappr.field.capture.toForcedAudioSource
 import com.minimappr.field.ffi.FieldChirpDetector
 import com.minimappr.field.ffi.chirpPlaybackPcm16
 import com.minimappr.field.ffi.speedOfSoundForTemperature
+import com.minimappr.field.location.AndroidGnssEventRecorder
 import com.minimappr.field.playback.FrameTimeline
 import com.minimappr.field.recording.FieldRunEventTypes
 import com.minimappr.field.recording.FieldRunRecording
@@ -30,6 +31,7 @@ import java.io.File
 /** Self-chirp templates do not depend on air temperature; any valid speed works. */
 private const val SELF_CHIRP_DETECTOR_TEMPERATURE_C = 20.0
 private const val STATUS_REFRESH_INTERVAL_MILLISECONDS = 250L
+private const val NANOSECONDS_PER_MILLISECOND = 1_000_000L
 
 /**
  * One Stage A chirp lab run on one phone (plan A.1/A.2): duplex start, then
@@ -37,8 +39,9 @@ private const val STATUS_REFRESH_INTERVAL_MILLISECONDS = 250L
  * timeline, continuous capture to capture.wav, events.jsonl and
  * session.json under `<outputRoot>/<run_id>/`, plus live self-SNR.
  *
- * No transport: the two phones never talk. Start skew only moves where the
- * other phone's chirps land in the gap; the offline analyser measures it.
+ * No transport: phones never talk. In a two-phone run start skew only moves where the
+ * other phone's chirps land in the gap; a field session gives each phone a slot on a
+ * shared clock ([ChirpLabSharedSchedule]).
  */
 class ChirpLabController(
     private val context: Context,
@@ -70,6 +73,7 @@ class ChirpLabController(
     private var rig: AndroidDuplexAudioRig? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var statusJob: Job? = null
+    private var gnssRecorder: AndroidGnssEventRecorder? = null
 
     /** Suspends through the duplex start; throws DuplexAudioStartException on failure. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
@@ -96,8 +100,12 @@ class ChirpLabController(
         conditionMonitor = AndroidDeviceConditionMonitor(
             context, configuration.chirpLab, runRecording, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
         ).also { it.start(scope) }
+        gnssRecorder = AndroidGnssEventRecorder(context, configuration.chirpLab.gnssRecordingIntervalMilliseconds, runRecording)
+            .also { it.start() }
         val leadFrames = timeline.framesForMilliseconds(parameters.leadMilliseconds.toLong())
-        scheduleEmission(duplexRig, selfMonitor, planner.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames), leadFrames)
+        val emissions = emissionSource(duplexRig)
+        emissions.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
+            ?.let { scheduleEmission(duplexRig, selfMonitor, emissions, it, leadFrames) }
         mutableStatus.update {
             it.copy(
                 running = true,
@@ -113,12 +121,28 @@ class ChirpLabController(
         }
     }
 
+    private fun emissionSource(duplexRig: AndroidDuplexAudioRig): ChirpLabEmissionSource {
+        val shared = parameters.sharedSchedule ?: return planner
+        checkNotNull(duplexRig.playback.latestAnchor) { "no playback timestamp: a shared-clock slot cannot be placed" }
+        return ChirpLabSharedTimePlanner(
+            shared, parameters.periodMilliseconds, sampleRateHz,
+            wallMinusMonotonicNanoseconds = System.currentTimeMillis() * NANOSECONDS_PER_MILLISECOND - System.nanoTime(),
+            playbackAnchor = { checkNotNull(duplexRig.playback.latestAnchor) },
+        )
+    }
+
     /**
      * Queue one emission; its outcome (on the playback thread) queues the
      * next. A skipped slot re-plans from the current write position, keeping
      * k a true period index.
      */
-    private fun scheduleEmission(duplexRig: AndroidDuplexAudioRig, selfMonitor: SelfChirpMonitor, emission: PlannedChirpLabEmission, leadFrames: Long) {
+    private fun scheduleEmission(
+        duplexRig: AndroidDuplexAudioRig,
+        selfMonitor: SelfChirpMonitor,
+        emissions: ChirpLabEmissionSource,
+        emission: PlannedChirpLabEmission,
+        leadFrames: Long,
+    ) {
         val channel = parameters.channelForEmission(emission.emissionIndex)
         val pcm = chirpPcmByChannel.getValue(channel)
         duplexRig.playback.scheduleChirpAtOutputFrame(
@@ -131,8 +155,8 @@ class ChirpLabController(
                 emissionsSkipped.incrementAndGet()
             }
             if (stopRequested || !duplexRig.playback.isRunning) return@scheduleChirpAtOutputFrame
-            val next = if (played) planner.next(emission) else planner.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
-            scheduleEmission(duplexRig, selfMonitor, next, leadFrames)
+            val next = if (played) emissions.next(emission) else emissions.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
+            if (next != null) scheduleEmission(duplexRig, selfMonitor, emissions, next, leadFrames)
         }
     }
 
@@ -190,6 +214,10 @@ class ChirpLabController(
             put("channel", ChirpLabWireNames.channelName(parameters.channelForEmission(0)))
             putStrings("channel_cycle", parameters.channelCycle.map(ChirpLabWireNames::channelName))
             put("level_dbfs", parameters.levelDbfs)
+            parameters.sharedSchedule?.let {
+                put("anchor_wall_ms", it.anchorWallMilliseconds)
+                put("emission_count", it.emissionCount)
+            }
         },
         paths = duplexRig.audioPathFacts(parameters.captureSource.wireName),
         activeMicrophones = duplexRig.activeMicrophones(),
@@ -207,6 +235,7 @@ class ChirpLabController(
         stopRequested = true
         statusJob?.cancel()
         conditionMonitor?.stop()
+        gnssRecorder?.stop()
         val duplexRig = rig
         val runRecording = recording
         duplexRig?.stop()

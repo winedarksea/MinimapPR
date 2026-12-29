@@ -5,6 +5,7 @@ import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabCaptureSource
 import com.minimappr.field.chirplab.ChirpLabRole
 import com.minimappr.field.chirplab.ChirpLabRunParameters
+import com.minimappr.field.chirplab.ChirpLabSharedSchedule
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
 import com.minimappr.field.node.FieldServiceMode
@@ -42,6 +43,11 @@ object FieldLaunchExtras {
     const val SOURCE = "source"
     const val LEVEL_DBFS = "level_dbfs"
     const val LEAD_MS = "lead_ms"
+    /** A field session's shared-clock slot ([ChirpLabSharedSchedule]): all four or none. */
+    const val ANCHOR_WALL_MS = "anchor_wall_ms"
+    const val SLOT_OFFSET_MS = "slot_offset_ms"
+    const val EMISSION_COUNT = "emission_count"
+    const val STOP_AT_WALL_MS = "stop_at_wall_ms"
     const val SESSION_ROLE = SessionLaunchExtraKeys.SESSION_ROLE
     const val HOST_ADDRESS = SessionLaunchExtraKeys.HOST_ADDRESS
     const val SESSION_ID = SessionLaunchExtraKeys.SESSION_ID
@@ -110,6 +116,12 @@ private fun parseChirpLab(extras: Bundle, configuration: FieldAppConfiguration):
         captureSource = ChirpLabCaptureSource.fromWireName(extras.getString(FieldLaunchExtras.SOURCE)) ?: defaults.captureSource,
         levelDbfs = extras.number(FieldLaunchExtras.LEVEL_DBFS) ?: defaults.levelDbfs,
         channelCycle = ChirpLabWireNames.channelCycle(extras.getString(FieldLaunchExtras.CHANNEL_CYCLE)) ?: defaults.channelCycle,
+        sharedSchedule = ChirpLabSharedSchedule.fromLaunchValues(
+            anchorWallMs = extras.number(FieldLaunchExtras.ANCHOR_WALL_MS)?.toLong(),
+            slotOffsetMs = extras.number(FieldLaunchExtras.SLOT_OFFSET_MS)?.toInt(),
+            emissionCount = extras.number(FieldLaunchExtras.EMISSION_COUNT)?.toInt(),
+            stopAtWallMs = extras.number(FieldLaunchExtras.STOP_AT_WALL_MS)?.toLong(),
+        ),
     )
 }
 
@@ -150,6 +162,12 @@ fun FieldLaunchRequest.toExtras(): Bundle = Bundle().apply {
             putDouble(FieldLaunchExtras.LEVEL_DBFS, parameters.levelDbfs)
             if (parameters.channelCycle.isNotEmpty()) {
                 putString(FieldLaunchExtras.CHANNEL_CYCLE, ChirpLabWireNames.channelCycleName(parameters.channelCycle))
+            }
+            parameters.sharedSchedule?.let {
+                putLong(FieldLaunchExtras.ANCHOR_WALL_MS, it.anchorWallMilliseconds)
+                putInt(FieldLaunchExtras.SLOT_OFFSET_MS, it.slotOffsetMilliseconds)
+                putInt(FieldLaunchExtras.EMISSION_COUNT, it.emissionCount)
+                putLong(FieldLaunchExtras.STOP_AT_WALL_MS, it.stopAtWallMilliseconds)
             }
         }
         is FieldLaunchRequest.Session -> putSessionExtras(request.parameters)

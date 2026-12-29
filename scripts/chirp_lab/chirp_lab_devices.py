@@ -21,6 +21,7 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIRECTORY.parent.parent
 DEVICES_FILE = SCRIPT_DIRECTORY / "devices.json"
 DEFAULT_ADB_TIMEOUT_S = 60
+LARGEST_AM_INT_EXTRA = 2**31 - 1
 # What ``am start -W`` prints about the screen that came to the front.
 START_REPORT_PATTERN = re.compile(r"^(Status|Activity): (\S+)\s*$", re.MULTILINE)
 STATUS_LINE_PATTERN = re.compile(r"^(CHIRP_LAB_STATUS|SYNC_STATUS) (\{.*\})\s*$")
@@ -103,7 +104,7 @@ def is_connected(config: LabConfig, device: Device) -> bool:
 
 
 def start_activity(config: LabConfig, device: Device, extras: dict[str, object]) -> str:
-    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei, float → --ef.
+    """``am start`` with typed extras: str → --es, bool → --ez, int → --ei (--el when too big), float → --ef.
 
     Raises RuntimeError unless the script screen got them: ``am`` also reports success when
     another screen did, and then no run starts."""
@@ -114,7 +115,7 @@ def start_activity(config: LabConfig, device: Device, extras: dict[str, object])
         if isinstance(value, bool):
             parts += ["--ez", key, "true" if value else "false"]
         elif isinstance(value, int):
-            parts += ["--ei", key, str(value)]
+            parts += ["--el" if abs(value) > LARGEST_AM_INT_EXTRA else "--ei", key, str(value)]
         elif isinstance(value, float):
             parts += ["--ef", key, repr(value)]
         else:
