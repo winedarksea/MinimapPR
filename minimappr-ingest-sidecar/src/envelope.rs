@@ -6,6 +6,7 @@ use minimappr_core::{
     },
     localization_sensor_entry::NodeTimeQuality,
     packet_frame_timing::PACKET_TIMESTAMP_CLOCK_DOMAIN_UTC,
+    unusable_packet_time::first_unusable_time_ns,
 };
 use crate::store_forward_sample_count::store_forward_frame_sample_count;
 use serde::Deserialize;
@@ -22,6 +23,12 @@ pub struct CaptureEnvelope {
     pub transport: String,
     pub toa_ns: Option<u64>,
     pub tor_ns: Option<u64>,
+    /// First time in the upload that cannot be stored; `time_quality` is then
+    /// free-running, whatever the node claimed.
+    pub unusable_packet_time_ns: Option<u64>,
+    /// `toa_ns` / `tor_ns` are the first frame's and must be replaced
+    /// (`unusable_packet_time::time_first_frame_by_receipt`).
+    pub first_frame_time_unusable: bool,
     pub time_quality: Option<String>,
     pub clock_domain: Option<String>,
     pub sync_source: Option<String>,
@@ -110,6 +117,12 @@ struct StoreForwardFrame {
     #[serde(default)]
     time_quality: Option<String>,
     #[serde(default)]
+    start_time_ns: Option<u64>,
+    #[serde(default)]
+    utc_start_ns: Option<u64>,
+    #[serde(default)]
+    utc_end_ns: Option<u64>,
+    #[serde(default)]
     toa_ns: Option<u64>,
     #[serde(default)]
     tor_ns: Option<u64>,
@@ -117,6 +130,19 @@ struct StoreForwardFrame {
     source_type: Option<String>,
     #[serde(default)]
     encoding: Option<String>,
+}
+
+impl StoreForwardFrame {
+    fn unusable_time_ns(&self) -> Option<u64> {
+        let times_ns = [
+            self.start_time_ns,
+            self.utc_start_ns,
+            self.utc_end_ns,
+            self.toa_ns,
+            self.tor_ns,
+        ];
+        first_unusable_time_ns(times_ns.into_iter().flatten())
+    }
 }
 
 /// Declaration (= wire code) order is increasing clock weakness, so `max`
@@ -149,6 +175,7 @@ struct BinaryFrameSummary {
     sequence: u64,
     toa_ns: u64,
     tor_ns: u64,
+    unusable_time_ns: Option<u64>,
     time_quality: BinaryTimeQuality,
     clock_correction_ns: Option<i64>,
     clock_drift_ppm: Option<f64>,
@@ -448,8 +475,8 @@ fn skip_binary_node_header_after_frame_count(reader: &mut BinaryReader<'_>) -> R
 fn read_binary_first_frame_timing_json(
     reader: &mut BinaryReader<'_>,
 ) -> Result<serde_json::Value, String> {
-    let _start_time_ns = reader.u64()?;
-    let _end_time_ns = reader.u64()?;
+    let start_time_ns = reader.u64()?;
+    let end_time_ns = reader.u64()?;
     let start_sample_index = reader.u64()?;
     let end_sample_index = reader.u64()?;
     let sample_rate_hz = reader.u32()?;
@@ -458,7 +485,13 @@ fn read_binary_first_frame_timing_json(
     let sequence = reader.u64()?;
     let toa_ns = reader.u64()?;
     let tor_ns = reader.u64()?;
-    let time_quality = read_binary_time_quality(reader.u8()?)?;
+    let unusable_time_ns = first_unusable_time_ns([start_time_ns, end_time_ns, toa_ns, tor_ns]);
+    let claimed_time_quality = read_binary_time_quality(reader.u8()?)?;
+    let time_quality = if unusable_time_ns.is_some() {
+        BinaryTimeQuality::FreeRunning
+    } else {
+        claimed_time_quality
+    };
     let samples_per_channel = reader.u32()?;
     let section_flags = reader.u16()?;
 
@@ -468,8 +501,10 @@ fn read_binary_first_frame_timing_json(
         serde_json::Value::String(binary_audio_source_type(audio_source_type).to_string()),
     );
     timing.insert("sequence".to_string(), serde_json::Value::from(sequence));
-    timing.insert("toa_ns".to_string(), serde_json::Value::from(toa_ns));
-    timing.insert("tor_ns".to_string(), serde_json::Value::from(tor_ns));
+    if unusable_time_ns.is_none() {
+        timing.insert("toa_ns".to_string(), serde_json::Value::from(toa_ns));
+        timing.insert("tor_ns".to_string(), serde_json::Value::from(tor_ns));
+    }
     timing.insert(
         "time_quality".to_string(),
         serde_json::Value::String(time_quality.as_str().to_string()),
@@ -775,12 +810,14 @@ fn parse_binary_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnvelope, 
     let mut reported_position_fix: Option<ReportedPositionFix> = None;
     let mut last_sequence: Option<u64> = None;
     let mut weakest_time_quality: Option<BinaryTimeQuality> = None;
+    let mut unusable_packet_time_ns: Option<u64> = None;
     let mut total_sample_count = 0_u64;
     for _ in 0..frame_count {
         let frame = read_binary_frame_summary(&mut reader, version)?;
         total_sample_count = total_sample_count.saturating_add(frame.sample_count);
         last_sequence = Some(frame.sequence);
         weakest_time_quality = weakest_time_quality.max(Some(frame.time_quality));
+        unusable_packet_time_ns = unusable_packet_time_ns.or(frame.unusable_time_ns);
         reported_position_fix = reported_position_fix.or(frame.reported_position_fix);
         if first_frame.is_none() {
             first_frame = Some(frame);
@@ -811,6 +848,8 @@ fn parse_binary_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnvelope, 
         transport: "http_binary".to_string(),
         toa_ns: Some(first_frame.toa_ns),
         tor_ns: Some(first_frame.tor_ns),
+        unusable_packet_time_ns,
+        first_frame_time_unusable: first_frame.unusable_time_ns.is_some(),
         time_quality: Some(time_quality.clone()),
         clock_domain: Some(PACKET_TIMESTAMP_CLOCK_DOMAIN_UTC.to_string()),
         sync_source: sync_source_from_time_quality(Some(time_quality.as_str())),
@@ -848,8 +887,8 @@ fn read_binary_frame_summary(
     reader: &mut BinaryReader<'_>,
     version: u8,
 ) -> Result<BinaryFrameSummary, String> {
-    let _start_time_ns = reader.u64()?;
-    let _end_time_ns = reader.u64()?;
+    let start_time_ns = reader.u64()?;
+    let end_time_ns = reader.u64()?;
     let start_sample_index = reader.u64()?;
     let end_sample_index = reader.u64()?;
     let sample_rate_hz = reader.u32()?;
@@ -860,7 +899,13 @@ fn read_binary_frame_summary(
     let sequence = reader.u64()?;
     let toa_ns = reader.u64()?;
     let tor_ns = reader.u64()?;
-    let time_quality = read_binary_time_quality(reader.u8()?)?;
+    let unusable_time_ns = first_unusable_time_ns([start_time_ns, end_time_ns, toa_ns, tor_ns]);
+    let claimed_time_quality = read_binary_time_quality(reader.u8()?)?;
+    let time_quality = if unusable_time_ns.is_some() {
+        BinaryTimeQuality::FreeRunning
+    } else {
+        claimed_time_quality
+    };
     let samples_per_channel;
     let sections;
     if version >= 3 {
@@ -903,6 +948,7 @@ fn read_binary_frame_summary(
         sequence,
         toa_ns,
         tor_ns,
+        unusable_time_ns,
         time_quality,
         clock_correction_ns: sections.clock_correction_ns,
         clock_drift_ppm: sections.clock_drift_ppm,
@@ -1084,7 +1130,15 @@ fn parse_store_forward_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnv
         .as_ref()
         .map(|position| (position.lat, position.lon));
     let stream_id = "audio_main".to_string();
-    let time_quality = weakest_store_forward_time_quality(&envelope.buffered_frames);
+    let unusable_packet_time_ns = envelope
+        .buffered_frames
+        .iter()
+        .find_map(|buffered| buffered.frame.unusable_time_ns());
+    let time_quality = if unusable_packet_time_ns.is_some() {
+        Some(BinaryTimeQuality::FreeRunning.as_str().to_string())
+    } else {
+        weakest_store_forward_time_quality(&envelope.buffered_frames)
+    };
     let encoding = first_frame
         .frame
         .encoding
@@ -1111,6 +1165,8 @@ fn parse_store_forward_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnv
         transport: "http_store_forward".to_string(),
         toa_ns: first_frame.frame.toa_ns,
         tor_ns: first_frame.frame.tor_ns,
+        unusable_packet_time_ns,
+        first_frame_time_unusable: first_frame.frame.unusable_time_ns().is_some(),
         time_quality: time_quality.clone(),
         clock_domain: Some(PACKET_TIMESTAMP_CLOCK_DOMAIN_UTC.to_string()),
         sync_source: sync_source_from_time_quality(time_quality.as_deref()),

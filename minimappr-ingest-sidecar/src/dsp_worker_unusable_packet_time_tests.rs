@@ -1,0 +1,82 @@
+//! A node whose packet times do not fit the database is heard and timed by
+//! receipt, and joins no cross-node pair until its clock is right again.
+
+use super::dsp_worker_clock_evidence_tests::replace_raw_payload;
+use super::dsp_worker_coverage_race_tests::{
+    race_config, RaceHarness, FRAME_DURATION_NS, NODE_A, NODE_B,
+};
+use super::dsp_worker_solve_manifest_inspection::{
+    attempted_localization_results, cross_node_pair_count, solve_provenance,
+};
+use super::dsp_worker_tests::drain_published_manifests;
+use super::*;
+
+/// Sent by a node that took a date in 1968 from a bad NTP reply.
+const UNUSABLE_TIME_NS: u64 = 18_385_255_305_990_712_087;
+const FRAME_COUNT: usize = 40;
+
+/// Sets the frame's packet time and claimed clock, and when it was received.
+fn retime_frame(manifest: &mut DspManifest, packet_time_ns: u64, received_ns: u64) {
+    let raw_payload = manifest.raw_payload.as_ref().expect("in-memory payload");
+    let mut payload: serde_json::Value = serde_json::from_slice(raw_payload).unwrap();
+    let frame = &mut payload["buffered_frames"][0]["frame"];
+    frame["start_time_ns"] = packet_time_ns.into();
+    frame["utc_start_ns"] = packet_time_ns.into();
+    frame["utc_end_ns"] = (packet_time_ns + FRAME_DURATION_NS).into();
+    frame["time_quality"] = "ntp_disciplined".into();
+    replace_raw_payload(manifest, serde_json::to_vec(&payload).unwrap());
+    manifest.source_handles[0].received_ns = Some(u128::from(received_ns));
+    manifest.source_handles[0].tor_ns = None;
+}
+
+#[tokio::test]
+async fn a_node_with_unusable_packet_times_is_timed_by_receipt_without_cross_node_pairs() {
+    let mut harness = RaceHarness::new(race_config(true)).await;
+    let stream_start_ns = system_now_ns() as u64;
+    for frame_index in 0..FRAME_COUNT {
+        harness.advance_clock_ms(FRAME_DURATION_NS / 1_000_000);
+        let elapsed_ns = frame_index as u64 * FRAME_DURATION_NS;
+        let capture_ns = stream_start_ns + elapsed_ns;
+        let received_ns = capture_ns + FRAME_DURATION_NS;
+        for (node_id, packet_time_ns) in
+            [(NODE_A, capture_ns), (NODE_B, UNUSABLE_TIME_NS + elapsed_ns)]
+        {
+            let mut manifest = harness.cluster_frame_manifest(node_id, frame_index).await;
+            retime_frame(&mut manifest, packet_time_ns, received_ns);
+            harness.deliver_manifest(manifest).await;
+        }
+    }
+    assert!(harness.node_clock_assessment(NODE_B).cross_node_clock_untrusted);
+    assert!(!harness.node_clock_assessment(NODE_A).cross_node_clock_untrusted);
+
+    let published = drain_published_manifests(&mut harness.events);
+    let raw_frame_start_times_ns: Vec<u64> = published
+        .iter()
+        .filter(|manifest| manifest.source_handles[0].stream_key.starts_with(NODE_B))
+        .filter_map(|manifest| manifest.raw_audio_frame.as_ref()?["start_time_ns"].as_u64())
+        .collect();
+    let receipt_placed_times_ns: Vec<u64> = (0..FRAME_COUNT as u64)
+        .map(|frame_index| stream_start_ns + frame_index * FRAME_DURATION_NS)
+        .collect();
+    assert_eq!(raw_frame_start_times_ns, receipt_placed_times_ns);
+
+    let mut solves_with_both_nodes_active = 0;
+    for manifest in attempted_localization_results(&published) {
+        assert_eq!(cross_node_pair_count(manifest), 0);
+        let provenance = solve_provenance(manifest);
+        let active_on = |node_id: &str| {
+            provenance
+                .active_sensor_indices
+                .iter()
+                .any(|index| provenance.sensors[*index].node_id == node_id)
+        };
+        solves_with_both_nodes_active += usize::from(active_on(NODE_A) && active_on(NODE_B));
+    }
+    assert!(solves_with_both_nodes_active > 0, "node b is still heard");
+
+    let capture_ns = stream_start_ns + FRAME_COUNT as u64 * FRAME_DURATION_NS;
+    let mut manifest = harness.cluster_frame_manifest(NODE_B, FRAME_COUNT).await;
+    retime_frame(&mut manifest, capture_ns, capture_ns + FRAME_DURATION_NS);
+    harness.deliver_manifest(manifest).await;
+    assert!(!harness.node_clock_assessment(NODE_B).cross_node_clock_untrusted);
+}

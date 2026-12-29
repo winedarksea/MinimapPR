@@ -7,7 +7,8 @@
 //! de-interleaved `f32` channels in full-scale units (-1..1), the sample rate,
 //! the first frame's packet timestamp in nanoseconds, the node's sample-index
 //! span, and the per-frame clock evidence (see [`crate::packet_frame_timing`]).
-//! A gap or a timestamp discontinuity between frames starts a new segment, so
+//! A gap between frames, or a clock that starts or stops sending storable times
+//! (see [`crate::unusable_packet_time`]), starts a new segment, so
 //! the caller can place each segment on its timeline independently.
 //!
 //! Only useful if you ingest MinimapPR firmware traffic; the DSP and
@@ -22,6 +23,7 @@ use crate::binary_frame_sections::{
 };
 use crate::localization_sensor_entry::NodeTimeQuality;
 use crate::packet_frame_timing::{time_quality_from_binary_wire_code, PacketFrameTiming};
+use crate::unusable_packet_time::first_unusable_time_ns;
 
 type BoxedError = Box<dyn std::error::Error + Send + Sync>;
 type BoxedResult<T> = Result<T, BoxedError>;
@@ -31,6 +33,9 @@ pub struct DecodedAudioPayload {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate_hz: u32,
     pub start_time_ns: Option<i128>,
+    /// The node sent times that cannot be stored: `start_time_ns` is `None`
+    /// and the caller must time this audio by its receipt.
+    pub packet_time_unusable: bool,
     pub start_sample_index: Option<i64>,
     pub end_sample_index: Option<i64>,
     pub temperature_c: Option<f32>,
@@ -161,14 +166,19 @@ fn decode_binary_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayloa
         let frame_end_sample_index = i64::try_from(frame.end_sample_index)?;
         let starts_new_segment = current_segment
             .as_ref()
-            .is_some_and(|segment| segment.end_sample_index != Some(frame_start_sample_index));
+            .is_some_and(|segment| {
+                segment.end_sample_index != Some(frame_start_sample_index)
+                    || segment.packet_time_unusable != frame.packet_time_unusable
+            });
         if starts_new_segment {
             segments.push(current_segment.take().expect("current segment exists"));
         }
         let segment = current_segment.get_or_insert_with(|| DecodedAudioPayload {
             channels: Vec::new(),
             sample_rate_hz: frame.sample_rate_hz,
-            start_time_ns: Some(frame.start_time_ns as i128),
+            start_time_ns: (!frame.packet_time_unusable)
+                .then_some(i128::from(frame.start_time_ns)),
+            packet_time_unusable: frame.packet_time_unusable,
             start_sample_index: Some(frame_start_sample_index),
             end_sample_index: Some(frame_start_sample_index),
             temperature_c: None,
@@ -186,7 +196,7 @@ fn decode_binary_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayloa
         }
         segment.frame_timing.push(PacketFrameTiming {
             sample_offset: segment.channels.first().map_or(0, Vec::len),
-            packet_timestamp_ns: (frame.start_time_ns > 0)
+            packet_timestamp_ns: (frame.start_time_ns > 0 && !frame.packet_time_unusable)
                 .then_some(i128::from(frame.start_time_ns)),
             time_quality: frame.time_quality,
             reported_holdover_error_ns: frame.reported_holdover_error_ns,
@@ -244,6 +254,7 @@ struct BinaryAudioFrame {
     sample_rate_hz: u32,
     channels: usize,
     start_time_ns: u64,
+    packet_time_unusable: bool,
     start_sample_index: u64,
     end_sample_index: u64,
     samples: Vec<f32>,
@@ -258,7 +269,7 @@ struct BinaryAudioFrame {
 
 fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryAudioFrame> {
     let start_time_ns = reader.u64()?;
-    let _end_time_ns = reader.u64()?;
+    let end_time_ns = reader.u64()?;
     let start_sample_index = reader.u64()?;
     let end_sample_index = reader.u64()?;
     let sample_rate_hz = reader.u32()?;
@@ -275,9 +286,16 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
         None
     };
     let _sequence = reader.u64()?;
-    let _toa_ns = reader.u64()?;
-    let _tor_ns = reader.u64()?;
-    let time_quality = time_quality_from_binary_wire_code(reader.u8()?);
+    let toa_ns = reader.u64()?;
+    let tor_ns = reader.u64()?;
+    let packet_time_unusable =
+        first_unusable_time_ns([start_time_ns, end_time_ns, toa_ns, tor_ns]).is_some();
+    let claimed_time_quality = time_quality_from_binary_wire_code(reader.u8()?);
+    let time_quality = if packet_time_unusable {
+        NodeTimeQuality::FreeRunning
+    } else {
+        claimed_time_quality
+    };
     let environment;
     let samples_per_channel;
     let mut reported_holdover_error_ns = None;
@@ -309,6 +327,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
         sample_rate_hz,
         channels,
         start_time_ns,
+        packet_time_unusable,
         start_sample_index,
         end_sample_index,
         samples: sample_format.decode_interleaved_samples(raw_audio)?,
@@ -526,12 +545,28 @@ struct StoreForwardFrame {
     channels: usize,
     start_time_ns: Option<u64>,
     utc_start_ns: Option<u64>,
+    utc_end_ns: Option<u64>,
+    toa_ns: Option<u64>,
+    tor_ns: Option<u64>,
     start_sample_index: Option<u64>,
     end_sample_index: Option<u64>,
     samples_per_channel: Option<u32>,
     samples_b64: String,
     #[serde(default)]
     time_quality: Option<NodeTimeQuality>,
+}
+
+impl StoreForwardFrame {
+    fn packet_time_unusable(&self) -> bool {
+        let times_ns = [
+            self.start_time_ns,
+            self.utc_start_ns,
+            self.utc_end_ns,
+            self.toa_ns,
+            self.tor_ns,
+        ];
+        first_unusable_time_ns(times_ns.into_iter().flatten()).is_some()
+    }
 }
 
 fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayload>> {
@@ -583,9 +618,18 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
             (None, _) => None,
         };
         sample_rate_hz = Some(frame.sample_rate_hz);
+        let packet_time_unusable = frame.packet_time_unusable();
+        let packet_time_ns = if packet_time_unusable {
+            None
+        } else {
+            Some(frame.start_time_ns.or(frame.utc_start_ns).unwrap_or_default())
+        };
         let starts_new_segment = previous_frame_end_sample_index
             .zip(frame_start_sample_index)
-            .is_some_and(|(previous_end, next_start)| previous_end != next_start);
+            .is_some_and(|(previous_end, next_start)| previous_end != next_start)
+            || current_segment
+                .as_ref()
+                .is_some_and(|segment| segment.packet_time_unusable != packet_time_unusable);
         if starts_new_segment {
             let mut completed_segment = current_segment.take().expect("current segment exists");
             if !current_segment_has_complete_indices {
@@ -598,12 +642,8 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
         let segment = current_segment.get_or_insert_with(|| DecodedAudioPayload {
             channels: Vec::new(),
             sample_rate_hz: frame.sample_rate_hz,
-            start_time_ns: Some(
-                frame
-                    .start_time_ns
-                    .or(frame.utc_start_ns)
-                    .unwrap_or_default() as i128,
-            ),
+            start_time_ns: packet_time_ns.map(i128::from),
+            packet_time_unusable,
             start_sample_index: frame_start_sample_index,
             end_sample_index: frame_end_sample_index,
             temperature_c: None,
@@ -615,12 +655,14 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
         });
         segment.frame_timing.push(PacketFrameTiming {
             sample_offset: segment.channels.first().map_or(0, Vec::len),
-            packet_timestamp_ns: frame
-                .start_time_ns
-                .or(frame.utc_start_ns)
+            packet_timestamp_ns: packet_time_ns
                 .filter(|timestamp_ns| *timestamp_ns > 0)
                 .map(i128::from),
-            time_quality: frame.time_quality.unwrap_or(NodeTimeQuality::Unknown),
+            time_quality: if packet_time_unusable {
+                NodeTimeQuality::FreeRunning
+            } else {
+                frame.time_quality.unwrap_or(NodeTimeQuality::Unknown)
+            },
             reported_holdover_error_ns: None,
             boot_session: None,
         });

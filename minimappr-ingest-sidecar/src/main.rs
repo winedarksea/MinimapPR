@@ -55,6 +55,7 @@ mod sequence_gap_tracker;
 mod storage_class;
 mod store_forward_sample_count;
 mod tdoa_solver_oracle;
+mod unusable_packet_time;
 mod wildlife_tracking_oracle;
 
 use std::collections::HashMap;
