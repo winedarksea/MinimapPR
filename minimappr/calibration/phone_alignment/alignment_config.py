@@ -168,6 +168,8 @@ class ClockSolveConfig:
     # Contradiction test on the path biases, and leave-one-path-out repair.
     contradiction_probability: float = 1e-3
     repaired_probability: float = 0.05
+    # Accepted, but a mistake too small to be sure of is likely: nothing counts as checked.
+    doubtful_probability: float = 0.05
     repair_cost_advantage: float = 9.0
     # Sweeps of one path further than this from its trend are mistimed.
     sweep_outlier_mad_factor: float = 6.0

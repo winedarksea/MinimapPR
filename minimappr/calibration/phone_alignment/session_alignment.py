@@ -177,9 +177,14 @@ def _solution_warnings(solution: SessionSolution, identification: SweepIdentific
         f"path {emitter_id} -> {receiver_id} dropped: it contradicts all the others (blocked direct sound?)"
         for emitter_id, receiver_id in solution.dropped_paths
     ]
+    if solution.is_doubtful:
+        warnings.append(
+            f"the arrivals agree poorly (probability {solution.contradiction_probability:.3f}): a blocked direct sound or a "
+            "position a few decimetres off is likely; the stated errors allow for one. Check the tape and the lines of sight"
+        )
     for phone_id, phone in solution.phones.items():
         undetected = phone.undetected_clock_error
-        if undetected is not None:
+        if undetected is not None and not solution.is_doubtful:  # said once above
             warnings.append(
                 f"{phone_id}: clock NOT CHECKED: {' or '.join(undetected.causes)} would shift it and nothing here would show it; "
                 f"{undetected.std_s * 1e6:.0f} us are included in its stated error for that (the fit alone says "

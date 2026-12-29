@@ -146,15 +146,23 @@ def _sweep_events(
     """Every timed sweep as ground truth, at the emitting phone.
 
     A taped position is used as taped: the solved one leans on the very arrivals
-    a replay will be scored on.
+    a replay will be scored on. Where the sweeps disagree with the tape, its
+    stated accuracy grows by the difference. Phones outside the bundle leave no
+    truth either: their clock is not known.
     """
     events = []
     for (phone_id, emission_index), play_s in sorted(alignment.solution.play_time_s.items()):
+        if phone_id not in merged:
+            continue
         phone = alignment.phones[phone_id]
         solution = alignment.solution.phones[phone_id]
         taped = phone.placement.source == "taped"
         position = phone.placement.position_m if taped else solution.position_m
-        position_std = float(phone.placement.std_m[0]) if taped else solution.position_std_m
+        position_std = (
+            max(float(phone.placement.std_m[0]), float(np.max(np.abs(solution.position_m - position))))
+            if taped
+            else solution.position_std_any_axis_m
+        )
         speaker = alignment.priors.phones[phone_id]
         start_ns = alignment.reference_time_ns + round(play_s * NANOSECONDS_PER_SECOND)
         end_ns = start_ns + round(phone.run.sweep.duration_s * NANOSECONDS_PER_SECOND)
@@ -177,7 +185,7 @@ def _sweep_events(
             "notes": "phone sweep timed through the phone's own recording; position "
             + ("taped" if taped else "solved from the sweeps, not measured"),
         }
-        if phones_as_reference and phone_id in merged:
+        if phones_as_reference:
             event["source_node_id"] = phone_id
         events.append(event)
     return events

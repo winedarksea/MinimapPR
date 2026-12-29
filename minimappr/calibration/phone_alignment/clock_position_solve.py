@@ -18,7 +18,11 @@ from minimappr.calibration.phone_alignment.clock_position_model import (
     NodePrior,
     PhonePrior,
 )
-from minimappr.calibration.phone_alignment.undetected_clock_error import UndetectedClockError, undetected_clock_errors
+from minimappr.calibration.phone_alignment.undetected_clock_error import (
+    UndetectedClockError,
+    position_shift_by_mistake_m,
+    undetected_clock_errors,
+)
 
 # Wide enough to free a path bias completely (30 km of path is never a reflection).
 _UNCONSTRAINED_PATH_BIAS_STD_S = 100.0
@@ -110,6 +114,11 @@ class PhoneSolution:
         """Largest horizontal 1-sigma: one number must not hide a bad direction."""
         return float(np.sqrt(np.linalg.eigvalsh(self.position_covariance_m2[:2, :2])[-1]))
 
+    @property
+    def position_std_any_axis_m(self) -> float:
+        """Largest 1-sigma with the height, which sweeps between phones at one level hardly measure."""
+        return float(np.sqrt(np.diag(self.position_covariance_m2).max()))
+
 
 @dataclass(frozen=True, slots=True)
 class SessionSolution:
@@ -122,6 +131,7 @@ class SessionSolution:
     dropped_paths: tuple[tuple[str, str], ...]
     arrivals_used: tuple[SweepArrival, ...]
     contradiction_probability: float | None  # None: nothing to check against
+    is_doubtful: bool  # accepted, but the arrivals agree only poorly
     noise_scale: float
 
 
@@ -294,6 +304,7 @@ def _phone_solution(
     prior: PhonePrior,
     sample_rate_hz: int,
     undetected: Mapping[tuple[str, int], UndetectedClockError],
+    position_shift_m: float,
     config: ClockSolveConfig,
 ) -> PhoneSolution:
     rate = model.block("rate", phone_id)
@@ -325,6 +336,7 @@ def _phone_solution(
     for other in others:
         shift = other.values[position] - best.values[position]
         position_covariance += np.outer(shift, shift)
+    position_covariance[:2, :2] += position_shift_m**2 * np.eye(2)
     posterior_std = np.sqrt(np.diag(position_covariance))
     prior_only = tuple(
         axis for axis, after, before in zip("xyz", posterior_std, prior.std_m) if after > config.prior_only_std_fraction * before
@@ -339,6 +351,8 @@ def _phone_solution(
         )
     if not position_is_determined:
         undetermined.append(f"position: 1-sigma {posterior_std[:2].max():.1f} m; tape it, or use more receivers")
+    if posterior_std[2] > config.maximum_determined_position_std_m:
+        undetermined.append(f"height: 1-sigma {posterior_std[2]:.1f} m; tape it")
     return PhoneSolution(
         node_id=phone_id,
         clock=clock,
@@ -376,10 +390,20 @@ def solve_session(
         usable = [replace(item, std_s=item.std_s * noise_scale) for item in usable]
         model = _build(usable, priors, config)
         best, others = _best_solutions(model, priors, config)
-    undetected = undetected_clock_errors(model, best.values, config)
+    is_doubtful = probability is not None and probability < config.doubtful_probability
+    undetected = undetected_clock_errors(model, best.values, config, arrivals_hint_at_mistake=is_doubtful)
+    position_shift_m = position_shift_by_mistake_m(model, best.values, config) if is_doubtful else {}
     phones = {
         phone_id: _phone_solution(
-            phone_id, model, best, others, priors.phones[phone_id], sample_rate_hz_by_phone[phone_id], undetected, config
+            phone_id,
+            model,
+            best,
+            others,
+            priors.phones[phone_id],
+            sample_rate_hz_by_phone[phone_id],
+            undetected,
+            position_shift_m.get(phone_id, 0.0),
+            config,
         )
         for phone_id in model.phone_ids
         if model.clock_segments(phone_id)
@@ -411,5 +435,6 @@ def solve_session(
         dropped_paths=dropped_paths,
         arrivals_used=tuple(usable),
         contradiction_probability=probability,
+        is_doubtful=is_doubtful,
         noise_scale=noise_scale,
     )
