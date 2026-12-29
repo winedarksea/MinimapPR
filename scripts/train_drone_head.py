@@ -60,11 +60,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from minimappr.classifiers.onnxruntime_loading import import_onnxruntime
-from minimappr.classifiers.yamnet import (
-    YAMNET_MAX_INPUT_GAIN,
-    YAMNET_PREPROCESS_VERSION,
-    YAMNET_TARGET_RMS,
-)
+from minimappr.classifiers.yamnet import YAMNET_PREPROCESS_VERSION
 from minimappr.audio_processing.profiles import (
     load_audio_processing_configuration,
     profile_fingerprint,
@@ -76,6 +72,7 @@ from minimappr.training.embedding_cache import (
     YamnetEmbedder,
     file_content_hash,
 )
+from minimappr.training.preprocessing_metadata import preprocessing_metadata
 from minimappr.training.site_mixes import DEFAULT_SITE_MIX_SNR_RANGE_DB, embed_site_mixes
 from minimappr.training.wav_dataset import (
     WavExample,
@@ -1086,13 +1083,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         "input_shape": [1, EMBEDDING_DIM],
         "embedding_model": "yamnet",
         "opset": OPSET,
-        "preprocessing": {
-            "version": YAMNET_PREPROCESS_VERSION,
-            "profile": "yamnet",
-            "fingerprint": yamnet_profile_fingerprint,
-            "target_rms": YAMNET_TARGET_RMS,
-            "max_input_gain": YAMNET_MAX_INPUT_GAIN,
-        },
+        "preprocessing": preprocessing_metadata(yamnet_profile),
         "thresholds": thresholds,
         "aggregation": {
             "type": "frame_fraction",

@@ -58,7 +58,7 @@ object FieldModelCatalog {
     private val DRONE_HEAD_MODEL_SIZE_BYTES: Long? = 138_937L
     private val DRONE_HEAD_MODEL_SHA256_HEX: String? = "e68e90041acb66eb3cc1c918799f800f402acef32c6b72c2c1456d04a0e24ba4"
     private val DRONE_HEAD_METADATA_SIZE_BYTES: Long? = 2_233L
-    private val DRONE_HEAD_METADATA_SHA256_HEX: String? = "fc766ff2a22398489f8febc0d9beec1918e1982c72bf79566367b6ac973321e8"
+    private val DRONE_HEAD_METADATA_SHA256_HEX: String? = "ee86fefad618a1541de593f5030fd43cfdee8542f8bc6e22d659d6303d4f97bd"
 
     private fun zenodoBirdnetFileUrl(percentEncodedFileName: String): String =
         ZENODO_BIRDNET_V3_FILE_URL_PREFIX + percentEncodedFileName + ZENODO_FILE_URL_SUFFIX

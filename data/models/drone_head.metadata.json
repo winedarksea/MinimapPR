@@ -13,11 +13,11 @@
   "embedding_model": "yamnet",
   "opset": 13,
   "preprocessing": {
-    "version": "yamnet-prep-v2",
+    "version": "yamnet-prep-v1",
     "profile": "yamnet",
     "fingerprint": "1a9b0fade7b0a19b",
     "target_rms": 0.1,
-    "max_input_gain": 64.0
+    "max_input_gain": 32.0
   },
   "thresholds": {
     "drone": {
