@@ -115,9 +115,13 @@ def test_a_clean_session_files_everything_in_one_folder(config, server, adb_stat
         assert {path.name for path in (folder / name).iterdir()} == {"capture.wav", "session.json", "events.jsonl"}
     alignment = json.loads((folder / "alignment_session.json").read_text())
     assert alignment["bundle"] == "calibration_bundle.zip"
-    assert alignment["phones"][0] == {
+    alpha, bravo, _charlie = alignment["phones"]
+    clock_error_s = alpha.pop("phone_minus_true_clock_s")
+    assert clock_error_s == pytest.approx(0.0, abs=0.2) and alpha.pop("clock_seed_std_s") == 0.5
+    assert alpha == {
         "node_id": "alpha", "run_directory": "alpha", "taped_position_m": [1.0, 2.0, 0.5], "position_std_m": 0.05,
     }
+    assert bravo["phone_minus_true_clock_s"] == pytest.approx(3600.0, abs=0.2)
     # The capture ends after the last sweep has arrived, and before the server would stop it itself.
     last_heard_s = manifest["schedule"]["anchor_laptop_s"] + manifest["schedule"]["end_after_anchor_s"]
     stopped_s = manifest["server"]["capture_stop_laptop_s"]

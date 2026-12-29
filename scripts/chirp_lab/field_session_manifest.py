@@ -11,6 +11,8 @@ MANIFEST_NAME = "session_manifest.json"
 ALIGNMENT_SESSION_NAME = "alignment_session.json"
 BUNDLE_NAME = "calibration_bundle.zip"
 # Names the alignment tool's session file accepts (calibration/phone_alignment/session_description.py).
+# How far the laptop's own clock may be from true time (1-sigma); the alignment tool searches on if it is worse.
+LAPTOP_CLOCK_STD_S = 0.5
 PHONE_PRIOR_KEYS = ("taped_position_m", "position_std_m", "self_path_m", "self_path_std_m", "speaker_offset_world_m")
 
 
@@ -46,6 +48,7 @@ class SessionRecord:
     def write_alignment_session(self) -> None:
         phones = [
             {"node_id": entry["device"], "run_directory": entry["run_directory"],
+             "phone_minus_true_clock_s": entry["phone_minus_laptop_clock_s"], "clock_seed_std_s": LAPTOP_CLOCK_STD_S,
              **{key: entry[key] for key in PHONE_PRIOR_KEYS if entry.get(key) is not None}}
             for entry in self.payload["phones"]
             if entry["pulled"]
