@@ -65,7 +65,9 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 ### Nodes and server
 
 - [ ] **Live tetra re-score** — the intra-array GCC fix is merged. Re-run the live pink-noise bearings, ideally outdoors; the earlier `live_r7` score is unreliable. Notes: `data/live_test/2026-12-07_tetra_phones/findings.md`.
-- [ ] **Tetra 6b9b apex mic (ch2) is 11–21 dB low**, worst below 600 Hz, even after cleaning the port. Inspect the board.
+- [ ] **Tetra 6b9b needs the current firmware** — it still reports the old mic order (`ee5700367` corrected it), so its bearings are wrong. Flash it over USB.
+- [ ] **Tetra 6b9b apex mic (ch2) is 11–21 dB low**, worst below 600 Hz, even after cleaning the port. Channel 2 is the raised mic in the old and the new order. Inspect the board.
+- [ ] **Heading of d100** — flashed with the current firmware on 2026-12-29, mic order correct. Its yaw is not checked: play a sweep from a measured spot (`docs/phone_tetra_session_recipe.md`).
 - [ ] **Tetra Wi-Fi frame loss** — 15–30 % in one live round, none in quiet captures or over USB. Same residual as the Pico CYW43 capacity bench.
 - [ ] **Hardware bench** (checklist in `docs/use_case_gate_results.md`) — wire modes 1/2, a 30-minute co-located timeline with a heat ramp and PPS unplug, GPS at 9600 baud, an unplaced node, a heading clap. Then pick the wire-mode build default (0 today).
 - [ ] **PPS check** — compare PPS timestamps against a common recorded reference, and confirm uncertainty widens on GPS lock loss.
@@ -76,7 +78,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 - [ ] **Bluefin A4 trial-flags window** — needs streaming nodes (`docs/field_mode_progress/bluefin_live_trial.md`).
 - [ ] **Replay a surveyed session** — a speaker session with a rotated array, a position override and a node reboot. Compare deployed and replayed geometry, pairs, range status and truth uncertainty.
 - [ ] **Data to collect** — distant gunshots (YAMNet labelling is untested on real ones), more coyote, and at least two field recordings per bird species for the "find similar" evaluation. Outdoor bird recordings would also settle intra-array PHAT-β 0.5 vs 0.7. Record them at measured directions: in simulation 0.5 with a 200 Hz floor cuts the median bearing error by 14 % but makes gunshots about 30 % worse, so 0.7 and 50 Hz stay (`docs/point_network_bakeoff.md`, "Band floor and PHAT weighting").
-- [ ] **Outage firmware on hardware** — keeping a batch through short Wi-Fi outages passes host tests only. Flash the test node, compare old and new, then the live node over USB.
+- [ ] **Outage firmware on hardware** — d100 runs it since 2026-12-29 (its previous image already had it). Measure a real Wi-Fi outage, then flash 6b9b.
 - [ ] **Cause of the Wi-Fi-like bursts** — compare the server's outage records (`audio_outages`) with the access point's logs.
 
 ### Quiet-machine runs
@@ -90,6 +92,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 
 - [ ] **Three-phone bench qualification** — needs the A03s and 3a attached. Steps: `docs/field_mode_progress/app_usable_bench.md`.
 - [ ] **Outdoor trial with three or four phones** — also check the live anchor and orientation. So far this is tested only with synthetic calls and a classifier that knows the truth.
+- [ ] **Phones and tetras outdoors** — follow `docs/phone_tetra_session_recipe.md`. The multi-phone chain is tested with simulated audio only; one Pixel 7a recorded and aligned on the bench.
 - [ ] **Sync-spike matrix** — A2–A5 and A7–A9 not run, A1 partial; needs tape-measured placements (`docs/field_mode_progress/phase1_sync_spike.md`). Then fill the per-model tables in `minimappr-core/src/mesh/config/island_sync.rs` and commit one trimmed fixture under 1 MB.
 - [ ] **On-device checks on the 7a** — build the Android-only code from the December review round and time the solve worker, rescores and 1.5 s window hop. Do a 15-minute screen-locked run and the Android 17 hardening check.
 - [ ] **A03s chirps are never detected by the other phones** in the three-phone mesh. Suspect its power-saving audio path (best clock-probe RTT 904 ms).
@@ -127,7 +130,9 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Near/far candidate choice is a knife edge** — for a compact array beyond about 20 apertures, a 0.1 % sound-speed error swaps a 0.7 m fix for one kilometres away and 12° off. Add a bearing-agreement check in `srp_phat::select_candidate`, or the covariance term below.
 - [ ] **Sound-speed covariance term** — not built. A speed error is one fully correlated error, σ²·g·gᵀ. Needs two Settings keys (reported air, default air), the term in the Python Cartesian and planar solvers and the Rust twins, a parity fixture, and an E8/E5 comparison.
 - [ ] **NTP-site covariance shortfall** — stated regions are too small radially and tangentially (scales of 2.1 and 4.6 needed on E8), and 9 of 157 fixes are gross errors.
-- [ ] **Clock term missing from Python-ingest solves** — `localization.py`, `onset_cluster_refinement.py` and `advanced_localization.py` call `solve_cartesian_tdoa` without `clock_offset_uncertainty`.
+- [ ] **Clock term still missing** from `localize_2d`, the Python multi-node position fit for overlapping onsets, and all Rust onset clustering, so the two engines state different onset regions when clocks matter.
+- [ ] **`pair_timing_uncertainty.py` treats a missing clock as perfect** for a caller that passes none. No live caller does.
+- [ ] **Absolute `1e-12` cutoff in `_covariance_from_svd`** — make it relative to the largest singular value.
 - [ ] **Node-position term missing from the planar cone covariance.**
 - [ ] **Absolute `1e-9` covariance regulariser** in `srp_phat.rs` still dominates near-field normal matrices.
 - [ ] **Clock trust gaps** — Python has no boot-session penalty and keeps absolute pair weights in mixed array networks. A free-running node past its trust limit still leaves the Rust SRP solve. The Python/Rust default uncertainty for a missing clock class differs (50 ms vs 5 ms).
@@ -148,8 +153,11 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Rust has no 2D tier** after a tetra channel drops out.
 - [ ] **Static position as a GPS prior** — an operator position replaces GPS outright. Make it a prior with configurable strength.
 - [ ] **Event span for free-running clocks** — the margin is sized for NTP-class pairs; revisit.
-- [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — replay ignores `position_std_m`, position source and orientation; the capture API stores static truth events only and scoring ignores truth accuracy; no per-frame boot session or holdover; an unmeasured mount looks recorded; no `cluster_id`; full-app replay ignores operator overrides; sessions are capped at 120 s.
-- [ ] **Replay clock override is per `IngestProcessor`**, so live frames during a replay share it. The replay scripts also raise `UnreportedBundleClockError` on real bundles with no clock class.
+- [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — species lists are not stored by the API; raw recordings lack boot, holdover and loss counts; the validator reports a reboot as a clock step; a full-app replay cannot send `cluster_id`.
+- [ ] **Uncertainty coverage gate for replays** — `coverage_samples_from_replay` exists, but no gate calls it.
+- [ ] **Short sounds misplaced on direct Python ingest** — 50 ms sweeps from two of three phones land 4–900 m off on a simulated five-node site, before and after the 2026-12 capture work. The sidecar places the same audio within 0.5 m. Suspect the solve window around a short event.
+- [ ] **Phone alignment, faint sweeps** — at −10 dB SNR arrivals are about 0.3 ms late against 0.03 ms stated. Try the phone's own recording of its sweep as the template.
+- [ ] **Phone alignment, phones placed by GNSS** — 2 of 48 good simulated sessions are refused.
 - [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.
 - [ ] **Rounding decides the shape of some bearing regions** — with rank-deficient pairs, the "bearing condition < 1e8" check flips between a cone and a capped axis, so two builds of the same code can publish very different regions.
 
@@ -165,10 +173,9 @@ Contract: `docs/localization_solve_contract.md`.
 
 - [ ] **Coyotes the drone head misses** — a clip with a strong BirdNET coyote score but no `coyote` label from the drone head is stored as a candidate, but neither labelled nor alerted. Decide from the stored candidates whether the score alone should label.
 - [ ] **Alarm sounds that are not detected** — 520 Hz sounders, and carbon monoxide alarms after four minutes, when the pause may grow to 60 s. The detector was tuned on simulated alarms: test it on recordings of real, distant ones.
-- [ ] **Smoke-alarm alert can be masked** — rules check only the composite winner's label, so a higher-confidence BirdNET label in the same window hides `t3t4_alarm` and `temporal_alarm_alert` never fires. Let the rule engine see per-member labels. Low probability, but safety-relevant.
 - [ ] **A second animal first heard during a rule's cooldown never alerts** — the cooldown uses up that rule for it.
-- [ ] **Alerts at shutdown** — alert outputs stop before the last held detections are released, so those alerts are lost.
-- [ ] **Retrain the drone head at 64× YAMNet gain** — the shipped head is `yamnet-prep-v1` (32×) and the code is v2, so a fresh install that enables it fails with `PreprocessingProfileMismatchError`. Retrain with `scripts/train_drone_head.py`, ship the new metadata (server and field app), and only then update `data/audio_processing.json` on 192.168.1.250.
+- [ ] **Alerts at shutdown with the MQTT broker disconnected** are lost (logged).
+- [ ] **Beamformed classification fails when nodes' windows differ in length** — `_ending_at_offsets` in `audio_buffer.py` raises and the call falls back to omni. 52 times in mini250's log on 2026-12-29.
 - [ ] **Pink noise labelled as owls and herons** — steady pink noise gave 2 false birds in 4 h on a single-mic node and 2 on a 2-mic node. The texture gate marks them but does not hide them. Check it on real clips (`scripts/validate_texture_gate.py --dir data/snippets`) before letting it hide results. It also misses bursts inside a longer window, which needs a loud-frame flatness measure (`tests/test_texture_gate_pink_noise_bird.py`).
 - [ ] **High-band reference-mic flag is not reported as restart-required** — the omni scanner reads `classifier_render_high_band_reference_mic_enabled` once at start, and the scan in `config_patch_restart_keys.py` misses it.
 - [ ] **Reference-mic crossover is hard-coded** (400 Hz / 0.15 width) on both sides, not the existing crossover Settings.
@@ -202,7 +209,9 @@ Acceptance numbers: `docs/recording_objects_acceptance_report.md`.
 - [ ] **End-to-end MVDR null is about 20 dB** against 30 dB in its unit gate. Needs a target-silent covariance.
 - [ ] **Export size** — 30 minutes gives 9.65 GB of exports from 0.71 GB raw. Crop stems to activity, or compress.
 - [ ] **Raw-root ownership** — make the claim race-safe, and sweep leftovers from sessions recorded with write-through off.
-- [ ] **Longer calibration captures** — they are clamped to `calibration_max_duration_s` (120 s) and excluded from write-through.
+- [ ] **Calibration captures over 5 minutes** — they are held in memory and excluded from write-through. The limit is `calibration_max_duration_s` (120 s; 300 s is fine).
+- [ ] **Calibration capture, rare losses** — if a later boot's packets are placed first, a late upload from the earlier boot is dropped (counted). A receipt-timed upload that lags more than the capture limit resets the timeline.
+- [ ] **Python ingest tells duplicates apart by `boot_count`**, which restarts after a power cut. Use `boot_id`.
 - [ ] **One definition of activity gain** — the trajectory `activity_gain` and the extractor's gate are computed separately.
 - [ ] **`MultiSensorBuffer.pin` uses wall-clock time**, so it protects only audio whose packet time is near now.
 - [ ] **Gap crossfade in `MultiSensorBuffer.extract_range`** — it still hard-cuts; the capture path is fixed.
@@ -251,8 +260,7 @@ What the app does now: [field-app/README.md](field-app/README.md). Build-out his
 
 ### Server and storage
 
-- [ ] **Clearing a node audio override** leaves the live sidecar with no processing chain instead of the default one: an empty config is stored and used (`dsp_manifest_buffering.rs`).
-- [ ] **Cleanup gaps** — `data/captures` is not covered by `cleanup full`, and a camera's live-view JPEG stays behind when its node is deleted.
+- [ ] **Live audio override in the sidecar** ignores `lp_hz` and applies `hp_hz` as a second-order filter, unlike the Python path.
 - [ ] **The API process has no audio buffer**, so speech and recording need the combined role. Document it or relay.
 - [ ] **Large files** — `fusion_node.py` is about 4,200 lines and `dsp_worker.rs` about 860, against the 500-line guideline.
 - [ ] **Write batches that read first** — `begin_batch` should use `BEGIN IMMEDIATE` everywhere; a stale snapshot can lose a detection (rare).
@@ -270,7 +278,6 @@ What the app does now: [field-app/README.md](field-app/README.md). Build-out his
 
 ### `minimappr-core` and packaging
 
-- [ ] **Hard-coded Mac paths in the gates** — the default models folder is `/Users/colincatlin/...` in three `minimappr/sim` modules, `scripts/classifier_render_f32le_gate.py` and two test helpers. Elsewhere the ladder stops unless `MINIMAPPR_USE_CASE_GATE_MODELS_DIR` is set. Default to `data/models` in the repo.
 - [ ] **Infinite mic position hangs SRP** — `axis_points` in `srp_phat.rs` never ends and allocates without limit when a position is ±inf. Reject non-finite positions up front.
 - [ ] **`AlignedWindowKey` misses inputs** (`mesh/onset_clip_set_localizer.rs`) — clip samples, clock mapping and minimum coverage are not in the key. Safe only while a call is never re-localized with new clips.
 - [ ] **FFT plan caching** — `WolaProcessor::with_plan_cache` has no production user, and clones sharing a cache serialize on a cold length.

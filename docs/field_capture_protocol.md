@@ -33,13 +33,17 @@ per-frame timing table and a manifest entry. Ground truth is entered separately
 |---|---|
 | `manifest.json` `site` | origin and `coordinate_mode` (section 3) |
 | `manifest.json` `nodes[]` | `node_type`, `position_m` / `position_geo`, `position_source`, `position_std_m`, `sensor_offsets_m`, `orientation` and/or `body_to_world_quaternion_wxyz`, `sample_rate_hz`, optional `cluster_id` and `mount_height` (section 4) |
-| `frame_timing/{node_id}.json` | one entry per firmware frame: packet timestamp, `time_quality`, sequence (section 5) |
+| `frame_timing/{node_id}.json` | one entry per firmware frame: packet timestamp, `time_quality`, sequence, boot, holdover and its predicted error (section 5) |
 | `audio/{node_id}.wav` | PCM16, channel *i* = `channel_sensor_ids[i]` |
 | `ground_truth.json` | events with positions, times, labels; optional `geometry.position_std_m` (section 7) |
 
 Each session is capped at `calibration_max_duration_s` (Settings, default
-120 s). Record one session per range-ladder rung or source type, or raise the
-cap for the day.
+120 s). Keep it, and record one session per range-ladder rung or source type.
+Raise it to 300 s (`MINIMAPPR_CALIBRATION_MAX_DURATION_S`, needs a restart) for a
+drone flight or a faint far rung that needs more events.
+
+To record phones together with the nodes, follow
+[phone_tetra_session_recipe.md](phone_tetra_session_recipe.md).
 
 ## 2. Before you go
 
@@ -94,7 +98,7 @@ the live solve used, with the same precedence as the sidecar
 |---|---|---|---|
 | `operator_override` | hand-measured (tape, laser, total station) or RTK, entered via `PATCH /api/v1/nodes/{id}` | the accuracy you **enter** (defaults to 0.1 m if you leave it out; don't) | trusted: used as given; where it mixes with GPS or chirp-surveyed nodes, the stated accuracy widens the error |
 | `stationary_estimate` | the server's settled filtered estimate of a fixed node's GPS | the estimate's horizontal std | trusted; needs several minutes of GPS before the capture |
-| `reported_gps` | raw packet GPS | none (packets carry no accuracy) | usable cross-node; float32 packet GPS alone is quantised to 0.4-0.6 m |
+| `reported_gps` | raw packet GPS | from the reported fix (HDOP or accuracy) when the node sends one, else none | usable cross-node; float32 packet GPS alone is quantised to 0.4-0.6 m |
 | `fallback_static` | firmware built-in position | none | **untrusted**: the node solves alone and forms no cross-node baseline |
 
 Owner decision: **hand-measured positions are trusted.** A lone hand-measured
@@ -126,8 +130,9 @@ How to hand-measure:
 
 An array node's bearing depends on how it is mounted, so every node with two or
 more distinct microphone offsets (tetra, planar) needs an orientation. Record
-it **even when it is identity**: a missing orientation and a level, east-facing
-mount look the same otherwise (`node_orientation_missing` is an error).
+it **even when it is identity**, as an override: an array still on the default
+orientation was never measured, and the validator reports it (`node_orientation_missing`,
+an error).
 
 Convention (the shared rule in `minimappr/core/sensor_world_position.py`,
 identical on the Rust side): sensor world position = node position +
@@ -179,7 +184,7 @@ carries the node's `time_quality`:
 | `gps_holdover` | 100 µs (or the reported holdover error, if larger) | acceptable briefly |
 | `ntp_disciplined` | 2 ms (≈0.7 m of path) | bearing and long-baseline only |
 | `free_running` | 50 ms | effectively no cross-node timing |
-| unreported | `localization_clock_unknown_uncertainty_seconds` (5 ms) | protocol error: replay cannot reproduce it |
+| unreported | `localization_clock_unknown_uncertainty_seconds` (5 ms) | protocol error: replay refuses it until you state the class (`runtime.unreported_time_quality` in `expectations.json`) |
 
 Owner decision: **weak clocks are never excluded by class**; they lower the
 pair's weight and widen the stated uncertainty. What *does* drop a node's
@@ -274,8 +279,8 @@ timestamps (UTC nanoseconds).
 
 - Static events: `position_geo` (lat, lon, alt) or `position_m` in the site
   frame, at the speaker cone's height.
-- State the truth accuracy as `geometry.position_std_m`. Scoring does not read
-  it yet, but the validator flags truth too coarse for its range
+- State the truth accuracy (`position_std_m`, 1-sigma per axis). Scoring adds it
+  to its error limits and to coverage, and the validator flags truth too coarse for its range
   (`ground_truth_accuracy_coarse_for_range`: std above 10 % of the range). A
   phone GPS fix (3-5 m) cannot grade a range-resolved fix at the 1 m or 10 m
   rung; tape the speaker position there.
@@ -287,18 +292,24 @@ timestamps (UTC nanoseconds).
   misplaces a 10 m/s drone by metres.
 - The waypoints must span the event (`ground_truth_trajectory_incomplete`);
   outside the logged path truth is clamped to the end points.
-- Convert the log's time base to UTC ns and its positions to `position_geo`
-  waypoints: `{"type": "trajectory", "waypoints": [{"t_ns": ..., "position_geo": {...}}, ...], "position_std_m": 3.0}`.
+- Convert the log's time base to UTC ns and enter the path as waypoints
+  (section 7.6).
 - Fly a fly-by, a hover and a crossing path, as in the E6 scenes.
 
 ### 7.6 Entering ground truth
 
-Static events go through `POST /api/v1/calibration/{session_id}/ground-truth`
-(`label`, `label_category`, `lat`, `lon`, `alt_m` or `source_node_id`,
-`start_ns`, `end_ns`, `notes`). Trajectories, species lists and
-`geometry.position_std_m` are not stored by that API yet: add them to
-`ground_truth.json` in the exported bundle and re-zip, then validate the edited
-bundle with the CLI.
+Use `POST /api/v1/calibration/{session_id}/ground-truth`. Every event has `label`,
+`label_category`, `start_ns`, `end_ns` and optional `notes` and `position_std_m`.
+Say where it was in one of three ways:
+
+- fixed: `lat`, `lon`, `alt_m`;
+- at a node: `source_node_id`;
+- moving: `"waypoints": [{"t_ns": ..., "lat": ..., "lon": ..., "alt_m": ...}, ...]`,
+  at least two, in time order.
+
+`PATCH` changes a stored event; `null` clears a value. Species lists are not stored
+by the API: add them to `ground_truth.json` in the exported bundle, re-zip, and
+validate the edited bundle with the CLI.
 
 ## 8. Session procedure
 
@@ -353,6 +364,8 @@ Findings have a stable code and fixed severity
 | `node_position_untrusted` | warning | `fallback_static`: survey the node or it solves alone |
 | `node_position_std_missing` | warning | GPS position without accuracy; coverage treats it as exact |
 | `node_window_coverage_partial` | warning | node joined late or dropped out |
+| `node_audio_lost` | warning | the server had audio it could not keep or place (clock reset, reboot, unusable time); the finding gives the amounts |
+| `node_without_audio` | warning | a selected node has no recording at all; the finding gives the reason |
 | `cluster_sample_rate_mismatch` | warning | cross-rate pairs excluded (section 6) |
 | `time_quality_free_running` | warning | wait for lock; pairs carry 50 ms uncertainty |
 | `timestamp_step_detected` | warning | clock stepped; note why |
@@ -398,19 +411,11 @@ Findings have a stable code and fixed severity
 
 ## 12. Known format gaps
 
-- The ground-truth API stores static events only: trajectories, species lists
-  and `geometry.position_std_m` have to be added to the exported bundle by hand.
-- The bundle has no per-frame boot session or holdover predicted error (the
-  sidecar sees both), so a reboot looks like a step and holdover is judged by
-  class only.
-- The sidecar replay (`minimappr/sim/replay_frames.py`, `replay_sidecar.py`)
-  sends each node's manifest position as a trusted GPS fix and pushes no site
-  geometry, so it applies neither `position_std_m` / `position_source` nor the
-  orientation the way the live geometry push does. The in-process replay
-  (`replay.py`) applies the orientation but not the accuracy.
-- Scoring does not yet read truth accuracy (`geometry.position_std_m`).
-- A node that registers itself stores the default orientation (all zeros), so
-  a mount nobody measured still looks recorded and `node_orientation_missing`
-  only fires for a bundle written without one. Until the node row records
-  whether an orientation was entered, enter every array's orientation as an
-  override, identity included.
+- The ground-truth API does not store species lists; add them to the exported
+  bundle by hand.
+- Raw recordings (not calibration captures) lack the per-frame boot and holdover
+  fields and the audio-loss counts.
+- The validator reports a reboot as a timestamp step, although the timing table now
+  tells the two apart.
+- A full-app replay cannot send a node's `cluster_id`, and uses reported GPS accuracy
+  only with `reported_position_fix_enabled`.
