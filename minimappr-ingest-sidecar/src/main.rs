@@ -23,6 +23,7 @@ mod dsp_detection_funnel_counters;
 mod dsp_events;
 mod dsp_geometry_config;
 mod dsp_geometry_config_api;
+mod dsp_node_audio_override;
 mod dsp_render_output;
 mod dsp_sensor_polarity_monitor;
 mod dsp_worker;
@@ -79,6 +80,7 @@ use clap::Parser;
 use derived_cache::DerivedCache;
 use diagnostics::IngestDiagnostics;
 use dsp_events::{DspEventPublisher, ReplayableDspEvent};
+use dsp_node_audio_override::{requested_node_audio_override, store_node_audio_override};
 use dsp_worker::{
     DspWorker, DspWorkerConfig, DspWorkerState, NodeAudioConfig, NodeAudioState, PreprocessStage,
     SharedDspState,
@@ -1877,8 +1879,9 @@ async fn diagnostics_summary(State(state): State<AppState>) -> Response {
 #[derive(Debug, Deserialize)]
 struct DspNodeConfigRequest {
     node_id: String,
+    /// Kept raw so a request that only clears is distinguishable from an empty chain.
     #[serde(flatten)]
-    config: NodeAudioConfig,
+    config_fields: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Validate the new `stages` chain — reject obviously-malformed entries before
@@ -1939,7 +1942,7 @@ fn validate_preprocess_stages(stages: &[PreprocessStage]) -> Result<(), String> 
     Ok(())
 }
 
-/// POST /api/v1/dsp/config — store per-node gain/highpass overrides applied
+/// POST /api/v1/dsp/config — store or clear per-node gain/highpass overrides applied
 /// to audio during ingest (takes effect on the next frame for that node).
 async fn post_dsp_config(
     State(state): State<AppState>,
@@ -1952,35 +1955,50 @@ async fn post_dsp_config(
         )
             .into_response();
     }
-    if let Some(db) = body.config.gain_db {
-        if !(-60.0..=60.0).contains(&db) {
+    let requested_override = match requested_node_audio_override(body.config_fields) {
+        Ok(requested_override) => requested_override,
+        Err(error) => {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"error": "gain_db must be in [-60, 60]"})),
+                Json(serde_json::json!({"error": error.to_string()})),
             )
                 .into_response();
         }
-    }
-    if let Some(hz) = body.config.hp_hz {
-        if hz < 0.0 {
+    };
+    if let Some(config) = &requested_override {
+        if let Some(db) = config.gain_db {
+            if !(-60.0..=60.0).contains(&db) {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({"error": "gain_db must be in [-60, 60]"})),
+                )
+                    .into_response();
+            }
+        }
+        if let Some(hz) = config.hp_hz {
+            if hz < 0.0 {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(serde_json::json!({"error": "hp_hz must be >= 0"})),
+                )
+                    .into_response();
+            }
+        }
+        if let Err(error) = validate_preprocess_stages(&config.stages) {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(serde_json::json!({"error": "hp_hz must be >= 0"})),
+                Json(serde_json::json!({"error": error})),
             )
                 .into_response();
         }
-    }
-    if let Err(error) = validate_preprocess_stages(&body.config.stages) {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({"error": error})),
-        )
-            .into_response();
     }
     {
         let mut st = state.dsp_state.write().await;
-        st.node_audio_overrides
-            .insert(body.node_id.clone(), body.config.clone());
+        store_node_audio_override(
+            &mut st.node_audio_overrides,
+            &body.node_id,
+            requested_override,
+        );
     }
     Json(serde_json::json!({
         "node_id": body.node_id,

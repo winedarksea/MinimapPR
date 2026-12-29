@@ -182,3 +182,20 @@ async def test_initialize_drops_legacy_effector_artifacts_backup(tmp_path: Path)
     await reopened.initialize()
     assert not await reopened._table_exists("effector_artifacts_backup_v1")
     await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_node_unlinks_the_live_view_picture_an_earlier_release_left(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    storage = await _storage_with_camera(settings, "cam-live")
+    settings.effector_snapshot_dir.mkdir(parents=True, exist_ok=True)
+    own_picture = settings.effector_snapshot_dir / "cam-live-live.jpg"
+    other_picture = settings.effector_snapshot_dir / "cam-other-live.jpg"
+    own_picture.write_bytes(b"jpeg")
+    other_picture.write_bytes(b"jpeg")
+    try:
+        assert await delete_node_with_snapshot_files(storage, "cam-live", settings.effector_snapshot_dir) is True
+    finally:
+        await storage.close()
+    assert not own_picture.exists()
+    assert other_picture.exists()

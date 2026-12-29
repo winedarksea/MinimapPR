@@ -14,7 +14,7 @@ import multiprocessing
 import time
 import weakref
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Awaitable, Callable
 
 from minimappr.api.live import LiveEventHub
 from minimappr.api.spool_consumer import IngestSpoolConfig, IngestSpoolConsumer
@@ -684,6 +684,7 @@ async def _shutdown_combined_runtime_services(
     fusion_node: FusionNode,
     shutdown_timeout_seconds: float,
     storage: Storage,
+    stop_alert_delivery: Callable[[], Awaitable[None]],
 ) -> None:
     try:
         await asyncio.wait_for(federation.stop(), timeout=shutdown_timeout_seconds)
@@ -705,6 +706,13 @@ async def _shutdown_combined_runtime_services(
         await asyncio.wait_for(fusion_node.stop(), timeout=shutdown_timeout_seconds)
     except Exception as exc:
         logger.warning("Fusion node stop failed during shutdown: %s", exc)
+
+    # Only now: stopping the fusion node releases held calls, whose alerts
+    # still need their senders and the storage.
+    try:
+        await stop_alert_delivery()
+    except Exception as exc:  # noqa: BLE001 - storage must still be closed
+        logger.warning("Stopping alert delivery failed during shutdown: %s", exc)
 
     try:
         await asyncio.wait_for(storage.close(), timeout=shutdown_timeout_seconds)

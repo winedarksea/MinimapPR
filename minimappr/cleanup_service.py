@@ -10,6 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from minimappr.api.capture_work_dir import DEFAULT_CAPTURE_WORK_DIR
+from minimappr.capture_dir_retention import remove_expired_capture_entries
 from minimappr.cleanup_file_removal import (
     remove_known_runtime_cache_paths,
     remove_path_async,
@@ -406,6 +408,14 @@ class CleanupService:
             with contextlib.suppress(Exception):
                 await self._storage.close()
         db_path = self._settings.db_path
+        # Before the database goes: its rows say what each capture folder is.
+        captures_summary = await asyncio.to_thread(
+            remove_expired_capture_entries,
+            settings=self._settings,
+            capture_root_dir=DEFAULT_CAPTURE_WORK_DIR,
+            now_ns=time.time_ns(),
+            dry_run=dry_run,
+        )
         # SQLite runs in WAL mode (`PRAGMA journal_mode=WAL`), so the database is
         # three files on disk. Unlinking only the main file leaves `-wal`/`-shm`
         # behind for whatever opens the path next, which is not what "full
@@ -460,6 +470,7 @@ class CleanupService:
             "effector_snapshot_dir": effector_snapshot_summary,
             "evidence_clip_dir": evidence_summary,
             "cache_paths": cache_summaries,
+            "captures_dir": captures_summary,
         }
 
     async def _maintain_sqlite(self, now_ns: int) -> Any:

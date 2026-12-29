@@ -45,5 +45,8 @@ async def _delete_rows_and_files(storage, cutoff_ns: int, snapshot_root: Path) -
 async def delete_node_with_snapshot_files(storage, node_id: str, snapshot_root: Path) -> bool:
     """Delete a node (rows cascade) and unlink its snapshot files; True if it existed."""
     deleted, artifact_paths = await delete_node_returning_artifact_paths(storage, node_id)
+    if deleted:
+        # Earlier releases wrote the live view to this file, which no row names.
+        artifact_paths = [*artifact_paths, str(snapshot_root / f"{node_id}-live.jpg")]
     await unlink_artifact_files_off_loop(artifact_paths, snapshot_root)
     return deleted

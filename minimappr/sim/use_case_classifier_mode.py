@@ -35,7 +35,7 @@ from minimappr.classifiers.availability import backend_available
 from minimappr.sim.replay_app_environment import ConstantBirdClassifier, write_fake_sidecar_classifier_helper
 
 MODELS_DIRECTORY_ENVIRONMENT_VARIABLE = "MINIMAPPR_USE_CASE_GATE_MODELS_DIR"
-DEFAULT_MODELS_DIRECTORY = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/data/models")
+DEFAULT_MODELS_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "models"
 DRONE_HEAD_MODEL_FILE_NAME = "drone_head.onnx"
 BIRDNET_V3_MODEL_RELATIVE_PATH = Path("birdnet_v3/BirdNET+_V3.0_Global_12K_FP16_pruned.onnx")
 BIRDNET_V3_LABELS_RELATIVE_PATH = Path("birdnet_v3/BirdNET+_V3.0_Global_12K_Labels.csv")

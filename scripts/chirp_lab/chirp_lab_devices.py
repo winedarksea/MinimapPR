@@ -8,11 +8,14 @@ Wi-Fi addresses and the app's component names live in ``devices.json``.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from adb_executable import find_adb_executable  # noqa: E402
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIRECTORY.parent.parent
@@ -42,10 +45,14 @@ class LabConfig:
     script_launch_activity: str
     service: str
     debug_receiver: str
-    adb: str
     devices: dict[str, Device]
     roles: dict[str, str]
     session_roles: dict[str, str]
+
+    @property
+    def adb(self) -> str:
+        """Looked up on use, so reading the config needs no adb."""
+        return find_adb_executable()
 
     def device_for_role(self, role: str) -> Device:
         return self.devices[self.roles[role]]
@@ -72,7 +79,6 @@ def load_lab_config(use_wifi: bool = False) -> LabConfig:
         script_launch_activity=raw["script_launch_activity"],
         service=raw["service"],
         debug_receiver=raw["debug_receiver"],
-        adb=os.path.expanduser(os.environ.get("ADB", raw["adb"])),
         devices=devices,
         roles=raw["roles"],
         session_roles=raw["session_roles"],

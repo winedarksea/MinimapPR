@@ -5,7 +5,11 @@
 # devices.json so there is one place to edit.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-adb="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
+adb="${ADB:-$(command -v adb || true)}"
+if [ -z "$adb" ]; then
+  echo "adb not found: put it on PATH or set ADB to its path" >&2
+  exit 1
+fi
 port="$(python3 -c "import json,sys; print(json.load(open('$here/devices.json'))['wifi_adb_port'])")"
 python3 - "$here/devices.json" <<'PY' | while read -r serial ip; do
 import json, sys

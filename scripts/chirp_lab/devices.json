@@ -3,7 +3,6 @@
   "script_launch_activity": "com.minimappr.field.android.debug.ScriptLaunchActivity",
   "service": "com.minimappr.field.android.FieldCaptureForegroundService",
   "debug_receiver": "com.minimappr.field.android.debug.ChirpLabDebugReceiver",
-  "adb": "~/Library/Android/sdk/platform-tools/adb",
   "wifi_adb_port": 5555,
   "devices": {
     "pixel7a": {"serial": "34081JEHN18099", "wifi_ip": "192.168.1.30", "platform_name": "pixel_7a", "chirp_channel": "right"},

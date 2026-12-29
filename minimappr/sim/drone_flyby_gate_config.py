@@ -19,7 +19,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_DIRECTORY = REPOSITORY_ROOT / "minimappr-sim" / "scenarios" / "wav_asset_scenes"
 GATE_NAME = "drone_flyby"
 DRONE_DATASET_DIRECTORY_ENVIRONMENT_VARIABLE = "MINIMAPPR_DRONE_DATASET_DIR"
-DEFAULT_DRONE_DATASET_DIRECTORY = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/drone_dataset/wav")
+DEFAULT_DRONE_DATASET_DIRECTORY = REPOSITORY_ROOT / "drone_dataset" / "wav"
 DRONE_CLIP_SUBDIRECTORY = "drone"
 AMBIENT_CLIP_SUBDIRECTORY = "ambient"
 # File names the scene TOMLs reference (written next to the materialised copy).
