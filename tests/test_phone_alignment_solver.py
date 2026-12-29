@@ -121,7 +121,9 @@ def test_clock_error_stays_inside_its_stated_uncertainty(tetras, phones) -> None
             probabilities.append(solution.contradiction_probability)
         # One phone per seed: phones of a session share the air and node errors.
         phone = phones[seed % len(phones)]
-        scores.append(world.clock_error_s(solution, phone) / solution.phones[phone].clock.std_at_sample(40.0 * RATE, 0))
+        clock = solution.phones[phone].clock
+        # The fit's own error: nothing is blocked or misplaced here, so no allowance for that.
+        scores.append(world.clock_error_s(solution, phone) / clock.fitted_std_at_sample(40.0 * RATE, 0))
     scores = np.abs(scores)
     # Binomial 3-sigma bands for 200 draws around 68.3 % and 95 %.
     assert 0.58 <= np.mean(scores < 1.0) <= 0.78
@@ -142,10 +144,10 @@ def test_drift_is_recovered_even_when_the_offset_is_loose() -> None:
 
 
 def test_one_phone_and_one_node_cannot_tell_distance_from_clock_offset() -> None:
-    """Its clock is exactly as good as the taped distance; nothing checks the tape."""
+    """Its clock is exactly as good as the taped distance."""
     good_tape, poor_tape = (World(5, tape_std_m=std).solve() for std in (0.02, 0.5))
-    assert good_tape.phones["phone-a"].clock_std_s < 0.5e-3
-    assert poor_tape.phones["phone-a"].clock_std_s == pytest.approx(0.5 / SPEED, rel=0.25)
+    assert good_tape.phones["phone-a"].fitted_clock_std_s < 0.5e-3
+    assert poor_tape.phones["phone-a"].fitted_clock_std_s == pytest.approx(0.5 / SPEED, rel=0.25)
     assert good_tape.contradiction_probability is None
     assert set(poor_tape.phones["phone-a"].prior_only_axes) == {"x", "y", "z"}
 
@@ -161,7 +163,7 @@ def test_more_phones_tighten_loosely_placed_ones() -> None:
     """Two-way sweeps measure phone distances, which one phone alone never can."""
     alone = World(7, tetras=("tetra-1", "tetra-2"), tape_std_m=0.5).solve()
     together = World(7, tetras=("tetra-1", "tetra-2"), phones=tuple(PHONES), tape_std_m=0.5).solve()
-    assert together.phones["phone-a"].clock_std_s < 0.7 * alone.phones["phone-a"].clock_std_s
+    assert together.phones["phone-a"].fitted_clock_std_s < 0.7 * alone.phones["phone-a"].fitted_clock_std_s
 
 
 def test_a_misplaced_phone_is_a_contradiction() -> None:

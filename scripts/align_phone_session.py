@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Put phone chirp-lab recordings on tetra GPS time and write a merged calibration bundle.
 
-    python scripts/align_phone_session.py day1/*/session.json --output-dir aligned/
+    python scripts/align_phone_session.py day1/*/alignment_session.json --output-dir aligned/
 
-Each session file names one tetra bundle and its phones
+Each session file names one tetra bundle and its phones; ``run_chirp_lab.py session``
+writes it as ``alignment_session.json``
 (``minimappr/calibration/phone_alignment/session_description.py``). Per session it
 writes ``<name>_merged.zip`` and ``<name>_alignment.json``, where <name> is the
 session file's folder. Sessions are independent: one that fails does not stop the rest.
 
 A phone that cannot be aligned is left out with the reason; nothing is guessed.
+"NOT CHECKED" marks a clock that one blocked direct sound or one wrong position
+could shift unnoticed; its stated error allows for that.
 In the merged bundle a phone that plays a sweep also hears it, at no distance, so
 replay scores of "tetras plus phones" flatter; ``--phones-as-reference`` writes the
 same truth with the phones left out of localization. The JSON report's
@@ -27,20 +30,20 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from minimappr.calibration.bundle import load_bundle  # noqa: E402
 from minimappr.calibration.phone_alignment.alignment_config import PhoneAlignmentConfig  # noqa: E402
 from minimappr.calibration.phone_alignment.alignment_report import alignment_report, report_lines  # noqa: E402
 from minimappr.calibration.phone_alignment.merged_bundle_writer import write_merged_bundle  # noqa: E402
 from minimappr.calibration.phone_alignment.session_alignment import align_session  # noqa: E402
 from minimappr.calibration.phone_alignment.session_description import load_session_file  # noqa: E402
 from minimappr.calibration.phone_alignment.tetra_accuracy_report import tetra_accuracy_report  # noqa: E402
+from minimappr.calibration.phone_alignment.tetra_receivers import load_tetra_bundle  # noqa: E402
 
 
 def align_session_file(session_path: Path, output_directory: Path, *, phones_as_reference: bool) -> dict:
     """One session's report; raises ValueError or OSError with the reason when it cannot be aligned."""
     config = PhoneAlignmentConfig()
     bundle_path, entries = load_session_file(session_path)
-    bundle = load_bundle(bundle_path)
+    bundle = load_tetra_bundle(bundle_path)
     alignment = align_session(bundle, entries, config)
     name = session_path.resolve().parent.name
     merged = None
@@ -56,7 +59,7 @@ def align_session_file(session_path: Path, output_directory: Path, *, phones_as_
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("sessions", nargs="+", type=Path, help="session.json files")
+    parser.add_argument("sessions", nargs="+", type=Path, help="alignment_session.json files")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--phones-as-reference", action="store_true", help="replay leaves the phones out of localization")
     arguments = parser.parse_args(argv)

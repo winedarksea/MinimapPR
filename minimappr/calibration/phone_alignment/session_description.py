@@ -1,6 +1,7 @@
 """What the operator states about a session: which phones, where they stood, how far speaker is from mic.
 
-Session file (JSON; relative paths are relative to it)::
+Session file (JSON; relative paths are relative to it), written as
+``alignment_session.json`` by ``scripts/chirp_lab/run_chirp_lab.py session``::
 
     {"bundle": "tetras.zip",
      "phones": [{"node_id": "phone-a", "run_directory": "pixel7a",
@@ -90,33 +91,47 @@ def _vector3(value: object, what: str) -> tuple[float, float, float] | None:
         return None
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise SessionDescriptionError(f"{what} must be [x, y, z]")
-    return (float(value[0]), float(value[1]), float(value[2]))
+    try:
+        return (float(value[0]), float(value[1]), float(value[2]))
+    except (TypeError, ValueError) as exc:
+        raise SessionDescriptionError(f"{what} must be three numbers, not {value!r}") from exc
 
 
-def load_session_file(path: Path) -> tuple[Path, list[PhoneSessionEntry]]:
-    path = Path(path)
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    entries = []
-    for raw in payload.get("phones") or []:
-        unknown = set(raw) - _KNOWN_PHONE_KEYS
-        if unknown:
-            raise SessionDescriptionError(f"{path}: unknown phone keys {sorted(unknown)}")
+def _phone_entry(raw: object, session_path: Path) -> PhoneSessionEntry:
+    if not isinstance(raw, dict):
+        raise SessionDescriptionError(f"{session_path}: every phone must be an object, not {raw!r}")
+    unknown, missing = set(raw) - _KNOWN_PHONE_KEYS, {"node_id", "run_directory"} - set(raw)
+    if unknown or missing:
+        problem = f"unknown phone keys {sorted(unknown)}" if unknown else f"a phone lacks {sorted(missing)}"
+        raise SessionDescriptionError(f"{session_path}: {problem}")
+    try:
         numbers = {
             key: None if raw.get(key) is None else float(raw[key])
             for key in ("position_std_m", "self_path_m", "self_path_std_m", "phone_minus_true_clock_s", "clock_seed_std_s")
         }
-        entries.append(
-            PhoneSessionEntry(
-                node_id=str(raw["node_id"]),
-                run_directory=path.parent / raw["run_directory"],
-                taped_position_m=_vector3(raw.get("taped_position_m"), "taped_position_m"),
-                speaker_offset_world_m=_vector3(raw.get("speaker_offset_world_m"), "speaker_offset_world_m"),
-                **numbers,
-            )
-        )
+    except (TypeError, ValueError) as exc:
+        raise SessionDescriptionError(f"{session_path}: {raw['node_id']}: a value is not a number ({exc})") from exc
+    return PhoneSessionEntry(
+        node_id=str(raw["node_id"]),
+        run_directory=session_path.parent / str(raw["run_directory"]),
+        taped_position_m=_vector3(raw.get("taped_position_m"), "taped_position_m"),
+        speaker_offset_world_m=_vector3(raw.get("speaker_offset_world_m"), "speaker_offset_world_m"),
+        **numbers,
+    )
+
+
+def load_session_file(path: Path) -> tuple[Path, list[PhoneSessionEntry]]:
+    path = Path(path)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SessionDescriptionError(f"{path}: not valid JSON ({exc})") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("phones"), list):
+        raise SessionDescriptionError(f"{path}: needs a bundle and a list of phones (is this a phone's own session.json?)")
+    entries = [_phone_entry(raw, path) for raw in payload["phones"]]
     if "bundle" not in payload or not entries:
         raise SessionDescriptionError(f"{path}: needs a bundle and at least one phone")
-    return path.parent / payload["bundle"], entries
+    return path.parent / str(payload["bundle"]), entries
 
 
 def phone_placement_prior(

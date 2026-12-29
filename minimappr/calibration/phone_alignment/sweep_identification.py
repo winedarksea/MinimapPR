@@ -2,7 +2,7 @@
 
 Every phone plays the same waveform on a repeating schedule, so a sweep's shape
 says nothing about who played it. The evidence is: the phone's wall clock (a
-seed, good to a second or so), where each phone's run of sweeps starts, stops
+seed, mostly good to a second or so, sometimes plainly wrong), where each phone's run of sweeps starts, stops
 and has holes, and the delays between phones at every receiver. Explanations are
 scored together over all phones and receivers; when two different ones are about
 as good, the phones they disagree on are reported as ambiguous, not guessed.
@@ -43,7 +43,7 @@ class PlayingPhone:
     station: ListeningStation
     own_sweep_times_s: NDArray[np.float64]
     seed_offset_s: float  # reference time minus phone time, before any alignment
-    seed_std_s: float
+    seed_std_s: float  # infinite when nothing says where the phone's clock stands
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +65,8 @@ class SweepIdentification:
     unaligned_reason_by_phone: dict[str, str]
     log_likelihood_margin: float | None
     speed_of_sound_mps: float
+    # Phones whose clock is further off than its seed allowed: its error, phone minus true time.
+    clock_error_beyond_seed_s_by_phone: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -105,44 +107,52 @@ class SweepIdentifier:
             self._config.maximum_match_tolerance_seconds,
         )
 
+    def _seed_reach_s(self, phone: PlayingPhone) -> float:
+        return self._config.seed_search_sigma * phone.seed_std_s
+
+    def _is_beyond_seed(self, phone: PlayingPhone, offset_s: float) -> bool:
+        return abs(offset_s - phone.seed_offset_s) > self._seed_reach_s(phone) + self._config.maximum_match_tolerance_seconds
+
+    def _seed_cost(self, phone: PlayingPhone, offset_s: float) -> float:
+        """Gaussian near the seed, constant beyond its reach: a wrong clock can be wrong by anything."""
+        sigmas = abs(offset_s - phone.seed_offset_s) / phone.seed_std_s
+        return 0.5 * min(sigmas, self._config.seed_search_sigma) ** 2
+
     def _phone_candidates(self, phone: PlayingPhone) -> NDArray[np.float64]:
-        """Clock offsets that line several own sweeps up with detections at one station."""
+        """Clock offsets that line several own sweeps up with detections at one station.
+
+        Offsets beyond the seed's reach compete too. Left out, a clock some
+        periods off would align on a neighbouring sweep with nothing to object.
+        """
         config = self._config
         own = phone.own_sweep_times_s
         found: list[tuple[int, float]] = []
         for station in self._stations:
             if station.detection_times_s.size == 0 or own.size == 0:
                 continue
-            flight_s, flight_std_s = self._flight(phone.station, station)
-            tolerance = self._tolerance(flight_std_s)
-            offsets = (station.detection_times_s[:, None] - own[None, :] - flight_s).ravel()
-            in_seed = np.abs(offsets - phone.seed_offset_s) <= config.seed_search_sigma * phone.seed_std_s + tolerance
-            offsets = np.sort(offsets[in_seed])
-            if offsets.size == 0:
-                continue
+            flight_s, _ = self._flight(phone.station, station)
+            offsets = np.sort((station.detection_times_s[:, None] - own[None, :] - flight_s).ravel())
             votes = _run_votes(offsets, config.base_match_tolerance_seconds)
             taken = np.zeros(offsets.size, dtype=bool)
-            required = max(config.minimum_votes, int(np.ceil(config.minimum_vote_fraction * self._audible_count(own, station, phone))))
             for index in np.argsort(-votes):
-                if votes[index] < required:
+                if votes[index] < config.minimum_votes:
                     break
                 if taken[index]:
                     continue
-                cluster = slice(index, index + votes[index])
-                centre = float(np.median(offsets[cluster]))
+                centre = float(np.median(offsets[index : index + votes[index]]))
+                audible_count = np.count_nonzero(station.covers(own + centre + flight_s))
+                if votes[index] < config.minimum_vote_fraction * audible_count:
+                    continue
                 found.append((int(votes[index]), centre))
                 taken |= np.abs(offsets - centre) <= 2.0 * config.base_match_tolerance_seconds
         kept: list[float] = []
+        room = {False: config.maximum_candidates_per_phone, True: config.maximum_far_candidates_per_phone}
         for _, offset in sorted(found, key=lambda item: -item[0]):
-            if all(abs(offset - other) > config.base_match_tolerance_seconds for other in kept):
+            is_far = self._is_beyond_seed(phone, offset)
+            if room[is_far] and all(abs(offset - other) > config.base_match_tolerance_seconds for other in kept):
                 kept.append(offset)
-            if len(kept) == config.maximum_candidates_per_phone:
-                break
+                room[is_far] -= 1
         return np.asarray(kept, dtype=np.float64)
-
-    @staticmethod
-    def _audible_count(own: NDArray[np.float64], station: ListeningStation, phone: PlayingPhone) -> int:
-        return int(np.count_nonzero(station.covers(own + phone.seed_offset_s)))
 
     def _pair_match(self, phone: PlayingPhone, station: ListeningStation, offset_s: float) -> PairMatch:
         """``offset_s`` moves the phone's own clock onto the station's timeline."""
@@ -226,7 +236,7 @@ class SweepIdentifier:
             (phone.station, self._cached_match(other, other_choice, -phone_index - 1, choice))
             for other, other_choice in zip(order, state.choice)
         ]
-        cost = state.cost + 0.5 * ((offset - phone.seed_offset_s) / phone.seed_std_s) ** 2
+        cost = state.cost + self._seed_cost(phone, offset)
         cost += self._timing_cost(phone, pairs)
         used = dict(state.used)
         for station, match in [*pairs, *reverse]:
@@ -305,11 +315,34 @@ class SweepIdentifier:
                     reasons[station.station_id] = reason
         return reasons
 
+    def _ambiguity_reason(self, phone: PlayingPhone, offset_s: float, other_offset_s: float, margin: float) -> str:
+        shift_s = other_offset_s - offset_s
+        problem = (
+            f"ambiguous sweep identity: a clock {shift_s:+.3f} s away explains the sweeps about as well "
+            f"(log-likelihood margin {margin:.1f}, need {self._config.minimum_log_likelihood_margin:g})"
+        )
+        if not np.isfinite(phone.seed_std_s):
+            return (
+                f"{problem}, and the recording holds no wall-clock time to decide between them; "
+                "start and stop the phone's sweeps inside the capture, and have a second tetra hear them"
+            )
+        if self._is_beyond_seed(phone, offset_s) or self._is_beyond_seed(phone, other_offset_s):
+            stated_s = 0.0 - phone.seed_offset_s
+            return (
+                f"the phone's clock is too far off to say which sweep is which: the sweeps fit a phone clock about "
+                f"{-offset_s:+.1f} s or {-other_offset_s:+.1f} s from true time, but {stated_s:+.1f} "
+                f"+/-{phone.seed_std_s:g} s was assumed; {problem}. Measure phone time minus true time (the session "
+                "runner's session_manifest.json has phone_minus_laptop_clock_s) and give it as phone_minus_true_clock_s "
+                f"with a clock_seed_std_s well below the sweep period ({float(np.median(np.diff(phone.own_sweep_times_s))):.1f} s)"
+            )
+        return f"{problem}; give a better clock seed, or start and stop the phone inside the capture"
+
     def identify(self) -> SweepIdentification:
         config = self._config
         self._candidates = [self._phone_candidates(phone) for phone in self._phones]
         reasons = {
-            phone.station.station_id: "no shared sweeps: no GPS-timed node heard a run of this phone's sweeps"
+            phone.station.station_id: "no shared sweeps: no GPS-timed node heard a run of this phone's sweeps, "
+            "however far off the phone's clock may be"
             for phone, candidates in zip(self._phones, self._candidates)
             if candidates.size == 0
         }
@@ -346,11 +379,14 @@ class SweepIdentifier:
                 break
             for phone_index, choice, best_choice in zip(order, state.choice, best.choice):
                 if not self._is_same_explanation(phone_index, choice, best_choice):
-                    shift = self._candidates[phone_index][choice] - self._candidates[phone_index][best_choice]
-                    reasons[self._phones[phone_index].station.station_id] = (
-                        f"ambiguous sweep identity: a clock {shift:+.3f} s away explains the sweeps about as well "
-                        f"(log-likelihood margin {cost - best_cost:.1f}, need {config.minimum_log_likelihood_margin:g}); "
-                        "give a better clock seed, or start and stop the phone inside the capture"
+                    phone = self._phones[phone_index]
+                    candidates = self._candidates[phone_index]
+                    # Best first, so the first reason names the closest rival.
+                    reasons.setdefault(
+                        phone.station.station_id,
+                        self._ambiguity_reason(
+                            phone, float(candidates[best_choice]), float(candidates[choice]), cost - best_cost
+                        ),
                     )
         choices = dict(zip(order, best.choice))
         contradictions = self._contradiction_reasons(best, choices)
@@ -363,13 +399,16 @@ class SweepIdentifier:
         offsets: dict[str, float] = {}
         unsure_offsets: dict[str, float] = {}
         matches: dict[str, dict[str, PairMatch]] = {}
+        errors_beyond_seed: dict[str, float] = {}
         for phone_index, choice in choices.items():
             phone_id = self._phones[phone_index].station.station_id
             if phone_id in reasons:
                 unsure_offsets[phone_id] = float(self._candidates[phone_index][choice])
                 continue
             offsets[phone_id] = float(self._candidates[phone_index][choice])
+            if self._is_beyond_seed(self._phones[phone_index], offsets[phone_id]):
+                errors_beyond_seed[phone_id] = -offsets[phone_id]
             matches[phone_id] = {
                 station.station_id: match for station, match in self._phone_pairs(phone_index, choices) if match.matched
             }
-        return SweepIdentification(offsets, unsure_offsets, matches, reasons, margin, self._speed)
+        return SweepIdentification(offsets, unsure_offsets, matches, reasons, margin, self._speed, errors_beyond_seed)

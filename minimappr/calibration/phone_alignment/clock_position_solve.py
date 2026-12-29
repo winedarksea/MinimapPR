@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,12 +18,14 @@ from minimappr.calibration.phone_alignment.clock_position_model import (
     NodePrior,
     PhonePrior,
 )
+from minimappr.calibration.phone_alignment.undetected_clock_error import UndetectedClockError, undetected_clock_errors
 
 # Wide enough to free a path bias completely (30 km of path is never a reflection).
 _UNCONSTRAINED_PATH_BIAS_STD_S = 100.0
 # Positions known better than this cannot hide a second solution.
 _SINGLE_START_POSITION_STD_M = 0.5
 _ALTERNATIVE_START_SEED = 20261229
+_RATE_PARAMETERS_PER_PHONE = 2
 
 
 class ContradictoryArrivalsError(ValueError):
@@ -47,8 +49,10 @@ class PhoneClock:
     offset_s_by_segment: Mapping[int, float]
     rate_offset: float
     rate_change_per_s: float
-    # Per segment: covariance of (offset, rate, change).
+    # Per segment: covariance of (offset, rate, change), trusting every stated accuracy.
     covariance_by_segment: Mapping[int, NDArray[np.float64]]
+    # Per segment nothing checks: what an unnoticed mistake could add.
+    undetected_error_by_segment: Mapping[int, UndetectedClockError] = field(default_factory=dict)
 
     def time_at_sample(self, sample: NDArray[np.float64] | float, segment: int):
         nominal = np.asarray(sample, dtype=np.float64) / self.sample_rate_hz
@@ -60,7 +64,15 @@ class PhoneClock:
             + 0.5 * self.rate_change_per_s * elapsed**2
         )
 
+    def undetected_std_s(self, segment: int) -> float:
+        undetected = self.undetected_error_by_segment.get(segment)
+        return 0.0 if undetected is None else undetected.std_s
+
     def std_at_sample(self, sample: float, segment: int) -> float:
+        """The stated 1-sigma: the fit's, plus what nothing would have exposed."""
+        return float(np.hypot(self.fitted_std_at_sample(sample, segment), self.undetected_std_s(segment)))
+
+    def fitted_std_at_sample(self, sample: float, segment: int) -> float:
         elapsed = sample / self.sample_rate_hz - self.reference_s
         gradient = np.asarray([1.0, elapsed, 0.5 * elapsed**2])
         return float(np.sqrt(gradient @ self.covariance_by_segment[segment] @ gradient))
@@ -71,6 +83,8 @@ class PhoneSolution:
     node_id: str
     clock: PhoneClock
     clock_std_s: float  # worst over the stretch the sweeps cover
+    fitted_clock_std_s: float  # the same without the allowance for undetected mistakes
+    # The fit pins the clock, if the stated positions hold and the direct sound was heard.
     clock_is_determined: bool
     rate_offset_ppm: float
     rate_offset_std_ppm: float
@@ -80,6 +94,16 @@ class PhoneSolution:
     # Axes whose posterior is no better than the prior: the sound said nothing new.
     prior_only_axes: tuple[str, ...]
     undetermined: tuple[str, ...]
+
+    @property
+    def clock_is_checked(self) -> bool:
+        """False: a single mistake could shift this clock and nothing would show it."""
+        return not self.clock.undetected_error_by_segment
+
+    @property
+    def undetected_clock_error(self) -> UndetectedClockError | None:
+        """The worst stretch's; None when every stretch is checked."""
+        return max(self.clock.undetected_error_by_segment.values(), key=lambda item: item.std_s, default=None)
 
     @property
     def position_std_m(self) -> float:
@@ -114,12 +138,14 @@ def connected_arrivals(
 ) -> list[SweepArrival]:
     """Arrivals whose phone clock stretch is tied to a GPS-timed node by enough shared sweeps."""
 
+    def clock_of(item: SweepArrival) -> tuple[str, str, int]:
+        return ("node" if item.receiver_id in nodes else "phone", item.receiver_id, item.segment)
+
     remaining = list(arrivals)
     while True:
         receivers: dict[tuple[str, int], set[tuple]] = {}
         for item in remaining:
-            clock_key = ("node", item.receiver_id) if item.receiver_id in nodes else (item.receiver_id, item.segment)
-            receivers.setdefault((item.emitter_id, item.emission_index), set()).add(clock_key)
+            receivers.setdefault((item.emitter_id, item.emission_index), set()).add(clock_of(item))
         shared: dict[tuple, dict[tuple, int]] = {}
         for clocks in receivers.values():
             for first in clocks:
@@ -127,9 +153,10 @@ def connected_arrivals(
                     shared.setdefault(first, {}).setdefault(second, 0)
                     shared[first][second] += 1
         reached = {
-            ("node", node_id)
-            for node_id, node in nodes.items()
-            if node.clock_std_s <= config.maximum_reference_clock_std_seconds and ("node", node_id) in shared
+            clock
+            for clock in shared
+            if clock[0] == "node"
+            and nodes[clock[1]].segment_clock_std_s(clock[2]) <= config.maximum_reference_clock_std_seconds
         }
         frontier = list(reached)
         while frontier:
@@ -138,11 +165,7 @@ def connected_arrivals(
                 if other not in reached and count >= config.minimum_shared_sweeps:
                     reached.add(other)
                     frontier.append(other)
-        kept = [
-            item
-            for item in remaining
-            if (("node", item.receiver_id) if item.receiver_id in nodes else (item.receiver_id, item.segment)) in reached
-        ]
+        kept = [item for item in remaining if clock_of(item) in reached]
         # A sweep only one receiver heard ties nothing together.
         heard: dict[tuple[str, int], int] = {}
         for item in kept:
@@ -246,11 +269,20 @@ def _repair_contradiction(
     )
 
 
+def scatter_parameter_count(model: ClockPositionModel) -> int:
+    """Independent directions in which the unknowns can follow the sweep-to-sweep scatter.
+
+    Per phone two for its rate and rate change. Its clock offset only counts from
+    the second stretch on: shifting a single one is the same as shifting its paths.
+    """
+    play_count = len({(item.emitter_id, item.emission_index) for item in model.arrivals})
+    extra_stretch_count = sum(max(len(model.clock_segments(phone_id)) - 1, 0) for phone_id in model.phone_ids)
+    return play_count + len(model.path_keys()) + extra_stretch_count + _RATE_PARAMETERS_PER_PHONE * len(model.phone_ids)
+
+
 def _noise_scale(model: ClockPositionModel, solution: LeastSquaresSolution) -> float:
     """How much larger the sweep-to-sweep scatter is than stated (never below 1)."""
-    clock_count = sum(len(model.clock_segments(phone_id)) for phone_id in model.phone_ids)
-    play_count = len({(item.emitter_id, item.emission_index) for item in model.arrivals})
-    freedom = len(model.arrivals) - play_count - clock_count - len(model.phone_ids) - len(model.path_keys())
+    freedom = len(model.arrivals) - scatter_parameter_count(model)
     return max(1.0, float(np.sqrt(solution.arrival_cost / freedom))) if freedom > 0 else 1.0
 
 
@@ -261,11 +293,11 @@ def _phone_solution(
     others: list[LeastSquaresSolution],
     prior: PhonePrior,
     sample_rate_hz: int,
+    undetected: Mapping[tuple[str, int], UndetectedClockError],
     config: ClockSolveConfig,
 ) -> PhoneSolution:
     rate = model.block("rate", phone_id)
     offsets, covariances = {}, {}
-    worst_clock_std = 0.0
     for segment in model.clock_segments(phone_id):
         start = model.block("clock", phone_id, segment).start
         index = np.asarray([start, rate.start, rate.start + 1])
@@ -282,10 +314,12 @@ def _phone_solution(
         rate_offset=float(best.values[rate.start]),
         rate_change_per_s=float(best.values[rate.start + 1]),
         covariance_by_segment=covariances,
+        undetected_error_by_segment={
+            segment: undetected[(phone_id, segment)] for segment in offsets if (phone_id, segment) in undetected
+        },
     )
-    for item in model.arrivals:
-        if item.receiver_id == phone_id:
-            worst_clock_std = max(worst_clock_std, clock.std_at_sample(item.time_s * sample_rate_hz, item.segment))
+    heard = [(item.time_s * sample_rate_hz, item.segment) for item in model.arrivals if item.receiver_id == phone_id]
+    fitted_clock_std = max((clock.fitted_std_at_sample(*place) for place in heard), default=0.0)
     position = model.block("position", phone_id)
     position_covariance = best.covariance[position, position].copy()
     for other in others:
@@ -295,12 +329,12 @@ def _phone_solution(
     prior_only = tuple(
         axis for axis, after, before in zip("xyz", posterior_std, prior.std_m) if after > config.prior_only_std_fraction * before
     )
-    clock_is_determined = worst_clock_std <= config.maximum_determined_clock_std_seconds
+    clock_is_determined = fitted_clock_std <= config.maximum_determined_clock_std_seconds
     position_is_determined = float(posterior_std[:2].max()) <= config.maximum_determined_position_std_m
     undetermined = []
     if not clock_is_determined:
         undetermined.append(
-            f"clock offset: 1-sigma {worst_clock_std * 1e6:.0f} us; the distance to the nodes is not known well enough "
+            f"clock offset: 1-sigma {fitted_clock_std * 1e6:.0f} us; the distance to the nodes is not known well enough "
             "to separate flight time from clock offset"
         )
     if not position_is_determined:
@@ -308,7 +342,8 @@ def _phone_solution(
     return PhoneSolution(
         node_id=phone_id,
         clock=clock,
-        clock_std_s=worst_clock_std,
+        clock_std_s=max((clock.std_at_sample(*place) for place in heard), default=0.0),
+        fitted_clock_std_s=fitted_clock_std,
         clock_is_determined=clock_is_determined,
         rate_offset_ppm=clock.rate_offset / PARTS_PER_MILLION,
         rate_offset_std_ppm=float(np.sqrt(best.covariance[rate.start, rate.start])) / PARTS_PER_MILLION,
@@ -341,9 +376,10 @@ def solve_session(
         usable = [replace(item, std_s=item.std_s * noise_scale) for item in usable]
         model = _build(usable, priors, config)
         best, others = _best_solutions(model, priors, config)
+    undetected = undetected_clock_errors(model, best.values, config)
     phones = {
         phone_id: _phone_solution(
-            phone_id, model, best, others, priors.phones[phone_id], sample_rate_hz_by_phone[phone_id], config
+            phone_id, model, best, others, priors.phones[phone_id], sample_rate_hz_by_phone[phone_id], undetected, config
         )
         for phone_id in model.phone_ids
         if model.clock_segments(phone_id)
@@ -351,10 +387,20 @@ def solve_session(
     play_keys = {(item.emitter_id, item.emission_index) for item in usable}
     play_index = {key: model.block("play", *key).start for key in play_keys}
     air = model.block("air").start
+    # A sweep's play time is read off the clock of the phone that played it.
+    own_segment = {(item.emitter_id, item.emission_index): item.segment for item in usable if item.receiver_id == item.emitter_id}
+
+    def undetected_play_std_s(key: tuple[str, int]) -> float:
+        clock = phones[key[0]].clock if key[0] in phones else None
+        return clock.undetected_std_s(own_segment[key]) if clock is not None and key in own_segment else 0.0
+
     return SessionSolution(
         phones=phones,
         play_time_s={key: float(best.values[index]) for key, index in play_index.items()},
-        play_time_std_s={key: float(np.sqrt(best.covariance[index, index])) for key, index in play_index.items()},
+        play_time_std_s={
+            key: float(np.hypot(np.sqrt(best.covariance[index, index]), undetected_play_std_s(key)))
+            for key, index in play_index.items()
+        },
         node_positions_m={
             node_id: best.values[model.block("position", node_id)].copy()
             for node_id in priors.nodes

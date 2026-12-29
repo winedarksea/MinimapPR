@@ -44,15 +44,19 @@ class PreparedPhone:
     def segment_of(self, sample: float) -> int | None:
         return segment_index_of(sample, self.breaks)
 
+    def _nano_time_at_reference(self, reference_time_ns: int) -> int:
+        if self.run.wall_minus_nano_ns is not None:
+            return reference_time_ns - self.run.wall_minus_nano_ns
+        # No wall time: seconds since the recording's first timestamp, with an arbitrary origin.
+        return self.run.capture_timestamps[0].nano_time
+
     def coarse_time_s(self, sample: float, reference_time_ns: int) -> float:
-        """Phone wall time (or bare monotonic time) after the reference, in seconds."""
-        wall_minus_nano = self.run.wall_minus_nano_ns or 0
+        """Phone wall time after the reference, in seconds; see ``_nano_time_at_reference`` without one."""
         nano = self.approximate_clock.nano_time_at_sample(sample)
-        return (nano - (reference_time_ns - wall_minus_nano)) / 1e9
+        return (nano - self._nano_time_at_reference(reference_time_ns)) / 1e9
 
     def sample_at_coarse_time(self, seconds: float, reference_time_ns: int) -> float:
-        wall_minus_nano = self.run.wall_minus_nano_ns or 0
-        return self.approximate_clock.sample_at_nano_time(seconds * 1e9 + (reference_time_ns - wall_minus_nano))
+        return self.approximate_clock.sample_at_nano_time(seconds * 1e9 + self._nano_time_at_reference(reference_time_ns))
 
 
 def _own_coarse_samples(

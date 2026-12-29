@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from minimappr.calibration.phone_alignment.app_sweep_waveform import AppSweepSpec
+from minimappr.calibration.phone_alignment.app_sweep_waveform import AppSweepSpec, app_sweep_samples
 from minimappr.calibration.phone_alignment.capture_breaks import CaptureTimestamp
 from minimappr.calibration.phone_alignment.phone_gnss_fixes import PhoneGnssFix, parse_gnss_fixes
 
@@ -63,12 +63,16 @@ def read_app_wav(path: Path) -> tuple[NDArray[np.float32], int]:
         body = cursor + 8
         if chunk_id == b"fmt ":
             fields = np.frombuffer(content[body : body + 16], dtype="<u2")
+            if fields.shape[0] < 8:
+                raise PhoneRunFolderError(f"{path}: the fmt chunk is cut short")
             if fields[0] != _WAV_FORMAT_PCM or fields[1] != 1 or fields[7] != _PCM16_BITS:
                 raise PhoneRunFolderError(f"{path}: expected mono PCM16")
             sample_rate_hz = int.from_bytes(content[body + 4 : body + 8], "little")
         if chunk_id == b"data":
             if sample_rate_hz is None:
                 raise PhoneRunFolderError(f"{path}: data chunk before fmt chunk")
+            if sample_rate_hz <= 0:
+                raise PhoneRunFolderError(f"{path}: the header states no sample rate")
             usable_bytes = (len(content) - body) // _PCM16_BYTES * _PCM16_BYTES
             pcm = np.frombuffer(content, dtype="<i2", offset=body, count=usable_bytes // _PCM16_BYTES)
             return pcm.astype(np.float32) / np.float32(_PCM16_FULL_SCALE), sample_rate_hz
@@ -79,7 +83,7 @@ def read_app_wav(path: Path) -> tuple[NDArray[np.float32], int]:
 def _read_events(path: Path) -> tuple[list[Mapping[str, Any]], int]:
     events: list[Mapping[str, Any]] = []
     unparsed = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
@@ -95,16 +99,53 @@ def _read_events(path: Path) -> tuple[list[Mapping[str, Any]], int]:
 
 
 def _sweep_spec(session: Mapping[str, Any], directory: Path) -> AppSweepSpec:
-    waveform = (session.get("schedule") or {}).get("waveform") or {}
     try:
-        return AppSweepSpec(
+        waveform = session["schedule"]["waveform"]
+        spec = AppSweepSpec(
             kind=str(waveform["kind"]),
             band_low_hz=float(waveform["band_low_hz"]),
             band_high_hz=float(waveform["band_high_hz"]),
             duration_s=float(waveform["duration_s"]),
         )
-    except KeyError as exc:
-        raise PhoneRunFolderError(f"{directory}: session.json names no sweep waveform ({exc})") from exc
+        app_sweep_samples(spec)  # refuses what the app cannot have played
+        return spec
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PhoneRunFolderError(f"{directory}: session.json names no usable sweep waveform ({exc!r})") from exc
+
+
+def _read_session(directory: Path) -> Mapping[str, Any]:
+    try:
+        session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise PhoneRunFolderError(f"{directory}: session.json is not valid JSON ({exc})") from exc
+    if not isinstance(session, dict):
+        raise PhoneRunFolderError(f"{directory}: session.json is not a JSON object")
+    return session
+
+
+def _wall_minus_nano_ns(events: list[Mapping[str, Any]], session: Mapping[str, Any]) -> int | None:
+    """Phone wall clock minus System.nanoTime: from the timestamps, else from the run's start."""
+    differences = [
+        int(event["wall_ms"]) * _NANOSECONDS_PER_MILLISECOND - int(event["t_ns"])
+        for event in events
+        if event["type"] == "capture_timestamp" and event.get("wall_ms") and event.get("t_ns") is not None
+    ]
+    if not differences and session.get("started_wall_ms") and session.get("started_ns") is not None:
+        differences = [int(session["started_wall_ms"]) * _NANOSECONDS_PER_MILLISECOND - int(session["started_ns"])]
+    return int(np.median(differences)) if differences else None
+
+
+def _stamps_and_played_sweeps(events: list[Mapping[str, Any]]) -> tuple[list[CaptureTimestamp], list[PlayedSweep]]:
+    stamps: list[CaptureTimestamp] = []
+    played: list[PlayedSweep] = []
+    for event in events:
+        if event["type"] == "capture_timestamp" and event.get("frame_position") is not None and event.get("nano_time"):
+            stamps.append(CaptureTimestamp(int(event["frame_position"]), int(event["nano_time"])))
+        elif event["type"] == "emission" and event.get("played", True) and event.get("target_ns") is not None:
+            played.append(
+                PlayedSweep(int(event["emission_index"]), int(event["output_frame_index"]), int(event["target_ns"]))
+            )
+    return stamps, played
 
 
 def load_phone_run_folder(directory: Path) -> PhoneRunFolder:
@@ -112,22 +153,15 @@ def load_phone_run_folder(directory: Path) -> PhoneRunFolder:
     for name in ("capture.wav", "session.json", "events.jsonl"):
         if not (directory / name).is_file():
             raise PhoneRunFolderError(f"{directory}: {name} is missing")
-    session = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+    session = _read_session(directory)
     samples, sample_rate_hz = read_app_wav(directory / "capture.wav")
     events, unparsed = _read_events(directory / "events.jsonl")
 
-    stamps: list[CaptureTimestamp] = []
-    wall_minus_nano: list[int] = []
-    played: list[PlayedSweep] = []
-    for event in events:
-        if event["type"] == "capture_timestamp" and event.get("frame_position") is not None and event.get("nano_time"):
-            stamps.append(CaptureTimestamp(int(event["frame_position"]), int(event["nano_time"])))
-            if event.get("wall_ms"):
-                wall_minus_nano.append(int(event["wall_ms"]) * _NANOSECONDS_PER_MILLISECOND - int(event["t_ns"]))
-        elif event["type"] == "emission" and event.get("played", True) and event.get("target_ns") is not None:
-            played.append(
-                PlayedSweep(int(event["emission_index"]), int(event["output_frame_index"]), int(event["target_ns"]))
-            )
+    try:
+        stamps, played = _stamps_and_played_sweeps(events)
+        wall_minus_nano_ns = _wall_minus_nano_ns(events, session)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PhoneRunFolderError(f"{directory}: events.jsonl or session.json holds an unusable value ({exc!r})") from exc
     if not stamps:
         raise PhoneRunFolderError(f"{directory}: events.jsonl holds no capture_timestamp")
     fixes, unusable_fixes = parse_gnss_fixes(events)
@@ -138,7 +172,7 @@ def load_phone_run_folder(directory: Path) -> PhoneRunFolder:
         sweep=_sweep_spec(session, directory),
         played_sweeps=tuple(sorted(played, key=lambda sweep: sweep.output_frame_index)),
         capture_timestamps=tuple(stamps),
-        wall_minus_nano_ns=int(np.median(wall_minus_nano)) if wall_minus_nano else None,
+        wall_minus_nano_ns=wall_minus_nano_ns,
         gnss_fixes=tuple(fixes),
         unusable_gnss_event_count=unusable_fixes,
         unparsed_event_line_count=unparsed,

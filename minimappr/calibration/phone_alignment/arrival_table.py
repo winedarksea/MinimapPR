@@ -30,7 +30,7 @@ class SweepArrival:
     receiver_id: str
     time_s: float
     std_s: float
-    segment: int = 0  # phone receivers: continuous capture stretch
+    segment: int = 0  # phone receivers: continuous capture stretch; bundle nodes: boot
     # Bundle nodes: each channel's arrival, same timeline (``time_s`` is their mean).
     channel_times_s: tuple[float, ...] = ()
 
@@ -39,11 +39,11 @@ def _node_arrival(
     node: BundleReceiver, timer: DirectPathTimer, expected_time_s: float, emitter_id: str, emission_index: int
 ) -> SweepArrival | None:
     """Mean over the microphones: exact for the array centre, whatever its heading or channel order."""
-    index = int(np.searchsorted(node.frame_start_seconds, expected_time_s, side="right")) - 1
-    if index < 0:
+    index = node.frame_at_time(expected_time_s)
+    if index is None:
         return None
     coarse = node.frame_first_samples[index] + (expected_time_s - node.frame_start_seconds[index]) * node.sample_rate_hz
-    times, stds = [], []
+    times, stds, segments = [], [], set()
     for channel in node.audio:
         arrival = timer.time_sweep(channel, coarse)
         time_s = None if arrival is None else node.time_at_sample(arrival.first_sample)
@@ -51,9 +51,12 @@ def _node_arrival(
             return None
         times.append(time_s)
         stds.append(arrival.std_samples / node.sample_rate_hz)
+        segments.add(node.segment_at_sample(arrival.first_sample))
+    if len(segments) != 1:
+        return None  # the node restarted between two microphones' arrivals
     # Outdoor noise is alike at mics 5 cm apart: averaging them does not reduce it.
     std_s = float(np.sqrt(np.mean(np.square(stds))))
-    return SweepArrival(emitter_id, emission_index, node.node_id, float(np.mean(times)), std_s, 0, tuple(times))
+    return SweepArrival(emitter_id, emission_index, node.node_id, float(np.mean(times)), std_s, segments.pop(), tuple(times))
 
 
 def _pair_trend_outliers(own_s: NDArray[np.float64], heard_s: NDArray[np.float64], factor: float, floor_s: float):

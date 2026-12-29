@@ -83,6 +83,8 @@ class SweepIdentificationConfig:
 
     # Phone wall clocks are often a second or more off; only a seed.
     wall_clock_seed_std_seconds: float = 1.5
+    # Further off than this the clock is simply wrong, and every such offset is
+    # equally unlikely: the seed's cost stops growing here.
     seed_search_sigma: float = 3.5
     # Flight time is the same for every sweep of one path, so one path's sweeps
     # agree this well; where they lie may be off by the position priors too.
@@ -99,6 +101,8 @@ class SweepIdentificationConfig:
     # A run of leftover sweeps this complete shows a phone "not heard" there was heard.
     unexplained_run_fraction: float = 0.6
     maximum_candidates_per_phone: int = 16
+    # Clocks beyond the seed's reach that are tried as well, best first.
+    maximum_far_candidates_per_phone: int = 8
     beam_width: int = 256
     # Log-likelihood costs: P(miss) and P(unexplained sweep-like sound) ~ 0.1.
     missed_sweep_cost: float = 2.3
@@ -150,7 +154,13 @@ class ClockSolveConfig:
     minimum_shared_sweeps: int = 3
     # Only a tetra whose own clock is at least this good can carry GPS time.
     maximum_reference_clock_std_seconds: float = 200e-6
-    # An offset less certain than this is reported as undetermined.
+    # One mistake the arrivals might not expose: a blocked direct sound's detour,
+    # or a wrongly taped or entered position (1-sigma).
+    undetected_excess_path_std_m: float = 0.5
+    # A clock that would take on more than this fraction of it is unchecked, and
+    # its stated error grows by what it would take on.
+    unchecked_clock_error_fraction: float = 0.5
+    # An offset the fit leaves less certain than this is reported as undetermined.
     maximum_determined_clock_std_seconds: float = 1e-3
     maximum_determined_position_std_m: float = 2.0
     # A posterior above this fraction of its prior says only what the prior said.

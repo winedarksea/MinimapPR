@@ -25,9 +25,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 from minimappr.calibration.bundle import load_bundle  # noqa: E402
+from minimappr.calibration.phone_alignment.clock_position_solve import SessionSolution  # noqa: E402
 from minimappr.calibration.phone_alignment.session_alignment import align_session  # noqa: E402
 from minimappr.calibration.phone_alignment.session_description import load_session_file  # noqa: E402
-from tests.phone_alignment_session_simulator import PHONE_RATE, acceptance_setup, simulate_session  # noqa: E402
+from tests.phone_alignment_session_simulator import SimulatedTruth, acceptance_setup, simulate_session  # noqa: E402
 
 _SIGMA_95_PERCENT = 1.96
 
@@ -41,15 +42,29 @@ def measure_seed(seed: int) -> dict:
             alignment = align_session(load_bundle(bundle_path), entries)
         except ValueError as exc:
             return {"seed": seed, "failure": str(exc), "phones": []}
-    phones = []
-    for phone_id, phone in alignment.solution.phones.items():
-        samples = [item.time_s * PHONE_RATE for item in alignment.solution.arrivals_used if item.receiver_id == phone_id]
-        entry = {"phone_id": phone_id, "clock_is_determined": phone.clock_is_determined}
-        for name, sample in (("first", min(samples)), ("middle", float(np.mean(samples))), ("last", max(samples))):
-            error_s = float(phone.clock.time_at_sample(sample, 0)) - truth.phone_time_s(phone_id, sample)
-            entry[name] = {"error_us": error_s * 1e6, "std_us": phone.clock.std_at_sample(sample, 0) * 1e6}
-        phones.append(entry)
+    phones = [
+        {
+            "phone_id": phone_id,
+            "clock_is_determined": phone.clock_is_determined,
+            "clock_is_checked": phone.clock_is_checked,
+            **clock_errors_at_heard_sweeps(alignment.solution, phone_id, truth),
+        }
+        for phone_id, phone in alignment.solution.phones.items()
+    ]
     return {"seed": seed, "failure": None, "unaligned": alignment.unaligned_reason_by_phone, "phones": phones}
+
+
+def clock_errors_at_heard_sweeps(solution: SessionSolution, phone_id: str, truth: SimulatedTruth) -> dict[str, dict]:
+    """Error and stated error at the first, middle and last sweep, each on its own capture stretch's clock."""
+    clock = solution.phones[phone_id].clock
+    heard = sorted(
+        (item.time_s * clock.sample_rate_hz, item.segment) for item in solution.arrivals_used if item.receiver_id == phone_id
+    )
+    errors = {}
+    for name, (sample, segment) in (("first", heard[0]), ("middle", heard[len(heard) // 2]), ("last", heard[-1])):
+        error_s = float(clock.time_at_sample(sample, segment)) - float(truth.phone_time_s(phone_id, sample))
+        errors[name] = {"error_us": error_s * 1e6, "std_us": clock.std_at_sample(sample, segment) * 1e6}
+    return errors
 
 
 def summary(results: list[dict]) -> dict:

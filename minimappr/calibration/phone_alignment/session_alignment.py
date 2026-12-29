@@ -20,6 +20,7 @@ from minimappr.calibration.phone_alignment.session_description import (
     PhoneSessionEntry,
     phone_placement_prior,
 )
+from minimappr.calibration.phone_alignment.session_sound_speed import SessionSoundSpeed, session_sound_speed
 from minimappr.calibration.phone_alignment.sweep_detection import detect_sweeps
 from minimappr.calibration.phone_alignment.sweep_identification import (
     ListeningStation,
@@ -29,9 +30,7 @@ from minimappr.calibration.phone_alignment.sweep_identification import (
 )
 from minimappr.calibration.phone_alignment.tetra_receivers import (
     BundleReceiver,
-    SessionSoundSpeed,
     load_bundle_receivers,
-    session_sound_speed,
 )
 
 
@@ -41,6 +40,8 @@ class SessionNotAlignableError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class SessionAlignment:
+    """``nodes`` are the bundle nodes with usable audio; ``unused_reason_by_node`` names the others."""
+
     reference_time_ns: int  # all solution times are seconds after this
     nodes: tuple[BundleReceiver, ...]
     phones: dict[str, PreparedPhone]  # only those identified
@@ -51,6 +52,7 @@ class SessionAlignment:
     identification: SweepIdentification
     unaligned_reason_by_phone: dict[str, str]
     mistimed_arrival_count: int
+    unused_reason_by_node: dict[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -61,9 +63,10 @@ def _node_station(node: BundleReceiver, phones: Sequence[PreparedPhone], config:
             time_s = node.time_at_sample(detection.first_sample)
             if time_s is not None:
                 times.append(time_s)
-    # Frames back to back are one listening span; a lost packet splits it.
+    # Frames back to back are one listening span; a lost packet or a reboot splits it.
     ends = node.frame_start_seconds + node.frame_sample_counts / node.sample_rate_hz
-    splits = np.flatnonzero(node.frame_start_seconds[1:] - ends[:-1] > 1.0 / node.sample_rate_hz) + 1
+    is_gap = node.frame_start_seconds[1:] - ends[:-1] > 1.0 / node.sample_rate_hz
+    splits = np.flatnonzero(is_gap | (np.diff(node.frame_segments) != 0)) + 1
     spans = tuple(
         (float(node.frame_start_seconds[part[0]]), float(ends[part[-1]]))
         for part in np.split(np.arange(ends.shape[0]), splits)
@@ -89,6 +92,8 @@ def _playing_phone(phone: PreparedPhone, reference_time_ns: int, config: PhoneAl
     )
     seed = -(phone.entry.phone_minus_true_clock_s or 0.0)
     seed_std = phone.entry.clock_seed_std_s or config.identification.wall_clock_seed_std_seconds
+    if phone.run.wall_minus_nano_ns is None:
+        seed, seed_std = 0.0, np.inf
     return PlayingPhone(station, own_times_s, seed, seed_std)
 
 
@@ -124,9 +129,9 @@ def _load_phones(
         except (PhoneRunFolderError, PhoneNotUsableError) as exc:
             reasons[entry.node_id] = str(exc)
             continue
-        if run.wall_minus_nano_ns is None and entry.phone_minus_true_clock_s is None:
-            reasons[entry.node_id] = "no wall-clock time in capture_timestamp events, so there is nowhere to start the search"
-            continue
+        if run.wall_minus_nano_ns is None:
+            unused = "" if entry.phone_minus_true_clock_s is None else "; phone_minus_true_clock_s has nothing to refer to and is not used"
+            warnings.append(f"{entry.node_id}: the recording holds no wall-clock time; its sweeps were searched for at any time{unused}")
         if placement.source == "unknown":
             warnings.append(f"{entry.node_id}: neither a taped position nor a GNSS fix")
         if run.unusable_gnss_event_count:
@@ -142,6 +147,47 @@ def _load_phones(
     return phones, reasons, warnings
 
 
+def _node_warnings(nodes: Sequence[BundleReceiver], unused_reason_by_node: dict[str, str]) -> list[str]:
+    warnings = [f"{node_id}: not used: {reason}" for node_id, reason in unused_reason_by_node.items()]
+    for node in nodes:
+        if not node.carries_gps_time:
+            warnings.append(f"{node.node_id}: not used: its clock cannot carry GPS time ({node.stated_clock})")
+            continue
+        if not node.position_std_was_stated:
+            warnings.append(f"{node.node_id}: no position_std_m in the bundle; assumed {node.position_std_m} m")
+        if node.receipt_timed_seconds > 0.0:
+            warnings.append(
+                f"{node.node_id}: {node.receipt_timed_seconds:.1f} s of audio left out: timed by the server's receipt, "
+                "not by the node's packets"
+            )
+        if node.poorly_timed_seconds > 0.0:
+            warnings.append(f"{node.node_id}: {node.poorly_timed_seconds:.1f} s of audio left out: its clock was too uncertain then")
+        if node.reboot_count:
+            warnings.append(f"{node.node_id}: restarted {node.reboot_count} time(s); each boot has its own clock error")
+    return warnings
+
+
+def _solution_warnings(solution: SessionSolution, identification: SweepIdentification) -> list[str]:
+    warnings = [
+        f"{phone_id}: the phone's clock is about {error_s:+.1f} s off true time, far beyond its seed; the sweeps still "
+        "name one alignment only"
+        for phone_id, error_s in identification.clock_error_beyond_seed_s_by_phone.items()
+    ]
+    warnings += [
+        f"path {emitter_id} -> {receiver_id} dropped: it contradicts all the others (blocked direct sound?)"
+        for emitter_id, receiver_id in solution.dropped_paths
+    ]
+    for phone_id, phone in solution.phones.items():
+        undetected = phone.undetected_clock_error
+        if undetected is not None:
+            warnings.append(
+                f"{phone_id}: clock NOT CHECKED: {' or '.join(undetected.causes)} would shift it and nothing here would show it; "
+                f"{undetected.std_s * 1e6:.0f} us are included in its stated error for that (the fit alone says "
+                f"{phone.fitted_clock_std_s * 1e6:.0f} us). More tetras or phones around it, in different directions, check it"
+            )
+    return warnings
+
+
 def align_session(
     bundle: CalibrationBundle, entries: Sequence[PhoneSessionEntry], config: PhoneAlignmentConfig | None = None
 ) -> SessionAlignment:
@@ -151,18 +197,16 @@ def align_session(
     if len(set(entry_ids)) != len(entry_ids) or bundle_node_ids & set(entry_ids):
         raise SessionNotAlignableError(f"phone node ids must be unique and not bundle nodes: {entry_ids}")
     reference_time_ns = int(bundle.manifest["time_window"]["start_ns"])
-    nodes = load_bundle_receivers(bundle, reference_time_ns=reference_time_ns, config=config.solve)
-    limit_s = config.solve.maximum_reference_clock_std_seconds
-    reference_nodes = [node for node in nodes if node.clock_std_seconds <= limit_s]
+    nodes, unused_reason_by_node = load_bundle_receivers(bundle, reference_time_ns=reference_time_ns, config=config.solve)
+    reference_nodes = [node for node in nodes if node.carries_gps_time]
     if not reference_nodes:
-        classes = {node.node_id: node.worst_time_quality for node in nodes}
+        states = {node.node_id: node.stated_clock for node in nodes} | unused_reason_by_node
         raise SessionNotAlignableError(
-            f"no node with a position and a clock within {limit_s * 1e6:.0f} us of GPS time (clock classes: {classes})"
+            f"no node with a position and a clock within {config.solve.maximum_reference_clock_std_seconds * 1e6:.0f} us "
+            f"of GPS time (nodes: {states})"
         )
     phones, reasons, warnings = _load_phones(entries, bundle, nodes, config)
-    for node in nodes:
-        if not node.position_std_was_stated:
-            warnings.append(f"{node.node_id}: no position_std_m in the bundle; assumed {node.position_std_m} m")
+    warnings += _node_warnings(nodes, unused_reason_by_node)
     sound_speed = session_sound_speed(bundle.manifest, config.solve)
     if not sound_speed.temperature_was_measured:
         warnings.append("the bundle has no live temperature; the speed of sound is the default and very uncertain")
@@ -179,11 +223,16 @@ def align_session(
     identified = {key: phone for key, phone in phones.items() if key in identification.offset_s_by_phone}
     if not identified:
         raise SessionNotAlignableError(_reason_text(reasons))
-    arrivals, mistimed_count = build_arrival_table(nodes, phones, identification, reference_time_ns, config)
+    arrivals, mistimed_count = build_arrival_table(reference_nodes, phones, identification, reference_time_ns, config)
     priors = SessionPriors(
         nodes={
-            node.node_id: NodePrior(node.position_m, np.full(3, node.position_std_m), node.clock_std_seconds)
-            for node in nodes
+            node.node_id: NodePrior(
+                node.position_m,
+                np.full(3, node.position_std_m),
+                max(node.clock_std_seconds_by_segment.values()),
+                node.clock_std_seconds_by_segment,
+            )
+            for node in reference_nodes
         },
         phones={
             key: _phone_prior(phone.entry, phone.placement, config.solve) for key, phone in identified.items()
@@ -196,8 +245,7 @@ def align_session(
     for key in identified:
         if key not in solution.phones:
             reasons[key] = f"fewer than {config.solve.minimum_shared_sweeps} timed sweeps shared with GPS-timed nodes"
-    for path in solution.dropped_paths:
-        warnings.append(f"path {path[0]} -> {path[1]} dropped: it contradicts all the others (blocked direct sound?)")
+    warnings += _solution_warnings(solution, identification)
     return SessionAlignment(
         reference_time_ns=reference_time_ns,
         nodes=tuple(nodes),
@@ -209,6 +257,7 @@ def align_session(
         identification=identification,
         unaligned_reason_by_phone=reasons,
         mistimed_arrival_count=mistimed_count,
+        unused_reason_by_node=unused_reason_by_node,
         warnings=tuple(warnings),
     )
 

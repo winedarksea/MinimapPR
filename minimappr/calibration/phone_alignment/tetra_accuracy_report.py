@@ -32,6 +32,9 @@ from minimappr.calibration.phone_alignment.tetra_receivers import BundleReceiver
 from minimappr.spatial_audio.geometry import orientation_rotation_matrix
 
 MINIMUM_BEARING_CHANNELS = 3
+# What a phone's place is compared with. Only a taped position is independent of the sound.
+TAPED_REFERENCE = "taped_position"
+SOLVER_REFERENCE = "solver_position"
 _START_RANGES_M = (0.5, 1.5, 5.0, 15.0, 50.0, 150.0, 500.0)
 _START_AZIMUTH_COUNT = 24
 _POLISHED_START_COUNT = 6
@@ -53,10 +56,14 @@ def _is_array(node: BundleReceiver) -> bool:
     return node.sensor_offsets_m.shape[0] >= MINIMUM_BEARING_CHANNELS
 
 
-def _truth_position(alignment: SessionAlignment, phone_id: str) -> NDArray[np.float64]:
-    placement = alignment.phones[phone_id].placement
-    if placement.source == "taped":
-        return placement.position_m
+def _is_taped(alignment: SessionAlignment, phone_id: str) -> bool:
+    return alignment.phones[phone_id].placement.source == "taped"
+
+
+def _reference_position(alignment: SessionAlignment, phone_id: str) -> NDArray[np.float64]:
+    """The taped position, else the solver's own: comparing with that one is no test of accuracy."""
+    if _is_taped(alignment, phone_id):
+        return alignment.phones[phone_id].placement.position_m
     return alignment.solution.phones[phone_id].position_m
 
 
@@ -74,10 +81,9 @@ def _heading_sources(alignment: SessionAlignment, node: BundleReceiver, without:
     sources = []
     for phone_id, solution in alignment.solution.phones.items():
         times = _channel_times(alignment, phone_id, node.node_id)
-        placement = alignment.phones[phone_id].placement
-        if phone_id == without or times is None or not (placement.source == "taped" or solution.position_is_determined):
+        if phone_id == without or times is None or not (_is_taped(alignment, phone_id) or solution.position_is_determined):
             continue
-        offset = _truth_position(alignment, phone_id) - node.position_m
+        offset = _reference_position(alignment, phone_id) - node.position_m
         if math.hypot(offset[0], offset[1]) > 1e-3:
             sources.append(CalibrationSource(phone_id, times, tuple(float(axis) for axis in offset)))
     return sources
@@ -103,18 +109,24 @@ def _heading_report(alignment: SessionAlignment, node: BundleReceiver) -> dict[s
     fit = fit_yaw(sources, model, config)
     report["fitted_yaw_deg"] = wrap_signed_deg(fit.yaw_deg)
     report["yaw_error_deg"] = None if recorded_yaw is None else wrap_signed_deg(recorded_yaw - fit.yaw_deg)
+    report["untaped_phone_ids"] = [source.label for source in sources if not _is_taped(alignment, source.label)]
     # One source always fits itself at some yaw, so it proves nothing.
     report["yaw_is_cross_checked"] = len(sources) >= config.minimum_sources_for_consistency
     report["fit_rms_us"] = dict(zip((source.label for source in sources), fit.rms_residual_us))
     report["microphone_geometry_fits"] = max(fit.rms_residual_us) <= config.maximum_source_fit_rms_microseconds
     bearings = {}
     for source in sources:
-        entry = {"true_azimuth_deg": source.truth_azimuth_deg}
+        is_taped = _is_taped(alignment, source.label)
+        comparison = "bearing_error" if is_taped else "bearing_difference_from_solver"
+        entry = {
+            "reference": TAPED_REFERENCE if is_taped else SOLVER_REFERENCE,
+            "reference_azimuth_deg": source.truth_azimuth_deg,
+        }
         for name, yaw in (("recorded_yaw", recorded_yaw), ("fitted_yaw", fit.yaw_deg)):
             if yaw is None:
                 continue
             measured = fit_direction_at_yaw(source, model, float(yaw), config).azimuth_deg
-            entry[f"bearing_error_at_{name}_deg"] = wrap_signed_deg(measured - source.truth_azimuth_deg)
+            entry[f"{comparison}_at_{name}_deg"] = wrap_signed_deg(measured - source.truth_azimuth_deg)
         bearings[source.label] = entry
     return report | {"bearings": bearings}
 
@@ -122,13 +134,15 @@ def _heading_report(alignment: SessionAlignment, node: BundleReceiver) -> dict[s
 def _node_receptions(
     alignment: SessionAlignment, node: BundleReceiver, phone_id: str, yaw_deg: float, play_zero: Mapping[int, float], config
 ) -> list[_Reception]:
-    rows = [
-        np.asarray(item.channel_times_s) - play_zero[item.emission_index]
+    heard = [
+        item
         for item in alignment.solution.arrivals_used
         if item.emitter_id == phone_id and item.receiver_id == node.node_id and item.emission_index in play_zero
     ]
-    if not rows:
+    if not heard:
         return []
+    rows = [np.asarray(item.channel_times_s) - play_zero[item.emission_index] for item in heard]
+    node_clock_std_s = max(node.clock_std_seconds_by_segment[item.segment] for item in heard)
     orientation = SimpleNamespace(
         yaw_deg=yaw_deg,
         pitch_deg=float(node.orientation.get("pitch_deg") or 0.0),
@@ -137,7 +151,7 @@ def _node_receptions(
     microphones = node.position_m + node.sensor_offsets_m @ orientation_rotation_matrix(orientation).T
     speed = alignment.solution.speed_of_sound_mps
     common = math.sqrt(
-        node.clock_std_seconds**2 + (node.position_std_m / speed) ** 2 + config.solve.path_bias_std_seconds**2
+        node_clock_std_s**2 + (node.position_std_m / speed) ** 2 + config.solve.path_bias_std_seconds**2
     )
     return [
         _Reception(node.node_id, position, float(time), common)
@@ -204,15 +218,18 @@ def _locate(receptions: list[_Reception], speed_mps: float, height_m: float, cha
     return best.x[:3]
 
 
-def _place(estimate: NDArray[np.float64] | None, truth: NDArray[np.float64], node: BundleReceiver) -> dict[str, Any] | None:
+def _place(
+    estimate: NDArray[np.float64] | None, truth: NDArray[np.float64], node: BundleReceiver, is_taped: bool
+) -> dict[str, Any] | None:
     if estimate is None:
         return None
     to_truth, to_estimate = truth - node.position_m, estimate - node.position_m
     azimuth_error = math.degrees(math.atan2(to_estimate[0], to_estimate[1]) - math.atan2(to_truth[0], to_truth[1]))
+    comparison = "error" if is_taped else "difference_from_solver"
     return {
-        "range_error_m": float(np.linalg.norm(to_estimate) - np.linalg.norm(to_truth)),
-        "bearing_error_deg": wrap_signed_deg(azimuth_error),
-        "position_error_m": float(np.linalg.norm(estimate - truth)),
+        f"range_{comparison}_m": float(np.linalg.norm(to_estimate) - np.linalg.norm(to_truth)),
+        f"bearing_{comparison}_deg": wrap_signed_deg(azimuth_error),
+        f"position_{comparison}_m": float(np.linalg.norm(estimate - truth)),
     }
 
 
@@ -230,12 +247,12 @@ def _solution_without(alignment: SessionAlignment, phone_id: str, config: PhoneA
 
 
 def tetra_accuracy_report(alignment: SessionAlignment, config: PhoneAlignmentConfig) -> dict[str, Any]:
-    arrays = [node for node in alignment.nodes if _is_array(node)]
+    arrays = [node for node in alignment.nodes if _is_array(node) and node.carries_gps_time]
     headings = [_heading_report(alignment, node) for node in arrays]
     fit_config = HeadingFitConfig(speed_of_sound_mps=alignment.solution.speed_of_sound_mps)
     sources = []
     for phone_id in alignment.solution.phones:
-        truth = _truth_position(alignment, phone_id)
+        truth, is_taped = _reference_position(alignment, phone_id), _is_taped(alignment, phone_id)
         heard: list[SweepArrival] = [
             item for item in alignment.solution.arrivals_used if item.emitter_id == phone_id and item.channel_times_s
         ]
@@ -265,10 +282,10 @@ def tetra_accuracy_report(alignment: SessionAlignment, config: PhoneAlignmentCon
             {
                 "phone_id": phone_id,
                 "nearest_node_id": nearest.node_id,
-                "true_range_m": float(np.linalg.norm(truth - nearest.position_m)),
-                "truth_source": alignment.phones[phone_id].placement.source,
-                "tetras_only": _place(_locate(alone, speed, nearest.position_m[2], floor), truth, nearest),
-                "tetras_and_other_phones": _place(_locate(helped + extra, speed, nearest.position_m[2], floor), truth, nearest)
+                "reference": TAPED_REFERENCE if is_taped else SOLVER_REFERENCE,
+                "reference_range_m": float(np.linalg.norm(truth - nearest.position_m)),
+                "tetras_only": _place(_locate(alone, speed, nearest.position_m[2], floor), truth, nearest, is_taped),
+                "tetras_and_other_phones": _place(_locate(helped + extra, speed, nearest.position_m[2], floor), truth, nearest, is_taped)
                 if extra
                 else None,
                 "helping_phone_ids": sorted({item.node_id for item in extra}),

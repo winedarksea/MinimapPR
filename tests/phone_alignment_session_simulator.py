@@ -52,6 +52,10 @@ class SimulatedTetra:
     yaw_deg: float = 0.0
     time_quality: str = "gps_locked"
     drift_ppm: float = 8.0
+    reboot_at_s: float | None = None
+    second_boot_clock_error_s: float = 0.0
+    second_boot_predicted_error_ns: int | None = None  # given: that boot reports GPS holdover
+    receipt_timed_span_s: tuple[float, float] | None = None  # packet times unusable, receipt 30 ms late
 
 
 @dataclass
@@ -75,6 +79,7 @@ class SimulationSetup:
     wall_reflection: float = 0.5
     blocked_paths: dict = field(default_factory=dict)  # (phone, receiver) -> extra metres, direct sound gone
     environment_source: str = "live"
+    frame_timing_schema: int = 2
 
 
 @dataclass
@@ -303,7 +308,12 @@ def simulate_session(folder: Path, setup: SimulationSetup, seed: int) -> tuple[P
             geo = _geo(fix)
             for second in range(0, 100, 5):
                 events[phone.node_id].append(
-                    {"t_ns": second, "type": "gnss_fix", "latitude_deg": geo["lat"], "longitude_deg": geo["lon"], "horizontal_accuracy_m": setup.gnss_accuracy_m}
+                    {  # every key the app writes (GnssRunEvents.kt); it writes null for what it does not know
+                        "t_ns": second, "type": "gnss_fix", "latitude_deg": geo["lat"], "longitude_deg": geo["lon"],
+                        "altitude_m": geo["alt_m"], "horizontal_accuracy_m": setup.gnss_accuracy_m, "vertical_accuracy_m": None,
+                        "utc_ms": START_NS // 1_000_000 + second * 1000, "elapsed_realtime_ns": second, "elapsed_realtime_now_ns": second,
+                        "provider": "gps", "satellites_used": None, "satellites_in_view": None,
+                    }
                 )
 
     _write_phone_folders(folder, setup, phone_audio, events)
@@ -335,6 +345,35 @@ def _write_phone_folders(folder: Path, setup: SimulationSetup, audio: dict, even
         (directory / "events.jsonl").write_text("\n".join(json.dumps(event) for event in lines) + "\n")
 
 
+def _frame_entry(
+    tetra: SimulatedTetra, setup: SimulationSetup, sequence: int, offset: int, count: int, true_s: float, random: np.random.Generator
+) -> dict:
+    is_second_boot = tetra.reboot_at_s is not None and true_s >= tetra.reboot_at_s
+    span = tetra.receipt_timed_span_s
+    is_receipt = span is not None and span[0] <= true_s < span[1]
+    error_s = (tetra.second_boot_clock_error_s if is_second_boot else 0.0) + (0.030 if is_receipt else 0.0)
+    entry = {
+        "sample_offset": offset,
+        "sample_count": min(FRAME_SAMPLES, count - offset),
+        "start_time_ns": START_NS + round((true_s + error_s) * 1e9 + random.normal(0.0, 500.0)),
+        "time_quality": tetra.time_quality,
+        "sequence": sequence,
+    }
+    if setup.frame_timing_schema == 1:
+        return entry
+    predicted_ns = tetra.second_boot_predicted_error_ns if is_second_boot else None
+    if predicted_ns is not None:
+        entry["time_quality"] = "gps_holdover"
+    return entry | {
+        "boot_session": "boot-8" if is_second_boot else "boot-7",
+        "holdover_active": predicted_ns is not None,
+        "holdover_age_ms": None if predicted_ns is None else 1000,
+        "predicted_clock_error_ns": predicted_ns,
+        "start_time_is_packet_time": not is_receipt,
+        "boot_id": 22 if is_second_boot else 11,
+    }
+
+
 def _write_bundle(path: Path, setup: SimulationSetup, audio: dict, starts: dict, random: np.random.Generator) -> None:
     nodes = []
     with zipfile.ZipFile(path, "w") as bundle:
@@ -343,19 +382,13 @@ def _write_bundle(path: Path, setup: SimulationSetup, audio: dict, starts: dict,
             start = starts[tetra.node_id]
             count = audio[tetra.node_id].shape[1]
             frames = [
-                {
-                    "sample_offset": offset,
-                    "sample_count": min(FRAME_SAMPLES, count - offset),
-                    "start_time_ns": START_NS + round((start + offset / rate) * 1e9 + random.normal(0.0, 500.0)),
-                    "time_quality": tetra.time_quality,
-                    "sequence": sequence,
-                }
+                _frame_entry(tetra, setup, sequence, offset, count, start + offset / rate, random)
                 for sequence, offset in enumerate(range(0, count, FRAME_SAMPLES))
             ]
             bundle.writestr(f"audio/{tetra.node_id}.wav", _wav_bytes(audio[tetra.node_id], TETRA_RATE))
             bundle.writestr(
                 f"frame_timing/{tetra.node_id}.json",
-                json.dumps({"schema_version": 1, "node_id": tetra.node_id, "sample_rate_hz": TETRA_RATE, "frames": frames}),
+                json.dumps({"schema_version": setup.frame_timing_schema, "node_id": tetra.node_id, "sample_rate_hz": TETRA_RATE, "frames": frames}),
             )
             nodes.append(
                 {

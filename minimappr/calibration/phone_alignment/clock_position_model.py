@@ -14,7 +14,7 @@ speaker offset      speaker minus microphone of each phone: stated or its
 own path            speaker-to-own-microphone distance.
 path bias           one per phone-receiver path (reflections, responses);
                     fixed in a session, so it does not average out.
-node clock          one bias per bundle node, sized by its clock class.
+node clock          one bias per boot of a bundle node, sized by its clock error.
 air                 sound speed and horizontal wind.
 ==================  =====================================================
 
@@ -25,7 +25,7 @@ solution is the full error budget.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -54,6 +54,11 @@ class PhonePrior(StationPrior):
 @dataclass(frozen=True, slots=True)
 class NodePrior(StationPrior):
     clock_std_s: float
+    # Per boot of the node, where they differ: a restarted clock has a new error.
+    clock_std_s_by_segment: Mapping[int, float] = field(default_factory=dict)
+
+    def segment_clock_std_s(self, segment: int) -> float:
+        return self.clock_std_s_by_segment.get(segment, self.clock_std_s)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +86,7 @@ class ClockPositionModel:
     ) -> None:
         self.arrivals = list(arrivals)
         self.config = config
-        self._speed = speed_of_sound_mps
+        self.speed_of_sound_mps = speed_of_sound_mps
         self._blocks: dict[tuple, slice] = {}
         self._prior_mean: list[float] = []
         self._prior_std: list[float] = []
@@ -89,7 +94,6 @@ class ClockPositionModel:
         free = np.inf
         for node_id, node in nodes.items():
             self._add(("position", node_id), node.position_m, node.std_m)
-            self._add(("node_clock", node_id), [0.0], [node.clock_std_s])
         self.phone_ids = list(phones)
         rate_change_std = config.sample_rate_change_std_ppm_per_minute * PARTS_PER_MILLION / SECONDS_PER_MINUTE
         for phone_id, phone in phones.items():
@@ -105,6 +109,9 @@ class ClockPositionModel:
         for arrival in self.arrivals:
             if arrival.receiver_id in phones:
                 self._add_once(("clock", arrival.receiver_id, arrival.segment), free)
+            else:
+                node_clock_std_s = nodes[arrival.receiver_id].segment_clock_std_s(arrival.segment)
+                self._add_once(("node_clock", arrival.receiver_id, arrival.segment), node_clock_std_s)
             if arrival.receiver_id != arrival.emitter_id:
                 self._add_once(("path", arrival.emitter_id, arrival.receiver_id), bias_std)
             self._add_once(("play", arrival.emitter_id, arrival.emission_index), free)
@@ -138,6 +145,9 @@ class ClockPositionModel:
     def path_keys(self) -> list[tuple[str, str]]:
         return [(key[1], key[2]) for key in self._blocks if key[0] == "path"]
 
+    def station_ids(self) -> list[str]:
+        return [key[1] for key in self._blocks if key[0] == "position"]
+
     def clock_segments(self, phone_id: str) -> list[int]:
         return sorted(key[2] for key in self._blocks if key[0] == "clock" and key[1] == phone_id)
 
@@ -155,7 +165,7 @@ class ClockPositionModel:
         distance = max(float(np.linalg.norm(path)), 1e-6)
         unit = path / distance
         speed_change, wind_east, wind_north = values[self.block("air")]
-        speed = self._speed + speed_change + wind_east * unit[0] + wind_north * unit[1]
+        speed = self.speed_of_sound_mps + speed_change + wind_east * unit[0] + wind_north * unit[1]
         by_speed = -distance / speed**2
         return distance / speed, unit / speed, by_speed * np.asarray([1.0, unit[0], unit[1]])
 
@@ -177,15 +187,15 @@ class ClockPositionModel:
                 line[clock.start] = 1.0
                 line[rate] = [elapsed, 0.5 * elapsed**2]
             else:
-                node_clock = self.block("node_clock", arrival.receiver_id)
+                node_clock = self.block("node_clock", arrival.receiver_id, arrival.segment)
                 received += values[node_clock.start]
                 line[node_clock.start] = 1.0
             predicted = values[play.start]
             line[play.start] = -1.0
             if arrival.receiver_id == arrival.emitter_id:
                 own = self.block("own_path", arrival.emitter_id)
-                predicted += values[own.start] / self._speed
-                line[own.start] = -1.0 / self._speed
+                predicted += values[own.start] / self.speed_of_sound_mps
+                line[own.start] = -1.0 / self.speed_of_sound_mps
             else:
                 flight, by_receiver, by_air = self._flight(values, arrival)
                 bias = self.block("path", arrival.emitter_id, arrival.receiver_id)
@@ -238,7 +248,15 @@ class ClockPositionModel:
                 damping *= 10.0
                 if damping > 1e6:
                     break
+        return LeastSquaresSolution(values, self.covariance(values), cost, float(residual @ residual), converged)
+
+    def covariance(
+        self, values: NDArray[np.float64], prior_std: NDArray[np.float64] | None = None
+    ) -> NDArray[np.float64]:
+        """Of the solution at ``values``; ``prior_std`` asks what it would be with other prior widths."""
+        prior_std = self.prior_std if prior_std is None else prior_std
+        weight = np.where(np.isinf(prior_std), 0.0, 1.0 / prior_std)
+        _, jacobian = self.residuals_and_jacobian(values)
         normal = jacobian.T @ jacobian + np.diag(weight**2)
         scale = 1.0 / np.sqrt(np.diag(normal))
-        covariance = np.linalg.pinv(normal * np.outer(scale, scale), hermitian=True) * np.outer(scale, scale)
-        return LeastSquaresSolution(values, covariance, cost, float(residual @ residual), converged)
+        return np.linalg.pinv(normal * np.outer(scale, scale), hermitian=True) * np.outer(scale, scale)
