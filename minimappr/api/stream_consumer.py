@@ -22,6 +22,9 @@ from minimappr.api.rust_dsp_manifests import (
     load_localized_render_manifest_bundle,
 )
 from minimappr.api.rust_event_localization_manifest import load_event_localization_request
+from minimappr.core.captured_node_report import CapturedNodeReport, CaptureIngestPath
+from minimappr.core.captured_packet_timing import CapturedFrameTiming, captured_frame_timings_from_sidecar
+from minimappr.core.node_boot_session import boot_session_from_node_metadata
 from minimappr.interfaces import IngestTransport
 from minimappr.models import EnvironmentSampleIn, NodeSpec
 from minimappr.utils.audio import rms
@@ -156,6 +159,22 @@ def _audio_debug_from_context(node_context: dict[str, Any]) -> tuple[int | None,
         _coerce_int(audio_debug_payload.get("active_sensor_count")),
         _coerce_float(audio_debug_payload.get("rms")),
     )
+
+
+def _packet_timings_from_raw_audio_frame(
+    frame_payload: dict[str, Any], node: NodeSpec
+) -> tuple[CapturedFrameTiming, ...] | None:
+    packet_frames = frame_payload.get("packet_frames")
+    if not packet_frames:
+        return None
+    try:
+        return captured_frame_timings_from_sidecar(
+            packet_frames, boot_session=boot_session_from_node_metadata(node.metadata) or None
+        )
+    except (KeyError, TypeError) as exc:
+        # Losing a capture's timing detail is better than losing its audio.
+        logger.warning("raw_audio_frame packet_frames of node %s unreadable: %r", node.id, exc)
+        return None
 
 
 def _peak_channel_rms(channels_first: Any) -> float:
@@ -518,6 +537,7 @@ class IngestStreamConsumer:
             "rms": peak_rms,
         }
         if self._audio_buffer is not None:
+            packet_timings = _packet_timings_from_raw_audio_frame(frame_payload, node)
             try:
                 for channel_index, samples in enumerate(channels_first):
                     await self._audio_buffer.append(
@@ -530,6 +550,7 @@ class IngestStreamConsumer:
                         end_time_ns=end_time_ns,
                         time_quality=_optional_text(node_context.get("time_quality")),
                         sequence=_coerce_int(frame_payload.get("sequence")),
+                        packet_timings=packet_timings,
                     )
             except ValueError as exc:
                 logger.warning(
@@ -545,6 +566,15 @@ class IngestStreamConsumer:
                     },
                 )
                 return
+            if self._audio_buffer.has_capture_sessions:
+                self._audio_buffer.record_captured_node_report(
+                    CapturedNodeReport.from_upload(
+                        node,
+                        ingest_path=CaptureIngestPath.RUST_SIDECAR,
+                        stages=frame_payload.get("preprocess_stages"),
+                        inverted_channel_indices=frame_payload.get("inverted_channel_indices"),
+                    )
+                )
 
         self._record_node_snapshot(
             node=node,

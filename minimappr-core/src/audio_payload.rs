@@ -22,7 +22,9 @@ use crate::binary_frame_sections::{
     ReportedPositionFix, AUDIO_SAMPLE_FORMAT_SECTION_BIT, POSITION_FIX_SECTION_BIT,
 };
 use crate::localization_sensor_entry::NodeTimeQuality;
-use crate::packet_frame_timing::{time_quality_from_binary_wire_code, PacketFrameTiming};
+use crate::packet_frame_timing::{
+    time_quality_from_binary_wire_code, PacketFrameTiming, ReportedClockHoldover,
+};
 use crate::unusable_packet_time::first_unusable_time_ns;
 
 type BoxedError = Box<dyn std::error::Error + Send + Sync>;
@@ -199,7 +201,8 @@ fn decode_binary_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayloa
             packet_timestamp_ns: (frame.start_time_ns > 0 && !frame.packet_time_unusable)
                 .then_some(i128::from(frame.start_time_ns)),
             time_quality: frame.time_quality,
-            reported_holdover_error_ns: frame.reported_holdover_error_ns,
+            reported_clock_holdover: frame.reported_clock_holdover,
+            sequence: Some(frame.sequence),
             boot_session: Some(boot_session),
         });
         append_channels(&mut segment.channels, frame.channels, frame.samples);
@@ -262,7 +265,8 @@ struct BinaryAudioFrame {
     humidity_fraction: Option<f32>,
     environment_source: Option<String>,
     time_quality: NodeTimeQuality,
-    reported_holdover_error_ns: Option<u64>,
+    sequence: u64,
+    reported_clock_holdover: Option<ReportedClockHoldover>,
     audio_sample_format: Option<AudioSampleFormat>,
     reported_position_fix: Option<ReportedPositionFix>,
 }
@@ -285,7 +289,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
     } else {
         None
     };
-    let _sequence = reader.u64()?;
+    let sequence = reader.u64()?;
     let toa_ns = reader.u64()?;
     let tor_ns = reader.u64()?;
     let packet_time_unusable =
@@ -298,14 +302,14 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
     };
     let environment;
     let samples_per_channel;
-    let mut reported_holdover_error_ns = None;
+    let mut reported_clock_holdover = None;
     let mut audio_sample_format = None;
     let mut reported_position_fix = None;
     if version3_source_type.is_some() {
         samples_per_channel = usize::try_from(reader.u32()?)?;
         let sections = read_binary_v3_sections(reader)?;
         environment = sections.environment;
-        reported_holdover_error_ns = sections.reported_holdover_error_ns;
+        reported_clock_holdover = sections.reported_clock_holdover;
         audio_sample_format = sections.audio_sample_format;
         reported_position_fix = sections.reported_position_fix;
     } else {
@@ -335,7 +339,8 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
         humidity_fraction: environment.humidity_fraction,
         environment_source: environment.source,
         time_quality,
-        reported_holdover_error_ns,
+        sequence,
+        reported_clock_holdover,
         audio_sample_format,
         reported_position_fix,
     })
@@ -344,7 +349,7 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
 /// What decode keeps from a v3 frame's optional sections.
 struct BinaryV3Sections {
     environment: BinaryEnvironmentSample,
-    reported_holdover_error_ns: Option<u64>,
+    reported_clock_holdover: Option<ReportedClockHoldover>,
     audio_sample_format: Option<AudioSampleFormat>,
     reported_position_fix: Option<ReportedPositionFix>,
 }
@@ -359,7 +364,7 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
         humidity_fraction: None,
         source: None,
     };
-    let mut reported_holdover_error_ns = None;
+    let mut reported_clock_holdover = None;
     let mut audio_sample_format = None;
     let mut reported_position_fix = None;
     for bit_index in 0..16 {
@@ -375,8 +380,8 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
             0x0002 => environment = read_binary_environment(&mut section_reader)?,
             0x0004 => skip_binary_transport_health(&mut section_reader)?,
             BINARY_V3_CLOCK_HOLDOVER_SECTION_BIT => {
-                reported_holdover_error_ns =
-                    read_binary_clock_holdover_error_ns(&mut section_reader)?;
+                reported_clock_holdover =
+                    Some(read_binary_clock_holdover(&mut section_reader)?);
             }
             AUDIO_SAMPLE_FORMAT_SECTION_BIT => {
                 let remaining = section_reader.remaining();
@@ -409,23 +414,29 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
     }
     Ok(BinaryV3Sections {
         environment,
-        reported_holdover_error_ns,
+        reported_clock_holdover,
         audio_sample_format,
         reported_position_fix,
     })
 }
 
 /// Clock holdover section (25 bytes, same layout the envelope parser and
-/// Python decode): the predicted error is only meaningful while in holdover.
-fn read_binary_clock_holdover_error_ns(reader: &mut BinaryReader<'_>) -> BoxedResult<Option<u64>> {
+/// Python decode).
+fn read_binary_clock_holdover(
+    reader: &mut BinaryReader<'_>,
+) -> BoxedResult<ReportedClockHoldover> {
     let flags = reader.u8()?;
-    let _holdover_age_ms = reader.u32()?;
+    let holdover_age_ms = reader.u32()?;
     let predicted_error_ns = reader.u32()?;
     let _lt_ppm = reader.f32()?;
     let _lt_ppm_sigma = reader.f32()?;
     let _temp_slope_ppm_per_c = reader.f32()?;
     let _temp_resid_rms_ppm = reader.f32()?;
-    Ok((flags & CLOCK_HOLDOVER_ACTIVE_FLAG != 0).then_some(u64::from(predicted_error_ns)))
+    Ok(ReportedClockHoldover::new(
+        flags & CLOCK_HOLDOVER_ACTIVE_FLAG != 0,
+        Some(holdover_age_ms),
+        Some(predicted_error_ns),
+    ))
 }
 
 fn skip_binary_timing_diagnostics_v3(reader: &mut BinaryReader<'_>) -> BoxedResult<()> {
@@ -554,6 +565,11 @@ struct StoreForwardFrame {
     samples_b64: String,
     #[serde(default)]
     time_quality: Option<NodeTimeQuality>,
+    // Untyped: an odd value here must cost the timing record, not the audio.
+    #[serde(default)]
+    sequence: Option<serde_json::Value>,
+    #[serde(default)]
+    timing_diagnostics: Option<serde_json::Value>,
 }
 
 impl StoreForwardFrame {
@@ -663,7 +679,11 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
             } else {
                 frame.time_quality.unwrap_or(NodeTimeQuality::Unknown)
             },
-            reported_holdover_error_ns: None,
+            reported_clock_holdover: frame
+                .timing_diagnostics
+                .as_ref()
+                .and_then(ReportedClockHoldover::from_timing_diagnostics_json),
+            sequence: frame.sequence.as_ref().and_then(serde_json::Value::as_u64),
             boot_session: None,
         });
         append_channels(&mut segment.channels, frame.channels, decoded);

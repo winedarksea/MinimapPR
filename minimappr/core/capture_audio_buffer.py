@@ -18,9 +18,12 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+from minimappr.core.captured_node_report import CapturedNodeReport
+from minimappr.core.captured_packet_timing import CapturedFrameTiming
 
 if TYPE_CHECKING:
     from minimappr.recording_store.raw_store_writer import RawRecordingStoreWriter
@@ -53,23 +56,6 @@ class InMemoryCaptureCompleteness:
         )
 
 
-class CapturedFrameTiming(NamedTuple):
-    """Packet timing of one captured firmware frame.
-
-    Kept per frame because the stream itself is placed on one sample-index
-    timeline: a timestamp step or clock-class change inside an upload is only
-    visible here, and calibration replay needs it to reproduce the packets.
-    """
-
-    # First sample of the frame relative to the extracted range (bundle WAV sample 0).
-    sample_offset: int
-    sample_count: int
-    start_time_ns: int
-    # TimeQuality value as reported with the frame; None when the source did not say.
-    time_quality: str | None
-    sequence: int | None
-
-
 @dataclass(slots=True)
 class _CapturedSensorStream:
     sample_rate_hz: int
@@ -81,12 +67,17 @@ class _CapturedSensorStream:
     _write_local_end: int = field(init=False, default=0)
     _samples: np.ndarray = field(init=False, default_factory=lambda: np.zeros(0, dtype=np.float32))
     _coverage: np.ndarray = field(init=False, default_factory=lambda: np.zeros(0, dtype=np.bool_))
-    # (global start sample index, sample count, start_time_ns, time_quality, sequence)
-    # for every frame written, in write order; bounded like the samples (frames
-    # past the buffer end are not recorded, a timeline reset clears it). Writes
-    # may overlap (re-delivered uploads, frames placed by time outside the snap
-    # tolerance); ``frame_timings_in_range`` resolves them like the samples.
-    _frame_timings: list[tuple[int, int, int, str | None, int | None]] = field(init=False, default_factory=list)
+    # (global sample index of the chunk, its packets) for every chunk written, in
+    # write order; bounded like the samples (a chunk past the buffer end is not
+    # recorded, a timeline reset clears it). The packet tuple is shared by all of
+    # a node's channels, so an append costs one reference however many packets it
+    # holds. Writes may overlap (re-delivered uploads, frames placed by time outside
+    # the snap tolerance); ``frame_timings_in_range`` resolves them like the samples.
+    _chunk_packet_timings: list[tuple[int, Sequence[CapturedFrameTiming]]] = field(init=False, default_factory=list)
+    _boot_session: str | None = field(init=False, default=None)
+    # Added to the node's sample index: it counts from zero again after a reboot,
+    # which would write the new audio over the old.
+    _sample_index_shift: int = field(init=False, default=0)
     # Samples that landed past the pre-allocated end (session longer than the bound).
     samples_beyond_bound: int = field(init=False, default=0)
     # Samples placed before the buffer start (dropped: the buffer cannot grow backwards).
@@ -106,8 +97,7 @@ class _CapturedSensorStream:
         *,
         start_sample_index: int | None = None,
         end_sample_index: int | None = None,
-        time_quality: str | None = None,
-        sequence: int | None = None,
+        packet_timings: Sequence[CapturedFrameTiming],
     ) -> None:
         samples = np.asarray(samples, dtype=np.float32)
         if samples.ndim != 1:
@@ -123,6 +113,14 @@ class _CapturedSensorStream:
                 raise ValueError("end_sample_index must be >= start_sample_index")
             if (end_sample_index - start_sample_index) != samples.size:
                 raise ValueError("Explicit sample coverage must match appended sample count")
+
+        boot_session = packet_timings[0].boot_session
+        if boot_session is not None and boot_session != self._boot_session:
+            if self._boot_session is not None and explicit_sample_coverage:
+                self._sample_index_shift = self._time_to_sample_index(start_time_ns) - start_sample_index
+            self._boot_session = boot_session
+        if explicit_sample_coverage:
+            start_sample_index += self._sample_index_shift
 
         if self._timeline_origin_ns is None:
             self._timeline_origin_ns = start_time_ns
@@ -140,7 +138,7 @@ class _CapturedSensorStream:
                 self._coverage[:] = False
                 self._buffer_start_sample_index = None
                 self._write_local_end = 0
-                self._frame_timings.clear()
+                self._chunk_packet_timings.clear()
             incoming_start_sample_index = start_sample_index
         else:
             incoming_start_sample_index = self._time_to_sample_index(start_time_ns)
@@ -164,9 +162,7 @@ class _CapturedSensorStream:
             src_end = write_end - buf_offset
             self._samples[write_start:write_end] = samples[src_start:src_end]
             self._coverage[write_start:write_end] = True
-            self._frame_timings.append(
-                (incoming_start_sample_index, int(samples.size), int(start_time_ns), time_quality, sequence)
-            )
+            self._chunk_packet_timings.append((incoming_start_sample_index, packet_timings))
         if write_end > self._write_local_end:
             self._write_local_end = write_end
 
@@ -220,15 +216,11 @@ class _CapturedSensorStream:
         range_start_index = self._time_to_sample_index(start_ns)
         range_end_index = self._time_to_sample_index(end_ns)
         frames_in_write_order = [
-            CapturedFrameTiming(
-                sample_offset=frame_start_index - range_start_index,
-                sample_count=sample_count,
-                start_time_ns=start_time_ns,
-                time_quality=time_quality,
-                sequence=sequence,
-            )
-            for frame_start_index, sample_count, start_time_ns, time_quality, sequence in self._frame_timings
-            if frame_start_index < range_end_index and frame_start_index + sample_count > range_start_index
+            packet._replace(sample_offset=chunk_start_index + packet.sample_offset - range_start_index)
+            for chunk_start_index, packets in self._chunk_packet_timings
+            for packet in packets
+            if chunk_start_index + packet.sample_offset < range_end_index
+            and chunk_start_index + packet.sample_offset + packet.sample_count > range_start_index
         ]
         return frame_timings_with_later_writes_winning(frames_in_write_order, self.sample_rate_hz)
 
@@ -322,6 +314,14 @@ class ChunkedCaptureSessionBuffer:
         self._max_duration_seconds = max_duration_seconds
         self._streams: dict[str, _CapturedSensorStream] = {}
         self._raw_store_writer: RawRecordingStoreWriter | None = None
+        self._node_reports: dict[str, CapturedNodeReport] = {}
+
+    def record_node_report(self, report: CapturedNodeReport) -> None:
+        self._node_reports[report.node.id] = report.following(self._node_reports.get(report.node.id))
+
+    def node_report(self, node_id: str) -> CapturedNodeReport | None:
+        """The node's own latest report during the session; None if no ingest path left one."""
+        return self._node_reports.get(node_id)
 
     def wants_sensor(self, sensor_id: str) -> bool:
         return sensor_id in self._sensor_id_set
@@ -349,7 +349,10 @@ class ChunkedCaptureSessionBuffer:
         end_sample_index: int | None = None,
         time_quality: str | None = None,
         sequence: int | None = None,
+        packet_timings: Sequence[CapturedFrameTiming] | None = None,
     ) -> None:
+        """``packet_timings`` lists the firmware packets inside ``samples``; without it
+        the chunk counts as one packet with ``time_quality`` and ``sequence``."""
         if sensor_id not in self._sensor_id_set:
             return
         if self._raw_store_writer is not None:
@@ -380,8 +383,8 @@ class ChunkedCaptureSessionBuffer:
             samples=samples,
             start_sample_index=start_sample_index,
             end_sample_index=end_sample_index,
-            time_quality=time_quality,
-            sequence=sequence,
+            packet_timings=packet_timings
+            or (CapturedFrameTiming(0, int(np.size(samples)), int(start_time_ns), time_quality, sequence),),
         )
 
     def frame_timings_in_range(self, sensor_id: str, start_ns: int, end_ns: int) -> list[CapturedFrameTiming]:

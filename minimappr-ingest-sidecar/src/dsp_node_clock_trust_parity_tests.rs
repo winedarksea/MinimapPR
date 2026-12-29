@@ -104,7 +104,8 @@ fn clock_trust_state_matches_the_python_parity_fixture() {
                 sample_offset: 0,
                 packet_timestamp_ns: on_packet_time.then_some(packet_timestamp_ns),
                 time_quality: NodeTimeQuality::NtpDisciplined,
-                reported_holdover_error_ns: None,
+                reported_clock_holdover: None,
+                sequence: None,
                 boot_session: Some(BOOT),
             }];
             let buffer_timeline = if on_packet_time { timeline } else { None };

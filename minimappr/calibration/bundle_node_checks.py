@@ -22,6 +22,7 @@ from minimappr.calibration.bundle_validation_findings import (
     BundleValidationConfig,
     BundleValidationFinding as Finding,
 )
+from minimappr.calibration.node_placement_record import NodeOrientationSource
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.sensor_world_position import body_to_world_quaternion_wxyz
 from minimappr.models import GeoPoint, NodeOrientation, NodeType
@@ -208,6 +209,15 @@ def _orientation_findings(node_id: str, node: Mapping[str, Any], config: BundleV
     raw_orientation = node.get("orientation")
     raw_quaternion = node.get("body_to_world_quaternion_wxyz")
     has_orientation = isinstance(raw_orientation, dict) and bool(raw_orientation)
+    if node.get("orientation_source") == NodeOrientationSource.DEFAULT.value and node_is_array(node):
+        return [
+            Finding(
+                Code.NODE_ORIENTATION_MISSING,
+                "array node on the default orientation: nobody entered its mount; "
+                "enter it as an override even when it is identity",
+                node_id=node_id,
+            )
+        ]
     if not has_orientation and raw_quaternion is None:
         if node_is_array(node):
             return [

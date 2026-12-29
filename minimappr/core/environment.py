@@ -33,6 +33,13 @@ class StaticEnvironmentProvider(EnvironmentProvider):
             metadata={"source": "static"},
         )
 
+    def latest_node_sample(self, node_id: str) -> EnvironmentSample | None:
+        del node_id
+        return None
+
+    def latest_wind_sample(self) -> EnvironmentSample | None:
+        return None
+
 
 @dataclass(slots=True)
 class EnvironmentSample:
@@ -177,6 +184,26 @@ class LiveEnvironmentProvider(EnvironmentProvider):
             self.max_reading_age_seconds,
         )
 
+    def latest_node_sample(self, node_id: str) -> EnvironmentSample | None:
+        """The node's own last reading, None once it is too old for a solve."""
+        return next((sample for sample in self._fresh_samples(time.time_ns()) if sample.node_id == node_id), None)
+
+    def latest_wind_sample(self) -> EnvironmentSample | None:
+        with_wind = [
+            sample
+            for sample in self._fresh_samples(time.time_ns())
+            if sample.wind_speed_mps is not None or sample.wind_dir_deg is not None
+        ]
+        return max(with_wind, key=lambda sample: sample.timestamp_ns, default=None)
+
+    def _fresh_samples(self, now_ns: int) -> list[EnvironmentSample]:
+        max_age_ns = int(max(0.0, self.max_reading_age_seconds) * 1_000_000_000)
+        return [
+            sample
+            for sample in self._samples_by_node.values()
+            if max_age_ns == 0 or (now_ns - sample.timestamp_ns) <= max_age_ns
+        ]
+
     def _select_sample(
         self,
         *,
@@ -185,12 +212,7 @@ class LiveEnvironmentProvider(EnvironmentProvider):
     ) -> EnvironmentSample | None:
         if not self._samples_by_node:
             return None
-        max_age_ns = int(max(0.0, self.max_reading_age_seconds) * 1_000_000_000)
-        candidates = [
-            sample
-            for sample in self._samples_by_node.values()
-            if max_age_ns == 0 or (now_ns - sample.timestamp_ns) <= max_age_ns
-        ]
+        candidates = self._fresh_samples(now_ns)
         if not candidates:
             return None
 

@@ -7,16 +7,25 @@ frame. ``frame_timing/{node_id}.json`` keeps that, one entry per captured
 firmware frame, so replay (``minimappr/sim/replay_frames.py``) can rebuild the
 uploads the node actually sent.
 
-File layout (``schema_version`` 1)::
+File layout (``schema_version`` 2)::
 
-    {"schema_version": 1, "node_id": "...", "sample_rate_hz": 48000,
+    {"schema_version": 2, "node_id": "...", "sample_rate_hz": 48000,
      "frames": [{"sample_offset": 0, "sample_count": 960,
                  "start_time_ns": 1764000000000000000,
-                 "time_quality": "gps_locked", "sequence": 41}, ...]}
+                 "time_quality": "gps_locked", "sequence": 41,
+                 "boot_session": "boot-7", "holdover_active": false,
+                 "holdover_age_ms": null, "predicted_clock_error_ns": null,
+                 "start_time_is_packet_time": true}, ...]}
 
 ``sample_offset`` indexes the node's WAV (sample 0 = the manifest's
 ``audio_start_time_ns``); ``time_quality`` is a ``TimeQuality`` value or null
-when the source did not report one; ``sequence`` may be null. Frames are
+when the source did not report one; ``sequence`` may be null. ``boot_session``
+changes when the node rebooted. ``holdover_active`` is the firmware's GPS
+holdover flag; age and predicted clock error are null outside holdover.
+``start_time_is_packet_time`` is false when the server timed the audio by
+receipt, so ``start_time_ns`` says nothing about the node's clock. Null always
+means "not reported"; schema 1 files lack the last five fields and load with
+them null. Frames are
 sorted by ``sample_offset`` and never overlap; gaps (lost packets) are allowed.
 
 Bundles written before this table existed have no ``frame_timing_file`` on
@@ -30,10 +39,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from minimappr.core.capture_audio_buffer import CapturedFrameTiming
+from minimappr.core.captured_packet_timing import CapturedFrameTiming
 from minimappr.models import TimeQuality
 
-FRAME_TIMING_SCHEMA_VERSION = 1
+FRAME_TIMING_SCHEMA_VERSION = 2
+READABLE_FRAME_TIMING_SCHEMA_VERSIONS = frozenset({1, FRAME_TIMING_SCHEMA_VERSION})
 FRAME_TIMING_BUNDLE_DIRECTORY = "frame_timing"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 _KNOWN_TIME_QUALITY_VALUES = frozenset(quality.value for quality in TimeQuality)
@@ -66,6 +76,8 @@ class NodeFrameTimingTable:
                 )
             if frame.time_quality is not None and frame.time_quality not in _KNOWN_TIME_QUALITY_VALUES:
                 raise FrameTimingTableError(f"{self.node_id}: unknown time_quality {frame.time_quality!r}")
+            if (frame.holdover_age_ms or 0) < 0 or (frame.predicted_clock_error_ns or 0) < 0:
+                raise FrameTimingTableError(f"{self.node_id}: negative holdover age or error at {frame.sample_offset}")
             previous_end_offset = frame.sample_offset + frame.sample_count
 
     def to_json_payload(self) -> dict:
@@ -78,7 +90,7 @@ class NodeFrameTimingTable:
 
     @classmethod
     def from_json_payload(cls, payload: dict) -> NodeFrameTimingTable:
-        if int(payload.get("schema_version", 0)) != FRAME_TIMING_SCHEMA_VERSION:
+        if int(payload.get("schema_version", 0)) not in READABLE_FRAME_TIMING_SCHEMA_VERSIONS:
             raise FrameTimingTableError(f"unsupported frame timing schema_version: {payload.get('schema_version')}")
         frames = tuple(
             CapturedFrameTiming(
@@ -86,11 +98,21 @@ class NodeFrameTimingTable:
                 sample_count=int(entry["sample_count"]),
                 start_time_ns=int(entry["start_time_ns"]),
                 time_quality=entry.get("time_quality"),
-                sequence=None if entry.get("sequence") is None else int(entry["sequence"]),
+                sequence=_optional_int(entry, "sequence"),
+                boot_session=entry.get("boot_session"),
+                holdover_active=entry.get("holdover_active"),
+                holdover_age_ms=_optional_int(entry, "holdover_age_ms"),
+                predicted_clock_error_ns=_optional_int(entry, "predicted_clock_error_ns"),
+                start_time_is_packet_time=entry.get("start_time_is_packet_time"),
             )
             for entry in payload["frames"]
         )
         return cls(node_id=str(payload["node_id"]), sample_rate_hz=int(payload["sample_rate_hz"]), frames=frames)
+
+
+def _optional_int(entry: dict, name: str) -> int | None:
+    value = entry.get(name)
+    return None if value is None else int(value)
 
 
 def frame_timing_table_from_capture(

@@ -6,12 +6,15 @@ import asyncio
 import itertools
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import numpy as np
 
 from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+from minimappr.core.captured_node_report import CapturedNodeReport
+from minimappr.core.captured_packet_timing import CapturedFrameTiming
 from minimappr.core.sample_timeline_mapping import (
     NANOSECONDS_PER_SECOND,
     SampleTimelineMapping,
@@ -1036,8 +1039,9 @@ class MultiSensorBuffer:
         time_quality: str | None = None,
         sequence: int | None = None,
         timeline_on_packet_time: bool = True,
+        packet_timings: Sequence[CapturedFrameTiming] | None = None,
     ) -> None:
-        # ``time_quality`` / ``sequence`` only reach capture sessions (per-frame
+        # ``time_quality`` / ``sequence`` / ``packet_timings`` only reach capture sessions (per-frame
         # timing for calibration bundles); the live buffer does not use them.
         #
         # Per-sensor concurrency: same-sensor appends serialize, but appends
@@ -1125,7 +1129,17 @@ class MultiSensorBuffer:
                 end_sample_index=end_sample_index,
                 time_quality=time_quality,
                 sequence=sequence,
+                packet_timings=packet_timings,
             )
+
+    @property
+    def has_capture_sessions(self) -> bool:
+        return bool(self._capture_sessions)
+
+    def record_captured_node_report(self, report: CapturedNodeReport) -> None:
+        """Hand a node's own report to every capture session (event-loop thread only)."""
+        for capture_buffer in self._capture_sessions.values():
+            capture_buffer.record_node_report(report)
 
     async def get_synchronized_window(
         self,

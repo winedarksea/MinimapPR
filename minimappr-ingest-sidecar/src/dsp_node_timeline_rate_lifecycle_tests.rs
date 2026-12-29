@@ -73,7 +73,8 @@ impl LifecycleNode {
                     sample_offset: (frame - upload_start) as usize * FRAME_SAMPLES,
                     packet_timestamp_ns: Some(packet_ns(frame)),
                     time_quality,
-                    reported_holdover_error_ns: None,
+                    reported_clock_holdover: None,
+                    sequence: None,
                     boot_session: Some(boot_session),
                 })
                 .collect();

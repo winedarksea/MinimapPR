@@ -523,6 +523,15 @@ async fn worker_publishes_localization_and_classifier_render_contract() {
         "sirith-test__audio_main__abcd"
     );
     assert_eq!(raw_audio_frame["channel_count"], 4);
+    let packet_frames = raw_audio_frame["packet_frames"].as_array().unwrap();
+    let packet_samples: u64 = packet_frames
+        .iter()
+        .map(|frame| frame["sample_count"].as_u64().unwrap())
+        .sum();
+    assert_eq!(raw_audio_frame["sample_count"], packet_samples);
+    assert_eq!(packet_frames[0]["start_time_ns"], raw_audio_frame["start_time_ns"]);
+    assert_eq!(raw_audio_frame["preprocess_stages"], serde_json::json!([]));
+    assert_eq!(raw_audio_frame["inverted_channel_indices"], serde_json::json!([]));
     assert!(raw_audio_frame["sample_count"].as_u64().unwrap() > 0);
     assert!(raw_audio_event.raw_audio_bytes.is_some());
     assert!(raw_audio_event.raw_render_bytes.is_none());

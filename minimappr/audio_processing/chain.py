@@ -246,6 +246,10 @@ class NodePreprocessorFactory:
         stage_specs = self._effective_stage_specs(node_id, self._node_preprocess_configs.get(node_id, {}))
         return _stage_specs_gain_db(stage_specs, channel_index)
 
+    def effective_stage_specs_for_node(self, node: NodeSpec) -> list[dict[str, Any]]:
+        """The stages ``for_node`` applies to this node's audio, in order."""
+        return self._effective_stage_specs(node.id, self._node_config(node))
+
     def _effective_stage_specs(self, node_id: str, node_config: dict[str, Any]) -> list[dict[str, Any]]:
         """The single source of the node's chain precedence: an explicit
         override stage list (Rust stage format) verbatim, else the gain + filter

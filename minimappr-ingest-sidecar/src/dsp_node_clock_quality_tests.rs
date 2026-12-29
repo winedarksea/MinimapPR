@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::dsp_worker::{sensor_id_for_node_channel, SolveSensorLayoutParts};
+use minimappr_core::packet_frame_timing::ReportedClockHoldover;
 use minimappr_core::localization_sensor_entry::{
     CoordinateFrameKind, SensorPositionSource, SolveBufferScope, SolveCoordinateFrame,
     SolveSensorEntry,
@@ -37,7 +38,7 @@ struct Upload {
     frame_count: usize,
     time_quality: NodeTimeQuality,
     boot_session: u32,
-    holdover_error_ns: Option<u64>,
+    holdover_error_ns: Option<u32>,
 }
 
 impl Upload {
@@ -61,7 +62,10 @@ impl Upload {
                         START_NS + i128::from(frame) * FRAME_NS + extra_ns(frame),
                     ),
                     time_quality: self.time_quality,
-                    reported_holdover_error_ns: self.holdover_error_ns,
+                    reported_clock_holdover: self
+                        .holdover_error_ns
+                        .map(|error_ns| ReportedClockHoldover::new(true, None, Some(error_ns))),
+                    sequence: None,
                     boot_session: Some(self.boot_session),
                 }
             })

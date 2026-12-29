@@ -8,6 +8,9 @@ pub(super) struct OwnedManifestAudio {
     pub(super) stream_key: String,
     pub(super) buffer_key: String,
     pub(super) decoded: DecodedAudioPayload,
+    /// What was already done to `decoded` (capture bundles record it).
+    pub(super) applied_preprocess_stages: Vec<PreprocessStage>,
+    pub(super) flipped_channel_mask: u64,
     pub(super) source_ids: Vec<String>,
     pub(super) sr: u32,
     pub(super) now_ns: u128,
