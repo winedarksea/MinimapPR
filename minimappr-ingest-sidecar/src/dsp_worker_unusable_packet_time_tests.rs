@@ -80,3 +80,34 @@ async fn a_node_with_unusable_packet_times_is_timed_by_receipt_without_cross_nod
     harness.deliver_manifest(manifest).await;
     assert!(!harness.node_clock_assessment(NODE_B).cross_node_clock_untrusted);
 }
+
+/// A node that starts on a bad clock has its buffer placed by receipt. Its
+/// first usable time must move that buffer: cross-node TDOA is packet time
+/// only, and a delay under the residual limit would pass unnoticed.
+#[tokio::test]
+async fn the_first_usable_packet_time_moves_a_receipt_placed_buffer_onto_it() {
+    const BAD_FRAME_COUNT: usize = 10;
+    for receipt_delay_ns in [4_000_000, 50_000_000] {
+        let mut harness = RaceHarness::new(race_config(true)).await;
+        let stream_start_ns = system_now_ns() as u64;
+        for frame_index in 0..BAD_FRAME_COUNT + 3 {
+            let elapsed_ns = frame_index as u64 * FRAME_DURATION_NS;
+            let capture_ns = stream_start_ns + elapsed_ns;
+            let clock_is_right = frame_index >= BAD_FRAME_COUNT;
+            let packet_time_ns = if clock_is_right {
+                capture_ns
+            } else {
+                UNUSABLE_TIME_NS + elapsed_ns
+            };
+            let received_ns = capture_ns + FRAME_DURATION_NS + receipt_delay_ns;
+            let mut manifest = harness.cluster_frame_manifest(NODE_B, frame_index).await;
+            retime_frame(&mut manifest, packet_time_ns, received_ns);
+            harness.deliver_manifest(manifest).await;
+            let assessment = harness.node_clock_assessment(NODE_B);
+            assert_eq!(assessment.cross_node_clock_untrusted, !clock_is_right);
+            if clock_is_right {
+                assert_eq!(assessment.timeline_residual_seconds, Some(0.0));
+            }
+        }
+    }
+}

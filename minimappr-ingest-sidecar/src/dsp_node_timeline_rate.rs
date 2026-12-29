@@ -5,6 +5,8 @@
 //!
 //! Per frame, in this order (the Python mirror, `BufferTimelineDiscipline` in
 //! `minimappr/core/timeline_discipline.py`, keeps the same order):
+//! 0. the first packet time after audio placed by receipt moves the timeline
+//!    onto it (`move_onto_packet_time`);
 //! 1. step re-anchor on a confirmed timestamp step (the fitter restarts: its
 //!    points straddle a packet-clock jump);
 //! 2. the caller records the frame's residual;
@@ -19,7 +21,9 @@
 //! (`NodeTimelineCorrections::apply_to_buffer`).
 
 use minimappr_core::{
-    timeline_discipline::{TimelineDiscipline, TimelineDisciplinePolicy},
+    timeline_discipline::{
+        TimelineCorrection, TimelineCorrectionKind, TimelineDiscipline, TimelineDisciplinePolicy,
+    },
     timeline_rate_fit::{TimelineRateFitOutcome, TimelineRateFitPolicy, TimelineRateFitter},
     timestamp_step_detector::{FrameTimelinePoint, SampleTimelineMapping},
 };
@@ -82,6 +86,28 @@ impl NodeTimelineControl {
         if let Some(fitter) = self.rate_fitter.as_mut() {
             fitter.reset();
         }
+    }
+
+    /// First packet-time frame on a timeline placed by receipt: moves the
+    /// timeline onto it. The offset is network delay, not clock evidence;
+    /// left in, one under the residual limit would enter cross-node TDOA until
+    /// the next rate fit.
+    pub(crate) fn move_onto_packet_time(
+        &mut self,
+        timeline: &mut SampleTimelineMapping,
+        point: &FrameTimelinePoint,
+        corrections: &mut NodeTimelineCorrections,
+    ) {
+        let origin_shift_ns = timeline.residual_ns(point);
+        if origin_shift_ns == 0 {
+            return;
+        }
+        timeline.origin_time_ns += origin_shift_ns;
+        self.step_reanchor_count = self.step_reanchor_count.saturating_add(1);
+        corrections.add(TimelineCorrection {
+            kind: TimelineCorrectionKind::StepReanchor,
+            origin_shift_ns,
+        });
     }
 
     /// Step phase. Returns whether the timeline was re-anchored (the

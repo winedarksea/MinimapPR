@@ -134,6 +134,9 @@ def _cases() -> list[dict]:
         + [("restart", 30.0)]
         + _run("packet", 30.0, 22)
     )
+    receipt_placed_timeline = (
+        [("restart", 0.0)] + _run("receipt", 0.0, 3) + _run("packet", -4.0, 6) + _run("receipt", 0.0, 3) + _run("packet", -50.0, 6)
+    )
     return [
         {"name": "persistent_step_reanchors_then_recovers", "settings": {}, "frames": _frames(persistent_step)},
         {"name": "overlapping_steps_keep_the_larger_penalty", "settings": {}, "frames": _frames(overlapping_steps)},
@@ -144,6 +147,11 @@ def _cases() -> list[dict]:
             "frames": _frames(restart_forgets_residual),
         },
         {"name": "receipt_time_gap_holds_but_does_not_report_the_penalty", "settings": {}, "frames": _frames(receipt_time_gap)},
+        {
+            "name": "first_packet_time_after_receipt_time_moves_the_timeline_onto_it",
+            "settings": {},
+            "frames": _frames(receipt_placed_timeline),
+        },
     ]
 
 

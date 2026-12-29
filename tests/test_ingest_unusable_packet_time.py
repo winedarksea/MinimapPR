@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import logging
 import time
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
+from minimappr.core.audio_buffer import MultiSensorBuffer
+from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.models import TimeQuality
+from tests.clock_trust_parity_cases import BASE_SETTINGS
 from tests.test_ingest_storage_lock_isolation import (
     FRAME_SAMPLES,
     NODE_ID,
@@ -95,3 +100,24 @@ async def test_environment_samples_go_on_once_the_clock_is_right_again(temp_stor
     await _ingest(processor, temp_storage, _request(1, temperature_c=21.0, start_time_ns=in_an_hour_ns))
     assert await processor.drain_background_writes(SETTLE_SECONDS)
     assert len(await temp_storage.list_environment()) == 2
+
+
+@pytest.mark.parametrize("receipt_delay_ns", [4_000_000, 50_000_000])
+async def test_the_first_usable_packet_time_moves_a_receipt_placed_buffer_onto_it(receipt_delay_ns: int) -> None:
+    # Cross-node TDOA is packet time only; a delay under the residual limit would pass unnoticed.
+    policy = TimelineDisciplinePolicy.from_settings(SimpleNamespace(**BASE_SETTINGS))
+    audio_buffer = MultiSensorBuffer(max_duration_seconds=10.0, timeline_discipline_policy=policy)
+    frame_ns = FRAME_SAMPLES * SECOND_NS // SAMPLE_RATE_HZ
+    first_usable_sequence = 5
+    for sequence in range(first_usable_sequence + 1):
+        clock_is_right = sequence == first_usable_sequence
+        capture_ns = 1_764_000_000 * SECOND_NS + sequence * frame_ns
+        await audio_buffer.append(
+            sensor_id="node:ch0",
+            sample_rate_hz=SAMPLE_RATE_HZ,
+            start_time_ns=capture_ns if clock_is_right else capture_ns + receipt_delay_ns,
+            samples=np.zeros(FRAME_SAMPLES, dtype=np.float32),
+            start_sample_index=sequence * FRAME_SAMPLES,
+            timeline_on_packet_time=clock_is_right,
+        )
+    assert await audio_buffer.sensor_end_time_ns("node:ch0") == capture_ns + frame_ns

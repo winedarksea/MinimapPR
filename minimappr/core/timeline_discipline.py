@@ -26,6 +26,8 @@ earlier packets already carried.
   ``(slew_fraction * hard_limit, hard_limit]`` the origin shifts by it. Above
   the hard limit is not drift (an unconfirmed step or a flapping clock).
 
+- Receipt-time re-anchor: the first packet-time frame after audio placed by
+  receipt moves the timeline onto its packet time at once.
 - Rate fit (plan 4F, ``localization_timeline_rate_fit_enabled``): each closed
   1 s bucket refits the packet clock against the sample index
   (``core/timeline_rate_fit.py``) and the fitted line replaces the timeline,
@@ -318,6 +320,7 @@ class BufferTimelineDiscipline:
         self, *, timeline: SampleTimelineMapping, start_sample_index: int, packet_timestamp_ns: int
     ) -> BufferTimelineUpdate:
         """One frame against the buffer's current ``timeline``."""
+        timeline_placed_by_receipt = not self._on_packet_time
         self._on_packet_time = True
         detected_step_ns = self._step_from_previous_frame_ns(start_sample_index, packet_timestamp_ns)
         self._previous_point = (start_sample_index, packet_timestamp_ns)
@@ -329,6 +332,13 @@ class BufferTimelineDiscipline:
             self._reset_rate_fitter()
 
         corrections: list[TimelineCorrection] = []
+        if timeline_placed_by_receipt:
+            # The offset is network delay, not clock evidence. Left in, one under
+            # the residual limit would enter cross-node TDOA until the next rate fit.
+            origin_shift_ns = packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index)
+            if origin_shift_ns != 0:
+                timeline = replace(timeline, origin_time_ns=timeline.origin_time_ns + origin_shift_ns)
+                corrections.append(TimelineCorrection(TimelineCorrectionKind.STEP_REANCHOR, origin_shift_ns))
         step_correction = self._discipline.observe_frame(
             packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index), detected_step_ns
         )
