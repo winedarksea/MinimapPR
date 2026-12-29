@@ -4,15 +4,14 @@
 pass, mirroring `minimappr/sim/soak.py`. Per-event metrics are unchanged from
 v1 for v1 bundles; echo-source events (ground truth v2) are excluded from them
 and trajectories are evaluated at each detection's timestamp. Reported errors
-are as measured; the per-event limits are widened by the truth's own stated
-accuracy (``geometry.position_std_m``). Entity metrics
+are as measured; the limits and association gates are widened by the truth's own
+stated accuracy (``geometry.position_std_m``, ``replay_truth_accuracy.py``). Entity metrics
 (`replay_entity_metrics.py`) are always computed and gated only when the
 bundle's expectations set a threshold under ``entities``.
 """
 
 from __future__ import annotations
 
-import math
 import statistics
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,6 +32,12 @@ from minimappr.sim.replay_entity_metrics import (
     compute_entity_metrics,
     entity_threshold_errors,
 )
+from minimappr.sim.replay_truth_accuracy import (
+    DEFAULT_TRUTH_POSITION_STD_MULTIPLIER,
+    truth_bearing_allowance_deg,
+    truth_position_allowance_m,
+    validated_truth_std_multiplier,
+)
 
 DEFAULT_EXPECTATIONS: dict[str, Any] = {
     "schema_version": 2,
@@ -43,6 +48,9 @@ DEFAULT_EXPECTATIONS: dict[str, Any] = {
         "classifier_backend": "yamnet",
         "settings_overrides": {},
         "replay_reference_nodes": False,
+        # Clock class (a TimeQuality value) for frames whose capture recorded
+        # none; None: a real bundle without clock classes is not replayed.
+        "unreported_time_quality": None,
     },
     "classification": {
         "min_label_accuracy": 0.5,
@@ -58,7 +66,7 @@ DEFAULT_EXPECTATIONS: dict[str, Any] = {
         "horizontal_position_error": False,
         # Error an event may have beyond a limit, in multiples of its stated
         # truth position_std_m; no stated accuracy gives no allowance.
-        "truth_position_std_multiplier": 1.0,
+        "truth_position_std_multiplier": DEFAULT_TRUTH_POSITION_STD_MULTIPLIER,
         "far_field": {"max_median_bearing_error_deg": 10.0},
         "per_algorithm": {},
     },
@@ -125,15 +133,6 @@ def array_centroid_m(bundle: CalibrationBundle) -> np.ndarray:
 
 def _merged_section(expectations: dict[str, Any], section: str) -> dict[str, Any]:
     return {**DEFAULT_EXPECTATIONS[section], **(expectations.get(section) or {})}
-
-
-def _bearing_allowance_deg(position_allowance_m: float, truth_range_m: float) -> float:
-    """Half-angle the truth's position allowance subtends as seen from the array."""
-    if position_allowance_m <= 0.0:
-        return 0.0
-    if position_allowance_m >= truth_range_m:
-        return 180.0
-    return math.degrees(math.asin(position_allowance_m / truth_range_m))
 
 
 def _threshold_errors(
@@ -236,10 +235,7 @@ def evaluate_bundle(
     match_mode = classification_cfg.get("match", "category")
     error_axes = slice(0, 2) if bool(localization_cfg.get("horizontal_position_error")) else slice(0, 3)
 
-    truth_std_multiplier = float(localization_cfg["truth_position_std_multiplier"])
-    if not (math.isfinite(truth_std_multiplier) and truth_std_multiplier >= 0.0):
-        # NaN or infinity would pass every error, stated accuracy or not.
-        raise ValueError(f"truth_position_std_multiplier must be finite and >= 0, not {truth_std_multiplier}")
+    truth_std_multiplier = validated_truth_std_multiplier(float(localization_cfg["truth_position_std_multiplier"]))
     position_errors: list[float] = []
     bearing_errors: list[float] = []
     errors_by_algorithm: dict[str, list[float]] = {}
@@ -273,9 +269,9 @@ def evaluate_bundle(
             if best_det is not None:
                 result.algorithm = _detection_algorithm(best_det)
                 det_position = np.asarray(best_det["position_m"], dtype=np.float64)
-                allowance_m = truth_std_multiplier * (event.position_std_m or 0.0)
+                allowance_m = truth_position_allowance_m(event, truth_std_multiplier)
                 result.truth_position_allowance_m = allowance_m
-                result.truth_bearing_allowance_deg = _bearing_allowance_deg(
+                result.truth_bearing_allowance_deg = truth_bearing_allowance_deg(
                     allowance_m, float(np.linalg.norm((best_truth - centroid)[:2]))
                 )
                 if result.far_field:
@@ -322,6 +318,7 @@ def evaluate_bundle(
         far_field_distance_m=far_field_distance_m,
         match_mode=match_mode,
         array_centroid_m=centroid,
+        truth_position_std_multiplier=truth_std_multiplier,
     )
     report.entity_metrics = compute_entity_metrics(
         detections, ground_truth_events, association_config

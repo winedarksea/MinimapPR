@@ -105,7 +105,6 @@ async def test_live_frame_after_a_replay_is_judged_against_the_wall_clock(tmp_pa
     )
     try:
         assert await replay_bundle(fusion, bundle) > 0
-        assert fusion._ingest_processor.clock_trust_receipt_ns is None
         live_node = bundle.manifest["nodes"][0]
         live_node_spec = next(
             runtime.spec for runtime in await fusion.registry.list_nodes() if runtime.spec.id == live_node["node_id"]

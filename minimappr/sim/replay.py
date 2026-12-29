@@ -40,6 +40,8 @@ from minimappr.models import (
     TimeQuality,
 )
 from minimappr.sim.replay_clock import ReplayFrameClock, replay_frame_clock, unreported_clock_class
+from minimappr.sim.replay_node_geometry import apply_recorded_node_geometry, recorded_sensor_offsets_m
+from minimappr.sim.replay_recorded_audio_processing import RecordedAudioPreprocessorFactory
 from minimappr.sim.replay_scoring import (  # re-exported: replay API surface
     DEFAULT_EXPECTATIONS,
     MATCH_SLOP_NS,
@@ -123,6 +125,7 @@ async def build_fusion_for_bundle(
             temperature_c=settings.default_temperature_c,
             humidity_fraction=settings.default_humidity,
         ),
+        preprocessor_factory=RecordedAudioPreprocessorFactory(settings, bundle.manifest.get("nodes", [])),
     )
     await fusion.start()
     return fusion, storage, settings
@@ -142,7 +145,7 @@ def _node_type_from_manifest(node: dict, channel_count: int) -> NodeType:
 
 
 def _node_spec_from_manifest(node: dict) -> NodeSpec:
-    offsets = [tuple(offset) for offset in (node.get("sensor_offsets_m") or [])]
+    offsets = recorded_sensor_offsets_m(node)
     if not offsets:
         offsets = [(0.0, 0.0, 0.0)] * len(node["channel_sensor_ids"])
     position_geo = node.get("position_geo")
@@ -155,6 +158,7 @@ def _node_spec_from_manifest(node: dict) -> NodeSpec:
         orientation=node.get("orientation") or {},
         capabilities=["audio", "array_localization"],
         metadata={},
+        cluster_id=node.get("cluster_id"),
     )
     # The manifest's position, orientation and offsets already carry the operator's overrides.
     return effective_node_spec(spec, NodeOverrides(mount_height=node.get("mount_height")), None)
@@ -195,7 +199,9 @@ async def replay_bundle(
     Each frame carries the node's recorded packet time and clock class and is
     judged for clock trust against its recorded (WAV-timeline) receipt time,
     not the replay's wall clock (``sim/replay_clock.py``). A real bundle with
-    no recorded clock class needs ``unreported_time_quality``.
+    no recorded clock class needs ``unreported_time_quality``. Operator
+    overrides and position accuracy go to the registry as the live server had
+    them (``sim/replay_node_geometry.py``).
 
     Nodes referenced as a ground-truth source sit at the sound source, so they
     are excluded from localization input by default; opt back in via the
@@ -226,6 +232,8 @@ async def replay_bundle(
         node for node in manifest_nodes if node.get("node_id") not in excluded
     ]
 
+    await apply_recorded_node_geometry(fusion.registry, replay_nodes)
+
     unreported_class = unreported_clock_class(bundle, unreported_time_quality)
     # heap entries: (frame_start_ns, tiebreak, node_index, frame, clock)
     heap: list[tuple[int, int, int, np.ndarray, ReplayFrameClock]] = []
@@ -249,6 +257,7 @@ async def replay_bundle(
             clock = replay_frame_clock(
                 table=frame_timing,
                 sample_offset=frame_index * frame_samples,
+                sample_count=frame_samples,
                 sample_rate_hz=sample_rate_hz,
                 wav_time_ns=frame_start_ns,
                 unreported_time_quality=unreported_class,
@@ -260,31 +269,27 @@ async def replay_bundle(
         node["_replay_sample_rate_hz"] = sample_rate_hz
 
     accepted = 0
-    receipt_time_ns = 0
-    # Clock trust is judged against the recorded receipt (sim/replay_clock.py).
-    fusion._ingest_processor.clock_trust_receipt_ns = lambda: receipt_time_ns
-    try:
-        while heap:
-            _, _, node_index, frame, clock = heapq.heappop(heap)
-            receipt_time_ns = clock.receipt_time_ns
-            node = replay_nodes[node_index]
-            sequences[node_index] += 1
-            response = await fusion.ingest(
-                IngestFrameRequest(
-                    node=node_specs[node_index],
-                    frame={
-                        "start_time_ns": clock.packet_start_time_ns,
-                        "sample_rate_hz": node["_replay_sample_rate_hz"],
-                        "channels": int(frame.shape[0]),
-                        "encoding": "pcm16le",
-                        "samples_b64": encode_pcm16le_b64(frame),
-                        "sequence": sequences[node_index],
-                        "time_quality": clock.time_quality,
-                    },
-                    environment=environment_in,
-                )
-            )
-            accepted += int(response.accepted)
-    finally:
-        fusion._ingest_processor.clock_trust_receipt_ns = None
+    while heap:
+        _, _, node_index, frame, clock = heapq.heappop(heap)
+        sequences[node_index] += 1
+        response = await fusion.ingest(
+            IngestFrameRequest(
+                node=node_specs[node_index].model_copy(update={"metadata": clock.node_metadata}),
+                frame={
+                    "start_time_ns": clock.packet_start_time_ns,
+                    "sample_rate_hz": replay_nodes[node_index]["_replay_sample_rate_hz"],
+                    "channels": int(frame.shape[0]),
+                    # Lets ingest end a frame at its receipt when that is all that times it.
+                    "samples_per_channel": int(frame.shape[1]) if clock.timed_by_receipt else None,
+                    "encoding": "pcm16le",
+                    "samples_b64": encode_pcm16le_b64(frame),
+                    "sequence": sequences[node_index],
+                    "time_quality": clock.time_quality,
+                    "timing_diagnostics": clock.timing_diagnostics,
+                },
+                environment=environment_in,
+            ),
+            clock_trust_receipt_ns=clock.receipt_time_ns,
+        )
+        accepted += int(response.accepted)
     return accepted

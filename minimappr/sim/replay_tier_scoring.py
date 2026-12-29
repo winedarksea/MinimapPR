@@ -33,6 +33,7 @@ from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.models import WEAK_RANGE_OBSERVABILITY_THRESHOLD
 from minimappr.sim.replay_entity_metrics import angular_difference_deg, bearing_deg
 from minimappr.sim.replay_gate_config import TierScoringConfig
+from minimappr.sim.replay_truth_accuracy import truth_bearing_allowance_deg, truth_position_allowance_m
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -103,6 +104,7 @@ class _DetectionGeometry:
     bearing_error_deg: float
     range_error_m: float
     true_range_m: float
+    true_horizontal_range_m: float
 
 
 class _TierScorer:
@@ -135,12 +137,18 @@ class _TierScorer:
             bearing_error_deg=angular_difference_deg(bearing_deg(observer_m, claimed_m), bearing_deg(observer_m, truth_m)),
             range_error_m=abs(claimed_range_m - true_range_m),
             true_range_m=true_range_m,
+            true_horizontal_range_m=float(np.linalg.norm((truth_m - observer_m)[:2])),
         )
 
-    def range_tolerance_m(self, true_range_m: float) -> float:
+    def range_tolerance_m(self, true_range_m: float, event: GroundTruthEvent) -> float:
         return max(
             self.config.range_resolved_max_absolute_error_m,
             self.config.range_resolved_max_relative_error * true_range_m,
+        ) + truth_position_allowance_m(event, self.config.truth_position_std_multiplier)
+
+    def bearing_tolerance_deg(self, true_horizontal_range_m: float, event: GroundTruthEvent) -> float:
+        return self.config.bearing_correct_max_error_deg + truth_bearing_allowance_deg(
+            truth_position_allowance_m(event, self.config.truth_position_std_multiplier), true_horizontal_range_m
         )
 
     def label_matches(self, detection: dict, event: GroundTruthEvent) -> bool:
@@ -195,7 +203,7 @@ def score_detection_tiers(
             continue
         geometry = scorer.geometry(detection, event)
         result.true_range_m = geometry.true_range_m
-        within_range_tolerance = geometry.range_error_m <= scorer.range_tolerance_m(geometry.true_range_m)
+        within_range_tolerance = geometry.range_error_m <= scorer.range_tolerance_m(geometry.true_range_m, event)
         if claims_range and not within_range_tolerance:
             report.out_of_tolerance_range_claim_count += 1
         if not scorer.label_matches(detection, event):
@@ -203,7 +211,7 @@ def score_detection_tiers(
         result.classified = True
         if result.best_bearing_error_deg is None or geometry.bearing_error_deg < result.best_bearing_error_deg:
             result.best_bearing_error_deg = geometry.bearing_error_deg
-        if geometry.bearing_error_deg > config.bearing_correct_max_error_deg:
+        if geometry.bearing_error_deg > scorer.bearing_tolerance_deg(geometry.true_horizontal_range_m, event):
             continue
         result.classified_bearing_correct = True
         if not claims_range:

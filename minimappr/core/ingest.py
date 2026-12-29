@@ -243,11 +243,6 @@ class IngestProcessor:
         # (the sidecar's gate), unless clock pair weighting keeps them at the
         # residual's weight (``localization_clock_pair_weighting_enabled``).
         self._timeline_residual_gate_excludes_cross_node_pairs = timeline_residual_gate_excludes_cross_node_pairs
-        # Receipt time the clock-trust decisions (skew past trust, receipt
-        # re-timing) compare packet time with. None: the server wall clock. A
-        # bundle replay sets it to the recorded timeline (sim/replay.py), so a
-        # replay hours later reaches the live capture's decision.
-        self.clock_trust_receipt_ns: Callable[[], int] | None = None
         self._fusion_config = fusion_config
         self._registry = registry
         # Plan 4I (flag-gated): placement from the firmware's 0x0080 position_fix section.
@@ -527,6 +522,7 @@ class IngestProcessor:
         storage_batch_ctx,
         decoded_audio: np.ndarray | None = None,
         decoded_full_scale: float = 1.0,
+        clock_trust_receipt_ns: int | None = None,
     ) -> IngestResult:
         """Decode, preprocess, persist observations, and evaluate trigger.
 
@@ -535,13 +531,15 @@ class IngestProcessor:
         processing. ``decoded_full_scale`` is the magnitude a full-scale sample
         decodes to (1 for pcm16le JSON / legacy binary; 2^-shift for a
         gain-shifted wire format), for clipping detection.
+        ``clock_trust_receipt_ns`` is the receipt time this frame's clock-trust
+        decisions (skew past trust, receipt re-timing) compare packet time with.
+        None: the server wall clock. A bundle replay passes the recorded one
+        (``sim/replay.py``), frame by frame, so live frames keep the wall clock.
         """
         frame = request.frame
         normalized_node, geo_position, reported_position_fix = await self.prepare_node_registration(request.node)
         server_received_ns = time.time_ns()
-        clock_trust_received_ns = (
-            self.clock_trust_receipt_ns() if self.clock_trust_receipt_ns is not None else server_received_ns
-        )
+        clock_trust_received_ns = server_received_ns if clock_trust_receipt_ns is None else clock_trust_receipt_ns
         # The packet's own start identifies a retransmit; its receipt would not.
         sent_start_time_ns = frame.start_time_ns
         request_timed_by_receipt = self._unusable_packet_times.timed_by_receipt(request, clock_trust_received_ns)

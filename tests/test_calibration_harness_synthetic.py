@@ -215,10 +215,10 @@ async def _replay_synthetic_bundle(tmp_path: Path, *, slowed_node_ingest_delay_s
     if slowed_node_ingest_delay_s > 0.0:
         unslowed_ingest = fusion.ingest
 
-        async def _slowed_ingest(request):
+        async def _slowed_ingest(request, **options):
             if request.node.id == "node-b":
                 await asyncio.sleep(slowed_node_ingest_delay_s)
-            return await unslowed_ingest(request)
+            return await unslowed_ingest(request, **options)
 
         fusion.ingest = _slowed_ingest  # type: ignore[method-assign]
     try:

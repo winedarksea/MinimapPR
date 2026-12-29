@@ -253,6 +253,8 @@ def render_scenario_bundle(
         "site": {"origin": SITE_ORIGIN, "coordinate_mode": "flat"},
         "environment": {"temperature_c": 20.0, "humidity_fraction": 0.5, "source": "synthetic"},
         "nodes": nodes,
+        # Marks perfect clocks: the bundle has no frame timing to say so (sim/replay_clock.py).
+        "simulator": {"name": "synthetic_entity_scenarios", "seed": seed},
     }
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
