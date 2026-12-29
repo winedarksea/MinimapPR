@@ -106,9 +106,15 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
 
   `sensor_offsets_m` stays the stored row's value; an offline solve should prefer
   `effective_sensor_offsets_m`.
-- **`samples_not_placed_after_reboot`.** Samples per channel the WAV lacks because the
-  node rebooted and then sent a time this capture cannot hold: the build date before
-  GPS/NTP is back, a time before the earlier boot stopped, or past the capture's bound.
+- **`audio_losses`.** What the node's WAV lacks, per channel, 0 = none:
+  `timeline_resets` (clock jumps that wiped the audio before them),
+  `samples_beyond_bound`, `samples_before_start` (late packets from before the first
+  one) and `samples_not_placed` (their time cannot belong to the capture: the build
+  date before GPS/NTP is back, or after a reboot a time before the earlier boot
+  stopped or past the bound).
+- **`nodes_without_audio`** (manifest key beside `nodes`): `node_id`, `reason`
+  (`no_packets_received`, `no_possible_packet_time`, `no_audio_in_time_window`,
+  `extraction_failed`) and `audio_losses` of every selected node that has no WAV.
 - **Wind.** `environment` adds `wind_speed_mps`, `wind_dir_deg`, `wind_node_id` and
   `wind_timestamp_ns` from the newest fresh reading with wind, else `null`.
 

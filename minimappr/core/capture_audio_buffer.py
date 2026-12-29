@@ -15,12 +15,20 @@ store instead.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from minimappr.core.capture_completeness import (
+    CaptureAudioLosses,
+    IncompleteInMemoryCaptureError,
+    InMemoryCaptureCompleteness,
+    NoCapturedAudioError,
+    runs_of_possible_packets,
+)
 from minimappr.core.captured_boot_placement import CapturedBootPlacement
 from minimappr.core.captured_node_report import CapturedNodeReport
 from minimappr.core.captured_packet_overlaps import frame_timings_with_later_writes_winning
@@ -28,41 +36,6 @@ from minimappr.core.captured_packet_timing import CapturedFrameTiming
 
 if TYPE_CHECKING:
     from minimappr.recording_store.raw_store_writer import RawRecordingStoreWriter
-
-
-class IncompleteInMemoryCaptureError(RuntimeError):
-    """The in-memory mirror lost samples (bound exceeded or timeline reset); render from the raw store."""
-
-
-@dataclass(frozen=True, slots=True)
-class InMemoryCaptureCompleteness:
-    """What the bounded in-memory mirror failed to hold, summed over sensors."""
-
-    bound_seconds: float
-    samples_beyond_bound: int
-    timeline_resets: int
-    # Samples of frames that arrived placed before the buffer's first sample
-    # (a late/reordered first frame); the mirror cannot grow backwards.
-    samples_before_start: int = 0
-    # After a reboot: samples whose time was wrong or past the bound.
-    samples_not_placed_after_reboot: int = 0
-
-    @property
-    def extractable(self) -> bool:
-        """What is held lies where it belongs; only audio from after a reboot may be missing."""
-        return self.samples_beyond_bound == 0 and self.timeline_resets == 0 and self.samples_before_start == 0
-
-    @property
-    def complete(self) -> bool:
-        return self.extractable and self.samples_not_placed_after_reboot == 0
-
-    def describe(self) -> str:
-        return (
-            f"in-memory capture (bound {self.bound_seconds:.1f} s) is incomplete: "
-            f"{self.samples_beyond_bound} samples past the bound, {self.samples_before_start} samples "
-            f"before its start, {self.timeline_resets} timeline resets, "
-            f"{self.samples_not_placed_after_reboot} samples not placed after a reboot"
-        )
 
 
 @dataclass(slots=True)
@@ -92,8 +65,8 @@ class _CapturedSensorStream:
     samples_before_start: int = field(init=False, default=0)
     # Timestamp jumps larger than the bound wipe the buffer; each one loses audio.
     timeline_resets: int = field(init=False, default=0)
-    # From a rebooted node, at a time this capture cannot hold; never fatal to the rest.
-    samples_not_placed_after_reboot: int = field(init=False, default=0)
+    # Their time cannot belong to this capture; never fatal to the rest.
+    samples_not_placed: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         self._max_samples = max(1, int(round(self.max_duration_seconds * self.sample_rate_hz)))
@@ -127,13 +100,33 @@ class _CapturedSensorStream:
         self._boots.observe_upload(packet_timings)
         if self._boots.rebooted:
             self._append_after_reboot(samples, start_sample_index, packet_timings)
-            return
+        elif all(self._is_possible_time(packet) for packet in packet_timings):
+            self._append_on_first_timeline(start_time_ns, samples, start_sample_index, packet_timings)
+        else:
+            self.samples_not_placed += samples.size
+            for run in runs_of_possible_packets(packet_timings, self._is_possible_time):
+                offset = run[0].sample_offset
+                run_samples = samples[offset : run[-1].sample_offset + run[-1].sample_count]
+                self.samples_not_placed -= run_samples.size
+                self._append_on_first_timeline(
+                    run[0].start_time_ns,
+                    run_samples,
+                    None if start_sample_index is None else start_sample_index + offset,
+                    [packet._replace(sample_offset=packet.sample_offset - offset) for packet in run],
+                )
 
+    def _append_on_first_timeline(
+        self,
+        start_time_ns: int,
+        samples: np.ndarray,
+        start_sample_index: int | None,
+        packet_timings: Sequence[CapturedFrameTiming],
+    ) -> None:
         if self._timeline_origin_ns is None:
             self._timeline_origin_ns = start_time_ns
             self._timeline_origin_sample_index = start_sample_index or 0
             incoming_start_sample_index = start_sample_index or 0
-        elif explicit_sample_coverage:
+        elif start_sample_index is not None:
             expected_start_time_ns = self._sample_index_to_time_ns(start_sample_index)
             reset_threshold_ns = int(round(self.max_duration_seconds * 1_000_000_000))
             timestamp_correction_ns = abs(start_time_ns - expected_start_time_ns)
@@ -164,12 +157,6 @@ class _CapturedSensorStream:
     def _append_after_reboot(
         self, samples: np.ndarray, start_sample_index: int | None, packet_timings: Sequence[CapturedFrameTiming]
     ) -> None:
-        if self._capture_began_on_a_wrong_clock() and self._is_possible_time(packet_timings[0].start_time_ns):
-            self.samples_not_placed_after_reboot += int(np.count_nonzero(self._coverage))
-            self._clear()
-            self._boots.restart_with_current_boot()
-            self._timeline_origin_ns = packet_timings[0].start_time_ns
-            self._timeline_origin_sample_index = self._buffer_start_sample_index = 0
         # Packet by packet: the clock can jump to the true time inside an upload.
         window = range(self._buffer_start_sample_index, self._buffer_start_sample_index + self._max_samples)
         for packet in packet_timings:
@@ -181,16 +168,21 @@ class _CapturedSensorStream:
                 window=window,
             )
             if index is None:
-                self.samples_not_placed_after_reboot += packet_samples.size
+                self.samples_not_placed += packet_samples.size
                 continue
-            self.samples_not_placed_after_reboot += max(0, index + packet_samples.size - window.stop)
+            self.samples_not_placed += max(0, index + packet_samples.size - window.stop)
             self._write(index, packet_samples, (packet._replace(sample_offset=0),))
 
-    def _capture_began_on_a_wrong_clock(self) -> bool:
-        return self.session_started_ns is not None and not self._is_possible_time(self._timeline_origin_ns)
+    def _is_possible_time(self, packet: CapturedFrameTiming) -> bool:
+        """Whether the packet's clock can be right: not far before the session, nor far ahead of now.
 
-    def _is_possible_time(self, time_ns: int) -> bool:
-        return abs(time_ns - self.session_started_ns) <= self.max_duration_seconds * 1_000_000_000
+        One capture length of tolerance: uploads lag, and a smaller error is a
+        clock step inside the capture, not a node without a clock.
+        """
+        if self.session_started_ns is None or packet.start_time_is_packet_time is False:
+            return True
+        tolerance_ns = self.max_duration_seconds * 1_000_000_000
+        return self.session_started_ns - tolerance_ns <= packet.start_time_ns <= time.time_ns() + tolerance_ns
 
     def _clear(self) -> None:
         self._samples[:] = 0
@@ -329,15 +321,18 @@ class ChunkedCaptureSessionBuffer:
             samples_beyond_bound=sum(stream.samples_beyond_bound for stream in self._streams.values()),
             timeline_resets=sum(stream.timeline_resets for stream in self._streams.values()),
             samples_before_start=sum(stream.samples_before_start for stream in self._streams.values()),
-            samples_not_placed_after_reboot=sum(
-                stream.samples_not_placed_after_reboot for stream in self._streams.values()
-            ),
+            samples_not_placed=sum(stream.samples_not_placed for stream in self._streams.values()),
         )
 
-    def samples_not_placed_after_reboot(self, sensor_id: str) -> int:
-        """Samples of one channel dropped after a reboot: their time was wrong or past the capture's bound."""
-        stream = self._streams.get(sensor_id)
-        return 0 if stream is None else stream.samples_not_placed_after_reboot
+    def audio_losses(self, sensor_ids: Sequence[str]) -> CaptureAudioLosses:
+        """The worst of the given channels; a node's channels lose the same packets."""
+        streams = [self._streams[sensor_id] for sensor_id in sensor_ids if sensor_id in self._streams]
+        return CaptureAudioLosses(
+            timeline_resets=max((stream.timeline_resets for stream in streams), default=0),
+            samples_beyond_bound=max((stream.samples_beyond_bound for stream in streams), default=0),
+            samples_before_start=max((stream.samples_before_start for stream in streams), default=0),
+            samples_not_placed=max((stream.samples_not_placed for stream in streams), default=0),
+        )
 
     def append(
         self,
@@ -416,6 +411,15 @@ class ChunkedCaptureSessionBuffer:
         completeness = self.in_memory_completeness()
         if not completeness.extractable:
             raise IncompleteInMemoryCaptureError(completeness.describe() + "; render from the raw store")
+        return self.extract_held_range(sensor_ids, start_ns, end_ns)
+
+    def extract_held_range(
+        self,
+        sensor_ids: list[str],
+        start_ns: int,
+        end_ns: int,
+    ) -> tuple[np.ndarray, int, dict, np.ndarray]:
+        """The same from an incomplete capture; the caller must state ``audio_losses`` with it."""
         sample_rate_hz = 0
         actual_start_ns = start_ns
         actual_end_ns = start_ns
@@ -440,13 +444,13 @@ class ChunkedCaptureSessionBuffer:
             coverages.append(coverage)
 
         if sample_rate_hz == 0:
-            raise RuntimeError("no audio data found in capture session buffer for time range")
+            raise NoCapturedAudioError("no audio data found in capture session buffer for time range")
         if all(channel.size == 0 for channel in rendered_channels):
-            raise RuntimeError("no audio data after range extraction")
+            raise NoCapturedAudioError("no audio data after range extraction")
 
         n_samples = max(channel.size for channel in rendered_channels)
         if n_samples == 0:
-            raise RuntimeError("no audio data after range extraction")
+            raise NoCapturedAudioError("no audio data after range extraction")
 
         aligned_channels: list[np.ndarray] = []
         aligned_coverages: list[np.ndarray] = []

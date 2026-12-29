@@ -35,6 +35,7 @@ from minimappr.calibration.bundle_ground_truth_checks import (
     reference_node_ids,
     valid_ground_truth_events,
 )
+from minimappr.calibration.bundle_audio_loss_checks import check_node_audio_losses, check_nodes_without_audio
 from minimappr.calibration.bundle_node_checks import (
     WavHeader,
     capture_window_ns,
@@ -158,11 +159,13 @@ def _validate_open_bundle(bundle_zip: zipfile.ZipFile, config: BundleValidationC
     site_findings, frame = check_site_frame(manifest)
     findings += site_findings
     window_ns = capture_window_ns(manifest)
+    findings += check_nodes_without_audio(manifest)
     localizing_node_positions_m: dict[str, np.ndarray] = {}
     for node in nodes:
         node_id = str(node.get("node_id"))
         wav_header = _read_wav_header(bundle_zip, node.get("audio_file"))
         findings += check_node_survey(node, frame, config)
+        findings += check_node_audio_losses(node)
         findings += check_node_audio(node, wav_header, window_ns, config)
         findings += _node_frame_timing_findings(bundle_zip, node, wav_header, config)
         position_m = node_position_in_site_frame(node, frame)

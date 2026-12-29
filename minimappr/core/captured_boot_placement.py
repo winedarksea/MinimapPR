@@ -3,7 +3,7 @@
 A reboot restarts the node's sample index, and until GPS or NTP is back its
 packets carry the firmware build date or another wrong time. Such a packet is
 not placed; one with a possible time is, without touching what an earlier boot
-recorded. Until the first reboot the stream itself places the audio.
+recorded. The stream itself places the audio of the boot it holds first.
 """
 
 from __future__ import annotations
@@ -20,22 +20,24 @@ class _CapturedBoot:
     session: str | None
     boot_id: int | None
     # Capture sample index minus the node's own; None until a packet was placed.
-    sample_index_shift: int | None
+    sample_index_shift: int | None = None
     # Capture sample index after the last sample written.
     written_end_index: int | None = None
 
 
 class CapturedBootPlacement:
-    """One sensor's boots in order of first arrival, and where their audio may go."""
+    """One sensor's boots, and where their audio may go."""
 
     def __init__(self) -> None:
-        # The first boot's own sample index is the capture's.
-        self._boots = [_CapturedBoot(session=None, boot_id=None, sample_index_shift=0)]
+        self._boots = [_CapturedBoot(session=None, boot_id=None)]
         self._current = self._boots[0]
+        # In the order they were first placed; a boot without a clock yet is in none.
+        self._placed_boots: list[_CapturedBoot] = []
 
     @property
     def rebooted(self) -> bool:
-        return len(self._boots) > 1
+        """Another boot than the current one has audio in the capture."""
+        return any(boot is not self._current for boot in self._placed_boots)
 
     def observe_upload(self, packets: Sequence[CapturedFrameTiming]) -> None:
         """Make the boot that sent ``packets`` (one upload is one boot) the current one."""
@@ -52,21 +54,18 @@ class CapturedBootPlacement:
                     boot.boot_id = boot_id
                 self._current = boot
                 return
-        self._current = _CapturedBoot(session=session, boot_id=boot_id, sample_index_shift=None)
+        self._current = _CapturedBoot(session=session, boot_id=boot_id)
         self._boots.append(self._current)
 
     def note_written_until(self, end_index: int) -> None:
+        """The stream placed the first boot itself: the node's own sample index is the capture's."""
+        self._current.sample_index_shift = 0
+        self._note_placed(end_index)
+
+    def _note_placed(self, end_index: int) -> None:
         self._current.written_end_index = end_index
-
-    def restart_with_current_boot(self) -> None:
-        """Nothing written so far counts, and the current boot now comes first.
-
-        For a capture that began on a rebooted node's wrong clock, when audio
-        held back from before that reboot arrives after it.
-        """
-        self._boots = [self._current, *(boot for boot in self._boots if boot is not self._current)]
-        for boot in self._boots:
-            boot.sample_index_shift = boot.written_end_index = None
+        if not any(boot is self._current for boot in self._placed_boots):
+            self._placed_boots.append(self._current)
 
     def place_after_reboot(
         self,
@@ -95,10 +94,14 @@ class CapturedBootPlacement:
             return None
         if node_sample_index is not None:
             boot.sample_index_shift = index - node_sample_index
-        boot.written_end_index = max(boot.written_end_index or index, index + packet.sample_count)
+        self._note_placed(max(boot.written_end_index or index, index + packet.sample_count))
         return index
 
     def _end_of_earlier_boots(self) -> int:
         """A boot cannot have recorded anything before the boot ahead of it stopped."""
-        earlier = self._boots[: next(i for i, boot in enumerate(self._boots) if boot is self._current)]
-        return max((boot.written_end_index for boot in earlier if boot.written_end_index is not None), default=0)
+        end_index = 0
+        for boot in self._placed_boots:
+            if boot is self._current:
+                break
+            end_index = max(end_index, boot.written_end_index)
+        return end_index

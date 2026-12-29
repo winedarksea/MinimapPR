@@ -153,7 +153,9 @@ async def test_a_capture_holds_what_an_offline_re_solve_needs(ingest_path, send,
     )
     audio_buffer = MultiSensorBuffer(max_duration_seconds=30.0)
     sensor_ids = [f"{NODE_ID}:ch{channel}" for channel in range(4)]
-    capture_buffer = await audio_buffer.start_capture("session-1", sensor_ids, max_duration_seconds=30.0)
+    capture_buffer = await audio_buffer.start_capture(
+        "session-1", sensor_ids, max_duration_seconds=30.0, session_started_ns=first_start_ns
+    )
     await send(uploads, audio_buffer, temp_storage, tmp_path)
 
     pipeline = CalibrationPipeline(
@@ -201,7 +203,7 @@ async def test_a_capture_holds_what_an_offline_re_solve_needs(ingest_path, send,
     ]
     assert all(frame["start_time_is_packet_time"] is True for frame in timing["frames"])
 
-    assert entry["samples_not_placed_after_reboot"] == 0
+    assert not any(entry["audio_losses"].values())
     assert entry["position_std_gps_uere_m"] == 5.0
     assert entry["firmware"] == "tetra-fw 1.2.3"
     assert entry["cluster_id"] == "field-pair"
@@ -271,7 +273,9 @@ async def test_a_power_cut_during_a_capture_costs_only_the_packets_on_the_build_
     end_ns = first_start_ns + 10 * FRAME_NS
     audio_buffer = MultiSensorBuffer(max_duration_seconds=30.0)
     sensor_ids = [f"{NODE_ID}:ch{channel}" for channel in range(4)]
-    capture_buffer = await audio_buffer.start_capture("session-1", sensor_ids, max_duration_seconds=30.0)
+    capture_buffer = await audio_buffer.start_capture(
+        "session-1", sensor_ids, max_duration_seconds=30.0, session_started_ns=first_start_ns
+    )
     await send(_uploads_across_a_power_cut(first_start_ns), audio_buffer, temp_storage, tmp_path)
     pipeline = CalibrationPipeline(
         storage=temp_storage,
@@ -287,4 +291,4 @@ async def test_a_power_cut_during_a_capture_costs_only_the_packets_on_the_build_
         ((frame["start_time_ns"] - first_start_ns) // FRAME_NS, frame["sample_offset"] // FRAME_SAMPLES, frame["boot_id"])
         for frame in timing["frames"]
     ] == [(index, index, 11) for index in range(3)] + [(index, index, 22) for index in range(6, 10)]
-    assert entry["samples_not_placed_after_reboot"] == 4 * FRAME_SAMPLES
+    assert entry["audio_losses"]["samples_not_placed"] == 4 * FRAME_SAMPLES

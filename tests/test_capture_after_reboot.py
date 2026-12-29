@@ -6,6 +6,7 @@ with the firmware build date until GPS or NTP is back.
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -75,7 +76,7 @@ class _Node:
 
     @property
     def not_placed(self) -> int:
-        return self.capture.samples_not_placed_after_reboot(SENSOR_ID)
+        return self.capture.audio_losses([SENSOR_ID]).samples_not_placed
 
 
 def _times(first_ns: int, count: int) -> list[int]:
@@ -174,6 +175,35 @@ def test_a_rebooted_node_without_sample_indices_is_placed_by_time() -> None:
     assert node.levels()[:30] == _levels((0.25, 10), (0.0, 20))
     assert node.levels()[31:] == _levels((0.5, 19))
     assert node.not_placed == PACKET_SAMPLES
+
+
+def test_a_capture_that_starts_on_the_build_date_starts_with_the_first_possible_packet() -> None:
+    node = _Node(session_started_ns=START_NS)
+    node.send(0.5, _times(BUILD_DATE_NS, 3), boot_id=11, first_sample_index=0)
+    node.send(0.5, _times(BUILD_DATE_NS, 2) + _times(START_NS + SECOND_NS, 3), boot_id=11, first_sample_index=300)
+    # One packet back on the wrong clock costs only itself.
+    node.send(
+        0.5, [START_NS + 1_300_000_000, BUILD_DATE_NS, START_NS + 1_500_000_000], boot_id=11, first_sample_index=800
+    )
+    assert node.levels(2) == _levels((0.0, 10), (0.5, 4), (0.0, 1), (0.5, 1), (0.0, 4))
+    assert node.not_placed == 6 * PACKET_SAMPLES
+    assert node.capture.in_memory_completeness().timeline_resets == 0
+
+
+def test_a_clock_far_in_the_future_is_left_out() -> None:
+    node = _Node(session_started_ns=START_NS)
+    node.send(0.5, _times(START_NS, 10), boot_id=11, first_sample_index=0)
+    node.send(0.5, _times(time.time_ns() + 365 * 24 * 3_600 * SECOND_NS, 2), boot_id=11, first_sample_index=1_000)
+    assert node.levels(1) == _levels((0.5, 10))
+    assert node.not_placed == 2 * PACKET_SAMPLES
+
+
+def test_a_clock_step_inside_the_possible_window_stays_on_the_sample_count() -> None:
+    node = _Node(session_started_ns=START_NS)
+    node.send(0.5, _times(START_NS, 5), boot_id=11, first_sample_index=0)
+    node.send(0.5, _times(START_NS + 2 * SECOND_NS, 5), boot_id=11, first_sample_index=500)
+    assert node.levels(1) == _levels((0.5, 10))
+    assert node.not_placed == 0
 
 
 def test_a_packet_without_a_boot_id_is_not_a_reboot() -> None:

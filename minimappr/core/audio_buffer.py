@@ -798,11 +798,13 @@ class MultiSensorBuffer:
         sensor_ids: list[str],
         *,
         max_duration_seconds: float,
+        session_started_ns: int | None = None,
     ) -> ChunkedCaptureSessionBuffer:
+        """``session_started_ns`` (server time) lets the session leave out packets from a wrong clock."""
         capture_buffer = ChunkedCaptureSessionBuffer(
             sensor_ids=sensor_ids,
             max_duration_seconds=max_duration_seconds,
-            session_started_ns=time.time_ns(),
+            session_started_ns=session_started_ns,
         )
         async with self._lock:
             self._capture_sessions[session_id] = capture_buffer
