@@ -15,6 +15,7 @@ from minimappr.core.captured_packet_timing import captured_frame_timing_from_pac
 from minimappr.core.node_boot_session import boot_session_from_node_metadata
 from minimappr.models import IngestFrameRequest, NodeType, TimeQuality
 from minimappr.sim.replay import build_fusion_for_bundle, replay_bundle
+from minimappr.sim.replay_clock import replay_frame_clock
 from minimappr.sim.replay_frames import BundleReplayError, ReplayUploadFraming, bundle_node_uploads
 from minimappr.sim.synthetic_entity_scenarios import SYNTHETIC_ENTITY_SCENARIOS, render_scenario_bundle
 from minimappr.sim.use_case_replay_bridge import BundleReplayRequest, replay_bundle_through_full_app
@@ -116,6 +117,23 @@ async def test_a_frame_timed_by_receipt_is_timed_by_receipt_again(tmp_path: Path
     finally:
         await fusion.stop()
         await storage.close()
+
+
+async def test_the_receipt_of_a_receipt_timed_frame_is_its_recorded_end(tmp_path: Path) -> None:
+    bundle = await _bundle_with_timing(tmp_path, lambda _: {"start_time_is_packet_time": False})
+    table = bundle.node_frame_timing(NODE_ID)
+    recorded = table.frames[2]
+    clock = replay_frame_clock(
+        table=table,
+        sample_offset=recorded.sample_offset,
+        sample_count=recorded.sample_count,
+        sample_rate_hz=table.sample_rate_hz,
+        wav_time_ns=0,
+        unreported_time_quality=TimeQuality.GPS_LOCKED,
+        node_id=NODE_ID,
+    )
+    assert clock.timed_by_receipt
+    assert clock.receipt_time_ns == recorded.start_time_ns + recorded.sample_count * 1_000_000_000 // table.sample_rate_hz
 
 
 def _decoded_uploads(bundle, framing: ReplayUploadFraming) -> list:

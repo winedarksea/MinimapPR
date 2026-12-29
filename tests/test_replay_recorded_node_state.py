@@ -15,6 +15,7 @@ from minimappr.core.sensor_world_position import sensor_world_position_m
 from minimappr.models import NodeOrientation, NodeType, TimeQuality
 from minimappr.sim.replay import build_fusion_for_bundle, replay_bundle
 from minimappr.sim.replay_frames import ReplayUploadFraming, bundle_node_uploads
+from minimappr.sim.replay_node_geometry import recorded_position_fix_section
 from tests.replay_recorded_state_bundles import rewrite_bundle
 from tests.test_calibration_harness_synthetic import NODE_ORIGINS_M, _build_synthetic_bundle, _StubToneClassifier
 
@@ -193,3 +194,14 @@ async def test_a_bundle_without_a_recorded_source_is_sent_as_before(tmp_path: Pa
             node.pop(key, None)
     node = _first_decoded(bundle, PINNED_NODE_ID).node
     assert node.metadata["gps"]["position_source"].startswith("gps")
+
+
+async def test_a_position_recorded_without_accuracy_stays_without_one(tmp_path: Path) -> None:
+    """Unknown must not become exact: a solve trusts 0 m completely."""
+    bundle = await _recorded_bundle(tmp_path, {GPS_NODE_ID: {"position_source": "reported_gps", "position_std_m": None}})
+    assert recorded_position_fix_section(bundle.node_manifest(GPS_NODE_ID)) is None
+
+    async def inspect(fusion, _capture):
+        return fusion.registry.node_position_std_m(GPS_NODE_ID)
+
+    assert await _replayed(tmp_path, bundle, inspect) is None

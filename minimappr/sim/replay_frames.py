@@ -128,7 +128,8 @@ def _wire_time_quality(recorded: str | None, framing: ReplayUploadFraming, node_
     if recorded is None:
         if framing.unreported_time_quality is None:
             raise BundleReplayError(
-                f"node {node_id} has frames with no recorded time_quality; set ReplayUploadFraming.unreported_time_quality"
+                f"node {node_id}: frames with no recorded clock class; state it as unreported_time_quality, "
+                "in the call or under runtime in the bundle's expectations.json"
             )
         return framing.unreported_time_quality
     quality = TimeQuality(recorded)

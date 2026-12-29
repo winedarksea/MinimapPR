@@ -284,6 +284,8 @@ timestamps (UTC nanoseconds).
   (`ground_truth_accuracy_coarse_for_range`: std above 10 % of the range). A
   phone GPS fix (3-5 m) cannot grade a range-resolved fix at the 1 m or 10 m
   rung; tape the speaker position there.
+  An event with that warning proves little: its limits are widened by the same
+  accuracy, so even a wrong direction can pass.
 
 ### 7.5 Drone paths
 
@@ -419,3 +421,5 @@ Findings have a stable code and fixed severity
   tells the two apart.
 - A full-app replay cannot send a node's `cluster_id`, and uses reported GPS accuracy
   only with `reported_position_fix_enabled`.
+- A full-app replay faster than real time misplaces frames that were timed by receipt
+  (`start_time_is_packet_time` false), because the server's clock runs at normal speed.
