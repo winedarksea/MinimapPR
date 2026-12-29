@@ -39,6 +39,11 @@ def test_round_trip_to_scoring(monkeypatch, tmp_path):
         assert patched.status_code == 200
         assert (patched.json()["position_std_m"], patched.json()["waypoints"]) == (2.0, WAYPOINTS)
 
+        cleared = client.patch(f"/api/v1/calibration/ground-truth/{static.json()['event_id']}", json={"position_std_m": None})
+        assert (cleared.status_code, cleared.json()["position_std_m"]) == (200, None)
+        restored = client.patch(f"/api/v1/calibration/ground-truth/{static.json()['event_id']}", json={"position_std_m": 4.0})
+        assert restored.json()["position_std_m"] == 4.0
+
         bundle_path = tmp_path / "bundle.zip"
         bundle_path.write_bytes(client.get(f"/api/v1/calibration/{SESSION_ID}/bundle").content)
 

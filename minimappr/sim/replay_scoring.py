@@ -237,6 +237,9 @@ def evaluate_bundle(
     error_axes = slice(0, 2) if bool(localization_cfg.get("horizontal_position_error")) else slice(0, 3)
 
     truth_std_multiplier = float(localization_cfg["truth_position_std_multiplier"])
+    if not (math.isfinite(truth_std_multiplier) and truth_std_multiplier >= 0.0):
+        # NaN or infinity would pass every error, stated accuracy or not.
+        raise ValueError(f"truth_position_std_multiplier must be finite and >= 0, not {truth_std_multiplier}")
     position_errors: list[float] = []
     bearing_errors: list[float] = []
     errors_by_algorithm: dict[str, list[float]] = {}

@@ -5752,6 +5752,8 @@ async def calibration_ground_truth_update(
     if existing is None:
         raise HTTPException(status_code=404, detail=f"ground-truth event {event_id} not found")
     updates = body.model_dump(exclude_none=True)
+    if "position_std_m" in body.model_fields_set:
+        updates["position_std_m"] = body.position_std_m  # An explicit null means "unstated" again.
     start_ns = updates.get("start_ns", existing["start_ns"])
     end_ns = updates.get("end_ns", existing["end_ns"])
     if end_ns < start_ns:

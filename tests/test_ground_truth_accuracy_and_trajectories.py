@@ -259,3 +259,10 @@ def test_parsed_event_exposes_truth_accuracy():
     frame = site_frame_from_manifest({"site": {"origin": SITE_ORIGIN}})
     events = build_ground_truth_payload([_row(position_std_m=1.5), _row(id="b", position_std_m=None)])["events"]
     assert [e.position_std_m for e in parse_ground_truth_events(events, frame)] == [1.5, None]
+
+
+@pytest.mark.parametrize("multiplier", [float("nan"), float("inf"), -1.0])
+def test_a_multiplier_that_would_switch_the_limits_off_is_refused(multiplier) -> None:
+    limits = {"localization": {**TIGHT_LOCALIZATION["localization"], "truth_position_std_multiplier": multiplier}}
+    with pytest.raises(ValueError, match="truth_position_std_multiplier"):
+        evaluate_bundle([_detection([12.0, 0.0, 0.0])], _bundle([10.0, 0.0, 0.0]), limits)
