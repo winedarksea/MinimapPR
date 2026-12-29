@@ -162,6 +162,9 @@ def _fake_fusion(settings: Settings, buffer: _RecordingBuffer):
     async def cross_node_untrusted_sensor_ids():
         return frozenset()
 
+    async def sensor_timing_uncertainty_seconds(_policy):
+        return dict.fromkeys(positions, 0.0)
+
     def build_reference(**kwargs):
         return SimpleNamespace(
             candidate=kwargs["candidate"],
@@ -176,6 +179,7 @@ def _fake_fusion(settings: Settings, buffer: _RecordingBuffer):
         solve_sensor_positions=lambda _source_node_id: sensor_positions(),
         sensor_node_ids=sensor_node_ids,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
     )
     fusion = make_onset_stage_fake_fusion(
         settings=settings,

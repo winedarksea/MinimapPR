@@ -35,7 +35,7 @@ Line-for-line mirror of Rust ``minimappr-core/src/tdoa_clock_correlation_covaria
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -77,6 +77,28 @@ class SensorClockOffsetUncertainty:
         if not clock_offset_std_s:
             return None
         return cls(sensor_clock_ids=dict(sensor_node_ids), clock_offset_std_s=clock_offset_std_s)
+
+    @classmethod
+    def for_solve_sensors(
+        cls,
+        sensor_ids: Iterable[str],
+        sensor_node_ids: Mapping[str, str] | None,
+        sensor_timing_uncertainty_seconds: Mapping[str, float] | None,
+    ) -> "SensorClockOffsetUncertainty | None":
+        """The clocks of one solve; ``None`` unless its sensors span two known nodes.
+
+        One node's clock cancels in every pair, but adding it as a common offset
+        would still change the mirror term's rounding, so a single array states none.
+        """
+        if sensor_node_ids is None or sensor_timing_uncertainty_seconds is None:
+            return None
+        solve_node_ids = {sensor_id: sensor_node_ids[sensor_id] for sensor_id in sensor_ids if sensor_id in sensor_node_ids}
+        if len(set(solve_node_ids.values())) < 2:
+            return None
+        return cls.from_sensor_clock_offset_std(
+            sensor_node_ids=solve_node_ids,
+            sensor_clock_offset_std_s={sensor_id: sensor_timing_uncertainty_seconds.get(sensor_id) for sensor_id in solve_node_ids},
+        )
 
 
 def clock_correlation_covariance_m2(

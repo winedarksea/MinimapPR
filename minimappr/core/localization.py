@@ -19,6 +19,7 @@ from minimappr.core.localization_band_policy import (
     tukey_taper,
 )
 from minimappr.core.sensor_polarity import GccPhatLobeProbe
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.cross_node_timing_trust import (
     admitted_pairs_among,
     cross_node_pair_admitted,
@@ -436,6 +437,9 @@ class LocalizationEngine:
                 minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
                 node_position_uncertainty=_node_position_uncertainty(
                     sensor_ids, sensor_node_ids, node_position_std_m
+                ),
+                clock_offset_uncertainty=SensorClockOffsetUncertainty.for_solve_sensors(
+                    sensor_ids, sensor_node_ids, sensor_timing_uncertainty_seconds
                 ),
                 # The twin the fold below rules out must not widen the covariance as well.
                 plane_mirror_ruled_out=None if fold is None else fold.rules_out_one_image,

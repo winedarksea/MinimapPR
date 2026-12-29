@@ -13,13 +13,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from scipy.optimize import least_squares
 
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.far_field_bearing_cone import far_field_bearing_mode, solve_spans_single_array
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_uncertainty import (
@@ -28,6 +29,11 @@ from minimappr.core.localization_uncertainty import (
     range_observability_from_covariance,
 )
 from minimappr.core.onset_srp_types import OnsetCluster, OnsetFrame
+from minimappr.core.pair_timing_uncertainty import (
+    inverse_variance_pair_weight,
+    pair_timing_uncertainty_seconds,
+    solver_reference_time_std_seconds,
+)
 from minimappr.core.range_projection import (
     BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP,
     RANGE_ASYMPTOTIC,
@@ -223,10 +229,15 @@ def refine_cluster_position(
     minimum_position_std_m: float,
     vertical_bounds_m: tuple[float, float] | None = None,
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
+    sensor_timing_uncertainty_seconds: Mapping[str, float] | None = None,
+    far_field_max_range_m: float | None = None,
 ) -> RefinedClusterPosition:
     """`vertical_bounds_m` (Field Mode S-fixes) bounds the multi-node LM's z to the
     ground..canopy slab; only passed for non-planar layouts, where no mirror twin exists.
-    `compact_array_guard` tunes the single-array Cartesian solve's collapse guard."""
+    `compact_array_guard` tunes the single-array Cartesian solve's collapse guard.
+    `sensor_timing_uncertainty_seconds` (each sensor's node clock, 1 sigma) reaches only the
+    bearing solve; the multi-node LM below states no clock error yet. `far_field_max_range_m`
+    bounds that solve's range search when it states clocks."""
     reference_counts = Counter(frames[index].reference_sensor for index in cluster.frame_indices)
     reference_sensor = reference_counts.most_common(1)[0][0]
     measurements = vote_pair_tdoas(
@@ -258,6 +269,8 @@ def refine_cluster_position(
             far_field_default_range_m=far_field_default_range_m,
             compact_array_guard=compact_array_guard,
             sensor_node_ids={sensor_id: sensor_node_ids.get(sensor_id, sensor_id) for sensor_id in involved},
+            sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+            far_field_max_range_m=far_field_max_range_m,
         )
     else:
         refined = _refine_position_from_seed(
@@ -282,6 +295,40 @@ def refine_cluster_position(
     return refined
 
 
+def _measurements_weighted_by_clock(
+    measurements: list[PairTdoaMeasurement],
+    *,
+    sensor_node_ids: Mapping[str, str],
+    sensor_timing_uncertainty_seconds: Mapping[str, float] | None,
+    reference_time_std_seconds: float,
+) -> list[PairTdoaMeasurement]:
+    """Votes with their pair clock variance in the weight, as ``measure_pair_tdoas`` states it.
+
+    A vote's weight is its correlation alone. The solver scales its covariance, the clock term
+    included, by the weighted misfit; clock errors the weights do not state would raise that
+    misfit and so be counted twice. Same-node votes are returned as they are.
+    """
+    weighted = []
+    for measurement in measurements:
+        timing_uncertainty_s = pair_timing_uncertainty_seconds(
+            measurement.sensor_a,
+            measurement.sensor_b,
+            sensor_node_ids=sensor_node_ids,
+            sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+        )
+        if timing_uncertainty_s > 0.0:
+            measurement = replace(
+                measurement,
+                weight=inverse_variance_pair_weight(
+                    measurement_quality=measurement.weight,
+                    timing_uncertainty_seconds=timing_uncertainty_s,
+                    reference_time_std_seconds=reference_time_std_seconds,
+                ),
+            )
+        weighted.append(measurement)
+    return weighted
+
+
 def _refine_bearing_with_cartesian_solver(
     *,
     measurements,
@@ -296,19 +343,33 @@ def _refine_bearing_with_cartesian_solver(
     far_field_default_range_m,
     compact_array_guard: CompactArrayGuardSettings,
     sensor_node_ids: Mapping[str, str],
+    sensor_timing_uncertainty_seconds: Mapping[str, float] | None = None,
+    far_field_max_range_m: float | None = None,
 ) -> RefinedClusterPosition | None:
     """Compact layout: the solver's bearing (range unobservable) at the far-field
     default range. Membership decides single array (bearing_only) vs network
     (bearing_projected), as in ``far_field_bearing_mode``."""
+    clock_offset_uncertainty = SensorClockOffsetUncertainty.for_solve_sensors(
+        involved, sensor_node_ids, sensor_timing_uncertainty_seconds
+    )
     try:
         solve = solve_cartesian_tdoa(
             sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in involved},
-            measurements=measurements,
+            measurements=_measurements_weighted_by_clock(
+                measurements,
+                sensor_node_ids=sensor_node_ids,
+                sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+                reference_time_std_seconds=solver_reference_time_std_seconds(sample_rate_hz, interpolation_factor),
+            ),
             sound_speed_mps=sound_speed_mps,
             sample_rate_hz=sample_rate_hz,
             interpolation_factor=interpolation_factor,
             reference_sensor=reference_sensor,
             reference_tdoa_s=reference_tdoa_s,
+            clock_offset_uncertainty=clock_offset_uncertainty,
+            # Clock weights are small. At the 10^9 m an unbounded search reaches, the solver then
+            # reads the direction as unmeasured and states a bearing good to 2 rad.
+            far_field_max_range_m=None if clock_offset_uncertainty is None else far_field_max_range_m,
             far_field_initial_range_m=far_field_default_range_m,
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,

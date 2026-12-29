@@ -500,6 +500,17 @@ pinned by `tests/fixtures/node_position_covariance_parity_cases.json`). The
 Python-ingest path adds it from the node registry's accuracy, which follows
 the geometry push (operator override, else stationary estimate).
 
+**Clock term of the Python solves.** The Cartesian re-solve and the
+Python-ingest solves (`localization.py`, `advanced_localization.py`, and the
+bearing solve of `onset_cluster_refinement.py`) add the shared-clock term of
+`minimappr/core/clock_correlation_covariance.py`. Their pair weights already
+hold each pair's clock variance, so the term adds only the correlation between
+pairs. A caller must put the clock in its weights: the term is scaled by the
+weighted misfit, and with weights that omit the clock that misfit counts it a
+second time. A solve on one node states no clock and is unchanged. Not
+covered: the planar solve (`localize_2d`) and the onset clusters' multi-node
+position fit. The Rust onset clustering states no clock error at all.
+
 ## 9. Example `solve_provenance`
 
 ```json
