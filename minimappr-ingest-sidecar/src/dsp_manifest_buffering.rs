@@ -182,7 +182,8 @@ impl DspWorker {
             let start_time_ns = resolve_buffer_start_time_ns(&decoded, &first_handle, sr, now_ns);
             let node_timestamp_is_available =
                 decoded.start_time_ns.is_some_and(|start_ns| start_ns > 0)
-                    || first_handle.toa_ns.is_some();
+                    // Zero is an unset clock, as in `resolve_buffer_start_time_ns`.
+                    || first_handle.toa_ns.is_some_and(|toa_ns| toa_ns > 0);
             let skew_ns = (start_time_ns - now_ns as i128).unsigned_abs();
             let max_skew_ns =
                 (self.config.max_trusted_node_clock_skew_seconds * 1_000_000_000.0).round() as u128;
@@ -197,7 +198,8 @@ impl DspWorker {
                     // `tor_ns` comes from the same wrong node clock.
                     first_handle.received_ns.unwrap_or(now_ns) as i128
                 } else {
-                    first_handle.tor_ns.unwrap_or(now_ns as u64) as i128
+                    let tor_ns = first_handle.tor_ns.filter(|tor_ns| *tor_ns > 0);
+                    tor_ns.unwrap_or(now_ns as u64) as i128
                 };
                 // The receipt is the end of the upload, not of each of its segments.
                 let anchor_ns = anchor_ns.saturating_sub(

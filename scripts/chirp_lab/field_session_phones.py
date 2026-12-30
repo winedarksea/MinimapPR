@@ -10,6 +10,7 @@ from pathlib import Path
 from chirp_lab_devices import Device, LabConfig, adb, broadcast, external_files_directory, is_connected, service_status, shell, start_activity
 
 BUNDLE_FILES = ("capture.wav", "session.json", "events.jsonl")
+MICROPHONE_PERMISSION = "android.permission.RECORD_AUDIO"
 MUSIC_STREAM = 3
 CLOCK_OFFSET_SAMPLES = 5
 RUNNING_TIMEOUT_S = 15.0
@@ -63,6 +64,8 @@ def prepare_phone(config: LabConfig, device: Device, volume: int | None) -> int:
         raise PhoneError("not connected")
     if "package:" not in shell(config, device, f"pm path {config.package}", check=False):
         raise PhoneError(f"{config.package} is not installed")
+    if f"{MICROPHONE_PERMISSION}: granted=false" in shell(config, device, f"dumpsys package {config.package}", check=False):
+        raise PhoneError(f"{config.package} may not use the microphone: grant it in the app")
     # A dark screen refuses the mic foreground-service start.
     shell(config, device, "input keyevent KEYCODE_WAKEUP")
     shell(config, device, "wm dismiss-keyguard", check=False)
@@ -125,13 +128,20 @@ def check_running(config: LabConfig, device: Device, run_id: str) -> None:
         raise PhoneError(f"still recording, but {status['failure']}")
 
 
-def stop_phone(config: LabConfig, device: Device) -> None:
-    """Returns once the app has closed its files."""
+def _runs_something_else(status: dict | None, run_id: str) -> bool:
+    return bool(status and status.get("running") and status.get("run_id") != run_id)
+
+
+def stop_phone(config: LabConfig, device: Device, run_id: str) -> None:
+    """Returns once the app has closed the run's files. The stop names no run, so a later session's is left alone."""
+    status, _ = _status_or_adb_error(config, device)
+    if _runs_something_else(status, run_id):
+        return
     broadcast(config, device, "CHIRP_LAB_STOP")
     deadline = time.monotonic() + STOPPED_TIMEOUT_S
     while True:
         status, adb_error = _status_or_adb_error(config, device)
-        if adb_error is None and not (status and status.get("running")):
+        if adb_error is None and (not (status and status.get("running")) or _runs_something_else(status, run_id)):
             return
         if time.monotonic() >= deadline:
             raise PhoneError(f"not known to have stopped {STOPPED_TIMEOUT_S:.0f} s after stop ({adb_error or 'still recording'})")

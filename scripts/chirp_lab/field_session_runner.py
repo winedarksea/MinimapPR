@@ -88,7 +88,7 @@ def _new_record(request: SessionRequest, server: CaptureServer, prepared: dict[s
         "phones": phones,
         "problems": [],
     })
-    record.save()
+    record.save_or_raise()  # a folder that cannot be written is refused before anything records
     return record
 
 
@@ -159,18 +159,22 @@ def _start_phones(config: LabConfig, request: SessionRequest, record: SessionRec
 
 def _watch(config: LabConfig, record: SessionRecord, server: CaptureServer, running: list[SessionPhone], end_laptop_s: float) -> None:
     session_id = record.payload["server"]["session_id"]
-    watched = list(running)
+    # A phone that missed one status call is asked again; the same trouble is reported once.
+    last_problem: dict[str, str | None] = {phone.name: None for phone in running}
     server_recording = True
     while (remaining := end_laptop_s - time.time()) > 0:
         time.sleep(min(HEALTH_CHECK_INTERVAL_S, remaining))
         if time.time() >= end_laptop_s:
             return
-        for phone in list(watched):
+        for phone in running:
+            problem = None
             try:
                 check_running(config, phone.device, record.phone(phone.name)["run_id"])
             except PHONE_ERRORS as error:
-                record.problem(phone.name, str(error))
-                watched.remove(phone)
+                problem = str(error)
+            if problem is not None and problem != last_problem[phone.name]:
+                record.problem(phone.name, problem)
+            last_problem[phone.name] = problem
         if server_recording:
             try:
                 state = server.capture_state(session_id)
@@ -185,7 +189,7 @@ def _watch(config: LabConfig, record: SessionRecord, server: CaptureServer, runn
 def _stop_one(config: LabConfig, record: SessionRecord, phone: SessionPhone) -> bool:
     """Whether the phone has closed its files."""
     try:
-        stop_phone(config, phone.device)
+        stop_phone(config, phone.device, record.phone(phone.name)["run_id"])
     except PHONE_ERRORS as error:
         record.problem(phone.name, f"could not be stopped (it stops itself after the session): {error}")
         return False
@@ -243,8 +247,8 @@ def fetch_bundle(record: SessionRecord, server: CaptureServer) -> None:
 
 
 def finish(record: SessionRecord) -> int:
-    record.payload["status"] = "complete_with_problems" if record.payload["problems"] else "complete"
     record.write_alignment_session()
+    record.payload["status"] = "complete_with_problems" if record.payload["problems"] else "complete"
     record.save()
     print(f"\nsession folder: {record.directory}")
     for entry in record.payload["phones"]:

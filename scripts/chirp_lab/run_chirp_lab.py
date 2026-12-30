@@ -265,7 +265,7 @@ def command_pull(config: LabConfig, arguments: argparse.Namespace) -> int:
         remote = external_files_directory(config, run_id)
         for name in BUNDLE_FILES:
             adb(config, device, "pull", f"{remote}/{name}", str(phone_directory / name), timeout_s=600)
-        print(f"{role} {device.name}: pulled {remote} → {phone_directory}")
+        print(f"{role} {device.name}: pulled {remote} -> {phone_directory}")
         roles[role] = {
             "serial": device.serial,
             "dir": device.name,
@@ -294,7 +294,7 @@ def command_pull(config: LabConfig, arguments: argparse.Namespace) -> int:
         "laptop_markers": run.get("markers", []),
     }
     (run_directory / "run_manifest.json").write_text(json.dumps(manifest, indent=2))
-    print(f"manifest → {run_directory / 'run_manifest.json'}")
+    print(f"manifest -> {run_directory / 'run_manifest.json'}")
     return run_sync_spike("validate", str(run_directory))
 
 

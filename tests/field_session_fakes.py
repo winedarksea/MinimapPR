@@ -52,6 +52,8 @@ if verb == "pull":
     done()
 if command.startswith("pm path"):
     done("package:/data/app/base.apk\n")
+if command.startswith("dumpsys package"):
+    done(f"      android.permission.RECORD_AUDIO: granted={'false' if faults.get('no_microphone') else 'true'}\n")
 if command.startswith("date"):
     done(f"{time.time_ns() + int(faults.get('clock_offset_s', 0) * 1e9)}\n")
 if command.startswith("cmd audio get-stream-volume"):
@@ -85,6 +87,11 @@ if command.startswith("dumpsys activity service"):
         phone["status_failed"] = True
         sys.stderr.write("error: closed\n")
         done(code=1)
+    if faults.get("one_status_fails_while_recording") and phone.get("seen_running") and not phone.get("status_failed"):
+        phone["status_failed"] = True
+        sys.stderr.write("error: closed\n")
+        done(code=1)
+    phone["seen_running"] = phone["running"]
     if not phone.get("extras"):
         done("(nothing)\n")
     status = {"run_id": phone["extras"]["run_id"], "running": phone["running"], "failure": "boom" if faults.get("start_fails") else None}
@@ -108,6 +115,7 @@ class FakeServer:
     calls: list[tuple[str, str, dict | None]] = field(default_factory=list)
     start_fails: bool = False
     stop_fails: bool = False
+    granted_length_s: float | None = None
     bundle_conflicts_before_ready: int = 1
     bundle: bytes = b"PK-fake-bundle"
     state: str = "recording"
@@ -143,7 +151,9 @@ class FakeServer:
                 if self.path == "/api/v1/capture/start":
                     if fake.start_fails:
                         return self._reply(500, b"no capture for you")
-                    return self._reply(200, json.dumps({"session_id": "server-session-1", "state": "recording"}).encode())
+                    return self._reply(200, json.dumps(
+                        {"session_id": "server-session-1", "state": "recording", "max_duration_s": fake.granted_length_s}
+                    ).encode())
                 if fake.stop_fails:
                     return self._reply(500, b"stop broke")
                 fake.state = "completed"

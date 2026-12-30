@@ -118,6 +118,8 @@ async def capture_start(request: Request, body: _CaptureStartBody):
         "stream_key": record.stream_key,
         "range_lease_id": record.range_lease_id,
         "start_time_ns": record.start_time_ns,
+        # What the server's own limits left of the length asked for.
+        "max_duration_s": record.max_duration_seconds,
     }
 
 

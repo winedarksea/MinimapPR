@@ -62,6 +62,13 @@ class CaptureServer:
         )
         if reply.get("state") != "recording":
             raise ServerError(f"capture start answered state {reply.get('state')!r}: {reply}")
+        granted_s = reply.get("max_duration_s")  # older servers do not say
+        if granted_s is not None and granted_s < max_duration_s:
+            self.stop_capture(reply["session_id"])
+            raise ServerError(
+                f"the server records at most {granted_s:.0f} s, not {max_duration_s:.0f} s: raise "
+                "MINIMAPPR_CALIBRATION_MAX_DURATION_S and restart it, or shorten the session"
+            )
         return reply["session_id"]
 
     def capture_state(self, session_id: str) -> str:

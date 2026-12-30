@@ -28,13 +28,23 @@ class SessionRecord:
     def __init__(self, directory: Path, payload: dict) -> None:
         self.directory = directory
         self.payload = payload
+        self._save_failed = False
 
     @classmethod
     def load(cls, directory: Path) -> "SessionRecord":
         return cls(directory, json.loads((directory / MANIFEST_NAME).read_text()))
 
-    def save(self) -> None:
+    def save_or_raise(self) -> None:
         write_json_atomically(self.directory / MANIFEST_NAME, self.payload)
+
+    def save(self) -> None:
+        """Never raises: a full laptop disk must not keep the phones from being stopped and pulled."""
+        try:
+            self.save_or_raise()
+        except OSError as error:
+            if not self._save_failed:
+                self._save_failed = True
+                self.problem("laptop", f"cannot write the session manifest: {error}")
 
     def problem(self, source: str, what: str) -> None:
         """Loud at once, and kept."""
@@ -54,4 +64,7 @@ class SessionRecord:
             if entry["pulled"]
         ]
         if phones and self.payload["server"]["bundle"]:
-            write_json_atomically(self.directory / ALIGNMENT_SESSION_NAME, {"bundle": BUNDLE_NAME, "phones": phones})
+            try:
+                write_json_atomically(self.directory / ALIGNMENT_SESSION_NAME, {"bundle": BUNDLE_NAME, "phones": phones})
+            except OSError as error:
+                self.problem("laptop", f"cannot write {ALIGNMENT_SESSION_NAME} (session-recover writes it): {error}")

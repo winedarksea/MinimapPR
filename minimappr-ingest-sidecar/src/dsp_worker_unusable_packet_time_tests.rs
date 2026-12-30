@@ -149,3 +149,29 @@ async fn segments_of_one_receipt_timed_upload_keep_their_spacing() {
         ]
     );
 }
+
+/// A node that booted without GPS or NTP sends zero for every time.
+#[tokio::test]
+async fn a_node_whose_clock_was_never_set_is_untrusted_across_nodes() {
+    let mut harness = RaceHarness::new(race_config(true)).await;
+    for frame_index in 0..FRAME_COUNT {
+        harness.advance_clock_ms(FRAME_DURATION_NS / 1_000_000);
+        for node_id in [NODE_A, NODE_B] {
+            let mut manifest = harness.cluster_frame_manifest(node_id, frame_index).await;
+            if node_id == NODE_B {
+                let raw_payload = manifest.raw_payload.as_ref().expect("in-memory payload");
+                let mut payload: serde_json::Value = serde_json::from_slice(raw_payload).unwrap();
+                let frame = &mut payload["buffered_frames"][0]["frame"];
+                for key in ["start_time_ns", "utc_start_ns", "utc_end_ns", "toa_ns", "tor_ns"] {
+                    frame[key] = 0.into();
+                }
+                replace_raw_payload(&mut manifest, serde_json::to_vec(&payload).unwrap());
+                manifest.source_handles[0].toa_ns = Some(0);
+                manifest.source_handles[0].tor_ns = Some(0);
+            }
+            harness.deliver_manifest(manifest).await;
+        }
+    }
+    assert!(harness.node_clock_assessment(NODE_B).cross_node_clock_untrusted);
+    assert!(!harness.node_clock_assessment(NODE_A).cross_node_clock_untrusted);
+}

@@ -70,6 +70,8 @@ class ChirpLabController(
     private val emissionsSkipped = atomic(0L)
     private val captureGaps = atomic(0L)
     @Volatile private var stopRequested = false
+    /** stop() comes from the main thread: nothing may start behind its back. */
+    private val runLock = Any()
     private var recording: FieldRunRecording? = null
     private var rig: AndroidDuplexAudioRig? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
@@ -102,29 +104,30 @@ class ChirpLabController(
             // stop() found only the half of the rig that was open by then.
             if (stopRequested) duplexRig.stop()
         }
-        if (stopRequested) throw CancellationException("stopped while starting")
-        runRecording.writeSessionJson(sessionJson(duplexRig))
-        conditionMonitor = AndroidDeviceConditionMonitor(
-            context, configuration.chirpLab, runRecording, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
-        ).also { it.start(scope) }
-        gnssRecorder = AndroidGnssEventRecorder(context, configuration.chirpLab.gnssRecordingIntervalMilliseconds, runRecording)
-            .also { it.start() }
-        if (stopRequested) gnssRecorder?.stop()
-        val leadFrames = timeline.framesForMilliseconds(parameters.leadMilliseconds.toLong())
-        val emissions = emissionSource(duplexRig)
-        emissions.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
-            ?.let { scheduleEmission(duplexRig, selfMonitor, emissions, it, leadFrames) }
-        mutableStatus.update {
-            it.copy(
-                running = true,
-                captureSourceName = duplexRig.capture.activeAudioSourceName,
-                playbackPerformanceMode = duplexRig.playback.performanceModeName,
-            )
-        }
-        statusJob = scope.launch {
-            while (isActive) {
-                refreshCounters(duplexRig, runRecording)
-                delay(STATUS_REFRESH_INTERVAL_MILLISECONDS)
+        synchronized(runLock) {
+            if (stopRequested) throw CancellationException("stopped while starting")
+            runRecording.writeSessionJson(sessionJson(duplexRig))
+            conditionMonitor = AndroidDeviceConditionMonitor(
+                context, configuration.chirpLab, runRecording, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
+            ).also { it.start(scope) }
+            gnssRecorder = AndroidGnssEventRecorder(context, configuration.chirpLab.gnssRecordingIntervalMilliseconds, runRecording)
+                .also { it.start() }
+            val leadFrames = timeline.framesForMilliseconds(parameters.leadMilliseconds.toLong())
+            val emissions = emissionSource(duplexRig)
+            emissions.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
+                ?.let { scheduleEmission(duplexRig, selfMonitor, emissions, it, leadFrames) }
+            mutableStatus.update {
+                it.copy(
+                    running = true,
+                    captureSourceName = duplexRig.capture.activeAudioSourceName,
+                    playbackPerformanceMode = duplexRig.playback.performanceModeName,
+                )
+            }
+            statusJob = scope.launch {
+                while (isActive) {
+                    refreshCounters(duplexRig, runRecording)
+                    delay(STATUS_REFRESH_INTERVAL_MILLISECONDS)
+                }
             }
         }
     }
@@ -248,16 +251,18 @@ class ChirpLabController(
     fun stop() {
         if (stopRequested) return
         stopRequested = true
-        statusJob?.cancel()
-        conditionMonitor?.stop()
-        gnssRecorder?.stop()
-        val duplexRig = rig
-        val runRecording = recording
-        duplexRig?.stop()
-        if (duplexRig != null && runRecording != null) refreshCounters(duplexRig, runRecording)
-        runRecording?.close()
-        detector.close()
-        mutableStatus.update { it.copy(running = false) }
+        synchronized(runLock) {
+            statusJob?.cancel()
+            conditionMonitor?.stop()
+            gnssRecorder?.stop()
+            val duplexRig = rig
+            val runRecording = recording
+            duplexRig?.stop()
+            if (duplexRig != null && runRecording != null) refreshCounters(duplexRig, runRecording)
+            runRecording?.close()
+            detector.close()
+            mutableStatus.update { it.copy(running = false) }
+        }
     }
 
     fun fail(reason: String) = mutableStatus.update { it.copy(running = false, failure = reason) }

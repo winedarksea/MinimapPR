@@ -318,3 +318,56 @@ def test_a_phone_that_stops_playing_is_reported_and_its_recording_kept(config, s
     assert status == 1
     assert [problem["what"] for problem in manifest["problems"]] == ["still recording, but playback died"]
     assert manifest["phones"][1]["pulled"] and (folder / "bravo" / "capture.wav").exists()
+
+
+def test_a_phone_is_still_watched_after_one_failed_status_call(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"one_status_fails_while_recording": True, "playback_dies_after_s": 3.0}})
+    _status, _folder, manifest = run(config, server, tmp_path)
+    problems = [problem["what"] for problem in manifest["problems"]]
+    assert len(problems) == 2 and "closed" in problems[0]
+    assert problems[1] == "still recording, but playback died"
+
+
+def test_recovering_a_session_leaves_a_later_one_running(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"charlie": {"pull_breaks_at": "events.jsonl"}})
+    _status, folder, _manifest = run(config, server, tmp_path)
+    inject(adb_state, {})
+    path = adb_state / "SERIAL-charlie.json"
+    state = json.loads(path.read_text())
+    state["running"], state["extras"]["run_id"] = True, "a_later_session"
+    path.write_text(json.dumps(state))
+    assert recover_field_session(config, folder) == 0
+    assert (folder / "charlie" / "events.jsonl").exists()
+    assert phone_state(adb_state, "charlie")["running"]
+
+
+def test_a_full_laptop_disk_still_stops_and_pulls_the_phones(config, server, adb_state, tmp_path, monkeypatch, capsys) -> None:
+    def disk_is_full(record) -> None:
+        if any(phone["started"] for phone in record.payload["phones"]):
+            raise OSError(28, "No space left on device")
+        write_manifest(record)
+
+    write_manifest = field_session_runner.SessionRecord.save_or_raise
+    monkeypatch.setattr(field_session_runner.SessionRecord, "save_or_raise", disk_is_full)
+    status, folder, _manifest = run(config, server, tmp_path)
+    assert status == 1
+    assert capsys.readouterr().out.count("!!! laptop: cannot write the session manifest") == 1
+    for name in PHONE_NAMES:
+        assert not phone_state(adb_state, name)["running"]
+        assert (folder / name / "capture.wav").exists()
+
+
+def test_a_phone_that_may_not_use_the_microphone_is_refused_at_the_outset(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"no_microphone": True}})
+    with pytest.raises(SystemExit, match="bravo: .* may not use the microphone"):
+        run(config, server, tmp_path)
+    assert server.posts() == []
+
+
+def test_a_server_that_would_cut_the_session_short_starts_no_phone(config, server, adb_state, tmp_path) -> None:
+    server.granted_length_s = FAST_TIMING.capture_length_s / 2
+    status, _folder, manifest = run(config, server, tmp_path)
+    assert status == 1
+    assert "MINIMAPPR_CALIBRATION_MAX_DURATION_S" in manifest["problems"][0]["what"]
+    assert [path.rsplit("/", 1)[1] for path in server.posts()] == ["start", "stop"]
+    assert not any(phone["started"] for phone in manifest["phones"])

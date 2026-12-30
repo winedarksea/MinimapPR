@@ -30,6 +30,7 @@ from minimappr.calibration.phone_alignment.phone_gnss_fixes import PhoneGnssFix
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.models import GeoPoint
 
+_MAD_TO_STD = 1.4826
 _KNOWN_PHONE_KEYS = frozenset(
     {
         "node_id",
@@ -153,8 +154,13 @@ def phone_placement_prior(
         )
         # Fixes of one session share their error, so more of them do not shrink it.
         accuracy_m = float(np.median([fix.horizontal_accuracy_m for fix in fixes]))
-        horizontal_std_m = max(accuracy_m / config.gnss_accuracy_radius_per_sigma, config.minimum_gnss_position_std_m)
-        position = np.asarray([np.median(local[:, 0]), np.median(local[:, 1]), node_height_m])
+        centre_m = np.median(local[:, :2], axis=0)
+        # Fixes that disagree by more than their accuracy (carried phone, poor sky) are worth less than they claim.
+        spread_m = _MAD_TO_STD * float(np.median(np.abs(local[:, :2] - centre_m), axis=0).max())
+        horizontal_std_m = max(
+            accuracy_m / config.gnss_accuracy_radius_per_sigma, spread_m, config.minimum_gnss_position_std_m
+        )
+        position = np.asarray([centre_m[0], centre_m[1], node_height_m])
         return PhonePlacementPrior(
             "gnss", position, np.asarray([horizontal_std_m, horizontal_std_m, config.height_above_nodes_std_m])
         )
