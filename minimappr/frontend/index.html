@@ -52,11 +52,18 @@
   
   
 <script type="module">
-import init, * as bindings from '/minimappr-frontend-e31f86da5fbaf7f1.js';
-const wasm = await init({ module_or_path: '/minimappr-frontend-e31f86da5fbaf7f1_bg.wasm' });
-
+import init, * as bindings from '/minimappr-frontend-cad4a8973699954d.js';
 
 window.wasmBindings = bindings;
+
+let wasm;
+try {
+
+    wasm = await init({ module_or_path: '/minimappr-frontend-e48b9576e084d0e2_bg.wasm' });
+} catch (error) {
+    dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
+    throw error;
+}
 
 
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
@@ -93,7 +100,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       line-height: 1;
     }
   </style>
-<link rel="modulepreload" href="/minimappr-frontend-e31f86da5fbaf7f1.js" crossorigin="anonymous" integrity="sha384-0jwD4OXRE2iFHIJ/Prt7206FcY4VVaeTJKroleXpxEuIqC2BGx7S9nzqzbMzEMSO"><link rel="preload" href="/minimappr-frontend-e31f86da5fbaf7f1_bg.wasm" crossorigin="anonymous" integrity="sha384-semlgSnH3vcFoXAJMwMEFoSuFwAIHZNJt893uVdxjxbybovpktVa9j4v5N5jxJRx" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/minimappr-frontend-cad4a8973699954d.js" crossorigin="anonymous" integrity="sha384-K2lalyRcvtwAeI899KuHHe6qLj1DNNoqMXrn8uM3q7NxMwkQaf4o+rgRyjljjI51"><link rel="preload" href="/minimappr-frontend-e48b9576e084d0e2_bg.wasm" crossorigin="anonymous" integrity="sha384-uXmD5q3Nm5MGrmlaAwzGUnTnb0J8qiREdQ3AySQUPBAQtYZiB5SL+ra7NpMl+mEX" as="fetch" type="application/wasm"></head>
 <body>
   <!-- From the root: a relative address would follow the page, such as /audio/d/<id>. -->
   <script src="/request-guard.js"></script>

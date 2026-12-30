@@ -164,7 +164,7 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
     #   100m-planar_point_coplanar-gps_locked-hand_measured
     #   10m-four_node_spread-ntp_timed-hand_measured
     #   10m-planar_point_coplanar-ntp_timed-gps
-    #   1m-four_node_spread-ntp_timed-gps
+    #   1m-four_node_spread-ntp_timed-gps (since 2026-12-30 in KNOWN_FLAKY_CELLS)
     #   1m-planar_point_coplanar-ntp_timed-gps
     # "10m-four_node_spread-ntp_timed-gps": see KNOWN_FLAKY_CELLS.
     "1000m-four_node_spread-gps_locked-gps": _gap(
@@ -200,6 +200,10 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
 # Cells that both passed and failed across runs: non-strict, so they neither
 # hide nor break the run.
 KNOWN_FLAKY_CELLS: dict[str, str] = {
+    "1m-four_node_spread-ntp_timed-gps": (
+        "flaky (360 of 368 runs passed, 2026-12-30, same before and after the shared solve): fails when tetra-b's "
+        "report of the event is merged as a duplicate into an earlier tetra-a report whose clip misses the event"
+    ),
     "1m-planar_point_coplanar-gps_locked-gps": "flaky: the 6-sensor solve's range claim comes and goes run to run",
     "1m-four_node_spread-ntp_timed-hand_measured": (
         "flaky: sometimes stored omni (passes), sometimes a 0.4-1.2 m-off 3-D fix with stated std 0.05-0.08 m"

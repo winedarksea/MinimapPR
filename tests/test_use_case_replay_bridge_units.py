@@ -15,6 +15,8 @@ from minimappr.sim.replay_app_environment import bundle_site_environment, scoped
 from minimappr.sim.replay_frames import BundleReplayError, ReplayUpload
 from minimappr.sim.replay_sidecar import drive_uploads
 from minimappr.sim.use_case_classifier_mode import (
+    BIRDNET_V3_LABELS_RELATIVE_PATH,
+    BIRDNET_V3_MODEL_RELATIVE_PATH,
     MODELS_DIRECTORY_ENVIRONMENT_VARIABLE,
     ClassifierMode,
     classifier_mode_environment,
@@ -92,8 +94,9 @@ def test_real_mode_reports_a_missing_models_directory(tmp_path: Path, monkeypatc
 
 def test_real_mode_points_at_the_models_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     models = tmp_path / "models"
-    models.mkdir()
-    (models / "drone_head.onnx").write_bytes(b"onnx")
+    for model_file in ("drone_head.onnx", BIRDNET_V3_MODEL_RELATIVE_PATH, BIRDNET_V3_LABELS_RELATIVE_PATH):
+        (models / model_file).parent.mkdir(parents=True, exist_ok=True)
+        (models / model_file).write_bytes(b"stand-in")
     monkeypatch.setenv(MODELS_DIRECTORY_ENVIRONMENT_VARIABLE, str(models))
     reason = real_classifier_unavailable_reason()
     if reason is not None:

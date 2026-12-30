@@ -417,3 +417,197 @@ orientation was set, so it was probably flashed with the fix then. Not proven: a
 - **The recordings have gaps.** In at least two of them lost packets were filled with zeros (5.6 % and 2.1 % of the audio). T1 only
   draws stretches without a gap.
 - **The weak channel** hears shared sound about 20 dB lower than the others, and its own noise is loud.
+
+## 10. Two outside code reviews, checked (2026-12-30)
+
+Two reviewers read the code. Each claim was checked against the code, and the ones that would change our plans were measured.
+The measuring scripts of that check were throwaway. The changes it led to were made on the same day: see "What was done" below.
+
+**Result: one serious bug, one duplicate solver and a gap in the tests. The larger redesigns are not supported.** Points marked
+"decided" are the owner's choices of 2026-12-30.
+
+### What to do
+
+| Order | Change | Evidence | Effort |
+|---|---|---|---|
+| 1 | V1: stop losing the node position error in direct ingest | measured **[sim]** | small |
+| 2 | V2: measure stated regions through the route that production uses | code | small |
+| 3 | V3: one script per test group, with all 64 range cells every night | code | small to medium |
+| 4 | V4: run the gate for the network curvature guard | recorded earlier, not re-run | small |
+| 5 | V5: drop the duplicate solver `srp_phat`, keep ESPRIT | measured **[real noise]** and **[sim]** | small; can be part of V1 |
+
+### What was done (2026-12-30)
+
+| | Outcome |
+|---|---|
+| V1 | **Fixed.** All Python solvers share one solve (`minimappr/core/cartesian_localization.py`), so none can miss a term again. Coverage below |
+| V2 | **Fixed.** The measuring scripts solve through the dispatcher. `scripts/quick_localization_check.py OLD NEW` compares two checkouts in about half a minute |
+| V3 | **Done.** `scripts/test_groups/` holds one script per group, and all 64 range cells run by default. A ladder at published source levels goes out to 1 km; it reports and enforces nothing |
+| V4 | **Gate run, guard stays off.** It takes away right positions at 100 m and 1 km (tables under V4) |
+| V5 | **Done.** `srp_phat` is gone from Python. A saved `srp_phat` stops the server at startup and names the file it is in |
+
+**V1, share of 95 % regions that hold the truth [sim].** Production route, 1,000 calls per row, limits 90-98 %:
+
+| Stated position error | 5 single microphones, 60 m: before -> after | 3 tetras, 50 m: before -> after |
+|---|---|---|
+| 0.3 m | 33.8 -> **92.7 %** | 9.9 -> **95.9 %** |
+| 1.5 m | 42.7 -> **94.7 %** | 7.1 -> **95.4 %** |
+| 3 m | 55.4 -> **95.2 %** | 12.2 -> **95.0 %** |
+
+On 390 mixed scenes no position moved (error ratio 1.000), and coverage where nodes are off their stated place rose from 49 to 77 %.
+Those scenes also have echoes, noise and moving air, which the region still does not fully cover.
+
+**Found on the way, still open** (`TODO.md`): the sidecar route widens the position share for low sounds, as direct ingest did, and for
+one array the position term can be hundreds of metres along the line of sight.
+
+### V1. The node position error is lost in Python direct ingest. Fix first.
+
+- **Problem.** Direct ingest is the default. With four or more microphones it always picks the solver named `esprit`, `music` or
+  `srp_phat`. None of the three accepts `node_position_std_m`, and `_call_localizer` in
+  `minimappr/core/localization_dispatch.py` drops it without a warning. A stated GPS or survey error then has no effect on
+  the region. The sidecar route, the three-microphone solve and the plain `gcc_phat` engine do use it.
+- **Evidence [sim].** Share of 95 % regions that hold the truth. 100 calls per row, one clear caller, node positions wrong by the
+  stated amount, GPS clocks:
+
+  | Layout | Stated position error | Today's default | Same solve with the term |
+  |---|---|---|---|
+  | 5 single microphones, 60 m | 1.5 m | 48 % | 97 % |
+  | 5 single microphones, 60 m | 3 m | 43 % | 97 % |
+  | 3 tetras, 50 m | 1.5 m | **0 %** | 92 % |
+  | 3 tetras, 50 m | 3 m | **0 %** | 93 % |
+
+  The positions are the same in both columns; only the region changes. For the tetras today's region is about 0.05 m wide where
+  the median error is 1.9 to 3.7 m. A second run moved the shares by up to 8 points.
+- **It also affects bearing fusion** (off by default). `_maybe_fuse_multi_node_bearing` in `minimappr/core/fusion_node.py` subtracts
+  the position error from the bearing's width, because it assumes that the solve added it. On this route it did not. A second fault
+  sat behind it: for low sounds the dispatcher widened the position share together with the rest, and fusion then subtracted too
+  little. Both are fixed for 3D direct ingest. The sidecar route still has the second one.
+- **Change (decided).** All three solvers share `_localize_cartesian` in `minimappr/core/advanced_localization.py`. Add the term there and
+  pass it through. Drop `srp_phat` as a duplicate and keep ESPRIT (V5). Make the dispatcher refuse a solver that cannot take a
+  stated position error, as it already does for clock errors: it then falls back to `gcc_phat`.
+- **Until then:** `MINIMAPPR_LOCALIZATION_STRATEGY=fixed` with `MINIMAPPR_LOCALIZATION_ALGORITHM=gcc_phat` selects the engine
+  that keeps the term. Not yet tried on a live server.
+- **Accept if** a test through `build_localizer_from_settings` holds the truth in 90-98 % of cases at 0.3, 1.5 and 3 m for both layouts,
+  and the positions do not move.
+
+### V2. Our region measurements take a different route from production
+
+`scripts/measure_pair_timing_weights.py`, `measure_bearing_band.py` and `measure_noise_realism.py` call the `gcc_phat` engine directly.
+Bearings of one node are the same either way (V5), so the bearing results in this document stand. Regions are not the same: the "direct" region
+shares measured with wrong node positions are better than what direct ingest publishes. Score T5 through the dispatcher, and repeat
+those rows after V1.
+
+### V3. The tests miss the known failures
+
+- No workflow in `.github/workflows` runs pytest or has a schedule. The Rust half of the parity fixtures is checked, the Python half is not.
+- The default run covers 6 of the 64 range cells, and none of the five known failures is among them. All 64 need
+  `MINIMAPPR_ENABLE_RANGE_MATRIX_FULL=1`.
+- The nearest sensor always hears the call at 30 dB, so the 1 km cells test geometry and not faintness. The long-range ladder tests
+  faint calls, with spreading and air absorption, but only on request (about 15 minutes).
+- Nothing in the tests or simulators models sound losing its shape between distant nodes. T5's random delays do not cover that either.
+- **Change (decided).** Tests stay local for now, but must be easy to move to GitHub Actions later:
+  - one script for each group: quick Python tests, parity, range matrix, ladder. A workflow then only has to call the script;
+  - no fixed home folders or machine names. Paths come from environment variables with defaults inside the repository;
+  - a test that needs private recordings skips with a clear message, as the fixture loader already does;
+  - the 64 cells and the ladder run nightly, next to `scripts/nightly_sim_gates.sh`, and can be split into parts that run side by side.
+- **The 1 km claim (decided): loud sounds only.** Gunshots, howls and vehicles at realistic source levels must give a position where the nodes
+  stand far enough apart, and otherwise a correct bearing. Each bird type gets its own shorter tested range. Today the ladder
+  scales every sound to a chosen signal-to-noise ratio, so it needs a source level for each type before it can test this.
+- **Result at published source levels, 2026-12-30 [sim]** (3 tetras in a triangle, sides 80 m and 400 m; one run per path, reported only):
+
+  | | Sidecar | Python direct ingest |
+  |---|---|---|
+  | Gunshots detected to | 1 km (22 of 22) | 1 km (22 of 22) |
+  | Vehicles detected to | 250 m | 250 m, 1 of 4 at 500 m |
+  | Howls detected to | 250 m, 1 of 4 at 500 m | 250 m, 3 of 4 at 500 m |
+  | Loud sounds that meet the rule | 16 of 66 | 0 of 66 |
+  | Sounds with a claimed range | 32 of 78 | **none**, not even at 30 m |
+  | Right label | 1 of 78 | 9 of 78, birds only |
+  | Time without rendering | 9 min | 19 min (goal 15) |
+
+  - Vehicles and howls at 1 km reach the nodes at about 0 dB signal-to-noise ratio. The oracle does not expect them to be heard.
+  - One gunshot at 1 km has a bearing about 90 degrees off on both paths.
+  - Direct ingest solves the position but rates its range as weak (observability 0.002 to 0.06), so it is shown as a bearing. The code
+    before these changes gives the same values.
+  - Direct ingest dropped 9 candidates as `buffer_lag_timeout`. Its replay runs 1.3 to 1.5 times slower than real time, so this may
+    come from the replay and not from the product.
+
+### V4. The 82 m and 981 m failures already have a fix, which is switched off
+
+- **Cause.** The four nodes stand about 10 m apart, and the source is 100 m or 1 km away. A false point about 20 m away explains
+  the clock and position errors as a curved wavefront, so the solve claims a 3D fix there.
+- **Fix.** `localization_network_curvature_guard_enabled` turns such a fix into a bearing. The test file records that both cells pass with it.
+  This is the observability check that reviewer 2 asks for.
+- **Correction.** Until V1 was fixed the flag reached only the `gcc_phat` engine. In direct ingest `srp_phat`, `music` and `esprit`
+  ignored it, so it did nothing there for four or more microphones. In the sidecar route the app's Python solve applies it. The Rust copy
+  is used only by E8 and the parity tests.
+- **Gate, 2026-12-30 [sim]: it fails, so the guard stays off.** The limits were fixed before the runs.
+
+  | Route | Runs | Result |
+  |---|---|---|
+  | Direct ingest | 64 cells, 20 seeds, off and on | **Fail.** Four cells lose right positions |
+  | Sidecar | 64 cells, 10 runs, off and on | **Fail.** At 1 km, GPS clocks and positions, 10 of 10 right positions (14 m off) become a bearing. Both NTP cells pass 10 of 10 with the guard, against 2 and 0 without. One run of 1,280 broke on a refused connection; it cannot change the result |
+  | E8 | 400 seeds, 500 calls, paired | Pass. Recall 51.6 -> 51.0 % (-0.6 points [-1.4, 0.0]); coverage 90.3 % both. It changed only 7 calls |
+
+  | Direct ingest, four nodes about 10 m apart | Right positions, off -> on | Median error, off -> on |
+  |---|---|---|
+  | 100 m, GPS clocks, GPS positions | 12 of 20 -> 0 | 21 -> 50 m |
+  | 100 m, NTP clocks, GPS positions | 20 of 20 -> 0 | 6.5 -> 50 m |
+  | 100 m, NTP clocks, hand-measured | 20 of 20 -> 0 | 5.2 -> 50 m |
+  | 1 km, NTP clocks, hand-measured | 1 of 20 -> 0 | 533 -> 950 m |
+
+- **How much is lost.** The server already shows all of these positions as a bearing, because their range is weak. No position that was
+  claimed as one was lost. The guard also helps: cells with a planar array and a point node pass 20 of 20 instead of 5 to 15. The limit
+  made no exception for weak positions, so the result stands.
+- **Before a second try:**
+  - a refused fix gets the residual of its 50 m placeholder instead of that of the distant fit. In one case confidence fell from 0.07 to
+    4e-11 for a good bearing (`cartesian_tdoa.py`, and the same in Rust);
+  - keep the near point as a weak position when its range is weak anyway;
+  - the guard does not know the node position error. With GPS clocks and nodes 1.5 to 3 m off, 32 of 240 runs had a false near point
+    without the guard and 18 with it. Simply adding the error to the pair noise refuses too many good fixes.
+
+### V5. Which solvers to keep
+
+Decided: keep at least one solver besides `gcc_phat`, give it the position term, and drop only what is useless. Compared with
+`gcc_phat` on the same scenes (ratio of errors, 95 % intervals over seeds for the networks):
+
+| Solver | One tetra, bearing **[real noise]** | 3 tetras 12 m apart, bearing **[sim]** | Same, p90 position error **[sim]** | Verdict |
+|---|---|---|---|---|
+| `srp_phat` | identical | identical | identical | **Drop.** It is the same solve under another name, and not a direct SRP |
+| `esprit` | 1.00 and 1.01 | 0.99 [0.95, 1.09] | **0.35 [0.15, 0.85]** | **Keep** |
+| `music` | 1.00 and 1.01 | 0.99 [0.92, 1.06] | 0.72 [0.21, 2.08] | Not useless, no proven gain. Keep while it costs nothing |
+
+- Reviewer 2 calls ESPRIT and MUSIC fragile on a small array. They do no harm here, because they only give a weak starting direction to the
+  same least-squares solve. For the same reason they do not improve bearings.
+- ESPRIT's gain is in the runaway positions (p90 from about 3,000 to 1,000 m, 198 scenes); the median does not change. An earlier set of 71 scenes
+  pointed the same way without proving it (0.75 [0.33, 1.40]).
+- **Worth testing:** the default uses ESPRIT only for arrays up to 0.35 m, where it changes nothing, and `srp_phat` for networks of tetras,
+  where ESPRIT might help. Test ESPRIT there with real noise, echoes and two callers before changing the choice. See also I4.
+
+### Proposals that we should not follow
+
+| Proposal | What we found |
+|---|---|
+| Use the sidecar's direct SRP position as the main answer | On E8 (265 calls, today's code) it finds half as many calls: recall 0.24 against 0.49, with the same median error (1.1 and 1.0 m) **[sim]**. The sound part of the idea, not trusting one peak per pair, is I3, and I3 has real evidence |
+| Replace "unmodified PHAT" with an exponent of 0.5-0.8 | Already 0.7 everywhere, and band-limited. On the gunshots 0.7 puts 49 % within 25 m, 0.5 gives 43 % and 1.0 gives 33 % **[real]** |
+| Only low frequencies (below 500 Hz) between distant nodes | No gain on the gunshots: 43 % against 49 %, difference -0.15 to +0.03 **[real]** |
+| Loudness envelopes between distant nodes | Not proven: 52 % against 49 %, difference -0.02 to +0.08; median 20.8 against 33.0 m **[real]**. Worth adding as extra candidate peaks when I3 is built |
+| Add online tracking | Exists: a Kalman tracker with an outlier gate runs live. Only tracking from bearings alone is missing |
+| Use the temperature for the sound speed | Exists, if a node reports it. Otherwise 20 C is assumed, which is about 3.5 % wrong at 0 C. Reading it from Home Assistant is in `TODO.md` |
+| Model the clock error shared by all pairs of a node | Exists in the 3D solve. Still missing in the 2D solve (`TODO.md`) |
+
+The gunshot rows use 161 tests from nine firing positions. The differences are 95 % intervals over positions. They are loud
+impulses, so they say little about faint calls. T3 depends on rounding (section 9), so differences of a few points mean nothing.
+
+### Confirmed, but not urgent
+
+- **Node heading error is in no stated region.** Today this does no visible harm. For one tetra, a node turned by 10 degrees still
+  gave regions that held the true bearing in all 240 cases, because the stated error is already 16 to 40 degrees. With three tetras
+  50 m apart, a heading error of 10 degrees did not move the position **[sim]**. Add a heading term before
+  `multi_node_bearing_fusion_enabled` goes on. By then the bearing region must also shrink for clear calls, where the real error
+  was 0.1 degrees.
+- **The amplitude range setting does nothing in direct ingest.** `localization_amplitude_range_prior_enabled` acts only on audio from the
+  sidecar. It is off by default. Its description in `config.py` now says so.
+- **Wind and sound speed in the region:** correct, and already I5.
+- **Frequency bands chosen from the classifier's label:** correct that we have none. The band is chosen before the sound is classified, so this
+  needs a second solve. Not measured.

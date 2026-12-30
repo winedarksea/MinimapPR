@@ -25,7 +25,7 @@ Core release requirements live in [AGENTS.md](AGENTS.md).
 |---|---|
 | `localization_height_constrained_enabled` | 3-node radial coverage calibrated (0.43 on E8), and nodes stating `position_std_m` |
 | `localization_clock_pair_weighting_enabled` | Ladder/E4 run with a simulated wrong clock step |
-| `localization_network_curvature_guard_enabled` | Repeated full range-matrix runs and an E8 coverage check (clears two of the five E5 gaps) |
+| `localization_network_curvature_guard_enabled` | Gate failed 2026-12-30: right (weak) positions at 100 m and 1 km become bearings at a placeholder range. Fixes to make first: V4 in `docs/localization_research_review.md`. Then run `scripts/run_guard_matrix.py` and `compare_guard_matrix.py` again |
 | `association_gate_scales_with_covariance_enabled`, `localization_bearing_cone_far_field_envelope_enabled` | Full ladder and E6 long scenes |
 | `localization_search_height_above_sensors_m` (0) | Re-run the tetra-only E5 cells; check that a tall grid does not trade far bearings for false near fits. At 70 m it fixes the km network's height (z 64.0 vs 63.6 m true, 6.9 m by default) and doubles tetra solve cost |
 | `trigger_short_block_excess_enabled` and the sidecar twin `localization_trigger_short_block_excess_enabled` | Seed `mean_short_block_excess_db` first (rain start-up false triggers go from 6 to 19 without it) |
@@ -44,7 +44,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 
 ## Deploy and release
 
-- [ ] **Deploy current `main` to the boxes** — follow `docs/deploy_checklist_2026_12_12.md`. Also check each live config for `beamformer_type: mvdr`, which now fails at startup. The Bluefin deploy needs approval.
+- [ ] **Deploy current `main` to the boxes** — follow `docs/deploy_checklist_2026_12_12.md`. Also check each live config for `beamformer_type: mvdr` and `localization_algorithm: srp_phat` (or `MINIMAPPR_LOCALIZATION_ALGORITHM=srp_phat`; use `gcc_phat`): both now fail at startup. The Bluefin deploy needs approval.
 - [ ] **Trigger settings on the boxes** — the relative trigger, median-channel level and same-sound check are on by default since 2026-12-24, on both ingest paths. Remove old overrides from live configs, mini250 included.
 - [ ] **Check after deploy** — on Bluefin, operator position overrides reach Rust ingest. On the live tetra, the per-sensor own-floor gate admits the weak channel. Re-read the ingest gap counters.
 - [ ] **mini250, 24 hours after the 0.3.0 deploy** — generated code under 100 MB, no build-up of dead connections, no event-loop stall over 100 ms, no lost audio during housekeeping. Also coyote alerts and candidates per day.
@@ -128,6 +128,13 @@ Contract: `docs/localization_solve_contract.md`.
   - two four-node GPS-locked cells give only a bearing where a 3D fix is guaranteed, a range-observability question for a ~10 m cluster;
   - one planar-plus-point cell claims a range the scorer does not allow, which is a scorer rule.
   - Also: `10m-four_node_spread-ntp_timed-gps` is about 1-in-7 flaky.
+- [ ] **A real sound can be merged into an earlier report that does not cover it** — `CrossReporterDuplicateMerger` (`localized_handoff_duplicate_merge.py`). Range cell `1m-four_node_spread-ntp_timed-gps` then stores no detection for the event: 8 of 368 runs on 2026-12-30, the same on the older code. The merge should need the clips to overlap.
+- [ ] **Direct ingest claims no range on the source-level ladder** — 0 of 78 sounds, even a junco at 30 m between tetras 80 m apart, where the sidecar is right to 0.3 m. The solve says `range_refined`, but its range observability is 0.002 to 0.06, under the weak limit. Same before the shared solve. mini250 runs this path. Reproduce: `python -m minimappr.sim.long_range_ladder_levels_run --backend python_direct --classifier real --kinds junco --layouts triangle_80m`.
+- [ ] **Source-level ladder, other findings** — a 1 km gunshot has a bearing about 90° off on both paths; the sidecar labels 1 of 78 sounds right; direct ingest drops candidates as `buffer_lag_timeout` (9 in one run), perhaps only because the replay is slower than real time.
+- [ ] **Low sounds widen the node position error on the sidecar route** — `gate_handoff_localization` (`localized_render_localization.py`) widens the whole region, and bearing fusion then subtracts the unwidened position error. Direct ingest is fixed; `HandoffLocalizationEstimate` has to carry the share. The 2D solve has the same order. Fix before `multi_node_bearing_fusion_enabled` goes on.
+- [ ] **Node position error of one array** — along the line of sight the term reached about 1 km for a 3 m error, probably because the array's own bearing is taken as free of position error. Python and Rust, with a parity case.
+- [ ] **Quick test group takes about 11 minutes, goal 8** — the tests need about 180 minutes of CPU, a third of it in `tests/test_effector_*`. Make those cheaper; more processes will not do it.
+- [ ] **Drone fly-by and bird chorus gates are in no test group** (`scripts/test_groups/`); they are run by hand.
 - [ ] **Near/far candidate choice is a knife edge** — for a compact array beyond about 20 apertures, a 0.1 % sound-speed error swaps a 0.7 m fix for one kilometres away and 12° off. Add a bearing-agreement check in `srp_phat::select_candidate`, or the covariance term below.
 - [ ] **Sound-speed covariance term** — not built. A speed error is one fully correlated error, σ²·g·gᵀ. Needs two Settings keys (reported air, default air), the term in the Python Cartesian and planar solvers and the Rust twins, a parity fixture, and an E8/E5 comparison.
 - [ ] **NTP-site covariance shortfall** — stated regions are too small radially and tangentially (scales of 2.1 and 4.6 needed on E8), and 9 of 157 fixes are gross errors.
@@ -161,7 +168,6 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Phone alignment, review leftovers** — a faint sweep within one sweep length of a louder one is dropped as its side lobe; a mistimed first own sweep is not flagged; two different losses with overlapping windows are treated as one (`capture_breaks.py`); the solver's `converged` flag is not used.
 - [ ] **Bundle scoring takes the best of several detections** for an event (`replay_scoring.py`), which flatters the position error.
 - [ ] **Phone alignment, phones placed by GNSS** — 2 of 48 good simulated sessions are refused.
-- [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.
 - [ ] **Rounding decides the shape of some bearing regions** — with rank-deficient pairs, the "bearing condition < 1e8" check flips between a cone and a capped axis, so two builds of the same code can publish very different regions.
 
 ### Tracking and reporting

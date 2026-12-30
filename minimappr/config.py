@@ -475,6 +475,7 @@ class LocalizationConfig:
     localization_bearing_cone_far_field_envelope_enabled: bool = False
     # Amplitude/SNR-informed range prior (Phase 1c). Substitutes the projection
     # distance for unobservable-range modes only (never overrides range_refined).
+    # Acts on sidecar audio only: Python direct ingest never applies it.
     # Ships disabled; enable after a per-node gain_offset_db field check.
     localization_amplitude_range_prior_enabled: bool = False
     localization_amplitude_reference_level_db: float = 100.0
