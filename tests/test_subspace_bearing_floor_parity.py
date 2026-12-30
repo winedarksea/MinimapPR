@@ -20,14 +20,17 @@ from tests.bearing_floor_parity_cases import FIXTURE_PATH, build_cases
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 from tests.tdoa_solver_parity_cases import run_python_case
 
+pytestmark = pytest.mark.parity
+
 RELATIVE_TOLERANCE = 1.0e-5
 # Confidence is on [0, 1]; at floor 0 a refined fix's factor is an eigenvalue
 # ratio (~1e-3 here) whose last digits differ between the two LAPACKs.
 CONFIDENCE_ABSOLUTE_TOLERANCE = 1.0e-6
 # Unit-vector components (~0.06 deg) for a projected bearing's direction.
 BEARING_DIRECTION_TOLERANCE = 1.0e-3
-# Fresh Python localizer runs vs the recorded fixture: same code, same inputs.
-FIXTURE_REPRODUCTION_TOLERANCE = 1.0e-6
+# Fresh Python localizer runs vs the recorded fixture: same code, same inputs, but
+# BLAS builds alone move a subspace confidence by up to 3e-6.
+FIXTURE_REPRODUCTION_TOLERANCE = 1.0e-5
 
 
 def _fixture_cases() -> list[dict]:

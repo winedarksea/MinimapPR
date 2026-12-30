@@ -25,6 +25,8 @@ from minimappr.core.localization_event_timing import (
 )
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 
+pytestmark = pytest.mark.parity
+
 VECTORS = json.loads((Path(__file__).parent / "fixtures" / "localization_event_timing_vectors.json").read_text())
 SOUND_SPEED_MPS = 343.0
 NANOSECONDS_PER_SECOND = 1_000_000_000

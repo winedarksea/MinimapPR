@@ -48,6 +48,8 @@ from tests.object_render_rust_parity_fixtures import (
     scene_extraction_inputs,
 )
 
+pytestmark = pytest.mark.parity
+
 # Regenerated goldens may differ from the checked-in ones only by BLAS/libm rounding.
 GOLDEN_FLOAT_RELATIVE_TOLERANCE = 1e-9
 GOLDEN_SIGNAL_ERROR_TOLERANCE_DB = -100.0

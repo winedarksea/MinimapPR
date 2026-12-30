@@ -30,7 +30,10 @@ from tests.tetra_call_scene import (
     conditioned_windows,
 )
 
-pytestmark = pytest.mark.skipif(not cargo_is_available(), reason="cargo toolchain required for the srp-oracle")
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(not cargo_is_available(), reason="cargo toolchain required for the srp-oracle"),
+]
 
 SENSOR_IDS = sorted(TETRA_POSITIONS)
 # Rust works in f32; its steering bearing must sit close to the truth.

@@ -232,9 +232,9 @@ def test_two_birds_at_least_30deg_apart_meet_separation_acceptance(scene_loader,
     }
     for source_id in truth.scored_source_ids:
         result, baseline = lcmv[source_id], delay_and_sum[source_id]
-        record_property(f"{source_id}_sir_db", round(result.sir_db, 2))
-        record_property(f"{source_id}_si_sdr_db", round(result.si_sdr_db, 2))
-        record_property(f"{source_id}_das_sir_db", round(baseline.sir_db, 2))
+        record_property(f"{source_id}_sir_db", round(float(result.sir_db), 2))
+        record_property(f"{source_id}_si_sdr_db", round(float(result.si_sdr_db), 2))
+        record_property(f"{source_id}_das_sir_db", round(float(baseline.sir_db), 2))
         assert result.sir_db >= ACCEPTANCE.minimum_stem_sir_db, (source_id, result)
         assert result.si_sdr_db >= ACCEPTANCE.minimum_stem_si_sdr_db, (source_id, result)
         assert result.sir_db - baseline.sir_db >= ACCEPTANCE.minimum_sir_gain_over_delay_and_sum_db, (
@@ -267,7 +267,7 @@ def test_reverberant_two_birds_meet_the_reverberant_sir_floor(scene_loader, reco
     ).results
     assert {result.source_id for result in results} == set(truth.scored_source_ids)
     for result in results:
-        record_property(f"{result.source_id}_reverberant_sir_db", round(result.sir_db, 2))
+        record_property(f"{result.source_id}_reverberant_sir_db", round(float(result.sir_db), 2))
         assert result.sir_db >= ACCEPTANCE.minimum_reverberant_stem_sir_db, (result.source_id, result)
 
 
@@ -304,7 +304,7 @@ def _lone_source_transfer(scene: GroundTruthScene, source_id: str):
 
 def test_lone_bird_stem_is_flat_within_1db_from_1_to_10_khz(separation_scene, record_property) -> None:
     rows = _lone_source_transfer(separation_scene, ACCEPTANCE.fidelity_source_id)
-    record_property("transfer_db_by_band", {round(c): round(float(h), 2) for c, h, _ in rows})
+    record_property("transfer_db_by_band", {int(round(float(c))): round(float(h), 2) for c, h, _ in rows})
     worst = max(rows, key=lambda row: abs(row[1]))
     assert abs(worst[1]) <= ACCEPTANCE.fidelity_tolerance_db, rows
 

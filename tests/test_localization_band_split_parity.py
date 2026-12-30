@@ -21,7 +21,10 @@ from minimappr.core.localization_band_policy import LocalizationBandPolicy, Sens
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
-pytestmark = pytest.mark.skipif(not cargo_is_available(), reason="cargo toolchain required for the srp-oracle")
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(not cargo_is_available(), reason="cargo toolchain required for the srp-oracle"),
+]
 
 SAMPLE_RATE_HZ = 24_000
 SOUND_SPEED_MPS = 343.2

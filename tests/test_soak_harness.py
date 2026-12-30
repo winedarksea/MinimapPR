@@ -59,6 +59,7 @@ def _run_soak_subprocess(
     )
 
 
+@pytest.mark.load_sensitive
 def test_soak_harness_short_run_passes(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     result = _run_soak_subprocess(

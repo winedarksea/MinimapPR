@@ -5,6 +5,7 @@ Rust mirror: ``minimappr-core/src/tdoa_solver/network_curvature_guard_tests.rs``
 
 from __future__ import annotations
 
+import pytest
 import numpy as np
 
 from minimappr.config import Settings
@@ -14,6 +15,8 @@ from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.range_projection import RANGE_REFINED, range_mode_is_unobservable
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
 from tests.tdoa_solver_parity_cases import INTERPOLATION_FACTOR, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, _cartesian_case, _tetra
+
+pytestmark = pytest.mark.parity
 
 
 def _three_tetras() -> dict[str, list[float]]:

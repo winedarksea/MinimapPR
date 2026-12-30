@@ -21,6 +21,8 @@ from minimappr.core.timeline_discipline import (
     TimelineDisciplinePolicy,
 )
 
+pytestmark = pytest.mark.parity
+
 PARITY_FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "timeline_discipline_parity_cases.json"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 START_NS = 1_764_000_000_000_000_000

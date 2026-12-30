@@ -32,6 +32,8 @@ from minimappr.sim.binary_ingest_encoder import (
     encode_binary_ingest_payload,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mmb3_frame_section_parity_cases.json"
 SAMPLE_TOLERANCE = 1e-12
 FIXTURE_CASES = json.loads(FIXTURE_PATH.read_text())["cases"]

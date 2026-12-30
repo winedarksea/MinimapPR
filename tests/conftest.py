@@ -21,6 +21,15 @@ import minimappr  # noqa: E402, F401
 aiosqlite.core.Thread = functools.partial(threading.Thread, daemon=True)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """pytest-xdist sends captured output as UTF-8; a test that logs a lone surrogate killed its worker."""
+    report = (yield).get_result()
+    report.sections = [
+        (name, content.encode("utf-8", "backslashreplace").decode("utf-8")) for name, content in report.sections
+    ]
+
+
 @pytest.fixture(autouse=True)
 def _remove_process_logging():
     """A test that ran the app's lifespan must not leave its log setup to the next test."""

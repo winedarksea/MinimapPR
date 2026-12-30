@@ -14,7 +14,10 @@ from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_availa
 
 SAMPLE_RATE_HZ = 16_000
 
-pytestmark = pytest.mark.skipif(not cargo_is_available(), reason="cargo is required")
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(not cargo_is_available(), reason="cargo is required"),
+]
 
 
 def _binary() -> Path:

@@ -16,6 +16,8 @@ import pytest
 
 from minimappr.core.ambi_atob import SIRITH_MIC_POSITIONS_M, atob_foa
 
+pytestmark = pytest.mark.parity
+
 
 _FIXTURE_PATH = Path(__file__).parent / "fixtures" / "atob_foa_tetra_golden.npz"
 

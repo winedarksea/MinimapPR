@@ -32,7 +32,10 @@ from minimappr.sidecar_site_geometry import build_site_geometry_snapshot
 from minimappr.spatial_audio.geometry import orientation_rotation_matrix
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
-pytestmark = pytest.mark.skipif(not cargo_is_available(), reason="cargo is required to build the Rust sidecar oracle")
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(not cargo_is_available(), reason="cargo is required to build the Rust sidecar oracle"),
+]
 
 NEAR_RANGE_M = 5_000.0
 NEAR_TOLERANCE_M = 1.0e-3

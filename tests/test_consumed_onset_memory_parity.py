@@ -19,6 +19,8 @@ import pytest
 from minimappr.config import Settings
 from minimappr.core.onset_srp_localization_stage import OnsetSrpLocalizationStage
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "consumed_onset_memory_cases.json"
 FIXTURE_CASES = json.loads(FIXTURE_PATH.read_text())["cases"]
 

@@ -48,6 +48,8 @@ from minimappr.core.python_ingest_continuous_classifier_clip import (
 )
 from minimappr.models import TimeQuality
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "continuous_classifier_clip_cases.json"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 SAMPLE_RATE_HZ = 16_000

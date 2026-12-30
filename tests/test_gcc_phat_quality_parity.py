@@ -16,6 +16,8 @@ import pytest
 from minimappr.core.gcc_phat_quality import gcc_phat_main_lobe_half_width_lags, peak_to_sidelobe_quality
 from minimappr.core.localization import gcc_phat
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "gcc_phat_quality_parity_cases.json"
 # Rust runs the FFTs in f32, Python in f64.
 QUALITY_PARITY_TOLERANCE = 1.0e-6

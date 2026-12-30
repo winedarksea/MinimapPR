@@ -28,6 +28,8 @@ from tests.clock_pair_weight_parity_cases import FIXTURE_PATH, build_fixture
 from tests.clock_trust_parity_cases import FIXTURE_PATH as CLOCK_TRUST_FIXTURE_PATH
 from tests.clock_trust_parity_cases import build_fixture as build_clock_trust_fixture
 
+pytestmark = pytest.mark.parity
+
 START_NS = 1_764_000_000_000_000_000
 RATE_HZ = 16_000
 FRAME_SAMPLES = 512

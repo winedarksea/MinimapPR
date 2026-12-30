@@ -29,10 +29,13 @@ from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_availa
 SAMPLE_RATE_HZ = 48_000
 
 
-pytestmark = pytest.mark.skipif(
-    not cargo_is_available(),
-    reason="cargo toolchain required to build the Rust sidecar oracle",
-)
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(
+        not cargo_is_available(),
+        reason="cargo toolchain required to build the Rust sidecar oracle",
+    ),
+]
 
 
 def _sidecar_binary() -> Path:

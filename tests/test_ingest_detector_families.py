@@ -29,6 +29,8 @@ from minimappr.core.sustained_narrowband_ingest_family import (
     sustained_narrowband_solve_window,
 )
 
+pytestmark = pytest.mark.parity
+
 SOLVE_WINDOW_CASES = json.loads(
     (Path(__file__).resolve().parent / "fixtures" / "sustained_narrowband_solve_window_cases.json").read_text()
 )["cases"]

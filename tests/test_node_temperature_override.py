@@ -48,6 +48,8 @@ from tests.test_localization_sensor_participation_fusion import (
     _settings,
 )
 
+pytestmark = pytest.mark.parity
+
 _FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "node_temperature_override_cases.json").read_text())
 PROVIDER_TEMPERATURE_C = 5.0
 INDOOR_TEMPERATURE_C = 22.0

@@ -24,6 +24,8 @@ from minimappr.models import NodeOrientation
 from tests.planar_mount_scene import SAMPLE_RATE_HZ, bearing_error_deg, planar_channels, planar_sensor_positions_m
 from tests.rust_sidecar_binary import build_rust_sidecar_binary
 
+pytestmark = pytest.mark.parity
+
 FOLD_CASES = json.loads((Path(__file__).parent / "fixtures/half_space_fold_parity_cases.json").read_text())["cases"]
 NODE_POSITION_M = np.array([12.0, -7.0, 3.0])
 SOURCE_RANGE_M = 30.0

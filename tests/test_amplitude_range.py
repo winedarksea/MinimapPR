@@ -9,6 +9,8 @@ from minimappr.core.amplitude_range import (
     received_level_db_from_rms,
 )
 
+pytestmark = pytest.mark.parity
+
 
 @pytest.mark.parametrize(
     ("received_db", "expected_m", "clamped"),

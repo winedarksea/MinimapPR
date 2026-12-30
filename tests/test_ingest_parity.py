@@ -36,6 +36,8 @@ import minimappr.main as main_module
 from minimappr.main import _DEFAULT_INGEST_MAX_CONCURRENT, _IngestConcurrencyLimit
 from minimappr.models import NodeAudioOverride
 
+pytestmark = pytest.mark.parity
+
 
 # ---------------------------------------------------------------------------
 # Helpers

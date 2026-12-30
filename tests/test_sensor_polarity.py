@@ -18,6 +18,8 @@ from minimappr.core.sensor_polarity import (
 from minimappr.models import PairPolarityCheck
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
 
+pytestmark = pytest.mark.parity
+
 SAMPLE_RATE_HZ = 16_000
 WINDOW_SAMPLES = 1_024
 SOURCE_BAND_HZ = (150.0, 3_200.0)

@@ -17,6 +17,8 @@ import pytest
 
 from tests.rust_sidecar_binary import cargo_is_available
 
+pytestmark = pytest.mark.parity
+
 SCRIPT_DIRECTORY = Path(__file__).resolve().parents[1] / "scripts"
 
 

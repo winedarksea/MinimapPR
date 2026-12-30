@@ -30,6 +30,8 @@ from minimappr.core.onset_clustering_sidecar_forwarding import (
     onset_clustering_sidecar_environment,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "onset_clustering_forwarding_cases.json").read_text())
 CASES = FIXTURE["cases"]
 

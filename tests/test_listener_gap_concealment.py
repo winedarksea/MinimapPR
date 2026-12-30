@@ -14,6 +14,8 @@ from minimappr.core.listener_gap_concealment import (
 )
 from tests.listener_gap_concealment_parity_cases import FIXTURE_PATH, build_fixture
 
+pytestmark = pytest.mark.parity
+
 
 def test_fixture_is_current_with_the_python_implementation() -> None:
     stored = json.loads(FIXTURE_PATH.read_text())

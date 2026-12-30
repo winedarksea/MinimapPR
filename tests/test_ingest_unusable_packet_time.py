@@ -23,6 +23,8 @@ from tests.test_ingest_storage_lock_isolation import (
     _request,
 )
 
+pytestmark = pytest.mark.parity
+
 # Sent by sirith-tetra-6b9b, which called its clock NTP-disciplined.
 UNUSABLE_TIME_NS = 18_385_255_305_990_712_087
 SECOND_NS = 1_000_000_000

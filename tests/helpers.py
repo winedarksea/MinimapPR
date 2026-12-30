@@ -7,6 +7,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from minimappr.models import LocalizationResult
+from minimappr.sim.synthetic_entity_scenarios import _fractional_delay
 from minimappr.utils.audio import read_wav_mono, rms, write_wav_mono
 
 
@@ -102,11 +103,15 @@ def synthesize_cross_node_scene(
 
 
 def shift_signal(signal: np.ndarray, sample_rate_hz: int, delay_s: float) -> np.ndarray:
-    """Delay or advance a 1-D signal by *delay_s* using linear interpolation."""
-    n = signal.size
-    t = np.arange(n, dtype=np.float64) / sample_rate_hz
-    shifted_t = t - delay_s
-    return np.interp(shifted_t, t, signal, left=0.0, right=0.0).astype(np.float32)
+    """Delay (or advance) a 1-D signal by *delay_s*, same length, band-limited.
+
+    Linear interpolation left an error only 15 dB down at 6-11 kHz, which
+    blurred the very delays the tests measure.
+    """
+    delay_samples = delay_s * sample_rate_hz
+    # Room for the whole shift either way, so nothing wraps into the window.
+    padded_length = signal.size + int(np.ceil(abs(delay_samples)))
+    return _fractional_delay(signal, delay_samples, padded_length)[: signal.size].astype(np.float32)
 
 
 def synthesize_multinode_windows(

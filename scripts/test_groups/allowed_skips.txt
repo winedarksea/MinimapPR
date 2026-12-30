@@ -1,0 +1,35 @@
+# Skips the test group scripts accept; any other skip fails them.
+# One per line: <test id glob> | <regular expression the skip reason must match>
+# A test id is <junit classname>::<test name>.
+
+# -- Long or external runs that are opt-in on purpose --
+# 5 minute soak; the short soak runs by default.
+tests.test_soak_harness::* | MINIMAPPR_ENABLE_5MIN_SOAK
+# Needs a running MQTT broker.
+tests.test_hass_broker_integration::* | MINIMAPPR_HASS_LIVE_BROKER_TEST=1
+# 30 minute recording sessions.
+tests.test_recording_render_pipeline_integration_long::* | MINIMAPPR_LONG_RECORDING_RENDER_SECONDS=1800
+tests.qualification.test_qualification_long_session::* | MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800
+# Measurement sweeps run by hand when admission or tracking settings change.
+tests.test_faint_call_admission_sweep::* | MINIMAPPR_ENABLE_FAINT_ADMISSION_SWEEP=1
+tests.test_faint_admission_funnel::* | MINIMAPPR_ENABLE_FAINT_FUNNEL_FULL=1
+tests.test_continuous_source_tracking::* | MINIMAPPR_ENABLE_CONTINUOUS_TRACKING_LONG_SCENES=1
+# Several minutes, compared against a baseline of one particular machine.
+tests.test_hot_path_release_gate::* | MINIMAPPR_ENABLE_HOT_PATH_RELEASE_GATE=1
+# Use-case gates: long, real classifiers. long_range_ladder.sh runs the ladder;
+# no group runs the drone fly-by and bird chorus gates, they are run by hand.
+tests.test_long_range_ladder_gate::* | MINIMAPPR_RUN_USE_CASE_GATES=1
+tests.test_drone_flyby_gate::* | MINIMAPPR_RUN_USE_CASE_GATES=1
+tests.test_bird_chorus_gate::* | MINIMAPPR_RUN_USE_CASE_GATES=1
+
+# -- Recordings that are not in the repository --
+# A third field "data-absent" counts the skip in the warning that the run was not full.
+tests.test_heading_calibration::test_round_seven_bench_bundles_agree_on_yaw_104 | bench bundles \(gitignored\) not present | data-absent
+tests.test_calibration_replay::* | no calibration bundles in tests/data/calibration | data-absent
+tests.test_drone_head_short_clip_benchmark::* | drone dataset absent | data-absent
+
+# -- By design --
+# Parameter combinations where the rule under test promises neither outcome.
+tests.test_stage_failure_watch::* | ^in the grey zone$
+# The other model location is checked only where the repository has no copy.
+tests.test_silero_vad::* | repo has data/models/silero_vad\.onnx

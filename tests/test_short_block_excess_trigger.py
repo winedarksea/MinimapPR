@@ -25,6 +25,8 @@ from minimappr.core.localization_overhaul_config import (
     sidecar_environment_variable_name,
 )
 
+pytestmark = pytest.mark.parity
+
 SAMPLE_RATE_HZ = 48_000
 FRAME_SAMPLES = 960
 FRAME_SECONDS = FRAME_SAMPLES / SAMPLE_RATE_HZ

@@ -22,6 +22,8 @@ def largest_magnitude(value) -> float:
 
 
 def assert_json_matches(actual, expected, label: str, relative_tolerance: float, scale: float | None = None) -> None:
+    # Python holds True == 1, so a decision written as a number would pass.
+    assert isinstance(actual, bool) == isinstance(expected, bool), f"{label}: {actual!r} vs {expected!r}"
     if isinstance(expected, dict):
         assert isinstance(actual, dict) and set(actual) == set(expected), f"{label}: keys {actual!r} vs {expected!r}"
         for key in expected:

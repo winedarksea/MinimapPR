@@ -89,7 +89,7 @@ def test_two_source_sir_and_band_null_depth(separation_deg: float, record_proper
             - energy_db(_band(outputs[target][interferer], f, 250.0)[overlap])
             for f in (2000.0, 4000.0, 6000.0, 8000.0)
         ]
-        record_property(f"sir_{target}_sep{int(separation_deg)}_db", round(sir, 1))
+        record_property(f"sir_{target}_sep{int(separation_deg)}_db", round(float(sir), 1))
         assert sir >= TWO_SOURCE_SIR_GATE_DB, (target, sir)
         assert min(band_null) >= BAND_NULL_GATE_DB, (target, band_null)
 
@@ -194,7 +194,7 @@ def test_gating_error_leak_is_reduced_by_leak_robust_tier(record_property) -> No
     for name, leak_robust in (("default", False), ("leak_robust", True)):
         outputs = _run(mixture, components, trajectories, extraction_config(postfilter_floor_db=0.0, leak_robust_enabled=leak_robust))
         gains[name] = energy_db(outputs.component_outputs["t"]["t"][interior]) - energy_db(target[interior])
-    record_property("gating_leak_target_gain_db", {key: round(value, 2) for key, value in gains.items()})
+    record_property("gating_leak_target_gain_db", {key: round(float(value), 2) for key, value in gains.items()})
     print(f"\ngating-error leak: target gain {gains}")
     assert abs(gains["leak_robust"]) < abs(gains["default"])
 

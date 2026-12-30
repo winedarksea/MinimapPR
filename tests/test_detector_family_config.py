@@ -19,6 +19,8 @@ from minimappr.core.detector_family_config import (
 )
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "detector_family_policy_cases.json"
 POLICY_CASES = json.loads(FIXTURE_PATH.read_text())["cases"]
 

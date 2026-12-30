@@ -21,6 +21,8 @@ from minimappr.utils.pcm_sample_codec import (
     tpdf_dither_lsb,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "pcm_sample_codec_cases.json").read_text())
 
 

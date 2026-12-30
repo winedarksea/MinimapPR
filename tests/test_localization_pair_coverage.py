@@ -47,9 +47,13 @@ from tests.tetra_call_scene import (
     full_coverage_solve_outputs,
 )
 
+pytestmark = pytest.mark.parity
+
 GOLDEN_PATH = Path(__file__).parent / "fixtures" / "localization_full_coverage_golden.json"
 GAPPED_SENSOR = f"{TETRA_NODE_ID}:ch0"
 DEFAULT_POLICY = PairCoveragePolicy()
+# The golden's iterative solves move up to 1.3e-6 between BLAS kernels and platforms.
+GOLDEN_SOLVE_RELATIVE_TOLERANCE = 1e-5
 
 
 def _mask(gap_start: int, gap_length: int, size: int = WINDOW_SAMPLES) -> np.ndarray:
@@ -294,11 +298,13 @@ def _measure(windows, coverage, stats=None):
 
 
 def _rounding_equal(recorded_value):
-    """Floats (also inside lists) to rounding level; everything else exactly."""
-    if isinstance(recorded_value, float) or (
-        isinstance(recorded_value, list) and recorded_value and all(isinstance(v, float) for v in recorded_value)
-    ):
-        return pytest.approx(recorded_value, rel=1e-9, abs=1e-12)
+    """Floats, also nested in lists and dicts, to platform rounding level; everything else exactly."""
+    if isinstance(recorded_value, float):
+        return pytest.approx(recorded_value, rel=GOLDEN_SOLVE_RELATIVE_TOLERANCE, abs=1e-12)
+    if isinstance(recorded_value, list):
+        return [_rounding_equal(value) for value in recorded_value]
+    if isinstance(recorded_value, dict):
+        return {key: _rounding_equal(value) for key, value in recorded_value.items()}
     return recorded_value
 
 

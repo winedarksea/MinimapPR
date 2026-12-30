@@ -23,6 +23,8 @@ from minimappr.core.classifier_high_band_reference import (
 )
 from minimappr.spatial_audio.geometry import alias_cutoff_from_positions
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "classifier_high_band_reference_parity_cases.json"
 SAMPLE_RATE_HZ = 16_000
 SOUND_SPEED_MPS = 343.2

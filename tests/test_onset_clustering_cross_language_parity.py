@@ -42,6 +42,8 @@ import pytest
 from tests.onset_clustering_parity_cases import GOLDEN_PATH, case_inputs, oracle_case, run_python_window
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
+pytestmark = pytest.mark.parity
+
 SPECTRAL_RELATIVE_TOLERANCE = 1.0e-7
 GEOMETRY_RELATIVE_TOLERANCE = 1.0e-5
 COVARIANCE_RELATIVE_TOLERANCE = 1.0e-4

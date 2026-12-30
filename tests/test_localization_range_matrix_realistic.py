@@ -15,13 +15,11 @@ so a table edit is a deliberate oracle or scene change, never a tweak to
 match the pipeline. Each entry is (guaranteed, max honest): the pipeline must
 reach the first and must not claim more than the second.
 
-Default suite: the six-cell diagonal (every range, layout, clock class and
-position source appears). Full matrix: set ``MINIMAPPR_ENABLE_RANGE_MATRIX_FULL=1``.
+All cells run by default (about a minute on 10 processes).
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -38,8 +36,6 @@ from tests.range_matrix_cells import (
     realize_cell,
 )
 from tests.range_observability_oracle import OracleNode, PassClass, assess_observability, position_covariance_m2
-
-FULL_MATRIX_ENV = "MINIMAPPR_ENABLE_RANGE_MATRIX_FULL"
 
 NOT_HEARD = PassClass.NOT_HEARD
 HEARD = PassClass.HEARD
@@ -115,17 +111,6 @@ EXPECTED_PASS_CLASSES: dict[str, tuple[PassClass, PassClass]] = {
     "1000m-four_node_spread-ntp_timed-hand_measured": (BEARING, BEARING),
 }
 
-DEFAULT_DIAGONAL_CELL_IDS = (
-    "1m-single_tetra-gps_locked-gps",
-    "10m-single_planar-ntp_timed-hand_measured",
-    "10m-planar_point_coplanar-gps_locked-gps",
-    "10m-four_node_spread-ntp_timed-gps",
-    "100m-single_tetra-gps_locked-hand_measured",
-    # The one passing four-node cross-node cell (4 of 4 runs on the merged
-    # overhaul, either reporter); its gps sibling stays a known gap.
-    "1000m-four_node_spread-gps_locked-hand_measured",
-)
-
 # Measured with --runxfail on the milestone-2 integration head (R4, R5, R7, P9,
 # E4 merged), re-measured after the relative-trigger onset window and the
 # compact-array guard fix (which cleared the 100 m lone-tetra regression, the
@@ -181,8 +166,7 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
     #   10m-planar_point_coplanar-ntp_timed-gps
     #   1m-four_node_spread-ntp_timed-gps
     #   1m-planar_point_coplanar-ntp_timed-gps
-    # -- diagonal --
-    # "10m-four_node_spread-ntp_timed-gps": see FLAKY_DIAGONAL_CELLS.
+    # "10m-four_node_spread-ntp_timed-gps": see KNOWN_FLAKY_CELLS.
     "1000m-four_node_spread-gps_locked-gps": _gap(
         _SPREAD_FAR_FIELD,
         "bearing right (0.03 deg) but 458 m short; stated angular std 0.01 deg vs 0.77 deg elevation error "
@@ -213,8 +197,8 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
         _SPREAD_FAR_FIELD, "~20 m near-field collapse claiming FIX_3D (981 m off); passes with the network curvature guard"
     ),
 }
-# Cells that both passed and failed across full-matrix runs (opt-in only):
-# non-strict, so they neither hide nor break the run.
+# Cells that both passed and failed across runs: non-strict, so they neither
+# hide nor break the run.
 KNOWN_FLAKY_CELLS: dict[str, str] = {
     "1m-planar_point_coplanar-gps_locked-gps": "flaky: the 6-sensor solve's range claim comes and goes run to run",
     "1m-four_node_spread-ntp_timed-hand_measured": (
@@ -231,11 +215,6 @@ KNOWN_FLAKY_CELLS: dict[str, str] = {
         f"flaky after the onset-window fix ({_COMPACT_PLANAR_POINT_WEAK_CLOCK}): passes when planar-a reports "
         "(3.9 m off, bearing right), fails when point-b reports (9.9 m off, bearing 68 deg wrong); 1 of 3 runs passed"
     ),
-}
-# Default-suite (diagonal) cells known to flake. Kept apart from
-# KNOWN_FLAKY_CELLS, which stays off the diagonal: each entry here is a named,
-# measured exception rather than a general relaxation.
-FLAKY_DIAGONAL_CELLS: dict[str, str] = {
     "10m-four_node_spread-ntp_timed-gps": (
         "flaky (6 of 7 runs passed, 2026-12-12): passes when a nearer tetra (b or d) stores a range_refined "
         "3-D fix ~0.5 m off; fails when only tetra-a's far-field bearing is stored as event-scoped. "
@@ -261,30 +240,18 @@ def _cell_param(cell_id: str):
         marks.append(
             pytest.mark.xfail(strict=False, raises=RangeMatrixCellViolation, reason=KNOWN_FLAKY_CELLS[cell_id])
         )
-    if cell_id in FLAKY_DIAGONAL_CELLS:
-        marks.append(
-            pytest.mark.xfail(strict=False, raises=RangeMatrixCellViolation, reason=FLAKY_DIAGONAL_CELLS[cell_id])
-        )
     return pytest.param(cell_id, id=cell_id, marks=marks)
 
 
 # ---- oracle and table ---------------------------------------------------------------------
 
 
-def test_matrix_covers_every_combination_and_the_diagonal_spans_every_axis():
+def test_matrix_covers_every_combination():
     assert set(EXPECTED_PASS_CLASSES) == set(CELLS_BY_ID)
     assert len(CELLS_BY_ID) == len(RANGES_M) * len(LAYOUTS) * len(CLOCK_CLASSES) * len(POSITION_SOURCES)
-    diagonal = [CELLS_BY_ID[cell_id] for cell_id in DEFAULT_DIAGONAL_CELL_IDS]
-    assert {cell.range_m for cell in diagonal} == set(RANGES_M)
-    assert {cell.layout for cell in diagonal} == set(LAYOUTS)
-    assert {cell.clock_class for cell in diagonal} == set(CLOCK_CLASSES)
-    assert {cell.position_source for cell in diagonal} == set(POSITION_SOURCES)
     assert set(KNOWN_PIPELINE_GAPS) <= set(CELLS_BY_ID)
     assert set(KNOWN_FLAKY_CELLS) <= set(CELLS_BY_ID)
     assert not set(KNOWN_FLAKY_CELLS) & set(KNOWN_PIPELINE_GAPS)
-    assert not set(KNOWN_FLAKY_CELLS) & set(DEFAULT_DIAGONAL_CELL_IDS)
-    assert set(FLAKY_DIAGONAL_CELLS) <= set(DEFAULT_DIAGONAL_CELL_IDS)
-    assert not set(FLAKY_DIAGONAL_CELLS) & set(KNOWN_PIPELINE_GAPS)
 
 
 def test_pass_class_table_is_the_oracle_verdict():
@@ -393,16 +360,8 @@ def _run_and_assert_cell(monkeypatch, tmp_path: Path, cell: RangeMatrixCell) -> 
         )
 
 
-@pytest.mark.parametrize("cell_id", [_cell_param(cell_id) for cell_id in DEFAULT_DIAGONAL_CELL_IDS])
-def test_range_matrix_diagonal_cell(monkeypatch, tmp_path: Path, cell_id: str) -> None:
-    _run_and_assert_cell(monkeypatch, tmp_path, CELLS_BY_ID[cell_id])
-
-
-@pytest.mark.skipif(os.environ.get(FULL_MATRIX_ENV) != "1", reason=f"full range matrix is opt-in ({FULL_MATRIX_ENV}=1)")
-@pytest.mark.parametrize(
-    "cell_id", [_cell_param(cell_id) for cell_id in CELLS_BY_ID if cell_id not in DEFAULT_DIAGONAL_CELL_IDS]
-)
-def test_range_matrix_full_cell(monkeypatch, tmp_path: Path, cell_id: str) -> None:
+@pytest.mark.parametrize("cell_id", [_cell_param(cell_id) for cell_id in CELLS_BY_ID])
+def test_range_matrix_cell(monkeypatch, tmp_path: Path, cell_id: str) -> None:
     _run_and_assert_cell(monkeypatch, tmp_path, CELLS_BY_ID[cell_id])
 
 
@@ -424,7 +383,6 @@ def _event_solve_bearings(event_detections: list[dict]) -> list[dict]:
     ]
 
 
-@pytest.mark.skipif(os.environ.get(FULL_MATRIX_ENV) != "1", reason=f"full range matrix is opt-in ({FULL_MATRIX_ENV}=1)")
 def test_range_matrix_cell_does_not_depend_on_the_reporting_node(tmp_path: Path) -> None:
     from tests.range_matrix_lead_reporter import lead_reporter_uploads
     from tests.range_matrix_live_run import run_range_matrix_cell

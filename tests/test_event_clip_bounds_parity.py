@@ -20,6 +20,8 @@ from minimappr.core.detector_family_config import (
 )
 from minimappr.core.onset_cluster_classifier_clip import ClassifierClipKind, onset_cluster_classifier_clip_plan
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "event_classifier_clip_bounds_cases.json"
 CASES = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))["cases"]
 # An event clip never runs into the survey cap: the span end is irrelevant to it.

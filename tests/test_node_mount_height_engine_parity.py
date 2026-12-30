@@ -39,6 +39,8 @@ from tests.rust_sidecar_e2e_helpers import (
 )
 from tests.site_geometry_fixtures import SITE_ORIGIN
 
+pytestmark = pytest.mark.parity
+
 # The mirror twin is 80+ deg off here; both engines are within a few degrees.
 BEARING_TOLERANCE_DEG = 15.0
 SOURCE_RANGE_M = 30.0
@@ -208,6 +210,7 @@ def _sidecar_direction(localization: dict, node: MountedNode) -> np.ndarray:
     assert localization["half_space_applied"] is True
     return np.asarray(localization["position_m"]) - np.asarray(node.position_m)
 
+@pytest.mark.load_sensitive  # waits on live processes for a limited time
 def test_running_sidecar_solves_each_node_to_its_own_side_and_follows_a_change(tmp_path: Path) -> None:
     placed = {node: {"mount_height": node.mount_height} for node in (NEAR_GROUND, ELEVATED)}
     swapped = {NEAR_GROUND: {"mount_height": "elevated"}, ELEVATED: {"mount_height": "near_ground"}}

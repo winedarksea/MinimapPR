@@ -18,6 +18,8 @@ from minimappr.core.sound_speed import (
     speed_of_sound_mps,
 )
 
+pytestmark = pytest.mark.parity
+
 _FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "sound_speed_cases.json").read_text())
 _TOLERANCE_MPS = float(_FIXTURE["tolerance_mps"])
 

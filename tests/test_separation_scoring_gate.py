@@ -105,6 +105,7 @@ def test_rendered_stems_sum_to_the_recorded_mixture(tmp_path):
     assert rendered.ground_truth.sensor_positions_m.shape == (4, 3)
 
 
+@pytest.mark.load_sensitive
 def test_gate_runs_inside_the_runtime_budget(gate_run):
     _, elapsed_seconds = gate_run
     assert elapsed_seconds < GATE.runtime_budget_seconds

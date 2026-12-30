@@ -27,6 +27,8 @@ from minimappr.core.pair_search_window import (
 )
 from minimappr.core.tdoa_measurements import measure_pair_tdoas
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_CASES = json.loads((Path(__file__).parent / "fixtures" / "pair_search_window_cases.json").read_text())["cases"]
 SAMPLE_RATE_HZ = 16_000
 SOUND_SPEED_MPS = 343.0

@@ -35,6 +35,8 @@ from minimappr.core.rust_tdoa_solve import pair_measurements_from_rust_tdoas, so
 from minimappr.core.tdoa_measurements import measure_pair_tdoas, normalized_pair_quality
 from minimappr.models import ClusterSpec, NodeSpec, NodeType, SyncGrade, TimeQuality
 
+pytestmark = pytest.mark.parity
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUST_SOLVE_CONFIG_PATH = REPO_ROOT / "minimappr-ingest-sidecar" / "src" / "localization_solve_config.rs"
 SAMPLE_RATE_HZ = 48_000

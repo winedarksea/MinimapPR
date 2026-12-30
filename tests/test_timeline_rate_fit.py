@@ -21,6 +21,8 @@ from minimappr.core.sample_timeline_mapping import SampleTimelineMapping, elapse
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.core.timeline_rate_fit import TimelineRateFitOutcomeKind, TimelineRateFitPolicy, TimelineRateFitter
 
+pytestmark = pytest.mark.parity
+
 PARITY_FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "timeline_rate_fit_parity_cases.json"
 START_NS = 1_764_000_000_000_000_000
 RATE_HZ = 16_000

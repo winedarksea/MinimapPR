@@ -18,10 +18,13 @@ SAMPLE_RATE_HZ = 16_000
 BLOCK_SIZE = 1024
 
 
-pytestmark = pytest.mark.skipif(
-    not cargo_is_available(),
-    reason="cargo toolchain required to build the Rust sidecar oracle",
-)
+pytestmark = [
+    pytest.mark.parity,
+    pytest.mark.skipif(
+        not cargo_is_available(),
+        reason="cargo toolchain required to build the Rust sidecar oracle",
+    ),
+]
 
 
 def _sidecar_binary() -> Path:

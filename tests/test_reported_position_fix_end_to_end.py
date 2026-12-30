@@ -28,6 +28,8 @@ from minimappr.core.reported_position_fix import (
 )
 from minimappr.models import GeoPoint
 
+pytestmark = pytest.mark.parity
+
 FRAME_SECTION_CASES = json.loads(
     (Path(__file__).resolve().parent / "fixtures" / "mmb3_frame_section_parity_cases.json").read_text()
 )["cases"]

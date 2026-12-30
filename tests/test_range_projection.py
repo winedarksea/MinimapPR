@@ -17,6 +17,8 @@ from minimappr.core.range_projection import (
     range_mode_is_unobservable,
 )
 
+pytestmark = pytest.mark.parity
+
 
 @pytest.mark.parametrize(
     ("mode", "expected"),

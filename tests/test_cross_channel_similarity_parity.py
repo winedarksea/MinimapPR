@@ -12,6 +12,8 @@ import pytest
 from minimappr.core.cross_channel_similarity import decide_same_sound, pair_max_lag_seconds, similarity_window_bounds
 from scripts.build_cross_channel_similarity_parity_cases import FIXTURE_PATH, PCM16_FULL_SCALE
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 CASES, WINDOW_CASES = FIXTURE["cases"], FIXTURE["window_cases"]
 

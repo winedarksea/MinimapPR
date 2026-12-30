@@ -20,6 +20,8 @@ from minimappr.core.sustained_narrowband_detector import (
 )
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
+pytestmark = pytest.mark.parity
+
 NOISE_RMS = 1.0e-3
 CHANNEL_COUNT = 2
 # Python's float64 FFT vs Rust's float32 FFT: per-frame contrast agrees to

@@ -10,9 +10,12 @@ the Python side shows up as a fixture refresh, not a silent Rust divergence.
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from tests.onset_cluster_fanout_cases import FIXTURE_PATH, build_cases
+
+pytestmark = pytest.mark.parity
 
 
 def test_fixture_equals_a_fresh_build_from_the_python_stage() -> None:

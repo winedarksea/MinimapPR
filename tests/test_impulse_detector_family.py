@@ -33,6 +33,12 @@ from minimappr.sim.synthetic_noise_backgrounds import RAIN_BACKGROUND
 from minimappr.sim.trigger_noise_replay import NOISE_REPLAY_STARTUP_SECONDS, replay_python_trigger_on_noise
 from minimappr.utils.audio import trigger_rms
 from tests.impulse_detector_family_cases import FIXTURE_PATH, fixture_document
+from tests.parity_json_comparison import assert_json_matches
+
+# The noise floor goes through exp(), whose last bit differs between C libraries.
+LIBM_ROUNDING_RELATIVE_TOLERANCE = 1e-12
+
+pytestmark = pytest.mark.parity
 
 SAMPLE_RATE_HZ = 16_000
 FRAME_SAMPLES = 320
@@ -84,7 +90,12 @@ def _chip_frame(rng: np.random.Generator, onset_sample: int) -> np.ndarray:
 
 
 def test_python_reference_still_matches_the_shared_fixture() -> None:
-    assert json.loads(FIXTURE_PATH.read_text()) == json.loads(json.dumps(fixture_document()))
+    assert_json_matches(
+        json.loads(json.dumps(fixture_document())),
+        json.loads(FIXTURE_PATH.read_text()),
+        "fixture",
+        relative_tolerance=LIBM_ROUNDING_RELATIVE_TOLERANCE,
+    )
 
 
 def test_impulse_policy_resolves_onset_centred_tight_window_and_max_over_frames() -> None:

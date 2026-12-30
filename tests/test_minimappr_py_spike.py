@@ -21,6 +21,8 @@ from minimappr.core.sound_speed import speed_of_sound_mps
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 from tests.test_tdoa_solver_cross_language_parity import _compare_result, _load_goldens
 
+pytestmark = pytest.mark.parity
+
 minimappr_py = pytest.importorskip("minimappr_py")
 
 SOUND_SPEED_CASES_PATH = Path(__file__).resolve().parent / "fixtures" / "sound_speed_cases.json"

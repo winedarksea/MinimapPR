@@ -37,6 +37,8 @@ from minimappr.utils.pcm_sample_codec import (
     listening_pcm16le_bytes,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = json.loads(
     (Path(__file__).parent / "fixtures" / "classifier_helper_sample_encoding_cases.json").read_text()
 )

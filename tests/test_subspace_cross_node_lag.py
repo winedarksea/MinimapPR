@@ -20,6 +20,8 @@ from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.core.sound_speed import speed_of_sound_mps
 from tests.tdoa_solver_parity_cases import SIRITH_TETRA_OFFSETS_M
 
+pytestmark = pytest.mark.parity
+
 SAMPLE_RATE_HZ = 16_000
 TEMPERATURE_C = 18.0
 HUMIDITY_FRACTION = 0.6

@@ -24,6 +24,8 @@ from minimappr.core.rust_tdoa_solve import solve_localization_from_rust_tdoas
 from tests.node_position_covariance_parity_cases import FIXTURE_PATH, build_fixture
 from tests.range_observability_oracle import OracleNode, position_covariance_m2
 
+pytestmark = pytest.mark.parity
+
 SOUND_SPEED_MPS = 343.0
 SAMPLE_RATE_HZ = 48_000
 INTERPOLATION_FACTOR = 4

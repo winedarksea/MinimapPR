@@ -16,6 +16,8 @@ from minimappr.sidecar_classifier_helper_protocol import (
     parse_classifier_helper_request,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE = json.loads(
     (Path(__file__).resolve().parent / "fixtures" / "classifier_helper_protocol_cases.json").read_text()
 )

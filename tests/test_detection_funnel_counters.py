@@ -26,6 +26,8 @@ from minimappr.core.ingest_trigger_funnel_counters import (
 from minimappr.config import Settings
 from tests.test_wave2_integration_wiring import QUIET_NOISE_RMS, _fusion, _ingest, _noise, _shared_sound
 
+pytestmark = pytest.mark.parity
+
 VOCABULARY_PATH = Path(__file__).parent / "fixtures" / "detection_funnel_reason_vocabulary.json"
 # ~2.6 s of 64 ms frames: past the relative floor's 1 s warm-up.
 QUIET_FRAMES = 40

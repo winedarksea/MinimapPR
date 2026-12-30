@@ -34,6 +34,8 @@ from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_availa
 from tests.wildlife_pipeline_reference import run_pipeline_case
 from tests.wildlife_tracking_parity_cases import GOLDEN_PATH, all_cases
 
+pytestmark = pytest.mark.parity
+
 RELATIVE_TOLERANCE = 1.0e-9
 
 
@@ -67,9 +69,13 @@ def test_rust_wildlife_tracking_matches_python_goldens() -> None:
 def test_python_reference_still_matches_goldens() -> None:
     cases, expected = _load_goldens()
     regenerated = all_cases()
-    assert [json.dumps(case, sort_keys=True) for case, _ in regenerated] == [
-        json.dumps(case, sort_keys=True) for case in cases
-    ], "golden inputs drifted: rerun python -m tests.wildlife_tracking_parity_cases"
+    # Compared as numbers: the generators use maths functions whose last bit differs between platforms.
+    assert_json_matches(
+        json.loads(json.dumps([case for case, _ in regenerated])),
+        cases,
+        "golden inputs drifted (rerun python -m tests.wildlife_tracking_parity_cases)",
+        RELATIVE_TOLERANCE,
+    )
     for index, ((case, fresh), golden) in enumerate(zip(regenerated, expected)):
         assert_json_matches(json.loads(json.dumps(fresh)), golden, _case_label(index, case), RELATIVE_TOLERANCE)
 

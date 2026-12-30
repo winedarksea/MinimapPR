@@ -27,6 +27,7 @@ from tests.helpers import shift_signal
 SIMULATED_TIME_QUALITY = TimeQuality.GPS_LOCKED.value
 
 
+@pytest.mark.load_sensitive  # waits on live processes for a limited time
 @pytest.mark.asyncio
 async def test_integration_harness_multi_node_tdoa_pipeline(tmp_path: Path) -> None:
     settings = Settings(

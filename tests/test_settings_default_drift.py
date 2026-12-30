@@ -18,6 +18,8 @@ import pytest
 
 from minimappr.config import Settings
 
+pytestmark = pytest.mark.parity
+
 SIDECAR_SOURCE_DIRECTORY = Path(__file__).resolve().parents[1] / "minimappr-ingest-sidecar" / "src"
 
 # Sidecar env vars whose name is not ``MINIMAPPR_<SETTINGS_KEY_UPPER>``.

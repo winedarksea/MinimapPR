@@ -14,7 +14,8 @@ localize on its own channels:
   sidecar's legacy 343.2 m/s the tetra solve projected 2.57 km away instead,
   which is the only reason both reporters used to store their own row;
 - planar 48 kHz + point 44.1 kHz: the planar localizes, the point node yields
-  an omni classification only (SRP needs 4 channels).
+  an omni classification only (SRP needs 4 channels). If the planar's localized
+  detection is stored first, the omni report folds into it, as designed.
 
 Both arrival orders are run: the node whose upload reaches the sidecar first in
 each 100 ms slot leads, the other follows. Bundles are replayed frame by frame
@@ -55,6 +56,7 @@ from tests.rust_sidecar_e2e_helpers import FAKE_CLASSIFIER_LABEL
 SAMPLE_RATE_MISMATCH_REASON = "sample_rate_mismatch"
 LOCALIZED_MODALITY = "localized"
 OMNI_MODALITY = "omni"
+SITE_WIDE_OMNI_MERGE_REASON = "localized_detection_site_wide"
 LAG_TOLERANCE_SAMPLES = 0.5
 
 
@@ -153,8 +155,25 @@ def array_solves_alone_violations(
     return violations
 
 
-def point_node_omni_only_violations(result: ReplayRunResult, *, point_node_id: str) -> list[str]:
-    """The point node solves nothing (SRP needs 4 channels) and stores omni, labelled detections only."""
+def _omni_report_folded_into(result: ReplayRunResult, localized_node_id: str) -> bool:
+    """Another node's omni report was merged into this node's localized event detection.
+
+    Fusion sets this reason only for a reporter without a detection of its own in the window,
+    so with two nodes it is the other one.
+    """
+    return any(
+        detection["source_node_id"] == localized_node_id
+        and detection.get("reporting_modality") == LOCALIZED_MODALITY
+        and (detection["feature_summary"].get("branch_evidence") or {}).get(OMNI_MODALITY, {}).get("suppression_reason")
+        == SITE_WIDE_OMNI_MERGE_REASON
+        for detection in event_detections(result)
+    )
+
+
+def point_node_omni_only_violations(result: ReplayRunResult, *, point_node_id: str, localizing_node_id: str) -> list[str]:
+    """The point node solves nothing (SRP needs 4 channels) and reports omni, labelled detections only.
+
+    Which report is stored first depends on the machine's load, so a merged omni report counts too."""
     violations = [
         f"point node reported an SRP solve: {solve_digest(manifest)}"
         for manifest in event_srp_solves(result)
@@ -162,7 +181,8 @@ def point_node_omni_only_violations(result: ReplayRunResult, *, point_node_id: s
         and manifest["localization"]["pair_tdoas"]
     ]
     stored = [detection for detection in result.detections if detection["source_node_id"] == point_node_id]
-    if not [detection for detection in stored if detection in event_detections(result)]:
+    stored_event = [detection for detection in stored if detection in event_detections(result)]
+    if not stored_event and not _omni_report_folded_into(result, localizing_node_id):
         violations.append(f"{point_node_id} stored no event detection; manifests:\n{result.digest()}")
     for detection in stored:
         if detection["label"] != FAKE_CLASSIFIER_LABEL or detection.get("reporting_modality") != OMNI_MODALITY:
@@ -208,5 +228,7 @@ def test_mixed_rate_planar_localizes_and_point_classifies_omni(monkeypatch, tmp_
     )
     violations = array_solves_alone_violations(
         result, node_id=PLANAR_NODE_ID, sample_rate_hz=SAMPLE_RATE_48_KHZ, other_node_id=POINT_NODE_ID
-    ) + point_node_omni_only_violations(result, point_node_id=POINT_NODE_ID)
+    ) + point_node_omni_only_violations(
+        result, point_node_id=POINT_NODE_ID, localizing_node_id=PLANAR_NODE_ID
+    )
     assert not violations, "\n".join(violations)

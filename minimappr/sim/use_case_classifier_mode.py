@@ -58,9 +58,9 @@ def real_classifier_unavailable_reason() -> str | None:
     directory = models_directory()
     if not directory.is_dir():
         return f"models directory {directory} is absent (set {MODELS_DIRECTORY_ENVIRONMENT_VARIABLE})"
-    drone_head_path = directory / DRONE_HEAD_MODEL_FILE_NAME
-    if not drone_head_path.is_file():
-        return f"drone head model {drone_head_path} is absent"
+    for model_file in (DRONE_HEAD_MODEL_FILE_NAME, BIRDNET_V3_MODEL_RELATIVE_PATH, BIRDNET_V3_LABELS_RELATIVE_PATH):
+        if not (directory / model_file).is_file():
+            return f"classifier file {directory / model_file} is absent"
     missing_backends = [name for name in REAL_MODE_REQUIRED_BACKENDS if not backend_available(name)]
     if missing_backends:
         return f"classifier backends not importable: {', '.join(missing_backends)}"

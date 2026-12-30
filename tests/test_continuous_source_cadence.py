@@ -43,6 +43,8 @@ from tests.test_position_observation_pipeline import (
     _visible_track,
 )
 
+pytestmark = pytest.mark.parity
+
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "continuous_source_cadence_cases.json"
 CASES = json.loads(FIXTURE_PATH.read_text())["cases"]
 NS_PER_100_MS = 100_000_000

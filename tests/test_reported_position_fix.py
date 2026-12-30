@@ -35,6 +35,8 @@ from minimappr.core.reported_position_fix import (
 from minimappr.core.sensor_world_position import sensor_world_position_m
 from minimappr.models import GeoPoint, NodeOrientation, NodeSpec, NodeType
 
+pytestmark = pytest.mark.parity
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 POLICY_CASES = json.loads((FIXTURES / "reported_position_fix_policy_cases.json").read_text())
 FRAME_SECTION_CASES = json.loads((FIXTURES / "mmb3_frame_section_parity_cases.json").read_text())
