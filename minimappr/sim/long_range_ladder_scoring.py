@@ -42,7 +42,7 @@ from minimappr.sim.long_range_ladder_config import SOURCE_KINDS_BY_NAME, LadderS
 from minimappr.sim.long_range_ladder_scenes import LadderBundle, LadderEmission
 from minimappr.sim.replay_entity_metrics import angular_difference_deg, bearing_deg
 from minimappr.sim.replay_gate_config import LABEL_MATCH_MODE_EXACT, TierScoringConfig
-from minimappr.sim.replay_tier_scoring import score_detection_tiers
+from minimappr.sim.replay_tier_scoring import detection_claims_range, score_detection_tiers
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 SECONDS_PER_HOUR = 3600.0
@@ -50,6 +50,9 @@ LOCALIZATION_RESULT_MANIFEST = "localization_result"
 SRP_PHAT_RESOLVED_ALGORITHM = "srp_phat"
 CLASSIFIER_RENDER_MANIFEST = "classifier_render"
 REPORTING_MODALITY_LOCALIZED = "localized"
+# What a solve asserts: a position, or only a direction (its point is a placeholder along it).
+RANGE_MODE_POSITION = "position"
+RANGE_MODE_BEARING_ONLY = "bearing_only"
 SENSOR_NODE_SEPARATORS = (":", "-")
 EVENT_TRIGGERED_ATTEMPT_KIND_VALUES = frozenset(str(kind.value) for kind in EVENT_TRIGGERED_ATTEMPT_KINDS)
 
@@ -67,6 +70,7 @@ class SolveObservation:
     # None = cross-node solve, measured from the array centroid.
     observer_node_id: str | None
     cross_node: bool
+    range_mode: str = RANGE_MODE_POSITION
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,11 @@ def _sidecar_solve_is_accepted(localization: dict, minimum_localization_confiden
     )
 
 
+def _range_mode(position_m: Sequence[float], feature_summary: dict) -> str:
+    detection = {"position_m": position_m, "feature_summary": feature_summary}
+    return RANGE_MODE_POSITION if detection_claims_range(detection) else RANGE_MODE_BEARING_ONLY
+
+
 def sidecar_observations(
     manifests: Sequence[dict],
     detections: Sequence[dict],
@@ -182,6 +191,13 @@ def sidecar_observations(
                         position_m=tuple(float(value) for value in position_m),
                         observer_node_id=None if cross_node else str(provenance.get("reporting_node_id") or ""),
                         cross_node=cross_node,
+                        range_mode=_range_mode(
+                            position_m,
+                            {
+                                "localization_range_projection_mode": localization.get("range_projection_mode"),
+                                "localization_range_observability": localization.get("range_observability"),
+                            },
+                        ),
                     ),
                 )
         render = manifest.get("classifier_render") or {}
@@ -254,6 +270,7 @@ def direct_observations(
                 position_m=tuple(float(value) for value in detection["position_m"]),
                 observer_node_id=None if cross_node else str(detection.get("source_node_id") or ""),
                 cross_node=cross_node,
+                range_mode=_range_mode(detection["position_m"], features),
             )
         )
     return ReplayObservations(
@@ -271,7 +288,14 @@ def _association_window(emission: LadderEmission, scoring: LadderScoringConfig) 
     )
 
 
-def _solve_errors(bundle: LadderBundle, emission: LadderEmission, solve: SolveObservation) -> tuple[float, float]:
+def solves_for_emission(
+    observations: ReplayObservations, emission: LadderEmission, scoring: LadderScoringConfig
+) -> list[SolveObservation]:
+    window_start, window_end = _association_window(emission, scoring)
+    return [solve for solve in observations.solves if window_start <= solve.time_seconds <= window_end]
+
+
+def solve_errors(bundle: LadderBundle, emission: LadderEmission, solve: SolveObservation) -> tuple[float, float]:
     observer_m = (
         np.asarray(bundle.node_positions_m[solve.observer_node_id], dtype=np.float64)
         if solve.observer_node_id in bundle.node_positions_m
@@ -334,8 +358,8 @@ def score_emissions(
     scores = []
     for emission in bundle.emissions:
         window_start, window_end = _association_window(emission, scoring)
-        solves = [solve for solve in observations.solves if window_start <= solve.time_seconds <= window_end]
-        errors = [(_solve_errors(bundle, emission, solve)) for solve in solves]
+        solves = solves_for_emission(observations, emission, scoring)
+        errors = [solve_errors(bundle, emission, solve) for solve in solves]
         best = min(errors, default=None)
         clipped = any(
             clip.start_seconds <= emission.first_arrival_seconds <= clip.end_seconds

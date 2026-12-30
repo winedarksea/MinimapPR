@@ -195,7 +195,7 @@ def measured_in_band_snr_db(
     return DECIBELS_PER_POWER_DECADE * math.log10(signal_power / noise_rms**2)
 
 
-def _emission_rows(
+def emission_rows(
     bundle: CalibrationBundle,
     kind_name: str,
     cells: dict[str, tuple[LadderSourceClip, float]],
@@ -278,7 +278,7 @@ def render_calibrated_ladder_bundle(
     scenario, cells = ladder_scenario(kind_name, clips, scene)
     probe = render_scenario_dict(scenario, work_directory / f"{kind_name}_calibration_pass.zip", seed=scene.seed)
     level_by_event_id: dict[str, float] = {}
-    for emission in _emission_rows(probe, kind_name, cells, noise_tail_exclusion_seconds):
+    for emission in emission_rows(probe, kind_name, cells, noise_tail_exclusion_seconds):
         if not emission.measured_snr_db >= scene.calibration_minimum_snr_db:
             raise ValueError(
                 f"{kind_name} {emission.individual_id}: calibration pass SNR {emission.measured_snr_db:.1f} dB is below "
@@ -298,7 +298,7 @@ def render_calibrated_ladder_bundle(
         node_positions_m=bundle_node_positions_m(rendered),
         bundle_start_ns=int(rendered.manifest["time_window"]["start_ns"]),
         capture_seconds=bundle_capture_seconds(rendered),
-        emissions=tuple(_emission_rows(rendered, kind_name, cells, noise_tail_exclusion_seconds)),
+        emissions=tuple(emission_rows(rendered, kind_name, cells, noise_tail_exclusion_seconds)),
     )
 
 

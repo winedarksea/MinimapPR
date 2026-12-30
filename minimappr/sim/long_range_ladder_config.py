@@ -24,6 +24,10 @@ from dataclasses import dataclass, field, replace
 SOURCE_KIND_IMPULSE = "impulse"
 SOURCE_KIND_COYOTE = "coyote"
 SOURCE_KIND_HOWL = "howl"
+# Source-level ladder only.
+SOURCE_KIND_VEHICLE = "vehicle"
+SOURCE_KIND_JUNCO = "junco"
+SOURCE_KIND_CROW = "crow"
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,37 @@ HOWL_SOURCE_KIND = LadderSourceKind(
     accepted_labels=CANID_ACCEPTED_LABELS,
     label_category="wildlife",
 )
-SOURCE_KINDS_BY_NAME = {kind.name: kind for kind in (IMPULSE_SOURCE_KIND, COYOTE_SOURCE_KIND, HOWL_SOURCE_KIND)}
+VEHICLE_SOURCE_KIND = LadderSourceKind(
+    name=SOURCE_KIND_VEHICLE,
+    analysis_band_hz=(100.0, 3000.0),
+    accepted_labels=frozenset(
+        {"vehicle", "motor vehicle (road)", "car", "car passing by", "traffic noise, roadway noise", "engine"}
+    ),
+    label_category="vehicle",
+)
+JUNCO_SOURCE_KIND = LadderSourceKind(
+    name=SOURCE_KIND_JUNCO,
+    analysis_band_hz=(2500.0, 7000.0),
+    accepted_labels=frozenset({"dark-eyed junco"}),
+    label_category="wildlife",
+)
+CROW_SOURCE_KIND = LadderSourceKind(
+    name=SOURCE_KIND_CROW,
+    analysis_band_hz=(500.0, 4000.0),
+    accepted_labels=frozenset({"american crow", "crow"}),
+    label_category="wildlife",
+)
+SOURCE_KINDS_BY_NAME = {
+    kind.name: kind
+    for kind in (
+        IMPULSE_SOURCE_KIND,
+        COYOTE_SOURCE_KIND,
+        HOWL_SOURCE_KIND,
+        VEHICLE_SOURCE_KIND,
+        JUNCO_SOURCE_KIND,
+        CROW_SOURCE_KIND,
+    )
+}
 
 
 @dataclass(frozen=True)
