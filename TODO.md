@@ -215,6 +215,7 @@ Acceptance numbers: `docs/recording_objects_acceptance_report.md`.
 - [ ] **Raw-root ownership** — make the claim race-safe, and sweep leftovers from sessions recorded with write-through off.
 - [ ] **Full-app replay of receipt-timed audio** — it is timed by the replay's own receipt, so a node that had no usable clock detects at the wrong scene time. The in-process replay is right. Needs the recorded receipt in the upload path.
 - [ ] **Python direct ingest, node without a usable clock** — each frame of an upload is timed as if it ended at the receipt, so the node's audio is stamped late by up to one upload. The sidecar spaces them correctly. No effect on cross-node timing, which leaves such a node out.
+- [ ] **Server restart during a calibration capture** — the audio is held in memory only, so the capture and its bundle are lost.
 - [ ] **Capture folders without a database row** (a crash during the start) — only `cleanup full` removes them, not the automatic one. Decide whether an unexplained folder may be deleted unattended: it could be an outdoor run.
 - [ ] **Calibration captures over 5 minutes** — they are held in memory and excluded from write-through. The limit is `calibration_max_duration_s` (120 s; 300 s is fine).
 - [ ] **Calibration capture, rare losses** — if a later boot's packets are placed first, a late upload from the earlier boot is dropped (counted). A receipt-timed upload that lags more than the capture limit resets the timeline.
