@@ -84,7 +84,15 @@ def chirp_lab_status(config: LabConfig, device: Device) -> dict | None:
     """None when no run is in the service (which `dumpsys` shows as nothing at all)."""
     if not is_connected(config, device):
         raise PhoneError("not connected")
-    return service_status(config, device).get("CHIRP_LAB_STATUS")
+    return service_status(config, device, check=True).get("CHIRP_LAB_STATUS")
+
+
+def _status_or_adb_error(config: LabConfig, device: Device) -> tuple[dict | None, Exception | None]:
+    """For polling: one failed adb call says nothing about the run, so the caller asks again."""
+    try:
+        return chirp_lab_status(config, device), None
+    except PHONE_ERRORS as error:
+        return None, error
 
 
 def require_no_run(config: LabConfig, device: Device) -> None:
@@ -98,14 +106,14 @@ def start_phone(config: LabConfig, device: Device, extras: dict[str, object]) ->
     start_activity(config, device, extras)
     deadline = time.monotonic() + RUNNING_TIMEOUT_S
     while True:
-        status = chirp_lab_status(config, device)
+        status, adb_error = _status_or_adb_error(config, device)
         if status and status.get("run_id") == extras["run_id"]:
             if status.get("failure"):
                 raise PhoneError(f"the run failed: {status['failure']}")
             if status.get("running"):
                 return
         if time.monotonic() >= deadline:
-            raise PhoneError(f"not recording {RUNNING_TIMEOUT_S:.0f} s after the start (last status {status})")
+            raise PhoneError(f"not recording {RUNNING_TIMEOUT_S:.0f} s after the start (last status {adb_error or status})")
         time.sleep(STATUS_POLL_S)
 
 
@@ -120,11 +128,11 @@ def stop_phone(config: LabConfig, device: Device) -> None:
     broadcast(config, device, "CHIRP_LAB_STOP")
     deadline = time.monotonic() + STOPPED_TIMEOUT_S
     while True:
-        status = chirp_lab_status(config, device)
-        if not status or not status.get("running"):
+        status, adb_error = _status_or_adb_error(config, device)
+        if adb_error is None and not (status and status.get("running")):
             return
         if time.monotonic() >= deadline:
-            raise PhoneError(f"still recording {STOPPED_TIMEOUT_S:.0f} s after stop")
+            raise PhoneError(f"not known to have stopped {STOPPED_TIMEOUT_S:.0f} s after stop ({adb_error or 'still recording'})")
         time.sleep(STATUS_POLL_S)
 
 

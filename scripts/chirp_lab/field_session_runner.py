@@ -294,13 +294,18 @@ def run_field_session(config: LabConfig, server: CaptureServer, request: Session
         record.problem("runner", f"{type(error).__name__}: {error}")
         raise
     finally:
-        # The capture first, so it ends right after the last sweep has arrived.
-        stop_server_capture(record, server)
-        stopped = {phone.name for phone in launched if _stop_one(config, record, phone)}
-        for phone in launched:
-            pull_phone(config, record, phone, files_are_closed=phone.name in stopped)
-        fetch_bundle(record, server)
-        status = finish(record)
+        try:
+            # The capture first, so it ends right after the last sweep has arrived.
+            stop_server_capture(record, server)
+            stopped = {phone.name for phone in launched if _stop_one(config, record, phone)}
+            for phone in launched:
+                pull_phone(config, record, phone, files_are_closed=phone.name in stopped)
+            fetch_bundle(record, server)
+        except KeyboardInterrupt:
+            record.problem("operator", "interrupted while collecting: session-recover fetches what is missing")
+            raise
+        finally:
+            status = finish(record)
     return status
 
 

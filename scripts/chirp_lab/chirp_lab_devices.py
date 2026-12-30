@@ -136,9 +136,11 @@ def broadcast(config: LabConfig, device: Device, action: str, extras: dict[str, 
     return shell(config, device, " ".join(parts))
 
 
-def service_status(config: LabConfig, device: Device) -> dict[str, dict]:
-    """Parse ``CHIRP_LAB_STATUS``/``SYNC_STATUS`` JSON lines from dumpsys."""
-    output = shell(config, device, f"dumpsys activity service {config.package}/{config.service}", check=False)
+def service_status(config: LabConfig, device: Device, check: bool = False) -> dict[str, dict]:
+    """Parse ``CHIRP_LAB_STATUS``/``SYNC_STATUS`` JSON lines from dumpsys.
+
+    Without ``check`` a failed adb call looks like a phone with no run."""
+    output = shell(config, device, f"dumpsys activity service {config.package}/{config.service}", check=check)
     statuses: dict[str, dict] = {}
     for line in output.splitlines():
         match = STATUS_LINE_PATTERN.match(line.strip())

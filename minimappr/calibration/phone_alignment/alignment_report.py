@@ -105,10 +105,12 @@ def report_lines(report: dict[str, Any]) -> list[str]:
         is_taped = source["reference"] == TAPED_REFERENCE
         comparison = "error" if is_taped else "difference_from_solver"
         meaning = "error against the taped position" if is_taped else "agreement with the solver's own position, NOT accuracy"
+        no_yaw = source["nodes_without_recorded_yaw"]
+        no_fix_reason = f"no recorded yaw: {', '.join(no_yaw)}" if no_yaw else source["no_help_reason"] or "too few microphones"
         for name in ("tetras_only", "tetras_and_other_phones"):
             placed = source[name]
             text = (
-                f"no fix ({source['no_help_reason'] or 'too few microphones'})"
+                f"no fix ({no_fix_reason})"
                 if placed is None
                 else f"range {_signed(placed[f'range_{comparison}_m'], 'm')}, "
                 f"bearing {_signed(placed[f'bearing_{comparison}_deg'], 'deg')} ({meaning})"

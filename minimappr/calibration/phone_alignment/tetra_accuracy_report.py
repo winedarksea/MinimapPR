@@ -262,15 +262,21 @@ def tetra_accuracy_report(alignment: SessionAlignment, config: PhoneAlignmentCon
         helpers, helper_reason = _solution_without(alignment, phone_id, config)
         alone: list[_Reception] = []
         helped: list[_Reception] = []
-        for node in arrays:
-            recorded_yaw = float(node.orientation.get("yaw_deg") or 0.0)
-            alone += _node_receptions(alignment, node, phone_id, recorded_yaw, play_zero, config)
+        heard_by = {item.receiver_id for item in heard}
+        hearing_arrays = [node for node in arrays if node.node_id in heard_by]
+        without_recorded_yaw = [node.node_id for node in hearing_arrays if node.orientation.get("yaw_deg") is None]
+        for node in hearing_arrays:
+            yaw = node.orientation.get("yaw_deg")
+            if yaw is not None:
+                alone += _node_receptions(alignment, node, phone_id, float(yaw), play_zero, config)
             others = _heading_sources(alignment, node, without=phone_id)
-            yaw = fit_yaw(others, _arrival_model(node, fit_config), fit_config).yaw_deg if len(others) >= 2 else recorded_yaw
-            helped += _node_receptions(alignment, node, phone_id, yaw, play_zero, config)
+            if len(others) >= 2:
+                yaw = fit_yaw(others, _arrival_model(node, fit_config), fit_config).yaw_deg
+            if yaw is not None:
+                helped += _node_receptions(alignment, node, phone_id, float(yaw), play_zero, config)
         extra = _phone_receptions(alignment, helpers, phone_id, play_zero, config) if helpers is not None else []
         nearest = min(
-            (node for node in arrays if any(item.node_id == node.node_id for item in alone)),
+            hearing_arrays,
             key=lambda node: float(np.linalg.norm(truth - node.position_m)),
             default=None,
         )
@@ -286,9 +292,10 @@ def tetra_accuracy_report(alignment: SessionAlignment, config: PhoneAlignmentCon
                 "reference_range_m": float(np.linalg.norm(truth - nearest.position_m)),
                 "tetras_only": _place(_locate(alone, speed, nearest.position_m[2], floor), truth, nearest, is_taped),
                 "tetras_and_other_phones": _place(_locate(helped + extra, speed, nearest.position_m[2], floor), truth, nearest, is_taped)
-                if extra
+                if extra and helped
                 else None,
                 "helping_phone_ids": sorted({item.node_id for item in extra}),
+                "nodes_without_recorded_yaw": without_recorded_yaw,
                 "no_help_reason": None if extra else (helper_reason or "no other phone heard this one"),
             }
         )

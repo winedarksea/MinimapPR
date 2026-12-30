@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import traceback
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -42,18 +43,20 @@ from minimappr.calibration.phone_alignment.tetra_receivers import load_tetra_bun
 def align_session_file(session_path: Path, output_directory: Path, *, phones_as_reference: bool) -> dict:
     """One session's report; raises ValueError or OSError with the reason when it cannot be aligned."""
     config = PhoneAlignmentConfig()
+    name = session_path.resolve().parent.name
+    merged_path, report_path = output_directory / f"{name}_merged.zip", output_directory / f"{name}_alignment.json"
+    # An earlier run's result must not pass for this one's when this one fails.
+    merged_path.unlink(missing_ok=True)
+    report_path.unlink(missing_ok=True)
     bundle_path, entries = load_session_file(session_path)
     bundle = load_tetra_bundle(bundle_path)
     alignment = align_session(bundle, entries, config)
-    name = session_path.resolve().parent.name
     merged = None
     if any(phone.clock_is_determined for phone in alignment.solution.phones.values()):
-        merged = write_merged_bundle(
-            bundle, alignment, output_directory / f"{name}_merged.zip", config, phones_as_reference=phones_as_reference
-        )
+        merged = write_merged_bundle(bundle, alignment, merged_path, config, phones_as_reference=phones_as_reference)
     report = alignment_report(alignment, tetra_accuracy_report(alignment, config), merged)
     output_directory.mkdir(parents=True, exist_ok=True)
-    (output_directory / f"{name}_alignment.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 
@@ -75,6 +78,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (ValueError, OSError) as exc:
             print(f"FAILED: {exc}")
+            complete = False
+            continue
+        except Exception:  # a bug on one session must not cost the others
+            print(f"FAILED on an unexpected error:\n{traceback.format_exc()}")
             complete = False
             continue
         for line in report_lines(report):

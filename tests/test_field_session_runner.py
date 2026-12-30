@@ -279,3 +279,34 @@ def test_a_session_never_writes_into_an_existing_folder(config, server, adb_stat
     run(config, server, tmp_path)
     with pytest.raises(FileExistsError):
         run(config, server, tmp_path)
+
+
+def test_a_status_call_that_fails_does_not_count_as_a_stopped_run(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"ignores_stop": True, "status_fails_after_stop": True}})
+    status, _folder, manifest = run(config, server, tmp_path)
+    assert status == 1
+    assert not manifest["phones"][1]["pulled"]
+    assert "not known to have stopped" in manifest["problems"][0]["what"]
+
+
+def test_one_failed_status_call_does_not_end_a_phones_start(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"first_run_status_fails": True}})
+    status, _folder, manifest = run(config, server, tmp_path)
+    assert status == 0, manifest["problems"]
+    assert phone_state(adb_state, "bravo")["status_failed"]
+
+
+def test_an_interrupt_while_collecting_still_files_the_session(config, server, adb_state, tmp_path, monkeypatch) -> None:
+    def interrupted(*_arguments):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(field_session_runner, "fetch_bundle", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            run(config, server, tmp_path)
+    (folder,) = (tmp_path / "sessions").iterdir()
+    manifest = json.loads((folder / "session_manifest.json").read_text())
+    assert manifest["status"] == "complete_with_problems"
+    assert all(phone["pulled"] for phone in manifest["phones"])
+    assert recover_field_session(config, folder) == 0
+    assert json.loads((folder / "alignment_session.json").read_text())["bundle"] == "calibration_bundle.zip"

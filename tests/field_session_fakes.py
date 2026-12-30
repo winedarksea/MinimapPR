@@ -77,6 +77,14 @@ if command.startswith("am broadcast"):
         phone["stopped_at"] = time.time()
     done("Broadcast completed: result=0\n")
 if command.startswith("dumpsys activity service"):
+    stop_was_asked = any("CHIRP_LAB_STOP" in call for call in phone["calls"])
+    if faults.get("status_fails_after_stop") and stop_was_asked:
+        sys.stderr.write("error: closed\n")
+        done(code=1)
+    if faults.get("first_run_status_fails") and phone.get("extras") and not phone.get("status_failed"):
+        phone["status_failed"] = True
+        sys.stderr.write("error: closed\n")
+        done(code=1)
     if not phone.get("extras"):
         done("(nothing)\n")
     status = {"run_id": phone["extras"]["run_id"], "running": phone["running"], "failure": "boom" if faults.get("start_fails") else None}
