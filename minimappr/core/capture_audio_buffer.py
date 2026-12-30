@@ -15,6 +15,7 @@ store instead.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ from minimappr.core.captured_packet_timing import CapturedFrameTiming
 
 if TYPE_CHECKING:
     from minimappr.recording_store.raw_store_writer import RawRecordingStoreWriter
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -65,7 +68,7 @@ class _CapturedSensorStream:
     samples_before_start: int = field(init=False, default=0)
     # Timestamp jumps larger than the bound wipe the buffer; each one loses audio.
     timeline_resets: int = field(init=False, default=0)
-    # Their time cannot belong to this capture; never fatal to the rest.
+    # Their time or sample rate cannot belong to this capture; never fatal to the rest.
     samples_not_placed: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
@@ -300,6 +303,7 @@ class ChunkedCaptureSessionBuffer:
         self._streams: dict[str, _CapturedSensorStream] = {}
         self._raw_store_writer: RawRecordingStoreWriter | None = None
         self._node_reports: dict[str, CapturedNodeReport] = {}
+        self._sensors_with_changed_rate: set[str] = set()
 
     def record_node_report(self, report: CapturedNodeReport) -> None:
         self._node_reports[report.node.id] = report.following(self._node_reports.get(report.node.id))
@@ -315,13 +319,17 @@ class ChunkedCaptureSessionBuffer:
         """Forward every accepted frame to ``writer`` (its append only copies + enqueues)."""
         self._raw_store_writer = writer
 
-    def in_memory_completeness(self) -> InMemoryCaptureCompleteness:
+    def in_memory_completeness(self, sensor_ids: Sequence[str] | None = None) -> InMemoryCaptureCompleteness:
+        """Summed over ``sensor_ids``; None: every sensor. A render asks only for the
+        sensors it reads: another node's loss is no reason to refuse this one."""
+        wanted = self._streams.keys() if sensor_ids is None else set(sensor_ids)
+        streams = [stream for sensor_id, stream in self._streams.items() if sensor_id in wanted]
         return InMemoryCaptureCompleteness(
             bound_seconds=self._max_duration_seconds,
-            samples_beyond_bound=sum(stream.samples_beyond_bound for stream in self._streams.values()),
-            timeline_resets=sum(stream.timeline_resets for stream in self._streams.values()),
-            samples_before_start=sum(stream.samples_before_start for stream in self._streams.values()),
-            samples_not_placed=sum(stream.samples_not_placed for stream in self._streams.values()),
+            samples_beyond_bound=sum(stream.samples_beyond_bound for stream in streams),
+            timeline_resets=sum(stream.timeline_resets for stream in streams),
+            samples_before_start=sum(stream.samples_before_start for stream in streams),
+            samples_not_placed=sum(stream.samples_not_placed for stream in streams),
         )
 
     def audio_losses(self, sensor_ids: Sequence[str]) -> CaptureAudioLosses:
@@ -371,10 +379,15 @@ class ChunkedCaptureSessionBuffer:
             )
             self._streams[sensor_id] = stream
         elif stream.sample_rate_hz != sample_rate_hz:
-            raise ValueError(
-                f"Capture session sample rate mismatch for {sensor_id}: "
-                f"{stream.sample_rate_hz} != {sample_rate_hz}"
-            )
+            # Never raised: it would cost the live server the node's audio too.
+            if sensor_id not in self._sensors_with_changed_rate:
+                self._sensors_with_changed_rate.add(sensor_id)
+                logger.warning(
+                    "Capture keeps %s at %d Hz; its audio at %d Hz is counted as lost",
+                    sensor_id, stream.sample_rate_hz, sample_rate_hz,
+                )
+            stream.samples_not_placed += round(int(np.size(samples)) * stream.sample_rate_hz / sample_rate_hz)
+            return
         stream.append(
             start_time_ns=start_time_ns,
             samples=samples,
@@ -408,7 +421,7 @@ class ChunkedCaptureSessionBuffer:
     ) -> tuple[np.ndarray, int, dict, np.ndarray]:
         """``extract_range`` plus the per-sample coverage mask (True only where every channel
         received a packet). Lost packets are zeros at their timeline position, never spliced."""
-        completeness = self.in_memory_completeness()
+        completeness = self.in_memory_completeness(sensor_ids)
         if not completeness.extractable:
             raise IncompleteInMemoryCaptureError(completeness.describe() + "; render from the raw store")
         return self.extract_held_range(sensor_ids, start_ns, end_ns)

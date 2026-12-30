@@ -205,3 +205,22 @@ async def test_a_position_recorded_without_accuracy_stays_without_one(tmp_path: 
         return await fusion.registry.node_position_std_m(GPS_NODE_ID)
 
     assert await _replayed(tmp_path, bundle, inspect) is None
+
+
+def test_recorded_filters_win_over_a_leftover_config_entry(tmp_path) -> None:
+    from minimappr.settings_store import load_overrides, save_overrides
+    from minimappr.sim.replay_app_recorded_nodes import write_recorded_audio_config
+    from minimappr.sim.replay_recorded_audio_processing import UNFILTERED_NODE_AUDIO_OVERRIDE
+
+    leftover = {"stages": [{"type": "highpass", "cutoff_hz": 150.0, "order": 4}]}
+    save_overrides(tmp_path / "base.yml", {"node_audio_overrides": {"recorded": leftover, "unrecorded": leftover}})
+    nodes = [
+        {"node_id": "recorded", "audio_processing": {"stages": [{"type": "highpass", "cutoff_hz": 300.0, "order": 4}]}},
+        {"node_id": "unrecorded"},
+    ]
+    assert write_recorded_audio_config(nodes, base_config_path=tmp_path / "base.yml", output_path=tmp_path / "out.yml")
+    # The recorded node's WAV is already filtered; a second filter would change it.
+    assert load_overrides(tmp_path / "out.yml")["node_audio_overrides"] == {
+        "recorded": UNFILTERED_NODE_AUDIO_OVERRIDE,
+        "unrecorded": leftover,
+    }

@@ -111,3 +111,41 @@ async fn the_first_usable_packet_time_moves_a_receipt_placed_buffer_onto_it() {
         }
     }
 }
+
+/// A lost packet splits an upload in two segments; only the last one ended at
+/// the receipt.
+#[tokio::test]
+async fn segments_of_one_receipt_timed_upload_keep_their_spacing() {
+    let mut harness = RaceHarness::new(race_config(true)).await;
+    let received_ns = system_now_ns() as u64;
+    let mut manifest = harness.cluster_frame_manifest(NODE_B, 0).await;
+    let after_lost_frame = harness.cluster_frame_manifest(NODE_B, 2).await;
+    let payload_of = |manifest: &DspManifest| -> serde_json::Value {
+        serde_json::from_slice(manifest.raw_payload.as_ref().expect("in-memory payload")).unwrap()
+    };
+    let mut payload = payload_of(&manifest);
+    let later = payload_of(&after_lost_frame)["buffered_frames"][0].clone();
+    let buffered = payload["buffered_frames"].as_array_mut().unwrap();
+    buffered.push(later);
+    for frame in buffered {
+        for field in ["start_time_ns", "utc_start_ns", "utc_end_ns"] {
+            frame["frame"][field] = UNUSABLE_TIME_NS.into();
+        }
+    }
+    replace_raw_payload(&mut manifest, serde_json::to_vec(&payload).unwrap());
+    manifest.source_handles[0].received_ns = Some(u128::from(received_ns));
+    manifest.source_handles[0].tor_ns = None;
+    harness.deliver_manifest(manifest).await;
+
+    let start_times_ns: Vec<u64> = drain_published_manifests(&mut harness.events)
+        .iter()
+        .filter_map(|manifest| manifest.raw_audio_frame.as_ref()?["start_time_ns"].as_u64())
+        .collect();
+    assert_eq!(
+        start_times_ns,
+        [
+            received_ns - 3 * FRAME_DURATION_NS,
+            received_ns - FRAME_DURATION_NS
+        ]
+    );
+}

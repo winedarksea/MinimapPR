@@ -189,6 +189,9 @@ def _validated_patch_fields(body: NodeAudioOverride) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     channel_gains_db = body.channel_gains_db if body.channel_gains_db is not None else body.mic_gains_db
     if channel_gains_db is not None:
+        if not channel_gains_db:
+            # Stored, it would build no chain, and every frame of the node would be refused.
+            raise HTTPException(status_code=422, detail="channel gains must not be empty")
         if any(not np.isfinite(db) or abs(db) > CHANNEL_GAIN_DB_LIMIT for db in channel_gains_db):
             raise HTTPException(status_code=422, detail="channel gain values must be in [-60, 60] dB")
         fields["mic_gains_db"] = [float(db) for db in channel_gains_db]

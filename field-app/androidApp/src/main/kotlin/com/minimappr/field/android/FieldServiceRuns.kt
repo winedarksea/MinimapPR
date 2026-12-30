@@ -79,6 +79,8 @@ class ChirpLabServiceRun(
     override fun dumpLines() = listOf("${FieldDumpPrefixes.CHIRP_LAB_STATUS} ${controller.status.value.toJson()}")
 
     override fun mark(label: String) = controller.mark(label)
+
+    override fun adoptGrantedPermissions() = controller.adoptGrantedPermissions()
 }
 
 /**

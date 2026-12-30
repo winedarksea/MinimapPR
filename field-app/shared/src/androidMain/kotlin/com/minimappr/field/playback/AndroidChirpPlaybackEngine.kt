@@ -71,6 +71,10 @@ class AndroidChirpPlaybackEngine(
     @Volatile private var running = false
     val isRunning: Boolean get() = running
 
+    /** Why the stream died on its own; null while it runs or after a normal [stop]. */
+    @Volatile var writeFailure: String? = null
+        private set
+
     @Volatile var framesWritten: Long = 0
         private set
     var lowLatencyRequested: Boolean = false
@@ -147,7 +151,11 @@ class AndroidChirpPlaybackEngine(
             late.forEach { notifyOutcome(it, played = false) }
             val writtenShorts = audioTrack.write(block, 0, block.size, AudioTrack.WRITE_BLOCKING)
             if (writtenShorts < 0) {
-                Log.e(LOG_TAG, "AudioTrack.write failed: $writtenShorts")
+                if (running) {
+                    Log.e(LOG_TAG, "AudioTrack.write failed: $writtenShorts")
+                    writeFailure = "playback died: AudioTrack.write returned $writtenShorts"
+                    running = false
+                }
                 break
             }
             framesWritten = blockStart + writtenShorts / STEREO_CHANNEL_COUNT
@@ -285,15 +293,15 @@ class AndroidChirpPlaybackEngine(
     }
 
     fun stop() {
-        if (!running) return
+        // Not `running`: a stream that died on its own still holds its track.
+        val audioTrack = track ?: return
         running = false
-        val audioTrack = track
         // pause+flush unblocks a WRITE_BLOCKING write so the writer can exit.
-        runCatching { audioTrack?.pause(); audioTrack?.flush() }
+        runCatching { audioTrack.pause(); audioTrack.flush() }
         writerThread?.join(configuration.writerThreadJoinTimeoutMilliseconds)
         writerThread = null
-        runCatching { audioTrack?.stop() }
-        audioTrack?.release()
+        runCatching { audioTrack.stop() }
+        audioTrack.release()
         track = null
     }
 

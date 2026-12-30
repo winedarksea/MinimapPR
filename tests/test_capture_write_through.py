@@ -12,7 +12,7 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core.audio_buffer import MultiSensorBuffer
-from minimappr.core.capture_audio_buffer import IncompleteInMemoryCaptureError
+from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer, IncompleteInMemoryCaptureError
 from minimappr.core.capture_session import CaptureSessionManager, CaptureStartRequest, CaptureState
 from minimappr.core.capture_session_rows import capture_session_record_from_row
 from minimappr.core.capture_write_through import CaptureWriteThroughConfig
@@ -379,8 +379,6 @@ async def test_session_stopped_at_its_cap_keeps_frames_that_land_just_past_it(tm
 
 
 def test_frame_earlier_than_the_mirror_start_marks_it_incomplete() -> None:
-    from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
-
     sample_rate_hz = 48_000
     frame_samples = 960
     start_ns = 1_764_000_000_000_000_000
@@ -401,3 +399,21 @@ def test_frame_earlier_than_the_mirror_start_marks_it_incomplete() -> None:
     assert not completeness.complete
     with pytest.raises(IncompleteInMemoryCaptureError):
         buffer.extract_range(["node-a:mic0"], start_ns, start_ns + 40_000_000)
+
+
+def test_one_nodes_loss_does_not_refuse_another_nodes_audio() -> None:
+    sample_rate_hz = 48_000
+    frame_samples = 960
+    start_ns = 1_764_000_000_000_000_000
+    buffer = ChunkedCaptureSessionBuffer(["node-a:mic0", "node-b:mic0"], max_duration_seconds=10.0)
+    frame = np.full(frame_samples, 0.1, dtype=np.float32)
+    for sensor_id, frame_indices in (("node-a:mic0", (0, 1)), ("node-b:mic0", (1, 0))):
+        for index in frame_indices:  # node-b's first frame arrives late and is lost
+            buffer.append(
+                sensor_id=sensor_id, sample_rate_hz=sample_rate_hz, start_time_ns=start_ns + index * 20_000_000,
+                samples=frame, start_sample_index=index * frame_samples,
+            )
+    channels, _, _ = buffer.extract_range(["node-a:mic0"], start_ns, start_ns + 40_000_000)
+    assert np.count_nonzero(channels) == 2 * frame_samples
+    with pytest.raises(IncompleteInMemoryCaptureError):
+        buffer.extract_range(["node-b:mic0"], start_ns, start_ns + 40_000_000)

@@ -119,6 +119,41 @@ async def test_a_frame_timed_by_receipt_is_timed_by_receipt_again(tmp_path: Path
         await storage.close()
 
 
+async def test_replay_frames_end_where_the_recorded_clock_changes_and_skip_lost_packets(tmp_path: Path) -> None:
+    packet_samples, changed_at, lost = 480, 3, range(9, 14)  # none on the 1024-sample replay grid
+    source = await _build_synthetic_bundle(tmp_path)
+
+    def timing(node_id: str) -> list:
+        packets = contiguous_frame_timing(
+            source,
+            node_id,
+            frame_samples=packet_samples,
+            facts_of_frame=lambda index: {
+                "time_quality": (TimeQuality.GPS_LOCKED if index < changed_at else TimeQuality.NTP_DISCIPLINED).value
+            },
+        )
+        return [packet for index, packet in enumerate(packets) if index not in lost]
+
+    frames = {node_id: timing(node_id) for node_id in (NODE_ID, OTHER_NODE_ID)}
+    bundle = load_bundle(rewrite_bundle(source, tmp_path / "timed.zip", frame_timing=frames))
+    node = bundle.node_manifest(NODE_ID)
+    sensor_id, start_ns = node["channel_sensor_ids"][0], int(node["audio_start_time_ns"])
+    fusion, storage = await _fusion_for(tmp_path, bundle)
+    try:
+        capture = await fusion.buffer.start_capture("again", node["channel_sensor_ids"], max_duration_seconds=8.0)
+        await replay_bundle(fusion, bundle, frame_samples=FRAME_SAMPLES)
+        captured = capture.frame_timings_in_range(sensor_id, start_ns, start_ns + 500_000_000)
+        coverage = capture.extract_held_range([sensor_id], start_ns, start_ns + 500_000_000)[3]
+    finally:
+        await fusion.stop()
+        await storage.close()
+    locked = [frame for frame in captured if frame.time_quality == TimeQuality.GPS_LOCKED.value]
+    assert sum(frame.sample_count for frame in locked) == changed_at * packet_samples
+    expected = np.ones(coverage.shape[-1], dtype=bool)
+    expected[lost.start * packet_samples : lost.stop * packet_samples] = False
+    assert np.array_equal(np.atleast_2d(coverage)[0], expected)
+
+
 async def test_the_receipt_of_a_receipt_timed_frame_is_its_recorded_end(tmp_path: Path) -> None:
     bundle = await _bundle_with_timing(tmp_path, lambda _: {"start_time_is_packet_time": False})
     table = bundle.node_frame_timing(NODE_ID)

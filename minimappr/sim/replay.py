@@ -39,7 +39,8 @@ from minimappr.models import (
     NodeType,
     TimeQuality,
 )
-from minimappr.sim.replay_clock import ReplayFrameClock, replay_frame_clock, unreported_clock_class
+from minimappr.sim.replay_clock import NANOSECONDS_PER_SECOND, ReplayFrameClock, replay_frame_clock, unreported_clock_class
+from minimappr.sim.replay_frame_spans import replay_frame_spans
 from minimappr.sim.replay_node_geometry import apply_recorded_node_geometry, recorded_sensor_offsets_m
 from minimappr.sim.replay_recorded_audio_processing import RecordedAudioPreprocessorFactory
 from minimappr.sim.replay_scoring import (  # re-exported: replay API surface
@@ -164,28 +165,6 @@ def _node_spec_from_manifest(node: dict) -> NodeSpec:
     return effective_node_spec(spec, NodeOverrides(mount_height=node.get("mount_height")), None)
 
 
-def _split_channels_into_frames(
-    channels_first: np.ndarray,
-    *,
-    sample_rate_hz: int,
-    start_time_ns: int,
-    frame_samples: int,
-) -> list[tuple[int, np.ndarray]]:
-    """Split channels-first audio into fixed-size frames, zero-padding the tail."""
-    _, total_samples = channels_first.shape
-    frame_duration_ns = int(round((frame_samples / sample_rate_hz) * 1_000_000_000))
-    frames: list[tuple[int, np.ndarray]] = []
-    for frame_index, start_sample in enumerate(range(0, total_samples, frame_samples)):
-        frame = channels_first[:, start_sample : start_sample + frame_samples].astype(
-            np.float32, copy=True
-        )
-        if frame.shape[1] < frame_samples:
-            padding = np.zeros((frame.shape[0], frame_samples - frame.shape[1]), dtype=np.float32)
-            frame = np.concatenate([frame, padding], axis=1)
-        frames.append((start_time_ns + frame_index * frame_duration_ns, frame))
-    return frames
-
-
 async def replay_bundle(
     fusion: FusionNode,
     bundle: CalibrationBundle,
@@ -196,6 +175,7 @@ async def replay_bundle(
 ) -> int:
     """Stream every node's audio through fusion.ingest, interleaved by timestamp.
 
+    Lost packets are not sent, as live (``sim/replay_frame_spans.py``).
     Each frame carries the node's recorded packet time and clock class and is
     judged for clock trust against its recorded (WAV-timeline) receipt time,
     not the replay's wall clock (``sim/replay_clock.py``). A real bundle with
@@ -246,18 +226,15 @@ async def replay_bundle(
         channels, sample_rate_hz = bundle.node_audio(node["node_id"])
         start_time_ns = int(node.get("audio_start_time_ns") or 0)
         frame_timing = bundle.node_frame_timing(node["node_id"])
-        for frame_index, (frame_start_ns, frame) in enumerate(
-            _split_channels_into_frames(
-                channels,
-                sample_rate_hz=sample_rate_hz,
-                start_time_ns=start_time_ns,
-                frame_samples=frame_samples,
-            )
+        for first_sample, sample_count in replay_frame_spans(
+            frame_timing, total_samples=int(channels.shape[1]), frame_samples=frame_samples
         ):
+            frame = np.asarray(channels[:, first_sample : first_sample + sample_count], dtype=np.float32)
+            frame_start_ns = start_time_ns + first_sample * NANOSECONDS_PER_SECOND // sample_rate_hz
             clock = replay_frame_clock(
                 table=frame_timing,
-                sample_offset=frame_index * frame_samples,
-                sample_count=frame_samples,
+                sample_offset=first_sample,
+                sample_count=sample_count,
                 sample_rate_hz=sample_rate_hz,
                 wav_time_ns=frame_start_ns,
                 unreported_time_quality=unreported_class,

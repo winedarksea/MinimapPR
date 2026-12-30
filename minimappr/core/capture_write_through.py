@@ -198,7 +198,7 @@ def choose_render_audio_source(
 ) -> CaptureRenderAudioSource:
     """In-memory mirror when complete, else the closed raw store; raise when neither holds the session."""
     if capture_buffer is not None:
-        completeness = capture_buffer.in_memory_completeness()
+        completeness = capture_buffer.in_memory_completeness(record.channel_sensor_ids)
         if completeness.complete:
             return CaptureRenderAudioSource.CAPTURE_BUFFER
         if raw_store_holds_session(record):

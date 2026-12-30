@@ -45,7 +45,8 @@ def _matched_filter_energy(
 ) -> NDArray[np.float64]:
     """Mean over channels of the squared filter output (overlap-save)."""
     sweep_samples = int(np.ceil(spec.duration_s * sample_rate_hz)) + 1
-    block = config.fft_block_samples
+    # At least half of each block must be output, or a long sweep would leave none.
+    block = max(config.fft_block_samples, next_fast_len(2 * sweep_samples))
     hop = block - sweep_samples
     spectrum = reference_spectrum(spec, sample_rate_hz, block)
     frequencies = np.fft.rfftfreq(block, 1.0 / sample_rate_hz)
@@ -91,18 +92,23 @@ def detect_sweeps(
         return []
     energy = _matched_filter_energy(channels, sample_rate_hz, spec, config)
     block_samples = max(int(config.noise_block_seconds * sample_rate_hz), 1)
-    block_count = max(int(np.ceil(energy.shape[0] / block_samples)), 1)
+    # Past ``whole_sweeps`` the recording ends inside the sweep and the filter output
+    # fades: a floor taken there would turn plain noise into sweeps, so the last
+    # block with whole sweeps reaches to the end.
+    whole_sweeps = max(energy.shape[0] - int(spec.duration_s * sample_rate_hz), 1)
+    block_starts = np.arange(max(whole_sweeps // block_samples, 1)) * block_samples
+    block_ends = np.append(block_starts[1:], whole_sweeps)
     # The median ignores the sweeps themselves; the chi-square ratio turns it into a mean.
     median_to_mean = chi2.median(channels.shape[0]) / channels.shape[0]
     noise = np.asarray(
-        [np.median(energy[i * block_samples : (i + 1) * block_samples]) for i in range(block_count)]
+        [np.median(energy[start:end]) for start, end in zip(block_starts, block_ends, strict=True)]
     ) / median_to_mean
     positive = noise[noise > 0.0]
     if positive.size == 0:
         return []
     # A block of digital silence has no noise floor of its own.
     noise = np.where(noise > 0.0, noise, np.median(positive))
-    ratio = np.sqrt(energy / np.repeat(noise, block_samples)[: energy.shape[0]])
+    ratio = np.sqrt(energy / np.repeat(noise, np.diff(block_starts, append=energy.shape[0])))
     peaks, _ = find_peaks(
         ratio,
         height=config.minimum_peak_to_noise_ratio,

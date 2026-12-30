@@ -490,3 +490,18 @@ def test_artifact_directory_validation_matches_the_exported_zip(good_bundle_path
     from_zip = validate_calibration_bundle(bundle_path, SHORT_BUNDLE_CONFIG)
     from_directory = validate_calibration_artifact_directory(artifact_dir, ground_truth_payload, SHORT_BUNDLE_CONFIG)
     assert _finding_tuples(from_directory) == _finding_tuples(from_zip)
+
+
+@pytest.mark.parametrize("receipt_timed_share", [0.5, 1.0])
+def test_receipt_times_are_no_evidence_about_the_clock(good_bundle_path: Path, tmp_path: Path, receipt_timed_share) -> None:
+    def time_by_receipt(bundle: EditableBundle) -> None:
+        frames = bundle.frames(TETRA_NODE_ID)
+        for index, frame in enumerate(frames[: int(len(frames) * receipt_timed_share)]):
+            frame["start_time_is_packet_time"] = False
+            frame["start_time_ns"] += 15_000_000 * (-1) ** index
+
+    report = _validate_edited(good_bundle_path, tmp_path, time_by_receipt)
+    codes = {finding.code for finding in report.findings if finding.node_id == TETRA_NODE_ID}
+    assert not codes & {Code.TIMESTAMP_STEP_DETECTED, Code.TIMELINE_RESIDUAL_OVER_LIMIT}
+    summary = next(f for f in report.findings if f.code is Code.NODE_CLOCK_SUMMARY and f.node_id == TETRA_NODE_ID)
+    assert summary.details["receipt_timed_frame_count"] > 0

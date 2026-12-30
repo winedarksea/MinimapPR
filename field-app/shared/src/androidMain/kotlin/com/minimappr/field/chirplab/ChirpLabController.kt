@@ -16,6 +16,7 @@ import com.minimappr.field.playback.FrameTimeline
 import com.minimappr.field.recording.FieldRunEventTypes
 import com.minimappr.field.recording.FieldRunRecording
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,7 +74,7 @@ class ChirpLabController(
     private var rig: AndroidDuplexAudioRig? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var statusJob: Job? = null
-    private var gnssRecorder: AndroidGnssEventRecorder? = null
+    @Volatile private var gnssRecorder: AndroidGnssEventRecorder? = null
 
     /** Suspends through the duplex start; throws DuplexAudioStartException on failure. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
@@ -95,13 +96,20 @@ class ChirpLabController(
             onCaptureGap = { captureGaps.incrementAndGet() },
         )
         rig = duplexRig
-        duplexRig.start(scope)
+        try {
+            duplexRig.start(scope)
+        } finally {
+            // stop() found only the half of the rig that was open by then.
+            if (stopRequested) duplexRig.stop()
+        }
+        if (stopRequested) throw CancellationException("stopped while starting")
         runRecording.writeSessionJson(sessionJson(duplexRig))
         conditionMonitor = AndroidDeviceConditionMonitor(
             context, configuration.chirpLab, runRecording, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
         ).also { it.start(scope) }
         gnssRecorder = AndroidGnssEventRecorder(context, configuration.chirpLab.gnssRecordingIntervalMilliseconds, runRecording)
             .also { it.start() }
+        if (stopRequested) gnssRecorder?.stop()
         val leadFrames = timeline.framesForMilliseconds(parameters.leadMilliseconds.toLong())
         val emissions = emissionSource(duplexRig)
         emissions.firstEmissionAtOrAfter(duplexRig.playback.framesWritten + leadFrames)
@@ -193,6 +201,8 @@ class ChirpLabController(
                 captureGaps = captureGaps.value,
                 writerOverflows = runRecording.writerOverflowCount,
                 playbackUnderruns = duplexRig.playback.underrunCount,
+                // Still running: the recording goes on, only this phone's sweeps have ended.
+                failure = it.failure ?: duplexRig.playback.writeFailure,
             )
         }
     }
@@ -224,6 +234,11 @@ class ChirpLabController(
         startedNanoTime = duplexRig.startedNanoTime,
         startedWallClockMilliseconds = duplexRig.startedWallClockMilliseconds,
     )
+
+    /** Location granted during the run: record its fixes from here on. */
+    fun adoptGrantedPermissions() {
+        gnssRecorder?.start()
+    }
 
     fun mark(label: String) {
         recording?.append(FieldRunEventTypes.MARKER) { put("label", label) }

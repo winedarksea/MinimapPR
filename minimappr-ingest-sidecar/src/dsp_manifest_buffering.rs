@@ -113,6 +113,8 @@ impl DspWorker {
             .max(self.config.window_seconds);
         let buffer_channel_count = route.buffer_sensor_ids.len();
         let segment_count = decoded_segments.len();
+        let samples_after_segments =
+            crate::unusable_packet_time::samples_after_each_segment(&decoded_segments);
         let mut manifest_for_final_segment = Some(manifest);
         let mut owned_segments = Vec::with_capacity(segment_count);
         for (segment_index, mut decoded) in decoded_segments.into_iter().enumerate() {
@@ -197,6 +199,11 @@ impl DspWorker {
                 } else {
                     first_handle.tor_ns.unwrap_or(now_ns as u64) as i128
                 };
+                // The receipt is the end of the upload, not of each of its segments.
+                let anchor_ns = anchor_ns.saturating_sub(
+                    i128::from(samples_after_segments[segment_index]) * 1_000_000_000
+                        / i128::from(sr),
+                );
                 let start_ns = anchor_ns.saturating_sub(render_duration_ns).max(1);
                 (start_ns, anchor_ns)
             } else {

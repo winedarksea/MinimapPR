@@ -224,3 +224,25 @@ async def test_a_started_session_knows_its_server_time(tmp_path) -> None:
     losses = record.capture_audio_buffer.audio_losses([f"{BAD}:ch0"])
     assert (losses.samples_not_placed, losses.timeline_resets) == (FRAME_SAMPLES, 0)
     await manager.stop(record.session_id)
+
+
+async def test_a_changed_sample_rate_costs_the_capture_its_audio_and_the_live_buffer_nothing(caplog) -> None:
+    sensor_ids = ["node:ch0", "node:ch1"]
+    buffer = MultiSensorBuffer(max_duration_seconds=10.0)
+    start_ns = time.time_ns()
+    capture = await buffer.start_capture("session", sensor_ids, max_duration_seconds=10.0, session_started_ns=start_ns)
+    for index, rate_hz in enumerate((16_000, 16_000, 8_000, 8_000)):
+        for sensor_id in sensor_ids:
+            await buffer.append(
+                sensor_id=sensor_id,
+                sample_rate_hz=rate_hz,
+                start_time_ns=start_ns + index * 100_000_000,
+                samples=np.ones(rate_hz // 10, dtype=np.float32),
+            )
+    end_ns = start_ns + 400_000_000
+    for sensor_id in sensor_ids:
+        assert await buffer.sensor_end_time_ns(sensor_id) == end_ns
+        assert capture.audio_losses([sensor_id]).samples_not_placed == 3_200  # 0.2 s at the capture's rate
+    channels, rate_hz, _, _ = capture.extract_held_range(sensor_ids, start_ns, end_ns)
+    assert rate_hz == 16_000 and channels.shape == (2, 6_400) and channels.sum() == 2 * 3_200
+    assert len([record for record in caplog.records if "is counted as lost" in record.getMessage()]) == 2

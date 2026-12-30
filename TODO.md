@@ -156,8 +156,10 @@ Contract: `docs/localization_solve_contract.md`.
 - [ ] **Event span for free-running clocks** — the margin is sized for NTP-class pairs; revisit.
 - [ ] **Bundle format gaps** (`docs/field_capture_protocol.md` §12) — species lists are not stored by the API; raw recordings lack boot, holdover and loss counts; the validator reports a reboot as a clock step; a full-app replay cannot send `cluster_id`.
 - [ ] **Uncertainty coverage gate for replays** — `coverage_samples_from_replay` exists, but no gate calls it.
-- [ ] **Short sounds misplaced on direct Python ingest** (the path mini250 runs) — 50 ms sweeps from two of three phones land 4–900 m off on a simulated five-node site, before and after the 2026-12 capture work. The sidecar places the same audio within 0.5 m. Recordings are not affected. Suspect the solve window around a short event.
+- [ ] **Short sounds misplaced on direct Python ingest** (the path mini250 runs) — 50 ms sweeps from two of three phones land 4–900 m off on a simulated five-node site, before and after the 2026-12 capture work. The sidecar places the same audio within 0.5 m. Recordings are not affected. Likely cause: the solve window ends with the first loud frame, so with short frames it holds no arrival at nodes further away. In a similar scene (`test_merged_bundle_replays_and_scores`, trigger above the noise) 32 ms frames place no sweep within 0.5 m and use 3 channels; 128 ms frames place three with all 11. The window has to wait for the sound's travel time between nodes, as `wide_array_solve_window.py` does within one array.
 - [ ] **Phone alignment, faint sweeps** — at −10 dB SNR arrivals are about 0.3 ms late against 0.03 ms stated. Try the phone's own recording of its sweep as the template.
+- [ ] **Phone alignment, review leftovers** — a faint sweep within one sweep length of a louder one is dropped as its side lobe; a mistimed first own sweep is not flagged; two different losses with overlapping windows are treated as one (`capture_breaks.py`); the solver's `converged` flag is not used.
+- [ ] **Bundle scoring takes the best of several detections** for an event (`replay_scoring.py`), which flatters the position error.
 - [ ] **Phone alignment, phones placed by GNSS** — 2 of 48 good simulated sessions are refused.
 - [ ] **Test helper `shift_signal`** (`tests/helpers.py`) uses linear interpolation, so "clean" scenes score only about 0.74.
 - [ ] **Rounding decides the shape of some bearing regions** — with rank-deficient pairs, the "bearing condition < 1e8" check flips between a cone and a capped axis, so two builds of the same code can publish very different regions.
@@ -210,6 +212,8 @@ Acceptance numbers: `docs/recording_objects_acceptance_report.md`.
 - [ ] **End-to-end MVDR null is about 20 dB** against 30 dB in its unit gate. Needs a target-silent covariance.
 - [ ] **Export size** — 30 minutes gives 9.65 GB of exports from 0.71 GB raw. Crop stems to activity, or compress.
 - [ ] **Raw-root ownership** — make the claim race-safe, and sweep leftovers from sessions recorded with write-through off.
+- [ ] **Full-app replay of receipt-timed audio** — it is timed by the replay's own receipt, so a node that had no usable clock detects at the wrong scene time. The in-process replay is right. Needs the recorded receipt in the upload path.
+- [ ] **Python direct ingest, node without a usable clock** — each frame of an upload is timed as if it ended at the receipt, so the node's audio is stamped late by up to one upload. The sidecar spaces them correctly. No effect on cross-node timing, which leaves such a node out.
 - [ ] **Calibration captures over 5 minutes** — they are held in memory and excluded from write-through. The limit is `calibration_max_duration_s` (120 s; 300 s is fine).
 - [ ] **Calibration capture, rare losses** — if a later boot's packets are placed first, a late upload from the earlier boot is dropped (counted). A receipt-timed upload that lags more than the capture limit resets the timeline.
 - [ ] **Python ingest tells duplicates apart by `boot_count`**, which restarts after a power cut. Use `boot_id`.

@@ -6,6 +6,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use minimappr_core::audio_payload::DecodedAudioPayload;
 use tracing::{info, warn};
 
 use crate::envelope::CaptureEnvelope;
@@ -56,4 +57,22 @@ pub(crate) fn time_first_frame_by_receipt(envelope: &mut CaptureEnvelope, receiv
     let duration_ns = sample_count.saturating_mul(NANOSECONDS_PER_SECOND) / sample_rate_hz;
     envelope.toa_ns = u64::try_from(received_ns.saturating_sub(duration_ns)).ok();
     envelope.tor_ns = None;
+}
+
+/// Per segment of one upload, the samples the node took after its end, lost
+/// ones included. Without sample indices only the received ones are known.
+pub(crate) fn samples_after_each_segment(segments: &[DecodedAudioPayload]) -> Vec<i64> {
+    let mut samples_after = vec![0_i64; segments.len()];
+    for index in (0..segments.len().saturating_sub(1)).rev() {
+        let next = &segments[index + 1];
+        let next_length = next.channels.iter().map(Vec::len).min().unwrap_or(0) as i64;
+        let lost = segments[index]
+            .end_sample_index
+            .zip(next.start_sample_index)
+            .map_or(0, |(end, next_start)| next_start.saturating_sub(end).max(0));
+        samples_after[index] = samples_after[index + 1]
+            .saturating_add(next_length)
+            .saturating_add(lost);
+    }
+    samples_after
 }

@@ -13,7 +13,10 @@ data class GnssFixRecord(
     val utcMilliseconds: Long,
     /** The fix's time on the elapsed-realtime clock. */
     val elapsedRealtimeNanoseconds: Long,
-    /** The same clock when the line was written: with `t_ns` it ties the fix to the capture timeline. */
+    /**
+     * The same clock when the line was written. With `t_ns` it ties the fix to the capture timeline: `t_ns`
+     * stands still while the phone sleeps and this clock does not, so the pair must come from the same line.
+     */
     val elapsedRealtimeNowNanoseconds: Long,
     val provider: String,
     val satellites: GnssSatelliteCounts?,

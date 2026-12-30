@@ -3,6 +3,7 @@ full-cleanup coverage and the legacy backup-table drop."""
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -199,3 +200,23 @@ async def test_delete_node_unlinks_the_live_view_picture_an_earlier_release_left
         await storage.close()
     assert not own_picture.exists()
     assert other_picture.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_live_view_file_of_an_earlier_release_expires(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    storage = await _storage_with_camera(settings)
+    settings.effector_snapshot_dir.mkdir(parents=True)
+    now_ns = time.time_ns()
+    ages_s = {"cam-1-live.jpg": 2 * SNAPSHOT_RETENTION_SECONDS, "cam-2-live.jpg": 1, "other.jpg": 2 * SNAPSHOT_RETENTION_SECONDS}
+    for name, age_s in ages_s.items():
+        path = settings.effector_snapshot_dir / name
+        path.write_bytes(b"x")
+        modified_ns = now_ns - age_s * NANOSECONDS_PER_SECOND
+        os.utime(path, ns=(modified_ns, modified_ns))
+
+    summary = await CleanupService(settings=settings, storage=storage).run_housekeeping_cycle(now_ns=now_ns)
+
+    assert summary["effector_snapshots"]["files_removed"] == 1
+    assert {path.name for path in settings.effector_snapshot_dir.iterdir()} == {"cam-2-live.jpg", "other.jpg"}
+    await storage.close()

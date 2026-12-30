@@ -297,7 +297,7 @@ class SweepIdentifier:
                 if partner is not None:
                     own = own - float(self._candidates[partner][choices[partner]])
                 arrival = own + self._flight(phone.station, station)[0]
-                expected = own[station.covers(own) & ~self._is_beside_used_sweep(best, station, arrival)]
+                expected = own[station.covers(arrival) & ~self._is_beside_used_sweep(best, station, arrival)]
                 shifts = np.sort((self._unexplained_times(best, station)[:, None] - expected[None, :]).ravel())
                 if shifts.size == 0:
                     continue

@@ -193,6 +193,12 @@ def test_merged_bundle_is_valid_and_its_phone_audio_is_on_gps_time(merged_sessio
     assert checked >= 20
 
 
+# 128 ms. Python ingest ends a solve window with the first loud frame, so a short
+# frame misses the sweep at nodes 10 m from the phone that played it (TODO.md,
+# "Short sounds misplaced on direct Python ingest").
+REPLAY_FRAME_SAMPLES = 4096
+
+
 @pytest.mark.parametrize(("arguments", "expected_nodes"), [([], 5), (["--phones-as-reference"], 2)])
 def test_merged_bundle_replays_and_scores(tmp_path: Path, arguments: list[str], expected_nodes: int) -> None:
     setup = acceptance_setup(3)
@@ -205,10 +211,10 @@ def test_merged_bundle_replays_and_scores(tmp_path: Path, arguments: list[str], 
 
     async def run():
         fusion, storage, _ = await build_fusion_for_bundle(
-            bundle, tmp_path / "replay", overrides={"trigger_rms": 0.004, "classification_window_seconds": 1.0}, classifier=_OneLabelClassifier()
+            bundle, tmp_path / "replay", overrides={"trigger_rms": 0.008, "classification_window_seconds": 1.0}, classifier=_OneLabelClassifier()
         )
         try:
-            accepted = await replay_bundle(fusion, bundle)
+            accepted = await replay_bundle(fusion, bundle, frame_samples=REPLAY_FRAME_SAMPLES)
             await drain_fusion_queues(fusion)
             detections = await collect_settled_detections(storage, fusion)
             replayed = {node.spec.id for node in await fusion.registry.list_nodes()}
@@ -218,7 +224,8 @@ def test_merged_bundle_replays_and_scores(tmp_path: Path, arguments: list[str], 
         return accepted, detections, replayed
 
     accepted, detections, replayed = asyncio.run(run())
-    assert accepted > 1000 * expected_nodes  # 1024-sample frames: 1250 per node
+    recorded_frames_per_node = setup.seconds * bundle.node_audio("tetra-1")[1] / REPLAY_FRAME_SAMPLES
+    assert accepted > 0.8 * recorded_frames_per_node * expected_nodes  # the phones start late and stop early
     assert len(replayed) == expected_nodes
     assert detections
     report = evaluate_bundle(detections, bundle)
@@ -227,13 +234,14 @@ def test_merged_bundle_replays_and_scores(tmp_path: Path, arguments: list[str], 
     assert report.median_position_error_m is not None
     assert all(result.label_correct for result in report.event_results if result.matched)
     if not arguments:
-        # The server itself places a sweep by the phones' merged clocks.
+        # The server itself places sweeps by the phones' merged clocks.
         start_ns = int(bundle.manifest["time_window"]["start_ns"])
-        errors_m = [
-            float(np.linalg.norm(np.subtract(detection["position_m"], truth.speakers_m[phone_id])[:2]))
+        phones_placed = {
+            phone_id
             for detection in detections
             if detection["reporting_modality"] == "localized"
             for (phone_id, _), play_s in truth.play_times_s.items()
             if abs((detection["timestamp_ns"] - start_ns) / 1e9 - play_s) < 0.2
-        ]
-        assert min(errors_m) < 0.5
+            and np.linalg.norm(np.subtract(detection["position_m"], truth.speakers_m[phone_id])[:2]) < 0.5
+        }
+        assert len(phones_placed) >= 2

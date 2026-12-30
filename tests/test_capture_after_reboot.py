@@ -237,6 +237,7 @@ def test_a_recording_prefers_the_raw_store_but_does_not_need_it(raw_store_usable
     assert (completeness.extractable, completeness.complete) == (True, False)
     record = SimpleNamespace(
         session_id="session",
+        channel_sensor_ids=[SENSOR_ID],
         raw_store_path=tmp_path if raw_store_usable else None,
         raw_store_status=SimpleNamespace(state=RawStoreWriterState.CLOSED) if raw_store_usable else None,
         render_errors={},

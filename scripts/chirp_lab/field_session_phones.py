@@ -121,6 +121,8 @@ def check_running(config: LabConfig, device: Device, run_id: str) -> None:
     status = chirp_lab_status(config, device)
     if not status or status.get("run_id") != run_id or not status.get("running"):
         raise PhoneError(f"stopped recording during the session (status {status})")
+    if status.get("failure"):
+        raise PhoneError(f"still recording, but {status['failure']}")
 
 
 def stop_phone(config: LabConfig, device: Device) -> None:

@@ -59,3 +59,20 @@ def test_a_loud_quiet_site_session_aligns(tmp_path: Path) -> None:
     errors = clock_errors_at_heard_sweeps(alignment.solution, "phone-0", truth)
     assert set(errors) == {"first", "middle", "last"}
     assert all(abs(item["error_us"]) < 1.96 * item["std_us"] for item in errors.values())
+
+
+@pytest.mark.parametrize("sweep_seconds", [0.2, 1.0])
+def test_the_end_of_a_noise_only_recording_holds_no_sweep(sweep_seconds: float) -> None:
+    spec = AppSweepSpec("updown_hfm", 400.0, 3200.0, sweep_seconds)
+    for seed in range(4):
+        noise = np.random.default_rng(seed).normal(0.0, 1e-3, int(8.05 * RATE)).astype(np.float32)
+        assert detect_sweeps(noise[None, :], RATE, spec, SweepDetectionConfig()) == []
+
+
+def test_a_sweep_longer_than_the_fft_block_is_detected() -> None:
+    spec = AppSweepSpec("updown_hfm", 400.0, 3200.0, 3.0)
+    times = np.arange(12 * RATE) / RATE
+    audio = np.random.default_rng(1).normal(0.0, 1e-2, times.shape[0]) + 0.1 * sweep_value(times - 4.0, 3.0)
+    config = SweepDetectionConfig(fft_block_samples=1 << 16)  # 2 s
+    (found,) = detect_sweeps(audio[None, :].astype(np.float32), RATE, spec, config)
+    assert found.first_sample / RATE == pytest.approx(4.0, abs=1e-3)

@@ -88,6 +88,8 @@ if command.startswith("dumpsys activity service"):
     if not phone.get("extras"):
         done("(nothing)\n")
     status = {"run_id": phone["extras"]["run_id"], "running": phone["running"], "failure": "boom" if faults.get("start_fails") else None}
+    if "playback_dies_after_s" in faults and time.time() - phone.get("started_at", time.time()) > faults["playback_dies_after_s"]:
+        status["failure"] = "playback died"
     done(f"    CHIRP_LAB_STATUS {json.dumps(status)}\n")
 done()
 '''

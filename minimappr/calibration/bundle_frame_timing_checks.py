@@ -44,6 +44,7 @@ class _RawFrame:
     start_time_ns: int
     time_quality: str | None
     sequence: int | None
+    is_timed_by_receipt: bool
 
 
 def _parse_frames(payload: Mapping[str, Any]) -> list[_RawFrame]:
@@ -55,6 +56,7 @@ def _parse_frames(payload: Mapping[str, Any]) -> list[_RawFrame]:
             start_time_ns=int(entry["start_time_ns"]),
             time_quality=entry.get("time_quality"),
             sequence=None if entry.get("sequence") is None else int(entry["sequence"]),
+            is_timed_by_receipt=entry.get("start_time_is_packet_time") is False,
         )
         for index, entry in enumerate(payload["frames"])
     ]
@@ -134,8 +136,24 @@ def _time_quality_findings(node_id: str, frames: list[_RawFrame]) -> tuple[list[
 
 
 def _clock_findings(
-    node_id: str, frames: list[_RawFrame], sample_rate_hz: int, quality_counts: Counter, config: BundleValidationConfig
+    node_id: str, all_frames: list[_RawFrame], sample_rate_hz: int, quality_counts: Counter, config: BundleValidationConfig
 ) -> list[Finding]:
+    # Receipt times jitter with the network and say nothing about the node's clock.
+    frames = [frame for frame in all_frames if not frame.is_timed_by_receipt]
+    receipt_timed_count = len(all_frames) - len(frames)
+    if not frames:
+        return [
+            Finding(
+                Code.NODE_CLOCK_SUMMARY,
+                f"all {receipt_timed_count} frames were timed by the server's receipt: the node's clock was unusable",
+                node_id=node_id,
+                details={
+                    "frame_count": 0,
+                    "receipt_timed_frame_count": receipt_timed_count,
+                    "time_quality_counts": dict(quality_counts),
+                },
+            )
+        ]
     offsets = np.asarray([frame.sample_offset for frame in frames], dtype=np.float64)
     packet_seconds = np.asarray([frame.start_time_ns - frames[0].start_time_ns for frame in frames], dtype=np.float64)
     packet_seconds /= NANOSECONDS_PER_SECOND
@@ -181,10 +199,12 @@ def _clock_findings(
             Code.NODE_CLOCK_SUMMARY,
             f"{len(frames)} frames, time_quality {dict(quality_counts)}, {len(step_frame_indices)} step(s), "
             f"max |residual| {max_abs_residual_seconds * 1e3:.2f} ms, drift "
-            + ("n/a" if drift_ppm is None else f"{drift_ppm:+.1f} ppm"),
+            + ("n/a" if drift_ppm is None else f"{drift_ppm:+.1f} ppm")
+            + (f"; {receipt_timed_count} more frames were timed by receipt" if receipt_timed_count else ""),
             node_id=node_id,
             details={
                 "frame_count": len(frames),
+                "receipt_timed_frame_count": receipt_timed_count,
                 "time_quality_counts": dict(quality_counts),
                 "timestamp_step_count": len(step_frame_indices),
                 "max_abs_timeline_residual_seconds": max_abs_residual_seconds,

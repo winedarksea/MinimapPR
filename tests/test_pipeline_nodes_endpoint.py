@@ -217,6 +217,13 @@ class TestPatchNodeAudio:
             )
             assert resp.status_code == 422
 
+    def test_empty_gains_are_rejected_before_they_can_stop_the_nodes_audio(self, monkeypatch, tmp_path):
+        _configure_env(monkeypatch, tmp_path)
+        with TestClient(app) as client:
+            resp = client.patch("/api/v1/pipeline/nodes/bad-node/audio", json={"mic_gains_db": []})
+            assert resp.status_code == 422
+            assert "bad-node" not in app.state.settings.node_audio_overrides
+
     def test_negative_hp_rejected(self, monkeypatch, tmp_path):
         _configure_env(monkeypatch, tmp_path)
         with TestClient(app) as client:

@@ -172,7 +172,9 @@ hand the facts to the live code; a missing or `null` one changes nothing.
   polarity is never applied again.
 - **Clocks.** Boot session, boot id and holdover go back where ingest reads them. An
   upload never spans a reboot. A frame with `start_time_is_packet_time` false is
-  timed by receipt again.
+  timed by receipt again: in-process at its recorded receipt, in the full app at
+  the replay's own, so there its detections do not line up with the ground truth.
+- **Lost packets.** Neither replay sends audio for a gap in the timing table.
 - **No clock class.** A simulator bundle replays as `gps_locked`. For any other the
   operator states it, as `unreported_time_quality` in the call or under
   `runtime` in `expectations.json`; without it the replay is refused.

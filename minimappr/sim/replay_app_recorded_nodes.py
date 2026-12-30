@@ -108,16 +108,16 @@ def write_recorded_audio_config(
 ) -> bool:
     """Persisted-config file that keeps already filtered audio as captured.
 
-    ``base_config_path`` is the file the app would read; its entries are kept
-    and win. False (nothing written) when no node's filters are recorded.
+    ``base_config_path`` is the file the app would read. Its entry for a recorded
+    node gives way: the audio already went through that node's filters. False (nothing written) when no node's filters are recorded.
     """
     recorded = node_audio_overrides_for_recorded_audio(nodes)
     if not recorded:
         return False
     persisted = load_overrides(base_config_path)
     persisted[NODE_AUDIO_OVERRIDES_SETTING_KEY] = {
-        **recorded,
         **(persisted.get(NODE_AUDIO_OVERRIDES_SETTING_KEY) or {}),
+        **recorded,
     }
     save_overrides(output_path, persisted)
     return True

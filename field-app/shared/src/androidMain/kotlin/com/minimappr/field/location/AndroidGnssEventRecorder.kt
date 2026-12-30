@@ -12,9 +12,12 @@ import android.util.Log
 import com.minimappr.field.recording.FieldRunEventLog
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private const val LOG_TAG = "FieldGnssRecorder"
 private const val THREAD_NAME = "field-gnss-record"
+/** Queued fixes take microseconds; the bound only keeps a stuck thread from holding up Stop. */
+private const val DRAIN_TIMEOUT_MILLISECONDS = 500L
 
 /**
  * Logs the satellite receiver's own fixes into a run recording. Separate from the session's location source
@@ -73,8 +76,12 @@ class AndroidGnssEventRecorder(
         executor = null
         locationManager?.removeUpdates(listener)
         locationManager?.unregisterGnssStatusCallback(statusCallback)
+        // Behind the fixes still queued, so that none of them is lost or logged after the count.
+        callbacks.execute {
+            eventLog.appendGnssState(GnssRecordingState.STOPPED, null, LocationManager.GPS_PROVIDER, fixCount, satellites)
+        }
         callbacks.shutdown()
-        eventLog.appendGnssState(GnssRecordingState.STOPPED, null, LocationManager.GPS_PROVIDER, fixCount, satellites)
+        if (!callbacks.awaitTermination(DRAIN_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS)) Log.w(LOG_TAG, "fixes still queued at stop")
     }
 
     private fun unavailable(reason: String) {

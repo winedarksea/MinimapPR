@@ -572,6 +572,22 @@ fn a_segment_off_packet_time_is_an_unknown_cross_node_untrusted_clock() {
 }
 
 #[test]
+fn receipt_timed_audio_stays_untrusted_until_the_buffer_is_moved() {
+    let mut tracker = NodeClockQualityTracker::new(&config());
+    observe_segment(&mut tracker, &Upload::gps(0, 2), on_time, None, false);
+    // On packet time, but with no buffer timeline to move the audio by.
+    observe(&mut tracker, &Upload::gps(2, 2), on_time, None);
+    assert!(tracker.assessment(NODE).cross_node_clock_untrusted);
+    observe(
+        &mut tracker,
+        &Upload::gps(4, 2),
+        on_time,
+        Some(timeline_anchored_at(4, 0)),
+    );
+    assert!(!tracker.assessment(NODE).cross_node_clock_untrusted);
+}
+
+#[test]
 fn only_a_free_running_clock_skewed_past_trust_is_cross_node_untrusted() {
     let untrusted_after = |time_quality: NodeTimeQuality, skew_exceeds_trust: bool| {
         let mut tracker = NodeClockQualityTracker::new(&config());

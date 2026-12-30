@@ -310,3 +310,11 @@ def test_an_interrupt_while_collecting_still_files_the_session(config, server, a
     assert all(phone["pulled"] for phone in manifest["phones"])
     assert recover_field_session(config, folder) == 0
     assert json.loads((folder / "alignment_session.json").read_text())["bundle"] == "calibration_bundle.zip"
+
+
+def test_a_phone_that_stops_playing_is_reported_and_its_recording_kept(config, server, adb_state, tmp_path) -> None:
+    inject(adb_state, {"bravo": {"playback_dies_after_s": 1.0}})
+    status, folder, manifest = run(config, server, tmp_path)
+    assert status == 1
+    assert [problem["what"] for problem in manifest["problems"]] == ["still recording, but playback died"]
+    assert manifest["phones"][1]["pulled"] and (folder / "bravo" / "capture.wav").exists()

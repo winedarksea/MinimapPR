@@ -312,7 +312,9 @@ impl NodeClockState {
     }
 
     fn assessment(&self, node_id: &str, policy: &NodeClockPolicy) -> NodeClockAssessment {
-        if !self.latest_segment_on_packet_time {
+        // A packet-time segment without sample indices cannot move the buffer off
+        // receipt time, so its own good timing does not yet describe the audio.
+        if !self.latest_segment_on_packet_time || self.timeline_placed_by_receipt {
             // Server/receipt-placed audio is no better timed than a free-running
             // clock: the unknown default (5 ms) alone would rank it 10x tighter.
             return NodeClockAssessment {

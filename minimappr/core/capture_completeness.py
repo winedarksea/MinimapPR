@@ -27,6 +27,7 @@ class CaptureAudioLosses:
     samples_before_start: int = 0
     # Their time cannot belong to the capture: a clock without GPS or NTP yet,
     # or after a reboot also a time past the bound or before the earlier boot stopped.
+    # Also audio at another sample rate than the sensor started the capture with.
     samples_not_placed: int = 0
 
     @property
@@ -42,7 +43,7 @@ class CaptureAudioLosses:
         return (
             f"{self.samples_beyond_bound} samples past the bound, {self.samples_before_start} samples "
             f"before its start, {self.timeline_resets} timeline resets, "
-            f"{self.samples_not_placed} samples whose time cannot belong to the capture"
+            f"{self.samples_not_placed} samples whose time or sample rate cannot belong to the capture"
         )
 
 
