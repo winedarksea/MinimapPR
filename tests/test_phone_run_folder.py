@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from minimappr.calibration.phone_alignment.alignment_config import PhoneRecordingConfig
+from minimappr.calibration.phone_alignment.approximate_phone_clock import ApproximatePhoneClock
 from minimappr.calibration.phone_alignment.capture_breaks import (
     CaptureBreak,
     CaptureTimestamp,
@@ -80,6 +81,27 @@ def test_a_persistent_timestamp_step_is_a_break_and_an_outlier_is_not() -> None:
     assert (found.first_sample, found.last_sample) == (9 * RATE, 10 * RATE)
     assert found.missing_seconds == pytest.approx(0.527, abs=1e-6)
     assert breaks_from_timestamps(_stamps(outlier=9), RATE, CONFIG) == []
+
+
+@pytest.mark.parametrize("outlier", [7, 19])
+def test_one_stray_timestamp_does_not_move_the_phone_clock(outlier: int) -> None:
+    clock = ApproximatePhoneClock(_stamps(outlier=outlier), [], RATE, 20 * RATE)
+    for second in (0.5, 10.0, 19.5):
+        assert clock.nano_time_at_sample(second * RATE) == pytest.approx(second * 1e9, abs=1e3)
+
+
+def test_the_phone_clock_follows_the_measured_rate() -> None:
+    stamps = [CaptureTimestamp(k * RATE, round(k * 1_000_050_000)) for k in range(20)]
+    clock = ApproximatePhoneClock(stamps, [], RATE, 20 * RATE)
+    assert clock.nano_time_at_sample(19 * RATE) == pytest.approx(19 * 1_000_050_000, abs=1e3)
+
+
+def test_a_recording_cut_short_is_measured_and_an_empty_one_refused(tmp_path: Path) -> None:
+    folder = _write_run(tmp_path / "run", [STAMP, {**STAMP, "frame_position": 1000 + 5 * RATE}])
+    assert load_phone_run_folder(folder).missing_end_seconds == pytest.approx(5.0)
+    (folder / "capture.wav").write_bytes(_wav(np.zeros(0), declared_bytes=0))
+    with pytest.raises(PhoneRunFolderError, match="holds no audio"):
+        load_phone_run_folder(folder)
 
 
 def test_app_gap_reports_add_only_what_timestamps_miss() -> None:

@@ -105,8 +105,10 @@ def prepare_phone(
     timer = DirectPathTimer(run.sweep, rate, config.timing)
     own = _time_own_sweeps(run, coarse, merged, timer)
     if len(own) < config.solve.minimum_shared_sweeps:
+        cut_short = run.missing_end_seconds >= config.recording.reported_missing_end_seconds
         raise PhoneNotUsableError(
             f"only {len(own)} of {len(run.played_sweeps)} played sweeps are audible in the phone's own recording"
+            + (f", which lacks its last {run.missing_end_seconds:.0f} s" if cut_short else "")
         )
     ordered = sorted(own)
     frames = {sweep.emission_index: sweep.output_frame_index for sweep in run.played_sweeps}

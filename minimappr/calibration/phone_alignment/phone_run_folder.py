@@ -49,6 +49,12 @@ class PhoneRunFolder:
     unparsed_event_line_count: int
     events: tuple[Mapping[str, Any], ...]
 
+    @property
+    def missing_end_seconds(self) -> float:
+        """Audio the phone captured, by its timestamps, that capture.wav does not hold."""
+        last_captured = max(stamp.frame_position for stamp in self.capture_timestamps)
+        return max(0.0, (last_captured - self.samples.shape[0]) / self.sample_rate_hz)
+
 
 def read_app_wav(path: Path) -> tuple[NDArray[np.float32], int]:
     """Mono PCM16. A killed app leaves a short header, so the file length is trusted."""
@@ -155,6 +161,8 @@ def load_phone_run_folder(directory: Path) -> PhoneRunFolder:
             raise PhoneRunFolderError(f"{directory}: {name} is missing")
     session = _read_session(directory)
     samples, sample_rate_hz = read_app_wav(directory / "capture.wav")
+    if samples.shape[0] == 0:
+        raise PhoneRunFolderError(f"{directory}: capture.wav holds no audio")
     events, unparsed = _read_events(directory / "events.jsonl")
 
     try:

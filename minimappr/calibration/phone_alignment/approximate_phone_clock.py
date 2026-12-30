@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from minimappr.calibration.phone_alignment.capture_breaks import CaptureBreak, CaptureTimestamp, segment_sample_ranges
 
@@ -27,6 +28,16 @@ class _SegmentLine:
 
     def sample_at(self, nano_time: float) -> float:
         return self.reference_sample + (nano_time - self.nano_at_reference) / self.nano_per_sample
+
+
+def _median_slope(x: NDArray[np.float64], y: NDArray[np.float64], nominal: float) -> float:
+    """Medians, because ``breaks_from_timestamps`` leaves a stray timestamp in the
+    stretch: least squares would turn it into milliseconds of clock error."""
+    half = x.shape[0] // 2
+    run = x[half:] - x[: x.shape[0] - half]
+    rise = y[half:] - y[: x.shape[0] - half]
+    moved = run > 0
+    return float(np.median(rise[moved] / run[moved])) if np.any(moved) else nominal
 
 
 class ApproximatePhoneClock:
@@ -54,8 +65,9 @@ class ApproximatePhoneClock:
             x, y = frames[inside], nanos[inside]
             slope = nominal
             if np.ptp(x) >= _MINIMUM_RATE_FIT_SPAN_SECONDS * sample_rate_hz:
-                slope = float(np.polyfit(x - x.mean(), y, 1)[0])
-            self._lines.append(_SegmentLine(first, end, float(x.mean()), float(y.mean()), slope))
+                slope = _median_slope(x, y, nominal)
+            centre = float(x.mean())
+            self._lines.append(_SegmentLine(first, end, centre, float(np.median(y - (x - centre) * slope)), slope))
 
     def nano_time_at_sample(self, sample: float) -> float:
         line = min(self._lines, key=lambda item: max(item.first_sample - sample, sample - item.end_sample, 0.0))

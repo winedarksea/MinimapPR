@@ -134,6 +134,8 @@ def _load_phones(
             warnings.append(f"{entry.node_id}: the recording holds no wall-clock time; its sweeps were searched for at any time{unused}")
         if placement.source == "unknown":
             warnings.append(f"{entry.node_id}: neither a taped position nor a GNSS fix")
+        if run.missing_end_seconds >= config.recording.reported_missing_end_seconds:
+            warnings.append(f"{entry.node_id}: capture.wav lacks its last {run.missing_end_seconds:.0f} s (cut short)")
         if run.unusable_gnss_event_count:
             warnings.append(f"{entry.node_id}: {run.unusable_gnss_event_count} GNSS event(s) without position or accuracy")
         if phone.breaks:

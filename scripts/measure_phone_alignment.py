@@ -73,7 +73,10 @@ def summary(results: list[dict]) -> dict:
         "failed_sessions": {item["seed"]: item["failure"] for item in results if item["failure"]},
         "unaligned_phones": sum(len(item.get("unaligned", {})) for item in results),
     }
-    phones = [phone for item in results for phone in item["phones"]]
+    solved = [phone for item in results for phone in item["phones"]]
+    # An undetermined clock states a huge error, which would count as covered.
+    phones = [phone for phone in solved if phone["clock_is_determined"]]
+    report["undetermined_clocks"] = len(solved) - len(phones)
     if not phones:
         return report
     for name in ("first", "middle", "last"):

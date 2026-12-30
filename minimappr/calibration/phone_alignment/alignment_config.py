@@ -23,6 +23,8 @@ class PhoneRecordingConfig:
     own_interval_step_tolerance_seconds: float = 100e-6
     # Runs of exact digital zero this long are audio the WAV writer never got.
     missing_audio_zero_run_seconds: float = 0.010
+    # Timestamps run a little ahead of the file; more than this and it was cut short.
+    reported_missing_end_seconds: float = 2.0
 
 
 @dataclass(frozen=True, slots=True)

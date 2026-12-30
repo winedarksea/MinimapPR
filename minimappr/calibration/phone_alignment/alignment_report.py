@@ -97,9 +97,14 @@ def report_lines(report: dict[str, Any]) -> list[str]:
         checked = "" if heading["yaw_is_cross_checked"] else " (one phone only, not cross-checked)"
         untaped = f"; rests on solved, not taped, positions of {', '.join(heading['untaped_phone_ids'])}" if heading["untaped_phone_ids"] else ""
         geometry = "" if heading["microphone_geometry_fits"] else "; arrivals do NOT fit the recorded microphone order"
+        recorded = (
+            "no yaw was recorded"
+            if heading["yaw_error_deg"] is None
+            else f"recorded yaw is off by {_signed(heading['yaw_error_deg'], 'deg')}"
+        )
         lines.append(
             f"{heading['node_id']}: fitted yaw {heading['fitted_yaw_deg']:.1f} deg, "
-            f"recorded yaw is off by {_signed(heading['yaw_error_deg'], 'deg')}{checked}{untaped}{geometry}"
+            f"{recorded}{checked}{untaped}{geometry}"
         )
     for source in report["tetra_accuracy"]["sources"]:
         is_taped = source["reference"] == TAPED_REFERENCE
