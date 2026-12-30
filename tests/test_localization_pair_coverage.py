@@ -17,7 +17,7 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core import advanced_localization
-from minimappr.core.advanced_localization import EspritLocalizer, SRPPhatLocalizer
+from minimappr.core.advanced_localization import EspritLocalizer
 from minimappr.core.audio_buffer import MultiSensorBuffer, SensorStreamBuffer
 from minimappr.core.localization import LocalizationEngine, LocalizationError, gcc_phat
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
@@ -400,7 +400,7 @@ def _three_node_disjoint_gap_scene():
     return positions, node_ids, windows, coverage
 
 
-@pytest.mark.parametrize("localizer", [LocalizationEngine(band_policy=LocalizationBandPolicy()), SRPPhatLocalizer()])
+@pytest.mark.parametrize("localizer", [LocalizationEngine(band_policy=LocalizationBandPolicy()), EspritLocalizer()])
 def test_amplitude_ratios_cannot_carry_a_solve_coverage_emptied(localizer) -> None:
     positions, node_ids, windows, coverage = _three_node_disjoint_gap_scene()
     with pytest.raises(LocalizationError, match="zero-filled window coverage"):

@@ -292,7 +292,8 @@ Verdicts:
   all four axes on this Mac (identical accuracy and E5 cells 56/64 as the parity
   gate implies; Rust call 15 ms via subprocess vs Python 54 ms in-process).
   Eligible for Phase 4.2 only after the Bluefin run confirms it.
-- **SRP-PHAT window** (`SRPPhatLocalizer` vs `srp_phat`): **keep Python**. Rust
+- **SRP-PHAT window** (Python `gcc_phat` vs Rust `srp_phat`; the Python side of
+  this run was a since-removed localizer that ran the same solve): **keep Python**. Rust
   is worse on accuracy (p90 5.4 deg vs 2.3 deg; 15.9 m vs 3.0 m), reliability
   (6 vs 1 non-converged), envelope (34 vs 49 E5 cells; it over-claims range on
   single-planar and planar + point cells and misses the 10 m four-node 3-D fix)

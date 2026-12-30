@@ -906,8 +906,8 @@ def test_synthesized_house_finch_localizes_with_tight_srp(
     # The tight array can only recover bearing, not range (see
     # TIGHT_BEARING_MAX_ERROR_DEG), so assert direction-of-arrival accuracy.
     assert _bearing_error_deg(result.position_m) < TIGHT_BEARING_MAX_ERROR_DEG
-    assert result.attempted_algorithm == "srp_phat"
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.attempted_algorithm == "gcc_phat"
+    assert result.resolved_algorithm == "gcc_phat"
 
 
 @pytest.mark.parametrize("sample_rate_hz", [16_000, 48_000])
@@ -1022,7 +1022,7 @@ def test_house_finch_fixture_expands_to_four_sensor_wavs_with_expected_relative_
     # The per-sensor delays above are recovered exactly; the tight array can then
     # only resolve bearing from them, not range (see TIGHT_BEARING_MAX_ERROR_DEG).
     assert _bearing_error_deg(result.position_m) < TIGHT_BEARING_MAX_ERROR_DEG
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.resolved_algorithm == "gcc_phat"
 
 
 @pytest.mark.asyncio
@@ -1046,7 +1046,7 @@ async def test_birdnet_hybrid_production_detects_localized_house_finch(
         assert detection["label"] == HOUSE_FINCH_LABEL
         assert detection["reporting_modality"] == "localized"
         assert detection["feature_summary"]["capability_tier"] == "full_3d"
-        assert detection["feature_summary"]["localization_method"] == "srp_phat"
+        assert detection["feature_summary"]["localization_method"] == "gcc_phat"
         assert detection["label_confidence"] >= settings.birdnet_trigger_min_confidence
 
         # Requirement: detections carry lat/lon derived from the localized position.
@@ -1083,7 +1083,7 @@ async def test_birdnet_hybrid_production_detects_house_finch_at_native_48k(
         assert detection["label"] == HOUSE_FINCH_LABEL
         assert detection["reporting_modality"] == "localized"
         assert detection["feature_summary"]["capability_tier"] == "full_3d"
-        assert detection["feature_summary"]["localization_method"] == "srp_phat"
+        assert detection["feature_summary"]["localization_method"] == "gcc_phat"
         assert detection["label_confidence"] >= settings.birdnet_trigger_min_confidence
 
         # Requirement: detections carry lat/lon derived from the localized position.

@@ -22,7 +22,7 @@ def hybrid_production_kwargs(**overrides) -> dict:
     )
     kwargs.update(
         birdnet_enabled=True,
-        localization_algorithm="srp_phat",
+        localization_algorithm="gcc_phat",
         localization_strategy="fixed",
         # The old profile forced omni (Python beamformer off), but triggered
         # classification is now beamformed-only — with no beamformer the trigger

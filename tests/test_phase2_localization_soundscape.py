@@ -10,12 +10,13 @@ import pytest
 from tests.hybrid_settings import hybrid_production_settings
 from minimappr.classifiers.base import AudioClassifier
 from minimappr.config import Settings
-from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer, SRPPhatLocalizer
+from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer
 from minimappr.core.ambisonics import AmbisonicSpatialEncoder, SoundscapeRenderer, SpatialSourceFrame
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.beamforming import DelayAndSumBeamformer
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.localization import LocalizationEngine
 from minimappr.core.localization_dispatch import LocalizationDispatcher, build_localizer_from_settings
 from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M
 from minimappr.core.node_registry import NodeRegistry
@@ -31,7 +32,7 @@ from tests.helpers import StubLocalizer, shift_signal
 @pytest.mark.parametrize(
     ("localizer", "max_error_m"),
     [
-        (SRPPhatLocalizer(max_tau_s=0.03, grid_resolution_m=0.4, search_padding_m=1.5), 1.7),
+        (LocalizationEngine(max_tau_s=0.03), 1.7),
         (MusicLocalizer(max_tau_s=0.03, azimuth_step_deg=7.0, elevation_step_deg=10.0), 2.5),
         (EspritLocalizer(max_tau_s=0.03), 2.8),
     ],
@@ -74,7 +75,7 @@ def test_phase2_localizers_return_reasonable_solution(localizer, max_error_m: fl
     assert result.residual_rms_seconds is not None
 
 
-def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() -> None:
+def test_tight_array_gcc_far_field_is_not_replaced_with_near_array_position() -> None:
     sample_rate_hz = 48_000
     n = int(sample_rate_hz * 0.18)
     rng = np.random.default_rng(91)
@@ -106,25 +107,8 @@ def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() ->
     for sensor_id, distance in distances.items():
         windows[sensor_id] = shift_signal(excitation, sample_rate_hz, (distance / sound_speed) - min_delay_s)
 
-    result = SRPPhatLocalizer(
+    result = LocalizationEngine(
         max_tau_s=0.003,
-        grid_resolution_m=0.5,
-        search_padding_m=1.0,
-        far_field_default_range_m=60.0,
-        far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
-    ).localize(
-        sensor_positions=sensor_positions,
-        sensor_windows=windows,
-        sample_rate_hz=sample_rate_hz,
-        temperature_c=20.0,
-        humidity_fraction=0.5,
-    )
-    # Grid resolution and padding are legacy fields the Cartesian solve ignores
-    # (far_field_max_range_m is not: it bounds the radial search).
-    result_with_different_legacy_ranges = SRPPhatLocalizer(
-        max_tau_s=0.003,
-        grid_resolution_m=1.5,
-        search_padding_m=8.0,
         far_field_default_range_m=60.0,
         far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
     ).localize(
@@ -150,16 +134,10 @@ def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() ->
     assert result.range_projection_mode == "range_asymptotic"
     # The cone keeps a well-observed bearing at the 2D tier's cap.
     assert 0.0 < result.confidence <= UNOBSERVABLE_CONFIDENCE_CAP
-    np.testing.assert_allclose(
-        result.position_m,
-        result_with_different_legacy_ranges.position_m,
-        rtol=1.0e-9,
-        atol=1.0e-6,
-    )
 
 
 @pytest.mark.parametrize("source_range_m", [20.0, 50.0, 100.0, 150.0, 500.0])
-def test_tight_array_srp_far_field_reports_bearing_with_honest_range_uncertainty(
+def test_tight_array_gcc_far_field_reports_bearing_with_honest_range_uncertainty(
     source_range_m: float,
 ) -> None:
     sample_rate_hz = 48_000
@@ -194,10 +172,8 @@ def test_tight_array_srp_far_field_reports_bearing_with_honest_range_uncertainty
         for sensor_id, distance in distances.items()
     }
 
-    result = SRPPhatLocalizer(
+    result = LocalizationEngine(
         max_tau_s=0.003,
-        grid_resolution_m=0.5,
-        search_padding_m=1.0,
         far_field_default_range_m=60.0,
         far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
     ).localize(
@@ -234,7 +210,7 @@ def test_tight_array_srp_far_field_reports_bearing_with_honest_range_uncertainty
         (np.asarray([4.0, -2.0, 1.0], dtype=np.float64), 4.50),
     ],
 )
-def test_tight_array_srp_near_field_regression_keeps_bearing_and_covariance(
+def test_tight_array_gcc_near_field_regression_keeps_bearing_and_covariance(
     source: np.ndarray,
     max_position_error_m: float,
 ) -> None:
@@ -261,10 +237,8 @@ def test_tight_array_srp_near_field_regression_keeps_bearing_and_covariance(
         for sensor_id, distance in distances.items()
     }
 
-    result = SRPPhatLocalizer(
+    result = LocalizationEngine(
         max_tau_s=0.003,
-        grid_resolution_m=0.05,
-        search_padding_m=0.3,
         far_field_default_range_m=60.0,
         far_field_max_range_m=250.0,
     ).localize(sensor_positions, windows, sample_rate_hz, 20.0, 0.5)
@@ -291,7 +265,7 @@ def test_tight_array_srp_near_field_regression_keeps_bearing_and_covariance(
         assert float(np.linalg.norm(estimate - centroid)) > max_position_error_m
 
 
-def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_near_field() -> None:
+def test_birdnet_hybrid_profile_uses_fixed_gcc_for_tight_array_near_field() -> None:
     sample_rate_hz = 48_000
     n = int(sample_rate_hz * 0.18)
     rng = np.random.default_rng(95)
@@ -325,8 +299,8 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_near_field() -> N
     )
 
     estimate = np.asarray(result.position_m, dtype=np.float64)
-    assert result.attempted_algorithm == "srp_phat"
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.attempted_algorithm == "gcc_phat"
+    assert result.resolved_algorithm == "gcc_phat"
     # 0.27 m from a 7 cm array the wavefront curvature beats the best plane wave
     # by ~5.6 us on the c / 2d intra-array band: over the one-interpolated-sample
     # floor (5.2 us) but under the live 20 us GCC jitter floor
@@ -340,7 +314,7 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_near_field() -> N
     assert result.position_covariance_m2 is not None
 
 
-def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> None:
+def test_birdnet_hybrid_profile_uses_fixed_gcc_for_tight_array_far_field() -> None:
     sample_rate_hz = 48_000
     n = int(sample_rate_hz * 0.18)
     rng = np.random.default_rng(96)
@@ -390,8 +364,8 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> No
     estimated_direction = estimated_offset / estimated_range_m
     assert estimated_range_m > 20.0
     assert float(np.dot(estimated_direction, expected_direction)) > 0.97
-    assert result.attempted_algorithm == "srp_phat"
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.attempted_algorithm == "gcc_phat"
+    assert result.resolved_algorithm == "gcc_phat"
     # One array's far-field bearing stays range_asymptotic (bearing_only).
     assert result.range_projection_mode == "range_asymptotic"
     assert result.range_observability is not None
@@ -404,7 +378,6 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> No
 def test_localization_dispatch_geometry_aware_and_cascade() -> None:
     stubs = {
         "gcc_phat": StubLocalizer("gcc", 0.2),
-        "srp_phat": StubLocalizer("srp", 0.5),
         "music": StubLocalizer("music", 0.8),
         "esprit": StubLocalizer("esprit", 0.7),
     }
@@ -424,6 +397,10 @@ def test_localization_dispatch_geometry_aware_and_cascade() -> None:
     _ = dispatcher.localize(tight_positions, windows, 16_000, 20.0, 0.5)
     assert stubs["esprit"].calls == 1
     assert dispatcher.last_algorithm_name() == "esprit"
+
+    wide_positions = {sensor_id: position * 400.0 for sensor_id, position in tight_positions.items()}
+    _ = dispatcher.localize(wide_positions, windows, 16_000, 20.0, 0.5)
+    assert dispatcher.last_algorithm_name() == "gcc_phat"
 
     cascade = LocalizationDispatcher(
         strategy="cascade",

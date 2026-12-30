@@ -141,7 +141,7 @@ def test_cascade_exception_during_refinement() -> None:
     """Cascade continues past algorithms that raise errors during refinement."""
     gcc = StubLocalizer("gcc", 0.2)  # Below threshold → triggers cascade
     failing_music = FailingLocalizer("music")
-    good_srp = StubLocalizer("srp", 0.6)
+    good_esprit = StubLocalizer("esprit", 0.6)
     dispatcher = LocalizationDispatcher(
         strategy="cascade",
         default_algorithm="gcc_phat",
@@ -149,17 +149,17 @@ def test_cascade_exception_during_refinement() -> None:
         algorithms={
             "gcc_phat": gcc,
             "music": failing_music,
-            "srp_phat": good_srp,
+            "esprit": good_esprit,
         },
     )
     result = dispatcher.localize(_POSITIONS, _WINDOWS, _SR, _TEMP, _HUM)
 
-    # music failed but srp succeeded with higher confidence than gcc.
+    # music failed but esprit succeeded with higher confidence than gcc.
     assert result.confidence == 0.6
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.resolved_algorithm == "esprit"
     assert result.attempted_algorithm == "gcc_phat"
     assert failing_music.calls == 1
-    assert good_srp.calls == 1
+    assert good_esprit.calls == 1
 
 
 def test_cascade_all_refinements_fail() -> None:
@@ -167,7 +167,6 @@ def test_cascade_all_refinements_fail() -> None:
     gcc = StubLocalizer("gcc", 0.2)
     failing_music = FailingLocalizer("music")
     failing_esprit = FailingLocalizer("esprit")
-    failing_srp = FailingLocalizer("srp_phat")
     dispatcher = LocalizationDispatcher(
         strategy="cascade",
         default_algorithm="gcc_phat",
@@ -176,7 +175,6 @@ def test_cascade_all_refinements_fail() -> None:
             "gcc_phat": gcc,
             "music": failing_music,
             "esprit": failing_esprit,
-            "srp_phat": failing_srp,
         },
     )
     result = dispatcher.localize(_POSITIONS, _WINDOWS, _SR, _TEMP, _HUM)
@@ -184,6 +182,20 @@ def test_cascade_all_refinements_fail() -> None:
     assert result.confidence == 0.2
     assert result.resolved_algorithm == "gcc_phat"
     assert result.attempted_algorithm == "gcc_phat"
+
+
+def test_cascade_refines_with_the_plain_solve() -> None:
+    """A non-default plain solve stays available when the bearing methods do no better."""
+    dispatcher = LocalizationDispatcher(
+        strategy="cascade",
+        default_algorithm="music",
+        refine_confidence_threshold=0.4,
+        algorithms={"gcc_phat": StubLocalizer("gcc", 0.6), "music": StubLocalizer("music", 0.2)},
+    )
+    result = dispatcher.localize(_POSITIONS, _WINDOWS, _SR, _TEMP, _HUM)
+
+    assert result.attempted_algorithm == "music"
+    assert result.resolved_algorithm == "gcc_phat"
 
 
 def test_cascade_above_threshold_skips_refinement() -> None:
@@ -221,17 +233,17 @@ def test_localize_2d_provenance_fields() -> None:
 
 def test_fixed_strategy_provenance() -> None:
     """Fixed strategy stamps provenance with the selected algorithm name."""
-    srp = StubLocalizer("srp", 0.7)
+    music = StubLocalizer("music", 0.7)
     dispatcher = LocalizationDispatcher(
         strategy="fixed",
-        default_algorithm="srp_phat",
-        algorithms={"gcc_phat": StubLocalizer("gcc", 0.3), "srp_phat": srp},
+        default_algorithm="music",
+        algorithms={"gcc_phat": StubLocalizer("gcc", 0.3), "music": music},
     )
     result = dispatcher.localize(_POSITIONS, _WINDOWS, _SR, _TEMP, _HUM)
 
-    assert result.attempted_algorithm == "srp_phat"
-    assert result.resolved_algorithm == "srp_phat"
-    assert srp.calls == 1
+    assert result.attempted_algorithm == "music"
+    assert result.resolved_algorithm == "music"
+    assert music.calls == 1
 
 
 def test_unknown_algorithm_falls_back_to_gcc() -> None:
@@ -256,19 +268,19 @@ def test_wavelength_penalty_preserves_provenance_fields() -> None:
     time_axis = np.arange(4096, dtype=np.float32) / 48_000.0
     tone = np.sin(2.0 * np.pi * 12_000.0 * time_axis).astype(np.float32)
     windows = {sensor_id: tone.copy() for sensor_id in positions}
-    srp = StubLocalizer("srp", 0.7)
+    music = StubLocalizer("music", 0.7)
     dispatcher = LocalizationDispatcher(
         strategy="fixed",
-        default_algorithm="srp_phat",
+        default_algorithm="music",
         wavelength_gating_enabled=True,
         wavelength_penalty_floor=0.25,
-        algorithms={"gcc_phat": StubLocalizer("gcc", 0.3), "srp_phat": srp},
+        algorithms={"gcc_phat": StubLocalizer("gcc", 0.3), "music": music},
     )
 
     result = dispatcher.localize(positions, windows, 48_000, _TEMP, _HUM)
 
-    assert result.attempted_algorithm == "srp_phat"
-    assert result.resolved_algorithm == "srp_phat"
+    assert result.attempted_algorithm == "music"
+    assert result.resolved_algorithm == "music"
     assert result.wavelength_factor is not None
     assert result.wavelength_factor < 1.0
-    assert srp.calls == 1
+    assert music.calls == 1

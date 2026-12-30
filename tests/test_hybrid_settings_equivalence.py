@@ -27,7 +27,7 @@ def _clear_backend_cache():
 def test_hybrid_settings_reproduce_profile_fields() -> None:
     s = hybrid_production_settings()
     assert s.birdnet_enabled is True
-    assert s.localization_algorithm == "srp_phat"
+    assert s.localization_algorithm == "gcc_phat"
     assert s.localization_strategy == "fixed"
     # The helper diverges from the removed profile here on purpose: triggered
     # classification is beamformed-only now, so the profile defaults to the

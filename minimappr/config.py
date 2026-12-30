@@ -176,7 +176,7 @@ def _env_vec3_optional(
 _RUNTIME_PROFILE_MIGRATIONS: dict[str, tuple[str, ...]] = {
     "birdnet_hybrid_production": (
         "MINIMAPPR_BIRDNET_ENABLED=true",
-        "MINIMAPPR_LOCALIZATION_ALGORITHM=srp_phat",
+        "MINIMAPPR_LOCALIZATION_ALGORITHM=gcc_phat",
         "MINIMAPPR_LOCALIZATION_STRATEGY=fixed",
         "MINIMAPPR_CLASSIFICATION_AUDIO_SOURCE=omni",
         "MINIMAPPR_BIRDNET_CHUNKED_DISPATCH_ENABLED=true",
@@ -2671,8 +2671,14 @@ class Settings:
                 "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS must be >= MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS"
             )
         self.localization_algorithm = self.localization_algorithm.strip().lower()
-        if self.localization_algorithm not in {"gcc_phat", "srp_phat", "music", "esprit"}:
-            raise ValueError("MINIMAPPR_LOCALIZATION_ALGORITHM must be one of gcc_phat/srp_phat/music/esprit")
+        if self.localization_algorithm not in {"gcc_phat", "music", "esprit"}:
+            # Names the file because a value saved there beats the variable: fixing only the latter changes nothing.
+            raise ValueError(
+                f"localization_algorithm (MINIMAPPR_LOCALIZATION_ALGORITHM) is {self.localization_algorithm!r}; "
+                "it must be one of gcc_phat/music/esprit (srp_phat was removed: use gcc_phat). "
+                f"A value saved in the overrides file {self.config_overrides_path} beats the environment variable, "
+                "so change or delete localization_algorithm there too."
+            )
         self.localization_strategy = self.localization_strategy.strip().lower()
         if self.localization_strategy not in {"fixed", "geometry_aware", "cascade"}:
             raise ValueError("MINIMAPPR_LOCALIZATION_STRATEGY must be fixed, geometry_aware, or cascade")

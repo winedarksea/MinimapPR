@@ -48,9 +48,9 @@ def test_patch_bool_field(monkeypatch, tmp_path: Path) -> None:
 def test_patch_enum_localization_algorithm(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:
-        resp = client.patch("/api/v1/config", json={"localization_algorithm": "srp_phat"})
+        resp = client.patch("/api/v1/config", json={"localization_algorithm": "music"})
         assert resp.status_code == 200
-        assert resp.json()["localization_algorithm"] == "srp_phat"
+        assert resp.json()["localization_algorithm"] == "music"
 
 
 def test_patch_classifier_routing_toggles(monkeypatch, tmp_path: Path) -> None:

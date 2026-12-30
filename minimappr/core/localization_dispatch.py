@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from minimappr.config import LocalizationConfig, Settings
-from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer, SRPPhatLocalizer
+from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer
 from minimappr.core.ambi_atob import alias_cutoff_from_positions
 from minimappr.core.localization import (
     LocalizationEngine,
@@ -342,8 +342,6 @@ class LocalizationDispatcher:
             return "esprit"
         if sensor_count >= 4 and aperture <= (_TIGHT_ARRAY_APERTURE_M * 5.0) and "music" in self.algorithms:
             return "music"
-        if sensor_count >= 4 and "srp_phat" in self.algorithms:
-            return "srp_phat"
         return "gcc_phat"
 
     def _localize_with_cascade(
@@ -423,7 +421,7 @@ class LocalizationDispatcher:
 
     @staticmethod
     def _cascade_refinement_names() -> tuple[str, ...]:
-        return ("music", "esprit", "srp_phat")
+        return ("music", "esprit", "gcc_phat")
 
     def _run_algorithm(
         self,
@@ -788,15 +786,6 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             interp_factor=cfg.gcc_phat_interp_factor,
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             compact_array_minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
-            **shared_solve_kwargs,
-        ),
-        "srp_phat": SRPPhatLocalizer(
-            interp=cfg.gcc_phat_interp_factor,
-            compact_array_guard=compact_array_guard,
-            grid_resolution_m=cfg.localization_srp_grid_resolution_m,
-            search_padding_m=cfg.localization_search_padding_m,
-            far_field_azimuth_step_deg=cfg.localization_music_azimuth_step_deg,
-            far_field_elevation_step_deg=cfg.localization_music_elevation_step_deg,
             **shared_solve_kwargs,
         ),
         "music": MusicLocalizer(

@@ -13,7 +13,7 @@ from dataclasses import replace
 
 import numpy as np
 
-ALGORITHM_CHOICES = ("gcc_phat", "srp_phat", "music", "esprit")
+ALGORITHM_CHOICES = ("gcc_phat", "music", "esprit")
 ALGORITHM_HELP = (
     "force this solver (strategy 'fixed'); default: the production strategy, which picks by geometry. "
     "A solver the dispatcher cannot run still falls back to gcc_phat, and three microphones always use it, "

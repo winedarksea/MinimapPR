@@ -15,7 +15,7 @@ from minimappr.core.hass.topics import is_valid_topic_level
 from minimappr.core.retention_limits import retention_limit_error
 from minimappr.core.track_association_gate_floor import category_gate_floor_config_from_mapping
 
-LOCALIZATION_ALGORITHMS = {"gcc_phat", "srp_phat", "music", "esprit"}
+LOCALIZATION_ALGORITHMS = {"gcc_phat", "music", "esprit"}
 LOCALIZATION_STRATEGIES = {"fixed", "geometry_aware", "cascade"}
 BEAMFORMER_TYPES = {
     "delay_and_sum",

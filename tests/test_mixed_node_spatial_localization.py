@@ -7,8 +7,8 @@ import minimappr.core.advanced_localization as advanced_localization
 from minimappr.core.advanced_localization import (
     EspritLocalizer,
     MusicLocalizer,
-    SRPPhatLocalizer,
 )
+from minimappr.core.localization import LocalizationEngine
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.tdoa_measurements import measure_pair_tdoas
@@ -108,9 +108,9 @@ def test_two_free_running_tetra_bearings_localize_with_point_node_present() -> N
     sensor_node_ids[point_sensor_id] = "point-c"
     sensor_timing_uncertainty_seconds[point_sensor_id] = FREE_RUNNING_UNCERTAINTY_S
 
-    result = SRPPhatLocalizer(
+    result = LocalizationEngine(
         max_tau_s=0.003,
-        interp=8,
+        interp_factor=8,
         node_bearing_strength=1.0,
         amplitude_ratio_strength=0.15,
     ).localize(

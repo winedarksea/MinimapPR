@@ -79,9 +79,9 @@ def test_every_subspace_localizer_honours_the_bearing_floor() -> None:
 
 
 @pytest.mark.parametrize("floor", [0.0, 0.5])
-def test_settings_floor_reaches_srp_music_and_esprit(floor: float) -> None:
+def test_settings_floor_reaches_every_localizer(floor: float) -> None:
     dispatcher = build_localizer_from_settings(Settings(localization_obs_factor_bearing_floor=floor))
-    for name in ("gcc_phat", "srp_phat", "music", "esprit"):
+    for name in ("gcc_phat", "music", "esprit"):
         assert dispatcher.algorithms[name].bearing_observed_obs_floor == floor, name
 
 

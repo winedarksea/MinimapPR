@@ -75,7 +75,7 @@ fn LocalizationGroup() -> impl IntoView {
             <ConfigNumber form setting="localization_window_seconds" rules=POSITIVE read=|c| c.localization_window_seconds
                 label="Length of sound compared between microphones (s)" />
             <ConfigSelect form setting="localization_algorithm" read=|c| c.localization_algorithm.clone()
-                label="Way to compare arrival times" options=&["gcc_phat", "srp_phat", "music", "esprit"] />
+                label="Way to compare arrival times" options=&["gcc_phat", "music", "esprit"] />
             <ConfigSelect form setting="localization_strategy" read=|c| c.localization_strategy.clone()
                 label="How the way is chosen" options=&["fixed", "geometry_aware", "cascade"] />
             <ConfigNumber form setting="localization_band_min_hz" rules=NOT_NEGATIVE read=|c| c.localization_band_min_hz

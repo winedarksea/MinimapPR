@@ -1,8 +1,8 @@
 """Scorecard pair 2: single-window SRP-PHAT localization.
 
-Python: the dispatcher's ``srp_phat`` entry built from default ``Settings``
-(``advanced_localization.SRPPhatLocalizer``: per-pair GCC-PHAT with the
-production band policy, then the Cartesian solve). Rust:
+Python: the dispatcher's ``gcc_phat`` entry built from default ``Settings``
+(``localization.LocalizationEngine``: per-pair GCC-PHAT with the production
+band policy, then the Cartesian solve). Rust:
 ``srp_phat::estimate_tetrahedral_steering_with_solve_constraints`` with the
 default ``SrpPhatConfig`` (``srp-oracle``; channels carry their node so
 cross-node pairs get their own band). The two are different algorithms with
@@ -57,7 +57,7 @@ LAYOUTS = (
 
 
 def python_localizer():
-    return build_localizer_from_settings(Settings()).algorithms["srp_phat"]
+    return build_localizer_from_settings(Settings()).algorithms["gcc_phat"]
 
 
 def _layout_positions(origins: dict) -> tuple[dict[str, np.ndarray], dict[str, str]]:
@@ -187,7 +187,7 @@ def run_pair(binary, *, cases_per_layout: int, repeats: int, seed: int, e5_cells
         rust_outcomes.append(outcome)
     return PairReport(
         pair="srp_phat_window",
-        python_path="SRPPhatLocalizer (GCC-PHAT pairs + Cartesian solve)",
+        python_path="LocalizationEngine (GCC-PHAT pairs + Cartesian solve)",
         rust_path="srp_phat::estimate_tetrahedral_steering_with_solve_constraints (srp-oracle)",
         outcomes={"python": python_outcomes, "rust": rust_outcomes},
         envelope=None if e5_cells is None else _envelope(localizer, binary, e5_cells),

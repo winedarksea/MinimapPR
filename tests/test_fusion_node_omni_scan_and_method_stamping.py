@@ -106,7 +106,7 @@ async def test_localization_method_comes_from_the_result_not_the_shared_dispatch
         position_covariance_m2=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         range_observability=1.0,
         range_projection_mode="range_refined",
-        attempted_algorithm="srp_phat",
+        attempted_algorithm="esprit",
         resolved_algorithm="gcc_phat",
     )
 
@@ -121,7 +121,7 @@ async def test_localization_method_comes_from_the_result_not_the_shared_dispatch
     assert branch is not None
     assert branch.localization_method == "gcc_phat"
     assert fusion._metrics.last_localization_algorithm == "gcc_phat"
-    assert fusion._metrics.last_attempted_algorithm == "srp_phat"
+    assert fusion._metrics.last_attempted_algorithm == "esprit"
     await storage.close()
 
 

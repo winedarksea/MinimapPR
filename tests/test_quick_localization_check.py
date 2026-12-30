@@ -25,7 +25,7 @@ def rows(seed: int = 0, count: int = 120) -> list[dict]:
     return [
         {
             "layout": "tetra x3, 12 m", "condition": "plain", "place": ("inside", "outside")[index % 2], "cluster": (index,),
-            "solver": "srp_phat", "outcome": "position", "azimuth_deg": float(np.exp(rng.normal(2.0, 1.0))),
+            "solver": "gcc_phat", "outcome": "position", "azimuth_deg": float(np.exp(rng.normal(2.0, 1.0))),
             "horizontal_m": float(np.exp(rng.normal(1.0, 1.0))), "chi2": float(rng.chisquare(2)), "area_m2": 10.0,
         }
         for index in range(count)
@@ -129,9 +129,9 @@ def test_patches_reach_the_solvers_that_imported_the_function(owner: str, name: 
 
     scene = draw_scene(SceneSpec("tetra x3, 12 m", "near", "strong", seed=1, source_kind="impulse", echoes=False, clock_class="gps"))
     call = scene_call(scene, sample_rate_hz=SAMPLE_RATE_HZ, temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION)
-    dispatcher = production_dispatcher("srp_phat")
+    dispatcher = production_dispatcher("gcc_phat")
     with patched_everywhere(owner, name, counting):
-        assert solve_call(dispatcher, call).resolved_algorithm == "srp_phat"
+        assert solve_call(dispatcher, call).resolved_algorithm == "gcc_phat"
     reached = len(calls)
     solve_call(dispatcher, call)
     assert reached > 0 and len(calls) == reached

@@ -1,7 +1,7 @@
 """Bearing-floor parity cases: one tonal bird call on a tilted planar mount.
 
 A Sirith planar array (real corner offsets, ``tests/range_matrix_cells.py``)
-mounted pitched and rolled hears a harmonic bird call; the Python SRP, MUSIC
+mounted pitched and rolled hears a harmonic bird call; the Python MUSIC
 and ESPRIT localizers solve it at several ``localization_obs_factor_bearing_floor``
 values. Each solve's exact Cartesian-solver input (pair TDOAs, subspace bearing
 prior, floor) is captured as a ``tdoa-solver-oracle`` case, so the Rust solver
@@ -53,7 +53,7 @@ CALL_END_HZ = 3_400.0
 CALL_HARMONIC_AMPLITUDES = (1.0, 0.35)
 NOISE_STD_RELATIVE = 0.02
 RANDOM_SEED = 23
-LOCALIZER_NAMES = ("srp_phat", "music", "esprit")
+LOCALIZER_NAMES = ("music", "esprit")
 
 
 def production_localizer(name: str, bearing_floor: float):

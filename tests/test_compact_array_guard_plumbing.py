@@ -66,18 +66,18 @@ def test_settings_reach_every_cartesian_localizer() -> None:
     gcc = dispatcher.algorithms["gcc_phat"]
     assert gcc.curvature_evidence_timing_floor_seconds == CUSTOM_GUARD.curvature_evidence_timing_floor_seconds
     assert gcc.compact_array_minimum_near_field_range_apertures == CUSTOM_GUARD.minimum_near_field_range_apertures
-    for name in ("srp_phat", "music", "esprit"):
+    for name in ("music", "esprit"):
         assert dispatcher.algorithms[name].compact_array_guard == CUSTOM_GUARD, name
 
 
-def test_srp_localizer_passes_its_guard_to_the_solver(monkeypatch) -> None:
+def test_subspace_localizer_passes_its_guard_to_the_solver(monkeypatch) -> None:
     captured: dict = {}
     monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", _capturing_solver(captured))
     rng = np.random.default_rng(1)
     positions = {f"t:ch{index}": np.asarray(offset) for index, offset in enumerate(regular_tetrahedron_offsets_m(0.05))}
     signal = rng.normal(0.0, 0.3, size=4800)
     windows = {sensor_id: np.roll(signal, index) for index, sensor_id in enumerate(sorted(positions))}
-    localizer = advanced_localization.SRPPhatLocalizer(compact_array_guard=CUSTOM_GUARD)
+    localizer = advanced_localization.MusicLocalizer(compact_array_guard=CUSTOM_GUARD)
     with pytest.raises(_CapturedSolve):
         localizer.localize(positions, windows, 48_000, 20.0, 0.5)
     assert captured["curvature_evidence_timing_floor_seconds"] == CUSTOM_GUARD.curvature_evidence_timing_floor_seconds

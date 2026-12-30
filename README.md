@@ -289,7 +289,7 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_EVENT_STALE_SECONDS` (default `30.0`)
 
 **Localization**
-- `MINIMAPPR_LOCALIZATION_ALGORITHM` (`gcc_phat` default; also `srp_phat`, `music`, `esprit`)
+- `MINIMAPPR_LOCALIZATION_ALGORITHM` (`gcc_phat` default; also `music`, `esprit`)
 - `MINIMAPPR_LOCALIZATION_STRATEGY` (`geometry_aware` default, or `fixed`)
 - `MINIMAPPR_LOCALIZATION_BAND_MIN_HZ` / `MINIMAPPR_LOCALIZATION_BAND_MAX_HZ` (optional localization-only bandpass; `0` disables)
 - `MINIMAPPR_LOCALIZATION_SINGLE_NODE_SOLVER` (`python_cartesian` default — re-homes the single-node tetrahedral position solve onto Python's Cartesian TDOA solver using the Rust sidecar's pairwise TDOAs + bearing, falling back to the sidecar's own estimate if TDOAs are missing; set `rust` to trust the sidecar's own SRP-PHAT position/confidence directly, the legacy behavior)
@@ -405,7 +405,7 @@ settings group that matters (these were the old `birdnet_hybrid_production` prof
 
 ```bash
 export MINIMAPPR_BIRDNET_ENABLED=true
-export MINIMAPPR_LOCALIZATION_ALGORITHM=srp_phat
+export MINIMAPPR_LOCALIZATION_ALGORITHM=gcc_phat
 export MINIMAPPR_LOCALIZATION_STRATEGY=fixed
 export MINIMAPPR_CLASSIFICATION_AUDIO_SOURCE=omni
 export MINIMAPPR_BIRDNET_CHUNKED_DISPATCH_ENABLED=true
@@ -526,7 +526,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 3. Trigger candidate events from frame RMS threshold.
 4. Enqueue trigger candidates to fusion workers.
 5. Build synchronized multi-sensor windows.
-6. Run TDOA measurement (GCC-PHAT / SRP-PHAT / MUSIC / ESPRIT via dispatch) and nonlinear 3D solve.
+6. Run TDOA measurement (GCC-PHAT / MUSIC / ESPRIT via dispatch) and nonlinear 3D solve.
 7. Classify event audio (beamformed or omni, with optional model chaining).
 8. Associate/update track.
 9. Persist detection + track, evaluate rules, emit live WebSocket event.

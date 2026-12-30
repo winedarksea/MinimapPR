@@ -22,7 +22,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from minimappr.core.advanced_localization import SRPPhatLocalizer
 from minimappr.core.localization import LocalizationEngine
 from minimappr.core.localization_dispatch import LocalizationDispatcher
 from minimappr.models import LocalizationResult
@@ -108,12 +107,10 @@ def _multinode_dispatcher() -> LocalizationDispatcher:
     )
 
 
-def _single_tetra_localizer() -> SRPPhatLocalizer:
-    return SRPPhatLocalizer(
+def _single_tetra_localizer() -> LocalizationEngine:
+    return LocalizationEngine(
         max_tau_s=0.003,
-        grid_resolution_m=0.5,
-        search_padding_m=1.0,
-        interp=8,
+        interp_factor=8,
         far_field_default_range_m=60.0,
         far_field_max_range_m=250.0,
     )

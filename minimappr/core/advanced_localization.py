@@ -116,16 +116,6 @@ class _CartesianLocalizer:
 
 
 @dataclass(slots=True)
-class SRPPhatLocalizer(_CartesianLocalizer):
-    # Legacy grid fields, ignored: the solve is the GCC engine's.
-    grid_resolution_m: float = 0.5
-    search_padding_m: float = 2.0
-    max_grid_points: int = 60_000
-    far_field_azimuth_step_deg: float = 6.0
-    far_field_elevation_step_deg: float = 8.0
-
-
-@dataclass(slots=True)
 class MusicLocalizer(_CartesianLocalizer):
     azimuth_step_deg: float = 6.0
     elevation_step_deg: float = 8.0

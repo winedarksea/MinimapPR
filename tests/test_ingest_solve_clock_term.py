@@ -14,7 +14,7 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core import cartesian_tdoa, onset_cluster_refinement, onset_srp_localization_stage
-from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer, SRPPhatLocalizer
+from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.fusion_stage_carriers import EventCandidate
@@ -26,7 +26,7 @@ from minimappr.models import TimeQuality
 from tests.pair_weight_scenes import HUMIDITY_FRACTION, SAMPLE_RATE_HZ, TEMPERATURE_C, SceneSpec, draw_scene
 from tests.test_onset_srp_unplaced_nodes import _fake_fusion, _registry_with_unplaced_neighbour
 
-LOCALIZERS = {"gcc_phat": LocalizationEngine, "srp_phat": SRPPhatLocalizer, "music": MusicLocalizer, "esprit": EspritLocalizer}
+LOCALIZERS = {"gcc_phat": LocalizationEngine, "music": MusicLocalizer, "esprit": EspritLocalizer}
 NTP_OFFSET_STD_S = 2.0e-3
 SOUND_SPEED_MPS = 343.0
 INTERPOLATION_FACTOR = 4

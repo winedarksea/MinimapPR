@@ -67,7 +67,7 @@ def _bearing_error_deg(position_m) -> float:
     return abs((claimed - truth + 180.0) % 360.0 - 180.0)
 
 
-@pytest.mark.parametrize("algorithm", ["srp_phat", "music", "esprit"])
+@pytest.mark.parametrize("algorithm", ["gcc_phat", "music", "esprit"])
 def test_cross_node_solve_over_an_80_m_triangle_finds_the_bearing(algorithm: str) -> None:
     sensor_positions, sensor_node_ids, windows = _scene(np.random.default_rng(3))
     localizer = build_localizer_from_settings(Settings()).algorithms[algorithm]
@@ -81,7 +81,7 @@ def test_cross_node_solve_over_an_80_m_triangle_finds_the_bearing(algorithm: str
 def test_builder_lifts_the_cross_node_lag_only_when_cross_node_tdoa_is_on() -> None:
     on = build_localizer_from_settings(Settings())
     off = build_localizer_from_settings(Settings(localization_cross_node_tdoa_enabled=False))
-    for name in ("gcc_phat", "srp_phat", "music", "esprit"):
+    for name in ("gcc_phat", "music", "esprit"):
         margin = CrossNodeClockSearchMargin.from_settings(Settings())
         assert on.algorithms[name].cross_node_tdoa_enabled is True, name
         assert off.algorithms[name].cross_node_tdoa_enabled is False, name
