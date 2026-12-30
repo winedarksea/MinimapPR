@@ -8,6 +8,7 @@ cluster's far node is waited for and read on either path.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterable
 
 import numpy as np
@@ -22,6 +23,8 @@ from minimappr.core.localization_event_timing import (
     cross_node_geometry,
     derive_event_timing,
 )
+
+_NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 def python_ingest_event_timing(
@@ -66,6 +69,34 @@ def solve_temperature_conditions(
         solve_candidate_sensor_ids,
         solve_geometry.sensor_node_ids,
         solve_geometry.node_temperature_override_c,
+    )
+
+
+def broadband_window_holding_last_arrival(
+    trigger_center_time_ns: int,
+    event_timing: DerivedEventTiming,
+    *,
+    node_local_window_seconds: float,
+    coverage_wait_enabled: bool,
+) -> tuple[int, DerivedEventTiming]:
+    """(solve centre, event timing) that also hold the sound at the farthest node.
+
+    The derived span assumes the sound starts in mid-window. A Python broadband
+    window ends with the loud frame, so the sound may start at its very end, and
+    the span closed half a window before the last arrival. The end moves to half
+    a window after that arrival; the start stays."""
+    if event_timing.cross_node_lag_seconds <= 0.0 or not coverage_wait_enabled:
+        return trigger_center_time_ns, event_timing
+    start_seconds = -0.5 * event_timing.event_span_seconds
+    end_seconds = node_local_window_seconds + event_timing.cross_node_lag_seconds
+    return (
+        trigger_center_time_ns + round(0.5 * (start_seconds + end_seconds) * _NANOSECONDS_PER_SECOND),
+        dataclasses.replace(
+            event_timing,
+            event_span_seconds=end_seconds - start_seconds,
+            # The later end is audio still to be recorded, not delivery delay.
+            coverage_total_cap_seconds=event_timing.coverage_total_cap_seconds + node_local_window_seconds,
+        ),
     )
 
 

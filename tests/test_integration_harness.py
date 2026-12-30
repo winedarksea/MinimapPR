@@ -207,7 +207,7 @@ async def test_integration_harness_three_node_degrades_to_2d(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_integration_harness_multi_source_simultaneous(tmp_path: Path) -> None:
-    """Two simultaneous acoustic sources superimposed at each node produce at least one detection."""
+    """Of two simultaneous sources superimposed at each node, the louder one is placed."""
     settings = Settings(
         db_path=tmp_path / "multi_src.db",
         snippet_dir=tmp_path / "snippets_ms",
@@ -215,8 +215,8 @@ async def test_integration_harness_multi_source_simultaneous(tmp_path: Path) -> 
         trigger_rms=0.001,
         trigger_cooldown_seconds=0.0,
         # Half the window holds the grid's largest cross-node lag (5.7 m, 16.5 ms):
-        # a shorter window grows into a cross-node event span reaching past the
-        # last frame these one- or two-frame streams send.
+        # a shorter window grows into a longer cross-node event span than
+        # these two-frame streams hold.
         localization_window_seconds=0.04,
         classification_window_seconds=0.0,
         max_sensor_buffer_seconds=2.0,
@@ -253,7 +253,8 @@ async def test_integration_harness_multi_source_simultaneous(tmp_path: Path) -> 
     source_a = np.asarray([1.0, 0.5, 0.0], dtype=np.float64)
     source_b = np.asarray([3.5, 3.5, 0.0], dtype=np.float64)
     signal_a = (rng.standard_normal(n) * np.hanning(n)).astype(np.float32)
-    signal_b = (rng.standard_normal(n) * np.hanning(n)).astype(np.float32)
+    # Half as loud: two equal ones have no single right position.
+    signal_b = (0.5 * rng.standard_normal(n) * np.hanning(n)).astype(np.float32)
 
     node_positions = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (0.0, 4.0, 0.0), (4.0, 4.0, 0.0)]
     start_time_ns = 1_739_820_000_000_000_000
@@ -266,31 +267,39 @@ async def test_integration_harness_multi_source_simultaneous(tmp_path: Path) -> 
             shift_signal(signal_a, sample_rate_hz, dist_a / sound_speed)
             + shift_signal(signal_b, sample_rate_hz, dist_b / sound_speed)
         ).astype(np.float32)
-        response = await fusion.ingest(
-            IngestFrameRequest(
-                node=NodeSpec(
-                    id=f"node-ms-{idx}",
-                    node_type=NodeType.POINT,
-                    position_m=position,
-                    sensor_offsets_m=[(0.0, 0.0, 0.0)],
-                    capabilities=["audio"],
-                ),
-                frame={
-                    "start_time_ns": start_time_ns,
-                    "sample_rate_hz": sample_rate_hz,
-                    "channels": 1,
-                    "encoding": "pcm16le",
-                    "samples_b64": encode_pcm16le_b64(combined[None, :]),
-                    "sequence": 1,
-                    "time_quality": SIMULATED_TIME_QUALITY,
-                },
+        # The solve waits for the sound to reach the farthest node, so the stream goes on.
+        for sequence, audio in enumerate((combined, np.zeros_like(combined)), start=1):
+            response = await fusion.ingest(
+                IngestFrameRequest(
+                    node=NodeSpec(
+                        id=f"node-ms-{idx}",
+                        node_type=NodeType.POINT,
+                        position_m=position,
+                        sensor_offsets_m=[(0.0, 0.0, 0.0)],
+                        capabilities=["audio"],
+                    ),
+                    frame={
+                        "start_time_ns": start_time_ns + (sequence - 1) * n * 1_000_000_000 // sample_rate_hz,
+                        "sample_rate_hz": sample_rate_hz,
+                        "channels": 1,
+                        "encoding": "pcm16le",
+                        "samples_b64": encode_pcm16le_b64(audio[None, :]),
+                        "sequence": sequence,
+                        "time_quality": SIMULATED_TIME_QUALITY,
+                    },
+                )
             )
-        )
-        assert response.accepted is True
+            assert response.accepted is True
 
-    await asyncio.sleep(0.4)
-    detections = await storage.list_detections(limit=20)
+    # The quiet frames' triggers hold the one worker for audio that never comes.
+    detections = []
+    for _ in range(100):
+        detections = await storage.list_detections(limit=20)
+        if detections:
+            break
+        await asyncio.sleep(0.05)
     assert detections, "Expected at least one detection from simultaneous multi-source ingest"
+    assert min(np.linalg.norm(np.subtract(row["position_m"], source_a)[:2]) for row in detections) < 1.0
 
     await fusion.stop()
     await storage.close()

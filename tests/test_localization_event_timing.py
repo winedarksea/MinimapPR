@@ -16,6 +16,7 @@ from minimappr.config import Settings
 from minimappr.core.ingest_same_event_gate import SameEventTriggerGate, same_event_gate_from_settings
 from minimappr.core.localization_event_timing import (
     CrossNodeGeometry,
+    DerivedEventTiming,
     EventTimingConfig,
     cross_node_geometry,
     derive_event_timing,
@@ -172,6 +173,31 @@ def test_python_ingest_span_follows_the_registry_geometry() -> None:
     assert timing.coverage_total_cap_seconds > timing.cross_node_lag_seconds
     # Even the trigger node needs the span's future half before it covers it.
     assert required_coverage_deadline_seconds(0.3, timing, 0.08) == pytest.approx(0.3 + (timing.event_span_seconds - 0.08) / 2)
+
+
+@pytest.mark.parametrize("lag_seconds", [0.003, 0.03, 0.064, 4.0])
+def test_broadband_window_holds_a_sound_that_starts_as_its_frame_ends(lag_seconds: float) -> None:
+    from minimappr.core.python_ingest_event_span import broadband_window_holding_last_arrival
+
+    window_seconds, frame_end_seconds = 0.08, 100.0
+    trigger_center_ns = _seconds_ns(frame_end_seconds - window_seconds / 2)
+    derived = DerivedEventTiming(lag_seconds, max(window_seconds, 2 * lag_seconds), lag_seconds + 1.0, False)
+
+    def widened(timing: DerivedEventTiming, *, coverage_wait_enabled: bool = True):
+        return broadband_window_holding_last_arrival(
+            trigger_center_ns, timing, node_local_window_seconds=window_seconds, coverage_wait_enabled=coverage_wait_enabled
+        )
+
+    center_ns, timing = widened(derived)
+    half_span_ns = _seconds_ns(timing.event_span_seconds / 2)
+    assert center_ns - half_span_ns == pytest.approx(trigger_center_ns - _seconds_ns(derived.event_span_seconds / 2), abs=2)
+    last_arrival_seconds = frame_end_seconds + lag_seconds
+    assert (center_ns + half_span_ns) / 1e9 == pytest.approx(last_arrival_seconds + window_seconds / 2)
+
+    # Nothing to wait for on one node, and nothing later to read without the wait.
+    one_node = DerivedEventTiming(0.0, window_seconds, 1.0, False)
+    assert widened(one_node) == (trigger_center_ns, one_node)
+    assert widened(derived, coverage_wait_enabled=False) == (trigger_center_ns, derived)
 
 
 def test_two_nearby_calls_inside_the_same_event_window_are_one_event() -> None:

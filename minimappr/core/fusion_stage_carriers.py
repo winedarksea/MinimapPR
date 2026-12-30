@@ -47,6 +47,9 @@ class EventCandidate:
     detector_family_opening: "DetectorFamilyTriggerOpening | None" = None
     # A broadband trigger on a wide array (core/wide_array_solve_window.py); None: the global window.
     wide_array_solve_window: "WideArraySolveWindow | None" = None
+    # The window around ``event_time_ns`` ends with the frame that triggered, so
+    # the sound may start at its very end (core/python_ingest_event_span.py).
+    window_ends_with_trigger_frame: bool = False
 
 
 @dataclass(slots=True)

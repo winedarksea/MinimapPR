@@ -887,7 +887,9 @@ fixed cap, sets three things. Both paths use the same rules
 - **Event span** (`window_seconds`) = the node-local window, grown by the lag
   beyond half that window on each side and centred on the trigger. A
   node-local layout, a short baseline, or the coverage wait switched off
-  keeps the node-local window.
+  keeps the node-local window. Python ingest triggers at the end of a frame, not
+  at the onset, so across nodes its broadband span ends half a window after the
+  last possible arrival (`python_ingest_event_span.py`).
 - **Coverage-wait cap** = lag + `localization_coverage_delivery_margin_seconds`
   (1 s: the delivery skew between nodes; with no cross-node lag this is the
   old fixed 1 s). Each parked window carries its own cap. The sidecar holds up

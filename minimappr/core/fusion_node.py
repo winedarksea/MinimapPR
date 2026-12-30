@@ -111,6 +111,7 @@ from minimappr.core.python_ingest_detector_family_solve import (
     family_solve_window,
 )
 from minimappr.core.python_ingest_event_span import (
+    broadband_window_holding_last_arrival,
     python_ingest_event_timing,
     required_coverage_deadline_seconds,
     solve_temperature_conditions,
@@ -1965,10 +1966,19 @@ class FusionNode:
             node_local_window_seconds=node_local_window_seconds,
             max_buffer_seconds=self.settings.max_sensor_buffer_seconds,
         )
+        trigger_center_time_ns = candidate.event_time_ns
+        if candidate.window_ends_with_trigger_frame:
+            candidate.event_time_ns, event_timing = broadband_window_holding_last_arrival(
+                trigger_center_time_ns,
+                event_timing,
+                node_local_window_seconds=node_local_window_seconds,
+                coverage_wait_enabled=self.settings.localization_coverage_wait_all_streaming_nodes_enabled,
+            )
         window_seconds = event_timing.event_span_seconds
         timeout_s = required_coverage_deadline_seconds(
             self.localization_config.localization_buffer_wait_max_seconds, event_timing, node_local_window_seconds
         )
+        timeout_s += (candidate.event_time_ns - trigger_center_time_ns) / 1_000_000_000
         if candidate.wide_array_solve_window is not None:
             timeout_s += candidate.wide_array_solve_window.awaited_frame_seconds
         min_localization_sensors = max(2, int(self.localization_config.min_sensors_for_2d))
@@ -4043,6 +4053,7 @@ class FusionNode:
             attempt_kind=result.attempt_kind,
             detector_family_opening=result.detector_family_opening,
             wide_array_solve_window=result.wide_array_solve_window,
+            window_ends_with_trigger_frame=result.detector_family_opening is None,
         )
         if await self._enqueue_stage(self._localization_queue, candidate):
             if result.trigger is not None:

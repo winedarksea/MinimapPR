@@ -193,10 +193,9 @@ def test_merged_bundle_is_valid_and_its_phone_audio_is_on_gps_time(merged_sessio
     assert checked >= 20
 
 
-# 128 ms. Python ingest ends a solve window with the first loud frame, so a short
-# frame misses the sweep at nodes 10 m from the phone that played it (TODO.md,
-# "Short sounds misplaced on direct Python ingest").
-REPLAY_FRAME_SAMPLES = 4096
+# 16 ms, the firmware's packet: the first loud frame ends before the sweep has
+# reached the nodes 10-20 m from the phone that played it.
+REPLAY_FRAME_SAMPLES = 512
 
 
 @pytest.mark.parametrize(("arguments", "expected_nodes"), [([], 5), (["--phones-as-reference"], 2)])
