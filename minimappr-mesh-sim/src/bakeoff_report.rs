@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::bakeoff_call_records::network_guard_effect_markdown;
 use crate::bakeoff_candidate_fix::BakeoffCandidate;
 use crate::bakeoff_claim_summary::{axis_coverage_markdown, claim_axes_markdown};
 use crate::bakeoff_decision::BakeoffDecision;
@@ -149,6 +150,7 @@ pub fn render_markdown(report: &PointBakeoffReport) -> String {
         let _ = writeln!(text, "- {multiple:.1}: recall {recall:.3}, p90 {}", optional(*p90, 1));
     }
     let _ = writeln!(text, "- chosen: {:.1}\n", report.tuning.chosen_grid_range_aperture_multiple);
+    text.push_str(&network_guard_effect_markdown(&report.held_out_scores));
     text.push_str("### Held-out results\n\n");
     text.push_str(TABLE_HEADER);
     for candidate in BakeoffCandidate::ALL {

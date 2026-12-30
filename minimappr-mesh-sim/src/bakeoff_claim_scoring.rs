@@ -96,6 +96,11 @@ fn wrapped_angle_rad(angle: f64) -> f64 {
     wrapped.min(std::f64::consts::TAU - wrapped)
 }
 
+/// Angle between the horizontal directions `origin` → `position` and `origin` → `truth`.
+pub fn horizontal_bearing_error_rad(origin: &[f64; 3], position: &[f64; 3], truth: &[f64; 3]) -> f64 {
+    wrapped_angle_rad(azimuth_rad(origin, position) - azimuth_rad(origin, truth))
+}
+
 fn quadratic_form(covariance: &[[f64; 3]; 3], axis: &[f64; 3]) -> f64 {
     (0..3).map(|row| (0..3).map(|column| axis[row] * 0.5 * (covariance[row][column] + covariance[column][row]) * axis[column]).sum::<f64>()).sum()
 }
@@ -155,8 +160,7 @@ fn bearing_correct(fix: &CandidateFix, frame: &CallTruthFrame<'_>, config: &Clai
     if horizontal_distance_m(&fix.position_m, frame.truth) <= frame.recall_gate_m {
         return true;
     }
-    let error_rad = wrapped_angle_rad(azimuth_rad(frame.centroid, &fix.position_m) - azimuth_rad(frame.centroid, frame.truth));
-    error_rad <= config.bearing_tolerance_deg.to_radians()
+    horizontal_bearing_error_rad(frame.centroid, &fix.position_m, frame.truth) <= config.bearing_tolerance_deg.to_radians()
 }
 
 /// Height claim: `Some(correct)` when the stated vertical half-width is narrow

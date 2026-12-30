@@ -94,6 +94,9 @@ LAYOUTS = tuple(_LAYOUT_NODES)
 # cross-node lags reach ~4.4 s: past the old fixed 1 s coverage cap.
 LAYOUT_POINT_NETWORK_KM = "point_network_km"
 POINT_NETWORK_KM_SIDE_M = 1_060.0
+# The spread layout at a real site's size (tests/range_matrix_position_error_cells.py): 60 m
+# sides, so metres of position error leave some curvature to measure.
+LAYOUT_FOUR_NODE_WIDE = "four_node_wide"
 _OFF_MATRIX_LAYOUT_NODES: dict[str, tuple[tuple[str, NodeType, tuple, tuple[float, float, float]], ...]] = {
     LAYOUT_POINT_NETWORK_KM: (
         ("point-a", NodeType.POINT, POINT_SENSOR_OFFSETS_BODY_M, (0.0, 0.0, 0.0)),
@@ -101,6 +104,12 @@ _OFF_MATRIX_LAYOUT_NODES: dict[str, tuple[tuple[str, NodeType, tuple, tuple[floa
         ("point-c", NodeType.POINT, POINT_SENSOR_OFFSETS_BODY_M, (0.0, POINT_NETWORK_KM_SIDE_M, 8.0)),
         ("point-d", NodeType.POINT, POINT_SENSOR_OFFSETS_BODY_M, (POINT_NETWORK_KM_SIDE_M, POINT_NETWORK_KM_SIDE_M, 14.0)),
         ("point-e", NodeType.POINT, POINT_SENSOR_OFFSETS_BODY_M, (0.5 * POINT_NETWORK_KM_SIDE_M, 0.5 * POINT_NETWORK_KM_SIDE_M, 25.0)),
+    ),
+    LAYOUT_FOUR_NODE_WIDE: (
+        ("tetra-a", NodeType.SIRITH_TETRA, TETRA_SENSOR_OFFSETS_BODY_M, (0.0, 0.0, 0.0)),
+        ("tetra-b", NodeType.SIRITH_TETRA, TETRA_SENSOR_OFFSETS_BODY_M, (60.0, 5.0, 4.0)),
+        ("tetra-c", NodeType.SIRITH_TETRA, TETRA_SENSOR_OFFSETS_BODY_M, (5.0, 60.0, 2.0)),
+        ("tetra-d", NodeType.SIRITH_TETRA, TETRA_SENSOR_OFFSETS_BODY_M, (60.0, 60.0, 8.0)),
     ),
 }
 

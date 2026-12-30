@@ -5,6 +5,7 @@
 //!     [--settings current_production|historical_pre_km_range] [--height-constrained]
 //!     [--cone-floor-m M] [--cone-floor-aperture-multiple K] [--phase-slope-max-tau-s T]
 //!     [--pair-quality-curve Q:W,Q:W,...] [--outlier-scale-us U] [--calls PATH]
+//!     [--network-curvature-guard]
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- --seed S
 //!
 //! The full run tunes the onset grid reach on seeds 1..=N, then scores the
@@ -16,12 +17,12 @@
 //! `--settings` picks the named solver/gate settings (default: the app's current
 //! defaults; `historical_pre_km_range` reproduces the recorded 0.491 run).
 
+use minimappr_mesh_sim::bakeoff_call_records::production_calls_tsv;
 use minimappr_mesh_sim::bakeoff_candidate_fix::BakeoffCandidate;
 use minimappr_mesh_sim::bakeoff_config::{PointBakeoffConfig, SeedSplit, HELD_OUT_SEED_BASE, ONSET_GRID_RANGE_MULTIPLES_TRIED};
 use minimappr_mesh_sim::bakeoff_localizers::{run_bakeoff_scene, run_point_bakeoff};
 use minimappr_mesh_sim::bakeoff_pair_quality_curve::PairQualityCurve;
 use minimappr_mesh_sim::bakeoff_report::render_markdown;
-use minimappr_mesh_sim::bakeoff_scoring::SceneScore;
 use minimappr_mesh_sim::bakeoff_settings_profile::BakeoffSettingsProfile;
 
 const DEFAULT_TUNING_SEED_COUNT: u64 = 40;
@@ -46,6 +47,9 @@ struct Options {
     pair_quality_curve: Option<PairQualityCurve>,
     outlier_scale_us: Option<f64>,
     calls_path: Option<String>,
+    /// `localization_network_curvature_guard_enabled` (`scripts/compare_e8_network_guard.py`).
+    /// Each solve then runs twice, to see where the guard acted: do not compare wall times with a run without it.
+    network_curvature_guard: bool,
 }
 
 fn parse_options() -> Options {
@@ -64,6 +68,7 @@ fn parse_options() -> Options {
         pair_quality_curve: None,
         outlier_scale_us: None,
         calls_path: None,
+        network_curvature_guard: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
@@ -94,6 +99,7 @@ fn parse_options() -> Options {
                 options.pair_quality_curve = Some(PairQualityCurve::parse(&value()).unwrap_or_else(|error| panic!("--pair-quality-curve: {error}")))
             }
             "--outlier-scale-us" => options.outlier_scale_us = Some(value().parse().expect("--outlier-scale-us takes microseconds")),
+            "--network-curvature-guard" => options.network_curvature_guard = true,
             "--calls" => options.calls_path = Some(value()),
             other => panic!("unknown flag {other}"),
         }
@@ -128,26 +134,11 @@ fn print_single_seed(seed: u64, config: &PointBakeoffConfig) {
     }
 }
 
-/// One row per held-out call of the deployed production path, for paired comparisons between runs.
-fn production_calls_tsv(scores: &[SceneScore]) -> String {
-    let mut table = String::from("seed\tcall\tevent\tclocks\tnodes\taperture_m\thand_measured\thorizontal_error_m\tlocalized\tcovered\tregion_radius_m\n");
-    for score in scores {
-        let class = &score.class;
-        for (call, primary) in score.by_candidate[&BakeoffCandidate::ProductionGccPhatLsq].primary_by_call.iter().enumerate() {
-            let fix = primary.map_or("\t\t\t".to_string(), |fix| format!("{}\t{}\t{}\t{}", fix.horizontal_error_m, fix.localized, fix.covariance_covers_truth, fix.region_radius_m.unwrap_or(f64::NAN)));
-            table.push_str(&format!(
-                "{}\t{call}\t{:?}\t{:?}\t{}\t{}\t{}\t{fix}\n",
-                class.seed, class.event_kind, class.clock_regime, class.node_count, class.aperture_m, class.has_hand_measured_node
-            ));
-        }
-    }
-    table
-}
-
 fn main() {
     let options = parse_options();
     let mut config = PointBakeoffConfig::for_settings_profile(options.settings_profile);
     config.production.height_constrained.enabled = options.height_constrained;
+    config.production.network_curvature_guard_enabled = options.network_curvature_guard;
     if let Some(floor_m) = options.cone_floor_m {
         config.production.cone_radial_std_floor_m = floor_m;
     }

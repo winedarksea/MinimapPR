@@ -13,6 +13,7 @@
 pub mod acoustic_world;
 pub mod audio_clip_localizer;
 pub mod audio_world;
+pub mod bakeoff_call_records;
 pub mod bakeoff_candidate_fix;
 pub mod bakeoff_claim_config;
 pub mod bakeoff_claim_scoring;

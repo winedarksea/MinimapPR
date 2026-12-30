@@ -196,6 +196,9 @@ pub struct ProductionCandidateConfig {
     /// `localization_curvature_evidence_timing_floor_seconds` and
     /// `localization_compact_array_minimum_near_field_range_apertures`.
     pub compact_array_guard: CompactArrayGuardSettings,
+    /// `localization_network_curvature_guard_enabled`: the re-solve turns a fix
+    /// whose range the arrivals do not support into a bearing.
+    pub network_curvature_guard_enabled: bool,
     /// `localization_solver_floor_relative_db`.
     pub solver_floor_relative_db: f32,
     /// `localization_node_bearing_strength`.
@@ -273,6 +276,7 @@ impl Default for ProductionCandidateConfig {
             far_field_max_range_m: 5_000.0,
             resolve_far_field_max_range_m: Some(5_000.0),
             compact_array_guard: CompactArrayGuardSettings::default(),
+            network_curvature_guard_enabled: false,
             solver_floor_relative_db: 3.0,
             node_bearing_strength: 1.0,
             bearing_observed_obs_floor: 1.0,

@@ -122,6 +122,7 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
                 production.compact_array_guard.minimum_near_field_range_apertures
             ),
         ),
+        ("re-solve network curvature guard", if production.network_curvature_guard_enabled { "on" } else { "off" }.to_string()),
         (
             "bearing-cone radial std floor",
             production

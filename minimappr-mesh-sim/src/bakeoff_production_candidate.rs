@@ -57,6 +57,9 @@ pub struct ProductionSolveOutcomes {
     pub deployed: CandidateSolveOutcome,
     /// The sidecar's own SRP estimate (`localization_single_node_solver = rust`).
     pub sidecar_srp: CandidateSolveOutcome,
+    /// `deployed` with the network curvature guard off, to tell where it acted.
+    /// `None` when the guard is off anyway.
+    pub deployed_without_network_guard: Option<CandidateSolveOutcome>,
 }
 
 pub fn sensor_id(node: usize) -> String {
@@ -135,11 +138,12 @@ struct ResolveInputs<'a> {
     scene: &'a BakeoffScene,
     evaluation: &'a SrpPhatEvaluation,
     config: &'a ProductionCandidateConfig,
+    network_curvature_guard_enabled: bool,
 }
 
 /// `rust_tdoa_solve.py::solve_localization_from_rust_tdoas`; `None` = no re-solve.
 fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> {
-    let ResolveInputs { scene, evaluation, config } = inputs;
+    let ResolveInputs { scene, evaluation, config, network_curvature_guard_enabled } = inputs;
     let sensor_ids: Vec<String> = (0..scene.nodes.len()).map(sensor_id).collect();
     if sensor_ids.len() < config.resolve_minimum_sensor_count {
         return None;
@@ -188,6 +192,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.far_field_max_range_m = config.resolve_far_field_max_range_m;
     request.bearing_observed_obs_floor = config.bearing_observed_obs_floor;
     request.compact_array_guard = config.compact_array_guard;
+    request.network_curvature_guard_enabled = *network_curvature_guard_enabled;
     request.cone_radial_std_floor_m = config.cone_radial_std_floor_for_aperture_m(scene.aperture_m);
     request.tdoa_outlier_scale_s = config.tdoa_outlier_scale_s;
     // One sensor per node: the sensor id doubles as the node id.
@@ -287,16 +292,21 @@ pub fn run_production_candidate(
     let sidecar_wall_time_s = started.elapsed().as_secs_f64();
     let cue = (trigger.node, trigger.stream_time_s);
     let sidecar = sidecar_fix(&evaluation, cue);
-    let resolve_started = Instant::now();
-    let resolved = python_cartesian_resolve(&ResolveInputs { scene, evaluation: &evaluation, config })
-        .or_else(|| height_constrained_fix(scene, &evaluation, config, &config.height_constrained));
-    let deployed_wall_time_s = sidecar_wall_time_s + resolve_started.elapsed().as_secs_f64();
-    let deployed_fix = match resolved {
-        Some(fix) => Some(CandidateFix { attribution_cues: vec![cue], ..fix }),
-        None => sidecar.clone(),
+    let deployed_fix_with_guard = |network_curvature_guard_enabled: bool| {
+        python_cartesian_resolve(&ResolveInputs { scene, evaluation: &evaluation, config, network_curvature_guard_enabled })
+            .or_else(|| height_constrained_fix(scene, &evaluation, config, &config.height_constrained))
+            .map(|fix| CandidateFix { attribution_cues: vec![cue], ..fix })
+            .or_else(|| sidecar.clone())
     };
+    let resolve_started = Instant::now();
+    let deployed_fix = deployed_fix_with_guard(config.network_curvature_guard_enabled);
+    let deployed_wall_time_s = sidecar_wall_time_s + resolve_started.elapsed().as_secs_f64();
+    // Solved outside the timed part: the app never does this second solve.
+    let unguarded_fix = config.network_curvature_guard_enabled.then(|| deployed_fix_with_guard(false));
     let failure = |fix: &Option<CandidateFix>| fix.is_none().then(|| evaluation.localization.resolved_algorithm.clone());
     ProductionSolveOutcomes {
+        deployed_without_network_guard: unguarded_fix
+            .map(|fix| CandidateSolveOutcome { failure_reason: failure(&fix), fixes: fix.into_iter().collect(), ..CandidateSolveOutcome::default() }),
         deployed: CandidateSolveOutcome {
             failure_reason: failure(&deployed_fix),
             fixes: deployed_fix.into_iter().collect(),

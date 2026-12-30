@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::bakeoff_call_records::ProductionCallRecord;
 use crate::bakeoff_candidate_fix::{BakeoffCandidate, CandidateFix, CandidateSolveOutcome};
 use crate::bakeoff_claim_config::{layout_shape, LayoutShape};
 use crate::bakeoff_claim_scoring::{CandidateClaimScore, HeardScore};
@@ -61,6 +62,8 @@ pub struct CandidateSceneScore {
     pub failure_reasons: Vec<String>,
     /// The claim axes (`bakeoff_claim_scoring`); empty when not scored.
     pub claims: CandidateClaimScore,
+    /// Per call, for the deployed production path only (`bakeoff_call_records`).
+    pub call_records: Vec<ProductionCallRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::bakeoff_call_records::{production_call_records, DeployedSolve};
 use crate::bakeoff_candidate_fix::{apply_reportability_gates, BakeoffCandidate, CandidateSolveOutcome};
 use crate::bakeoff_claim_config::measured_layout_centroid_m;
 use crate::bakeoff_claim_scoring::{score_candidate_claims, score_heard, ClaimScoringInputs};
@@ -99,6 +100,7 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
         }),
     };
     let (mut deployed, mut sidecar, mut uncapped, mut repaired) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut deployed_without_network_guard = Vec::new();
     for trigger in &triggers {
         let run = |variant| run_production_candidate(&scene, trigger, &config.production, floor_rms, variant);
         let outcomes = run(production_window);
@@ -106,6 +108,7 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
         uncapped.push(if capped_window_covers_layout { outcomes.deployed.clone() } else { run(uncapped_window).deployed });
         repaired.push(run(repaired_front_end).deployed);
         deployed.push(outcomes.deployed);
+        deployed_without_network_guard.push(outcomes.deployed_without_network_guard);
         sidecar.push(outcomes.sidecar_srp);
     }
     let onset_variant_outcomes: Vec<(f64, Vec<CandidateSolveOutcome>)> = onset_grid_multiples
@@ -121,6 +124,7 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
     // is the layout's (measured positions, as the server knows them).
     let centroid = measured_layout_centroid_m(&scene);
     // Claim scoring needs the fixes the gates drop (an unobservable-range fix is still a bearing).
+    let deployed_before_gates = deployed.clone();
     let pre_gate: Vec<(BakeoffCandidate, Vec<CandidateSolveOutcome>)> = vec![
         (BakeoffCandidate::ProductionGccPhatLsq, deployed.clone()),
         (BakeoffCandidate::ProductionSidecarSrp, sidecar.clone()),
@@ -147,6 +151,15 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
     by_candidate.insert(BakeoffCandidate::ProductionRepairedFrontEnd, score_candidate(&scene, &repaired, scoring));
     if let Some((_, onset_score)) = onset_variant_scores.first() {
         by_candidate.insert(BakeoffCandidate::OnsetClusteringShadow, onset_score.clone());
+    }
+    if let Some(production) = by_candidate.get_mut(&BakeoffCandidate::ProductionGccPhatLsq) {
+        let solves: Vec<DeployedSolve<'_>> = deployed_before_gates
+            .iter()
+            .zip(&deployed)
+            .zip(&deployed_without_network_guard)
+            .map(|((before_gates, after_gates), unguarded)| DeployedSolve { before_gates, after_gates, without_network_guard: unguarded.as_ref() })
+            .collect();
+        production.call_records = production_call_records(&scene, &solves, config.production.network_curvature_guard_enabled);
     }
     let heard = score_heard(&scene, &triggers, &scoring.claims);
     let claim_inputs = ClaimScoringInputs { scene: &scene, heard: &heard, scoring, reportability: &config.reportability, gate_centroid_m: &centroid };

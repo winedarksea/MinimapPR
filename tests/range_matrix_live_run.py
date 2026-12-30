@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -76,11 +77,14 @@ def run_range_matrix_cell(
     nearest_sensor_in_band_snr_db: float = NEAREST_SENSOR_IN_BAND_SNR_DB,
     detection_wait_seconds: float = DETECTION_WAIT_SECONDS,
     replay_manifests_over_sse: bool = False,
+    noise_seed: int = SENSOR_NOISE_SEED,
+    extra_app_environment: Mapping[str, str] | None = None,
 ) -> LiveCellResult:
     """The keyword arguments serve the off-matrix km-range tests: an impulsive
     burst, a fainter source, enough pre-roll that the buffers already hold a
     km network's cross-node lag of history when the event triggers, and a
-    longer wait for its multi-second solve on the debug-build sidecar."""
+    longer wait for its multi-second solve on the debug-build sidecar. The
+    noise seed and extra environment serve scripts/run_guard_matrix.py."""
     realized = realize_cell(cell)
     verdict = realized.oracle_verdict()
     _first_arrival_s, last_arrival_end_s = realized.scene.emission_to_arrival_span_seconds(source_burst.duration_seconds)
@@ -90,7 +94,7 @@ def run_range_matrix_cell(
         sensor_gain_relative_to_reference=realized.sensor_gain_relative_to_nearest,
         capture_seconds=pre_roll_seconds + last_arrival_end_s + TAIL_SECONDS,
         sensor_noise_rms=SENSOR_NOISE_RMS,
-        noise_seed=SENSOR_NOISE_SEED,
+        noise_seed=noise_seed,
     )
     streaming_nodes = [
         StreamingNode(
@@ -116,7 +120,7 @@ def run_range_matrix_cell(
         scene=realized.scene,
         nodes=streaming_nodes,
         captures_by_node=captures,
-        app_environment=RANGE_MATRIX_APP_ENVIRONMENT,
+        app_environment={**RANGE_MATRIX_APP_ENVIRONMENT, **(extra_app_environment or {})},
         detection_wait_seconds=detection_wait_seconds,
         replay_manifests_over_sse=replay_manifests_over_sse,
         detections_complete=event_detected,
