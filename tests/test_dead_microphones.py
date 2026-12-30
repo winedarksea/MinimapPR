@@ -36,7 +36,8 @@ def test_only_digital_silence_counts_as_dead() -> None:
     quiet = np.where(generator.random(32_000) < 0.4, 1.0 / 32_768, 0.0)
     crackle = np.zeros(32_000)
     crackle[:50] = 0.5
-    assert silent_channel_indices(np.stack([quiet, np.zeros(32_000), crackle])) == [1, 2]
+    stuck = np.full(32_000, -1.0 / 32_768)
+    assert silent_channel_indices(np.stack([quiet, np.zeros(32_000), crackle, stuck])) == [1, 2, 3]
     assert silent_channel_indices(np.zeros((4, 0))) == []
 
 
