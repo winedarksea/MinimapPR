@@ -56,6 +56,7 @@ class SimulatedTetra:
     second_boot_clock_error_s: float = 0.0
     second_boot_predicted_error_ns: int | None = None  # given: that boot reports GPS holdover
     receipt_timed_span_s: tuple[float, float] | None = None  # packet times unusable, receipt 30 ms late
+    dead_channels: tuple[int, ...] = ()  # microphones that record only zeros
 
 
 @dataclass
@@ -64,6 +65,7 @@ class SimulationSetup:
     tetras: list[SimulatedTetra]
     seconds: float = 120.0
     period_s: float = 4.0
+    sweep_seconds: float = SWEEP_SECONDS
     phone_position_std_m: float = 0.05
     tetra_position_std_m: float = 0.05
     gnss_accuracy_m: float = 4.0
@@ -101,9 +103,9 @@ class SimulatedTruth:
         return self.phone_clocks[node_id](sample)
 
 
-def sweep_value(t: np.ndarray) -> np.ndarray:
+def sweep_value(t: np.ndarray, sweep_seconds: float = SWEEP_SECONDS) -> np.ndarray:
     """Up then down hyperbolic sweep at continuous time (period grows linearly with time)."""
-    half = SWEEP_SECONDS / 2.0
+    half = sweep_seconds / 2.0
     low, high = BAND_HZ
     value = np.zeros_like(t)
     for start, f0, f1 in ((0.0, low, high), (half, high, low)):
@@ -139,13 +141,15 @@ class _PhoneClock:
         return nominal * PHONE_RATE
 
 
-def _add_sweep(audio: np.ndarray, time_of_sample, first_guess: float, arrival_s: float, amplitude: float, rate: int):
+def _add_sweep(
+    audio: np.ndarray, time_of_sample, first_guess: float, arrival_s: float, amplitude: float, rate: int, sweep_seconds: float
+):
     first = max(int(first_guess) - 200, 0)
-    last = min(first + int(SWEEP_SECONDS * rate) + 400, audio.shape[0])
+    last = min(first + int(sweep_seconds * rate) + 400, audio.shape[0])
     if last <= first:
         return
     index = np.arange(first, last)
-    audio[first:last] += amplitude * sweep_value(time_of_sample(index) - arrival_s)
+    audio[first:last] += amplitude * sweep_value(time_of_sample(index) - arrival_s, sweep_seconds)
 
 
 def _outdoor_noise(random: np.random.Generator, count: int, rms: float) -> np.ndarray:
@@ -256,7 +260,7 @@ def simulate_session(folder: Path, setup: SimulationSetup, seed: int) -> tuple[P
                 continue
             play_times[(phone.node_id, index)] = play_s
             own_arrival = play_s + own_paths[phone.node_id] / speed
-            _add_sweep(phone_audio[phone.node_id], clock, clock.sample_at(own_arrival), own_arrival, 0.7, PHONE_RATE)
+            _add_sweep(phone_audio[phone.node_id], clock, clock.sample_at(own_arrival), own_arrival, 0.7, PHONE_RATE, setup.sweep_seconds)
             if period in phone.muted_periods:
                 continue
             speaker = speakers[phone.node_id]
@@ -278,7 +282,7 @@ def simulate_session(folder: Path, setup: SimulationSetup, seed: int) -> tuple[P
                 if other.node_id != phone.node_id:
                     other_clock = clocks[other.node_id]
                     for arrival, amplitude in paths_to(phone_positions[other.node_id], other.node_id):
-                        _add_sweep(phone_audio[other.node_id], other_clock, other_clock.sample_at(arrival), arrival, amplitude, PHONE_RATE)
+                        _add_sweep(phone_audio[other.node_id], other_clock, other_clock.sample_at(arrival), arrival, amplitude, PHONE_RATE, setup.sweep_seconds)
             for tetra in setup.tetras:
                 rate = TETRA_RATE * (1.0 - tetra.drift_ppm * 1e-6)
                 start = tetra_start[tetra.node_id]
@@ -287,7 +291,7 @@ def simulate_session(folder: Path, setup: SimulationSetup, seed: int) -> tuple[P
                 for channel, offset in enumerate(TETRA_SENSOR_OFFSETS_M):
                     mic = tetra_positions[tetra.node_id] + turn @ np.asarray(offset)
                     for arrival, amplitude in paths_to(mic, tetra.node_id):
-                        _add_sweep(tetra_audio[tetra.node_id][channel], lambda n: start + n / rate, (arrival - start) * rate, arrival, amplitude, TETRA_RATE)
+                        _add_sweep(tetra_audio[tetra.node_id][channel], lambda n: start + n / rate, (arrival - start) * rate, arrival, amplitude, TETRA_RATE, setup.sweep_seconds)
 
         for second in range(1, int(phone_samples[phone.node_id] / PHONE_RATE)):
             frame = second * PHONE_RATE + int(random.integers(0, 500))
@@ -339,7 +343,7 @@ def _write_phone_folders(folder: Path, setup: SimulationSetup, audio: dict, even
         directory = folder / phone.node_id
         directory.mkdir(exist_ok=True)
         (directory / "capture.wav").write_bytes(_wav_bytes(audio[phone.node_id][None, :], PHONE_RATE))
-        waveform = {"kind": "updown_hfm", "band_low_hz": BAND_HZ[0], "band_high_hz": BAND_HZ[1], "duration_s": SWEEP_SECONDS}
+        waveform = {"kind": "updown_hfm", "band_low_hz": BAND_HZ[0], "band_high_hz": BAND_HZ[1], "duration_s": setup.sweep_seconds}
         (directory / "session.json").write_text(json.dumps({"run_id": "sim", "schedule": {"waveform": waveform}}))
         lines = sorted(events[phone.node_id], key=lambda event: event["t_ns"])
         (directory / "events.jsonl").write_text("\n".join(json.dumps(event) for event in lines) + "\n")
@@ -385,6 +389,7 @@ def _write_bundle(path: Path, setup: SimulationSetup, audio: dict, starts: dict,
                 _frame_entry(tetra, setup, sequence, offset, count, start + offset / rate, random)
                 for sequence, offset in enumerate(range(0, count, FRAME_SAMPLES))
             ]
+            audio[tetra.node_id][list(tetra.dead_channels)] = 0.0
             bundle.writestr(f"audio/{tetra.node_id}.wav", _wav_bytes(audio[tetra.node_id], TETRA_RATE))
             bundle.writestr(
                 f"frame_timing/{tetra.node_id}.json",

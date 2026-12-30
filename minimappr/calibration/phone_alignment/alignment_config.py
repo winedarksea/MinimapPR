@@ -39,6 +39,10 @@ class SweepDetectionConfig:
     # independent samples, so Gaussian noise alone reaches ~5.
     minimum_peak_to_noise_ratio: float = 8.0
     minimum_separation_seconds: float = 0.06
+    # A detection within one sweep length of a louder one and below this
+    # fraction of its amplitude is the louder one's side lobe. The 0.2 s sweep's
+    # own lobes reach 0.03; a phone speaker and room raised them to 0.11 (measured).
+    side_lobe_fraction_of_peak: float = 0.15
     fft_block_samples: int = 1 << 17
 
 

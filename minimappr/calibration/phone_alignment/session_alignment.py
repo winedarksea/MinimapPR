@@ -153,6 +153,11 @@ def _node_warnings(nodes: Sequence[BundleReceiver], unused_reason_by_node: dict[
         if not node.carries_gps_time:
             warnings.append(f"{node.node_id}: not used: its clock cannot carry GPS time ({node.stated_clock})")
             continue
+        if node.silent_channels:
+            warnings.append(
+                f"{node.node_id}: microphone(s) {list(node.silent_channels)} recorded only silence and are left out: "
+                "check the board"
+            )
         if not node.position_std_was_stated:
             warnings.append(f"{node.node_id}: no position_std_m in the bundle; assumed {node.position_std_m} m")
         if node.receipt_timed_seconds > 0.0:

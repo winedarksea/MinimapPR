@@ -83,6 +83,8 @@ How to read it:
 
 - **NOT CHECKED**: one blocked path or one wrong position could shift this clock
   unnoticed. Its stated error allows for that. Add a phone or a tetra.
+- **Microphone(s) left out**: a tetra with dead microphones still helps to time the
+  phones, but with fewer than three it cannot check its own heading.
 - **Phone left out**: the reason is printed. Nothing is guessed.
 - `node_gap_fraction_high` and `ground_truth_accuracy_coarse_for_range` on a
   merged bundle are expected: phones start after the server, and at 1 m even a

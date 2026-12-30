@@ -17,6 +17,7 @@ from minimappr.calibration.bundle import CalibrationBundle, load_bundle
 from minimappr.calibration.frame_timing import CapturedFrameTiming, NodeFrameTimingTable
 from minimappr.calibration.ground_truth_events import site_frame_from_manifest
 from minimappr.calibration.phone_alignment.alignment_config import ClockSolveConfig
+from minimappr.calibration.silent_channels import silent_channel_indices
 from minimappr.config import Settings
 from minimappr.models import TimeQuality
 
@@ -36,7 +37,8 @@ class BundleReceiver:
     """
 
     node_id: str
-    audio: NDArray[np.float32]  # (channels, samples)
+    audio: NDArray[np.float32]  # (channels, samples), silent ones left out
+    silent_channels: tuple[int, ...]  # of the recording: dead microphones
     sample_rate_hz: int
     frame_first_samples: NDArray[np.int64]
     frame_sample_counts: NDArray[np.int64]
@@ -50,7 +52,7 @@ class BundleReceiver:
     position_m: NDArray[np.float64]
     position_std_m: float
     position_std_was_stated: bool
-    sensor_offsets_m: NDArray[np.float64]
+    sensor_offsets_m: NDArray[np.float64]  # of the channels in ``audio``
     orientation: Mapping[str, float]
 
     @property
@@ -153,6 +155,14 @@ def _load_receiver(
     offsets = node.get("effective_sensor_offsets_m") or node.get("sensor_offsets_m") or [[0.0, 0.0, 0.0]] * audio.shape[0]
     if len(offsets) != audio.shape[0]:
         raise TetraBundleError(f"{len(offsets)} microphone offsets for {audio.shape[0]} audio channels")
+    silent = silent_channel_indices(audio)
+    live = [channel for channel in range(audio.shape[0]) if channel not in silent]
+    if not live:
+        raise TetraBundleError("every microphone recorded only silence")
+    offsets_m = np.asarray(offsets, dtype=np.float64)
+    # Arrivals are timed at the centre of the live microphones. How far it lies from the
+    # node's own point is known, but not which way until the heading is checked.
+    centre_shift_m = float(np.linalg.norm(offsets_m[live].mean(axis=0) - offsets_m.mean(axis=0)))
     stated_std = node.get("position_std_m")
     assumed_std = (
         config.unstated_operator_position_std_m
@@ -161,7 +171,8 @@ def _load_receiver(
     )
     return BundleReceiver(
         node_id=node_id,
-        audio=audio,
+        audio=audio[live] if silent else audio,
+        silent_channels=tuple(silent),
         sample_rate_hz=sample_rate_hz,
         frame_first_samples=np.asarray([frame.sample_offset for frame in frames], dtype=np.int64)[is_used],
         frame_sample_counts=counts[is_used],
@@ -174,9 +185,9 @@ def _load_receiver(
         receipt_timed_seconds=float(counts[~is_packet_time].sum() / sample_rate_hz),
         poorly_timed_seconds=float(counts[is_packet_time & ~is_used].sum() / sample_rate_hz),
         position_m=np.asarray(node["position_m"], dtype=np.float64),
-        position_std_m=float(assumed_std if stated_std is None else stated_std),
+        position_std_m=float(np.hypot(assumed_std if stated_std is None else stated_std, centre_shift_m)),
         position_std_was_stated=stated_std is not None,
-        sensor_offsets_m=np.asarray(offsets, dtype=np.float64),
+        sensor_offsets_m=offsets_m[live],
         orientation=dict(node.get("orientation") or {}),
     )
 

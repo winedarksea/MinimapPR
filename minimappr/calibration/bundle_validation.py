@@ -35,7 +35,11 @@ from minimappr.calibration.bundle_ground_truth_checks import (
     reference_node_ids,
     valid_ground_truth_events,
 )
-from minimappr.calibration.bundle_audio_loss_checks import check_node_audio_losses, check_nodes_without_audio
+from minimappr.calibration.bundle_audio_loss_checks import (
+    check_node_audio_losses,
+    check_nodes_without_audio,
+    check_silent_channels,
+)
 from minimappr.calibration.bundle_node_checks import (
     WavHeader,
     capture_window_ns,
@@ -76,6 +80,16 @@ def _read_wav_header(bundle_zip: zipfile.ZipFile, member_name: Any) -> WavHeader
             return WavHeader(wav.getnchannels(), wav.getframerate(), wav.getnframes())
     except (wave.Error, EOFError):
         return None
+
+
+def _silent_channel_findings(bundle_zip: zipfile.ZipFile, node: Mapping[str, Any], wav_header: WavHeader | None) -> list[Finding]:
+    if wav_header is None:
+        return []  # check_node_audio reports that
+    with bundle_zip.open(node["audio_file"]) as raw, wave.open(raw) as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+    whole_frames = samples.shape[0] // wav_header.channel_count
+    channels_first = samples[: whole_frames * wav_header.channel_count].reshape(whole_frames, -1).T
+    return check_silent_channels(str(node.get("node_id")), channels_first)
 
 
 def _node_frame_timing_findings(
@@ -167,6 +181,7 @@ def _validate_open_bundle(bundle_zip: zipfile.ZipFile, config: BundleValidationC
         findings += check_node_survey(node, frame, config)
         findings += check_node_audio_losses(node)
         findings += check_node_audio(node, wav_header, window_ns, config)
+        findings += _silent_channel_findings(bundle_zip, node, wav_header)
         findings += _node_frame_timing_findings(bundle_zip, node, wav_header, config)
         position_m = node_position_in_site_frame(node, frame)
         if position_m is not None and node_id not in reference_ids:

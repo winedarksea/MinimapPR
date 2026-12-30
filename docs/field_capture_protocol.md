@@ -367,6 +367,7 @@ Findings have a stable code and fixed severity
 | `node_position_std_missing` | warning | GPS position without accuracy; coverage treats it as exact |
 | `node_window_coverage_partial` | warning | node joined late or dropped out |
 | `node_audio_lost` | warning | the server had audio it could not keep or place (clock reset, reboot, unusable time); the finding gives the amounts |
+| `node_channel_silent` | warning | a microphone recorded only zeros: dead or unconnected. Swap the node if you can; bearings suffer |
 | `node_without_audio` | warning | a selected node has no recording at all; the finding gives the reason |
 | `cluster_sample_rate_mismatch` | warning | cross-rate pairs excluded (section 6) |
 | `time_quality_free_running` | warning | wait for lock; pairs carry 50 ms uncertainty |

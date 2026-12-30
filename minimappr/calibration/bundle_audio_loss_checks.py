@@ -1,12 +1,16 @@
-"""Findings for audio the capture itself says it lost (``node_audio_loss_record.py``)."""
+"""Findings for lost audio: what the capture says it lost (``node_audio_loss_record.py``), and dead microphones."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+from numpy.typing import NDArray
+
 from minimappr.calibration.bundle_validation_findings import BundleFindingCode as Code
 from minimappr.calibration.bundle_validation_findings import BundleValidationFinding as Finding
+from minimappr.calibration.silent_channels import silent_channel_indices
 
 
 def _nonzero_losses(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -25,6 +29,20 @@ def check_node_audio_losses(node: Mapping[str, Any]) -> list[Finding]:
             f"the capture lost part of this node's audio ({listed}); the rest is in the bundle",
             node_id=str(node.get("node_id")),
             details=losses,
+        )
+    ]
+
+
+def check_silent_channels(node_id: str, channels_first: NDArray) -> list[Finding]:
+    silent = silent_channel_indices(channels_first)
+    if not silent:
+        return []
+    return [
+        Finding(
+            Code.NODE_CHANNEL_SILENT,
+            f"channel(s) {silent} recorded only digital silence: a dead or unconnected microphone",
+            node_id=node_id,
+            details={"silent_channels": silent, "channel_count": int(channels_first.shape[0])},
         )
     ]
 

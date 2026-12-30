@@ -50,8 +50,13 @@ def _matched_filter_energy(
     spectrum = reference_spectrum(spec, sample_rate_hz, block)
     frequencies = np.fft.rfftfreq(block, 1.0 / sample_rate_hz)
     in_band = (frequencies >= spec.band_low_hz) & (frequencies <= spec.band_high_hz)
-    # Phase only: an even band keeps low-frequency wind noise from dominating.
-    response = np.where(in_band, np.conj(spectrum) / np.maximum(np.abs(spectrum), 1e-12), 0.0).astype(np.complex64)
+    # An even band keeps low-frequency wind noise from dominating. A hyperbolic
+    # sweep's spectrum falls as 1/f, so f evens it out (a linear one is even
+    # already). Dividing by the magnitude would not do: it has nulls where the up
+    # and down halves cancel, and the filter then rings for half a second around
+    # every loud sweep.
+    evening = np.ones_like(frequencies) if spec.kind == "lfm" else frequencies
+    response = np.where(in_band, np.conj(spectrum) * evening, 0.0).astype(np.complex64)
     total = channels.shape[1]
     energy = np.zeros(total, dtype=np.float64)
     for start in range(0, total, hop):
@@ -60,6 +65,22 @@ def _matched_filter_energy(
             stop = min(hop, total - start)
             energy[start : start + stop] += output[:stop].astype(np.float64) ** 2
     return energy / channels.shape[0]
+
+
+def _without_side_lobes(
+    peaks: NDArray[np.int64], amplitudes: NDArray[np.float64], sweep_samples: float, side_lobe_fraction: float
+) -> NDArray[np.int64]:
+    """Peaks that a louder sweep nearby cannot have caused.
+
+    Far above the noise a sweep's side lobes, up to one sweep length either
+    side, pass the noise threshold; the leading ones would pass for an earlier
+    direct sound.
+    """
+    kept = [
+        amplitude >= side_lobe_fraction * amplitudes[np.abs(peaks - peak) <= sweep_samples].max()
+        for peak, amplitude in zip(peaks, amplitudes, strict=True)
+    ]
+    return peaks[np.asarray(kept, dtype=bool)]
 
 
 def detect_sweeps(
@@ -86,5 +107,8 @@ def detect_sweeps(
         ratio,
         height=config.minimum_peak_to_noise_ratio,
         distance=max(int(config.minimum_separation_seconds * sample_rate_hz), 1),
+    )
+    peaks = _without_side_lobes(
+        peaks, np.sqrt(energy[peaks]), spec.duration_s * sample_rate_hz, config.side_lobe_fraction_of_peak
     )
     return [CoarseDetection(float(peak), float(ratio[peak])) for peak in peaks]

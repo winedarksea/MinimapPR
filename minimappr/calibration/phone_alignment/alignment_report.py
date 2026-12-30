@@ -42,6 +42,7 @@ def alignment_report(
             "carries_gps_time": node.carries_gps_time,
             "stated_clock": node.stated_clock,
             "clock_std_us_by_boot": [std * _MICROSECONDS_PER_SECOND for std in node.clock_std_seconds_by_segment.values()],
+            "silent_channels_left_out": list(node.silent_channels),
             "receipt_timed_seconds_left_out": node.receipt_timed_seconds,
             "poorly_timed_seconds_left_out": node.poorly_timed_seconds,
         }
