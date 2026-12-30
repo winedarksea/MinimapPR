@@ -12,6 +12,7 @@ import time
 
 import minimappr_py
 from scripts.measure_pair_timing_weights import engine
+from scripts.solver_route import ALGORITHM_CHOICES, production_dispatcher
 from tests.outlier_error_scenes import OutlierSceneSpec
 from tests.pair_weight_scenes import HUMIDITY_FRACTION, SAMPLE_RATE_HZ, TEMPERATURE_C, SceneSpec, draw_scene
 from tests.tdoa_solver_parity_cases import _outlier_scene_case
@@ -21,12 +22,13 @@ SCENES_PER_LAYOUT, REPEATS = 8, 5
 RUST_SCENES, RUST_REPEATS = 40, 20
 
 
-def python_calls() -> list:
+def python_calls(algorithm: str | None = None) -> list:
+    """The GCC-PHAT engine, or with ``algorithm`` that solver through the production dispatcher."""
     calls = []
     for layout in LAYOUTS:
         for seed in range(SCENES_PER_LAYOUT):
             scene = draw_scene(SceneSpec(layout, "mid", "medium", seed))
-            calls.append(lambda scene=scene, solver=engine(): solver.localize(
+            calls.append(lambda scene=scene, solver=engine() if algorithm is None else production_dispatcher(algorithm): solver.localize(
                 sensor_positions=scene.sensor_positions, sensor_windows=scene.sensor_windows, sample_rate_hz=SAMPLE_RATE_HZ,
                 temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION,
                 sensor_timing_uncertainty_seconds=scene.sensor_clock_std_s, sensor_node_ids=scene.sensor_node_ids,
@@ -46,8 +48,10 @@ def rust_calls() -> list:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("engine", choices=("python", "rust"))
-    is_python = parser.parse_args().engine == "python"
-    calls = python_calls() if is_python else rust_calls()
+    parser.add_argument("--algorithm", choices=ALGORITHM_CHOICES, help="python: time this solver instead of the GCC-PHAT engine")
+    arguments = parser.parse_args()
+    is_python = arguments.engine == "python"
+    calls = python_calls(arguments.algorithm) if is_python else rust_calls()
     for call in calls:  # the first call of each pays for caches
         call()
     for _ in range(REPEATS if is_python else RUST_REPEATS):

@@ -15,7 +15,8 @@ then a call has the level of each real microphone. ``capsule_errors`` gives the 
 of real capsules, which a recording already contains.
 
 With ``site_errors`` the solver's sound speed and node positions are wrong, and
-there is wind, by the amounts of ``tests/outlier_error_scenes.py``.
+there is wind, by the amounts of ``tests/outlier_error_scenes.py``. ``air_movement``,
+``partial_echo`` and ``node_position_error_std_m`` are described in ``scene_path_effects``.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from tests.outlier_error_scenes import (
     WIND_STD_MPS,
 )
 from tests.range_matrix_cells import PLANAR_SENSOR_OFFSETS_BODY_M
+from tests.scene_path_effects import air_movement_delays_s, effect_rng, partial_echoes
 
 SAMPLE_RATE_HZ = 48_000
 TEMPERATURE_C = 20.0
@@ -77,6 +79,11 @@ LAYOUTS: dict[str, Layout] = {
     "7 points, 100 m": Layout((_POINT,) * 7, 100.0, {"near": (5, 50), "mid": (50, 250), "far": (250, 1500)}),
     "5 points, 1 km": Layout((_POINT,) * 5, 1000.0, {"near": (50, 500), "mid": (500, 1500), "far": (1500, 3000)}),
     "3 points, 100 m": Layout((_POINT,) * 3, 100.0, {"near": (5, 50), "mid": (50, 250), "far": (250, 1500)}),
+}
+# Named by a scene, but not part of the default sweeps over ``LAYOUTS``: the region coverage rows.
+COVERAGE_LAYOUTS: dict[str, Layout] = {
+    "5 points, 60 m": Layout((_POINT,) * 5, 60.0, {"around": (5, 60)}),
+    "3 tetras, 50 m": Layout((_TETRA,) * 3, 50.0, {"around": (5, 50)}),
 }
 SNR_BANDS_DB = {"faint": (-6.0, 4.0), "medium": (4.0, 14.0), "strong": (14.0, 30.0)}
 CLOCK_STD_SECONDS = {"gps": 1.0e-6, "holdover": 1.0e-4, "ntp": 2.0e-3}
@@ -128,6 +135,20 @@ class SceneSpec:
     # One of ``recorded_outdoor_noise.CHANNEL_READINGS``.
     channel_reading: str = "as stored"
     capsule_errors: bool = False
+    # One random delay per node: moving air between source and node.
+    air_movement: bool = False
+    # One or two nodes hear a weak direct sound and a strong echo.
+    partial_echo: bool = False
+    # Every node is really off its stated position by a draw of this per-axis size, and states it.
+    node_position_error_std_m: float = 0.0
+    # None draws whether the shared echoes are there.
+    echoes: bool | None = None
+    # Horizontal range from the centroid; None: the layout's range band of this name.
+    source_range_m: tuple[float, float] | None = None
+
+
+def layout_of(name: str) -> Layout:
+    return LAYOUTS.get(name) or COVERAGE_LAYOUTS[name]
 
 
 @dataclass
@@ -322,7 +343,7 @@ def _scene_noise(
             spec.noise_kind, positions, node_index, samples, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, rng
         )
         return noise, np.ones(len(positions)), None
-    if LAYOUTS[spec.layout].tetra_channels is None:
+    if layout_of(spec.layout).tetra_channels is None:
         raise ValueError(f"{spec.noise_kind!r} noise is one tetra node's; {spec.layout!r} is not one")
     noise, sensitivity, recording = recorded_outdoor_noise.draw_stretch(spec.noise_kind, samples, spec.channel_reading, rng)
     heard = _heard_positions(spec)
@@ -331,7 +352,7 @@ def _scene_noise(
 
 def _node_offsets_m(spec: SceneSpec) -> tuple[tuple, ...]:
     """A layout without some recorded channel lacks the microphone that channel belongs to in the scene's reading."""
-    layout = LAYOUTS[spec.layout]
+    layout = layout_of(spec.layout)
     if spec.noise_kind not in FIELD_NOISE_KINDS or layout.tetra_channels is None:
         return layout.node_offsets_m
     return (tuple(_TETRA[position] for position in _heard_positions(spec)),)
@@ -339,14 +360,16 @@ def _node_offsets_m(spec: SceneSpec) -> tuple[tuple, ...]:
 
 def _heard_positions(spec: SceneSpec) -> list[int]:
     reading = recorded_outdoor_noise.CHANNEL_READINGS[spec.channel_reading]
-    return [position for position, channel in enumerate(reading) if channel in LAYOUTS[spec.layout].tetra_channels]
+    return [position for position, channel in enumerate(reading) if channel in layout_of(spec.layout).tetra_channels]
 
 
 def draw_scene(spec: SceneSpec) -> PairWeightScene:
     rng = np.random.default_rng([spec.seed, *map(ord, spec.layout + spec.range_band + spec.snr_band)])
-    layout = LAYOUTS[spec.layout]
+    layout = layout_of(spec.layout)
     source_kind = str(rng.choice(SOURCE_KINDS)) if spec.source_kind is None else spec.source_kind
     echoes = bool(rng.random() < 0.5)
+    if spec.echoes is not None:
+        echoes = spec.echoes
     nodes_m = _node_positions(layout, rng)
     clock_class = "gps" if len(nodes_m) == 1 else str(rng.choice(CLOCK_CLASSES, p=CLOCK_CLASS_PROBABILITIES))
     if spec.clock_class is not None and len(nodes_m) > 1:
@@ -363,7 +386,7 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     positions_m, nodes_of_sensors = np.vstack(positions), np.asarray(node_index)
     centroid_m = positions_m.mean(axis=0)
 
-    low_m, high_m = layout.range_bands_m[spec.range_band]
+    low_m, high_m = spec.source_range_m or layout.range_bands_m[spec.range_band]
     horizontal_range_m = float(np.exp(rng.uniform(np.log(low_m), np.log(high_m))))
     azimuth = rng.uniform(0.0, 2.0 * np.pi)
     source_m = np.array([
@@ -380,7 +403,19 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
 
     node_shifts_m, true_sound_speed_mps, wind_mps = _site_errors(spec, len(nodes_m))
     capsule_gains, capsule_shifts_m = _capsule_errors(spec, len(positions_m))
+    scene_name = spec.layout + spec.range_band + spec.snr_band
+    if spec.node_position_error_std_m > 0.0:
+        shift_rng = effect_rng(spec.seed, scene_name, "node position")
+        node_shifts_m = node_shifts_m + spec.node_position_error_std_m * shift_rng.standard_normal((len(nodes_m), 3))
     true_positions_m = positions_m + node_shifts_m[nodes_of_sensors] + capsule_shifts_m
+    node_echoes = (
+        partial_echoes(source_m, nodes_m + node_shifts_m, true_sound_speed_mps, effect_rng(spec.seed, scene_name, "partial echo"))
+        if spec.partial_echo else {}
+    )
+    node_air_delays_s = (
+        air_movement_delays_s(np.linalg.norm(nodes_m + node_shifts_m - source_m, axis=1), effect_rng(spec.seed, scene_name, "air"))
+        if spec.air_movement else np.zeros(len(nodes_m))
+    )
 
     def travel_seconds(from_m: np.ndarray, to_m: np.ndarray) -> float:
         path_m = to_m - from_m
@@ -388,7 +423,8 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
         return length_m / (true_sound_speed_mps + float(wind_mps @ path_m) / max(length_m, 1.0e-9))
 
     ranges_m = np.linalg.norm(true_positions_m - source_m, axis=1)
-    travel_s = np.array([travel_seconds(source_m, position) for position in true_positions_m])
+    air_delays_s = node_air_delays_s[nodes_of_sensors]
+    travel_s = np.array([travel_seconds(source_m, position) for position in true_positions_m]) + air_delays_s
     clock_errors_s = np.asarray(node_clock_error_s)[nodes_of_sensors]
     first_arrival_s = float(travel_s.min())
     lag_beyond_s = 0.5 * (window_seconds - NODE_LOCAL_WINDOW_SECONDS)
@@ -410,11 +446,15 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     onset_samples = int(NODE_LOCAL_WINDOW_SECONDS * SAMPLE_RATE_HZ)
     for index, position in enumerate(true_positions_m):
         transfer = np.zeros(frequencies_hz.size, dtype=complex)
-        for path_index, (image_m, amplitude) in enumerate(paths):
+        direct_gain, *echo = node_echoes.get(node_index[index], (1.0,))
+        heard_paths = paths if not echo else [*paths, tuple(echo)]
+        for path_index, (image_m, amplitude) in enumerate(heard_paths):
             path_m = float(np.linalg.norm(image_m - position))
-            delay_s = travel_seconds(image_m, position) + clock_errors_s[index] - window_start_s + lead_samples / SAMPLE_RATE_HZ
+            delay_s = (travel_seconds(image_m, position) + air_delays_s[index] + clock_errors_s[index]
+                       - window_start_s + lead_samples / SAMPLE_RATE_HZ)
             gain = amplitude / max(path_m, 0.1) * 10.0 ** (-absorption_db * path_m / 20.0)
-            transfer += gain * capsule_gains[index] * np.exp(-2j * np.pi * frequencies_hz * delay_s)
+            heard_gain = gain * direct_gain if path_index == 0 else gain
+            transfer += heard_gain * capsule_gains[index] * np.exp(-2j * np.pi * frequencies_hz * delay_s)
             if path_index == 0:
                 direct = np.fft.irfft(waveform_spectrum * gain, n=fft_length)[: min(onset_samples, waveform.size)]
                 direct_levels[index] = np.sqrt(np.mean(direct**2))
@@ -424,7 +464,9 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     noise, sensitivity, noise_recording = _scene_noise(spec, positions_m, nodes_of_sensors, history_samples + samples, rng)
     history, noise = noise[:, :history_samples], noise[:, history_samples:]
     received *= sensitivity[:, None]
+    # The scene's level is set from what the nodes would hear with nothing in the way.
     direct_levels *= sensitivity
+    heard_direct_levels = direct_levels * [node_echoes.get(node, (1.0,))[0] for node in node_index]
     if spec.noise_kind == "white":
         noise_in_band_rms = np.sqrt(2.0 * (min(band_hz[1], SAMPLE_RATE_HZ / 2) - band_hz[0]) / (SAMPLE_RATE_HZ / 2))
     else:
@@ -445,8 +487,10 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
         sensor_clock_std_s={sensor_id: node_clock_std_s[node] for sensor_id, node in zip(sensor_ids, node_index)},
         sensor_windows=dict(zip(sensor_ids, received.astype(np.float32))),
         stamped_arrival_s=dict(zip(sensor_ids, travel_s + clock_errors_s)),
-        sensor_snr_db=dict(zip(sensor_ids, 20.0 * np.log10(np.maximum(direct_levels * level, 1e-30) / noise_in_band_rms))),
-        node_position_std_m=NODE_POSITION_STD_M if spec.site_errors and len(nodes_m) > 1 else 0.0,
+        sensor_snr_db=dict(zip(sensor_ids, 20.0 * np.log10(np.maximum(heard_direct_levels * level, 1e-30) / noise_in_band_rms))),
+        node_position_std_m=spec.node_position_error_std_m or (
+            NODE_POSITION_STD_M if spec.site_errors and len(nodes_m) > 1 else 0.0
+        ),
         sensor_noise_history=dict(zip(sensor_ids, (history / peak).astype(np.float32))) if history_samples else {},
         noise_recording=noise_recording,
     )

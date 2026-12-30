@@ -6,7 +6,7 @@ and tabulate the timing error against the pair quality Q, for same-node and cros
 ``solve``: solve other scenes with each weight curve, on the same audio and the
 same pair delays, through both ingest paths:
 
-* ``direct``: ``LocalizationEngine.localize`` (pairs, node bearings, level ratios).
+* ``direct``: the production dispatcher (``--algorithm`` forces one solver of it).
   Three sensors go to ``localize_2d`` (path ``planar``), which ignores Q today.
 * ``sidecar``: ``solve_localization_from_rust_tdoas`` on every pair. The delays come
   from the Python GCC-PHAT, a tested port of the sidecar's; the SRP direction, a
@@ -30,22 +30,26 @@ Product code is patched while a curve is active, never changed.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
+import os
 import sys
-from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
+# Every solve runs in a pool of processes; BLAS threads inside them cost many times the CPU they
+# save. Set before NumPy is imported, which is when the libraries read it.
+os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from minimappr.config import Settings  # noqa: E402
-from minimappr.core import cartesian_tdoa, height_constrained_localization, localization, rust_tdoa_solve  # noqa: E402
+from minimappr.core import localization, rust_tdoa_solve  # noqa: E402
 from minimappr.core import tdoa_measurements  # noqa: E402
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty  # noqa: E402
 from minimappr.core.height_constrained_ingest import gcc_phat_engine  # noqa: E402
@@ -54,12 +58,20 @@ from minimappr.core.height_constrained_localization_settings import height_const
 from minimappr.core.localization_band_policy import solve_pair_front_ends  # noqa: E402
 from minimappr.core.localization_dispatch import build_localizer_from_settings  # noqa: E402
 from minimappr.core.node_position_covariance import NodePositionUncertainty  # noqa: E402
-from minimappr.core.pair_timing_uncertainty import (  # noqa: E402
-    inverse_variance_pair_weight,
-    pair_timing_uncertainty_seconds,
-    solver_reference_time_std_seconds,
+from minimappr.core.pair_timing_uncertainty import pair_timing_uncertainty_seconds  # noqa: E402
+from minimappr.core.tdoa_measurements import measure_pair_tdoas  # noqa: E402
+from scripts.pair_weight_curves import (  # noqa: E402
+    MINIMUM_BIN_COUNT,
+    QUALITY_EDGES,
+    REFERENCE_STD_S,
+    CorrelationReplay,
+    candidate_curves,
+    capped_rms_error_s,
+    core_error_std_s,
+    is_gross_error,
+    weight_curve,
 )
-from minimappr.core.tdoa_measurements import measure_pair_tdoas, normalized_pair_quality  # noqa: E402
+from scripts.solver_route import ALGORITHM_CHOICES, ALGORITHM_HELP, patched_everywhere, production_dispatcher  # noqa: E402
 from tests.pair_weight_report import TODAY, call_outcome, compare_e8_calls, report  # noqa: E402
 from tests.pair_weight_scenes import (  # noqa: E402
     CLOCK_CLASSES,
@@ -75,18 +87,19 @@ from tests.pair_weight_scenes import (  # noqa: E402
 )
 
 EVERY_PAIR = 10_000
-REFERENCE_STD_S = solver_reference_time_std_seconds(SAMPLE_RATE_HZ, Settings().gcc_phat_interp_factor)
-# A delay this far off points at a different sound or cycle, not at timing noise.
-GROSS_ERROR_S = 1.0e-3
-MINIMUM_BIN_COUNT = 50
-QUALITY_EDGES = (0.0, 0.52, 0.55, 0.58, 0.61, 0.64, 0.68, 0.72, 0.76, 0.80, 0.85, 0.90, 1.001)
 
 
 # ---- measured pairs -------------------------------------------------------------------------
 
 
 def engine() -> localization.LocalizationEngine:
+    """The GCC-PHAT engine alone, for its settings and the pair delays."""
     return gcc_phat_engine(build_localizer_from_settings(Settings()))
+
+
+@functools.lru_cache(maxsize=None)
+def _dispatcher(algorithm: str | None):
+    return production_dispatcher(algorithm)
 
 
 def all_pair_measurements(scene: PairWeightScene, solver: localization.LocalizationEngine) -> list:
@@ -127,139 +140,6 @@ def pair_rows(spec: SceneSpec) -> list[dict]:
         }
         for m in all_pair_measurements(scene, engine())
     ]
-
-
-def is_gross_error(row: dict) -> bool:
-    return abs(row["error_s"]) > min(GROSS_ERROR_S, 0.5 * row["baseline_m"] / SOUND_SPEED_MPS)
-
-
-def core_error_std_s(rows: list[dict]) -> float:
-    """Robust spread of the errors that are timing noise."""
-    return 1.4826 * float(np.median([abs(row["error_s"]) for row in rows if not is_gross_error(row)]))
-
-
-def capped_rms_error_s(rows: list[dict]) -> float:
-    """RMS error, gross errors included at ``GROSS_ERROR_S``."""
-    return float(np.sqrt(np.mean([min(abs(row["error_s"]), GROSS_ERROR_S) ** 2 for row in rows])))
-
-
-# ---- weight curves --------------------------------------------------------------------------
-
-# A curve maps pair quality to the measurement quality handed to
-# ``inverse_variance_pair_weight``: reference variance over timing variance. It is
-# written as points, {"cross": [[Q, weight], ...], "same": [...]}; "same": null
-# keeps today's weight for same-node pairs. Every curve but today's also feeds the
-# planar solve, which ignores Q today.
-QualityCurve = Callable[[float], float]
-# Median quality of cross-node pairs with a clean delay; ``2Q - 1`` is scaled to
-# leave their weight as it is.
-CLEAN_PAIR_QUALITY = 0.8
-MINIMUM_FITTED_WEIGHT = 1.0e-5
-
-
-def scaled_twice_quality_minus_one() -> list[list[float]]:
-    scale = CLEAN_PAIR_QUALITY / (2.0 * CLEAN_PAIR_QUALITY - 1.0)
-    floor = tdoa_measurements.MINIMUM_NORMALIZED_PAIR_QUALITY
-    return [[float(q), float(np.clip(scale * (2.0 * q - 1.0), floor, 1.0))] for q in np.arange(0.5, 1.001, 0.01)]
-
-
-def fitted_points(rows: list[dict], error_std_s: Callable[[list[dict]], float]) -> list[list[float]]:
-    """Reference variance over error variance per quality bin, never falling as Q rises, at most 1."""
-    points = []
-    for low, high in zip(QUALITY_EDGES, QUALITY_EDGES[1:]):
-        binned = [row for row in rows if low <= row["q"] < high]
-        if len(binned) >= MINIMUM_BIN_COUNT:
-            weight = (REFERENCE_STD_S / max(error_std_s(binned), REFERENCE_STD_S)) ** 2
-            points.append([float(np.median([row["q"] for row in binned])), max(weight, MINIMUM_FITTED_WEIGHT)])
-    weights = np.maximum.accumulate([weight for _, weight in points])
-    return [[quality, float(weight)] for (quality, _), weight in zip(points, weights)]
-
-
-def candidate_curves(rows: list[dict]) -> dict[str, dict]:
-    """The curves to compare, fitted to the ``pairs`` rows. Same-node errors do not
-    depend on Q, so those pairs get one weight, or keep today's."""
-    same_node = [row for row in rows if row["same_node"]]
-    cross_node = [row for row in rows if not row["same_node"]]
-    curves = {"2Q-1": {"cross": scaled_twice_quality_minus_one(), "same": scaled_twice_quality_minus_one()}}
-    for label, error_std_s in (("core", core_error_std_s), ("total", capped_rms_error_s)):
-        cross_points = fitted_points(cross_node, error_std_s)
-        same_weight = (REFERENCE_STD_S / error_std_s(same_node)) ** 2
-        curves[f"{label}, one curve"] = {"cross": cross_points, "same": cross_points}
-        curves[f"{label}, by pair type"] = {"cross": cross_points, "same": [[0.5, same_weight], [1.0, same_weight]]}
-        curves[f"{label}, cross-node only"] = {"cross": cross_points, "same": None}
-    return curves
-
-
-def interpolated(points: list[list[float]] | None) -> QualityCurve:
-    """Log-linear between points, constant outside them."""
-    if points is None:
-        return lambda quality: quality
-    qualities, weights = np.asarray(points, dtype=np.float64).T
-    return lambda quality: float(np.exp(np.interp(quality, qualities, np.log(weights))))
-
-
-class CorrelationReplay:
-    """Correlates each solve's pairs once: later solves get the same delays back, in call order."""
-
-    def __init__(self) -> None:
-        self._correlate = localization.gcc_phat
-        self._results: dict[str, list[tuple[float, float]]] = {}
-        self.last_quality = 1.0
-
-    @contextmanager
-    def for_solve(self, key: str) -> Iterator[None]:
-        recorded = self._results.get(key)
-        played: list[tuple[float, float]] = []
-
-        def replayed(**kwargs):
-            played.append(self._correlate(**kwargs) if recorded is None else recorded[len(played)])
-            self.last_quality = played[-1][1]
-            return played[-1]
-
-        with mock.patch.object(localization, "gcc_phat", replayed):
-            yield
-        self._results[key] = played
-
-
-@contextmanager
-def weight_curve(points: dict | None, replay: CorrelationReplay) -> Iterator[None]:
-    """Every solver weights its pairs by the curve; ``None`` is today's weighting, untouched."""
-    if points is None or "cross" not in points:
-        yield
-        return
-    cross_node, same_node = interpolated(points["cross"]), interpolated(points["same"])
-
-    def curved(pair_quality: float, timing_uncertainty_seconds: float) -> float:
-        # Every scene clock states an uncertainty, so only a same-node pair has none.
-        return (cross_node if timing_uncertainty_seconds > 0.0 else same_node)(pair_quality)
-
-    def curved_weight(*, measurement_quality: float, timing_uncertainty_seconds: float, **kwargs) -> float:
-        return inverse_variance_pair_weight(
-            measurement_quality=curved(measurement_quality, timing_uncertainty_seconds),
-            timing_uncertainty_seconds=timing_uncertainty_seconds, **kwargs,
-        )
-
-    def curved_planar_weight(*, measurement_quality: float, **kwargs) -> float:
-        del measurement_quality  # always 1.0: the planar solve ignores Q today
-        return curved_weight(measurement_quality=normalized_pair_quality(replay.last_quality), **kwargs)
-
-    patches = [
-        mock.patch.object(tdoa_measurements, "inverse_variance_pair_weight", curved_weight),
-        mock.patch.object(rust_tdoa_solve, "inverse_variance_pair_weight", curved_weight),
-        mock.patch.object(localization, "inverse_variance_pair_weight", curved_planar_weight),
-        # Three point nodes: every pair is cross-node. Only its confidence changes besides the weight.
-        mock.patch.object(
-            height_constrained_localization, "normalized_pair_quality", lambda peak: cross_node(normalized_pair_quality(peak))
-        ),
-        mock.patch.object(height_constrained_localization, "MINIMUM_PAIR_MEASUREMENT_QUALITY", MINIMUM_FITTED_WEIGHT),
-    ]
-    for patch in patches:
-        patch.start()
-    try:
-        yield
-    finally:
-        for patch in reversed(patches):
-            patch.stop()
 
 
 # ---- solves ---------------------------------------------------------------------------------
@@ -330,9 +210,10 @@ def score(scene: PairWeightScene, position_m, covariance, mode: str | None) -> d
     }
 
 
-def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool) -> list[dict]:
+def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool, algorithm: str | None = None) -> list[dict]:
     scene = draw_scene(spec)
     solver = engine()
+    dispatcher = _dispatcher(algorithm)
     sensor_ids = sorted(scene.sensor_positions)
     settings = Settings()
     measurements = all_pair_measurements(scene, solver)
@@ -359,11 +240,11 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
 
     def direct():
         with replay.for_solve("direct"):
-            return solver.localize(**audio, node_position_std_m=position_std_m)
+            return dispatcher.localize(**audio, node_position_std_m=position_std_m)
 
     def planar():
         with replay.for_solve("planar"):
-            return solver.localize_2d(**audio, fixed_z_m=float(scene.source_m[2]))
+            return dispatcher.localize_2d(**audio, fixed_z_m=float(scene.source_m[2]), node_position_std_m=position_std_m)
 
     def sidecar():
         return rust_tdoa_solve.solve_localization_from_rust_tdoas(
@@ -398,22 +279,26 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
     for path, solve in paths.items():
         for name, points in curves.items():
             captured: list[dict] = []
-            solve_cartesian = cartesian_tdoa.solve_cartesian_tdoa
 
-            def capturing(**kwargs):
-                if points is not None and "outlier_scale_s" in points:
-                    kwargs["tdoa_outlier_scale_seconds"] = points["outlier_scale_s"]
-                captured.append(kwargs)
-                return solve_cartesian(**kwargs)
+            def capturing(solve_cartesian):
+                def solve_and_capture(**kwargs):
+                    if points is not None and "outlier_scale_s" in points:
+                        kwargs["tdoa_outlier_scale_seconds"] = points["outlier_scale_s"]
+                    captured.append(kwargs)
+                    return solve_cartesian(**kwargs)
+
+                return solve_and_capture
 
             row = {**asdict(spec), "kind": scene.source_kind, "clock": scene.clock_class, "echoes": scene.echoes,
                    "aperture_m": scene.aperture_m(), "path": path, "curve": name}
-            with weight_curve(points, replay), mock.patch.object(cartesian_tdoa, "solve_cartesian_tdoa", capturing), \
-                    mock.patch.object(rust_tdoa_solve, "solve_cartesian_tdoa", capturing):
+            with weight_curve(points, replay), \
+                    patched_everywhere("minimappr.core.cartesian_tdoa", "solve_cartesian_tdoa", capturing):
                 try:
                     result = solve()
                 except localization.LocalizationError:
                     result = None
+            if path == "direct" and result is not None:
+                row["solver"] = result.resolved_algorithm
             if result is not None:
                 row |= score(scene, result.position_m, result.position_covariance_m2, result.range_projection_mode)
             rows.append(row)
@@ -463,7 +348,7 @@ def _specs(arguments: argparse.Namespace) -> list[SceneSpec]:
     ]
 
 
-def _solve_task(task: tuple[SceneSpec, dict, bool]) -> list[dict]:
+def _solve_task(task: tuple[SceneSpec, dict, bool, str | None]) -> list[dict]:
     return solve_rows(*task)
 
 
@@ -479,6 +364,7 @@ def main() -> None:
     parser.add_argument("--site-errors", action="store_true")
     parser.add_argument("--clock", choices=CLOCK_CLASSES, help="one clock class for every scene")
     parser.add_argument("--rust", action="store_true")
+    parser.add_argument("--algorithm", choices=ALGORITHM_CHOICES, help="solve, direct path: " + ALGORITHM_HELP)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--slices", nargs="*", default=("range_band", "snr_band", "range_band+snr_band", "clock", "layout", "echoes", "kind"))
@@ -501,7 +387,7 @@ def main() -> None:
         if arguments.step == "pairs":
             batches = pool.map(pair_rows, specs, chunksize=8)
         else:
-            batches = pool.map(_solve_task, [(spec, curves, arguments.rust) for spec in specs], chunksize=4)
+            batches = pool.map(_solve_task, [(spec, curves, arguments.rust, arguments.algorithm) for spec in specs], chunksize=4)
         rows = [row for batch in batches for row in batch]
     if arguments.json:
         arguments.json.write_text(json.dumps(rows))

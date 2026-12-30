@@ -4,7 +4,8 @@
 sources and traffic/wind noise of ``tests/outdoor_scene_sounds.py``) are solved with
 each ``localization_band_min_hz`` and PHAT exponent, by three paths:
 
-* ``python``: ``LocalizationEngine`` (``localize_2d`` for three microphones);
+* ``python``: the production dispatcher, or one solver of it with ``--algorithm``
+  (``localize_2d`` for three microphones);
 * ``rust``: the sidecar's SRP-PHAT solve (``srp-oracle``), four microphones or more;
 * ``sidecar``: the server's Cartesian solve on the Rust pair delays and direction.
 
@@ -22,10 +23,12 @@ both improve and no source type may get more than 10 % worse in either.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import itertools
 import json
 import multiprocessing
+import os
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -33,7 +36,11 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
 
-import numpy as np
+# Every solve runs in a pool of processes; BLAS threads inside them cost many times the CPU they
+# save. Set before NumPy is imported, which is when the libraries read it.
+os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+
+import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -43,6 +50,7 @@ from minimappr.core import localization, rust_tdoa_solve  # noqa: E402
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty  # noqa: E402
 from minimappr.core.pair_timing_uncertainty import pair_timing_uncertainty_seconds  # noqa: E402
 from scripts.measure_pair_timing_weights import all_pair_measurements, engine, score  # noqa: E402
+from scripts.solver_route import ALGORITHM_CHOICES, ALGORITHM_HELP, production_dispatcher, set_band_policy  # noqa: E402
 from tests import recorded_outdoor_noise  # noqa: E402
 from tests.outdoor_scene_sounds import NOISE_KINDS  # noqa: E402
 from tests.pair_weight_scenes import (  # noqa: E402
@@ -125,7 +133,7 @@ def sidecar_solve(scene: PairWeightScene, solver: localization.LocalizationEngin
     )
 
 
-def solve_scene(task: tuple[SceneSpec, list[Setting]]) -> list[dict]:
+def solve_scene(task: tuple[SceneSpec, list[Setting]], algorithm: str | None = None) -> list[dict]:
     spec, settings = task
     scene = draw_scene(spec)
     audio = dict(
@@ -137,15 +145,16 @@ def solve_scene(task: tuple[SceneSpec, list[Setting]]) -> list[dict]:
     rows = []
     for setting in settings:
         solver = engine()
-        solver.band_policy = replace(
-            solver.band_policy, band_min_hz=setting[0], intra_array_phat_beta=setting[1], cross_node_phat_beta=setting[1]
-        )
+        band = dict(band_min_hz=setting[0], intra_array_phat_beta=setting[1], cross_node_phat_beta=setting[1])
+        solver.band_policy = replace(solver.band_policy, **band)
+        dispatcher = production_dispatcher(algorithm)
+        set_band_policy(dispatcher, **band)
         results = {}
         try:
             if three_sensors:
-                results["python"] = solver.localize_2d(**audio, fixed_z_m=float(scene.source_m[2]))
+                results["python"] = dispatcher.localize_2d(**audio, fixed_z_m=float(scene.source_m[2]))
             else:
-                results["python"] = solver.localize(**audio)
+                results["python"] = dispatcher.localize(**audio)
         except localization.LocalizationError:
             results["python"] = None
         rust = None
@@ -271,6 +280,7 @@ def main() -> None:
     parser.add_argument("--range-bands", nargs="*", default=("mid",))
     parser.add_argument("--noise", nargs="*", default=NOISE_KINDS, choices=(*NOISE_KINDS, *FIELD_NOISE_KINDS))
     parser.add_argument("--today-only", action="store_true", help="only today's setting")
+    parser.add_argument("--algorithm", choices=ALGORITHM_CHOICES, help="python path: " + ALGORITHM_HELP)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)
     arguments = parser.parse_args()
@@ -290,7 +300,8 @@ def main() -> None:
     # "fork" hands the loaded captures to the workers, which must not read them again.
     workers_context = multiprocessing.get_context("fork") if noise_sets else None
     with ProcessPoolExecutor(arguments.workers, mp_context=workers_context) as pool:
-        rows = [row for batch in pool.map(solve_scene, tasks, chunksize=2) for row in batch]
+        solve = functools.partial(solve_scene, algorithm=arguments.algorithm)
+        rows = [row for batch in pool.map(solve, tasks, chunksize=2) for row in batch]
     arguments.json.write_text(json.dumps(rows))
 
 

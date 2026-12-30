@@ -1,0 +1,6 @@
+# One line per revision, solver and seeds, from scripts/quick_localization_check.py --record.
+# Shares are 0-1; inside/outside = source within the convex hull of the nodes (or not); one_node = no network.
+# coverage = share of 95 % regions of positions that hold the truth. 'production' = the dispatcher picks the solver.
+# Rows are comparable only with equal solver, first_seed, seeds, and the same scene code.
+date,revision,solver,first_seed,seeds,reported_share,bearing_median_deg_inside,bearing_median_deg_outside,bearing_median_deg_one_node,position_median_m_inside,position_share_inside,coverage_inside,position_median_m_outside,position_share_outside,coverage_outside
+2026-12-30,9652a64b,production,71000,5,0.956,96.1,32.7,25.0,10.5,0.862,0.8,20.0,0.803,0.639
