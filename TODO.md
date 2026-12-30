@@ -66,7 +66,9 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 
 - [ ] **Live tetra re-score** — the intra-array GCC fix is merged. Re-run the live pink-noise bearings, ideally outdoors; the earlier `live_r7` score is unreliable. Notes: `data/live_test/2026-12-07_tetra_phones/findings.md`.
 - [ ] **Tetra 6b9b apex mic (ch2) is 11–21 dB low**, worst below 600 Hz, even after cleaning the port. Both tetras report the corrected mic order, and channel 2 is the raised mic. Inspect the board.
-- [ ] **Heading of d100** — flashed with the current firmware on 2026-12-29, mic order correct. Its yaw is not checked: play a sweep from a measured spot (`docs/phone_tetra_session_recipe.md`).
+- [ ] **Tetra d100 has two dead microphones (channels 0 and 1)** — both record only zeros. Channel 1 is almost absent from triggers since August, channel 0 since about 2026-12-26, so before the 2026-12-29 flash. Inspect the board and the shared data line. Two working microphones cannot give a direction.
+- [ ] **Heading of d100** — not checked, and cannot be until the microphones work. Then play sweeps from a measured spot (`docs/phone_tetra_session_recipe.md`).
+- [ ] **Deploy the audio-override fix to mini250** — it runs `b89bd212`, where a live audio override answers 404. After the deploy, set and clear one and confirm that the node returns to its defaults.
 - [ ] **Tetra Wi-Fi frame loss** — 15–30 % in one live round, none in quiet captures or over USB. Same residual as the Pico CYW43 capacity bench.
 - [ ] **Hardware bench** (checklist in `docs/use_case_gate_results.md`) — wire modes 1/2, a 30-minute co-located timeline with a heat ramp and PPS unplug, GPS at 9600 baud, an unplaced node, a heading clap. Then pick the wire-mode build default (0 today).
 - [ ] **PPS check** — compare PPS timestamps against a common recorded reference, and confirm uncertainty widens on GPS lock loss.
@@ -91,7 +93,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 
 - [ ] **Three-phone bench qualification** — needs the A03s and 3a attached. Steps: `docs/field_mode_progress/app_usable_bench.md`.
 - [ ] **Outdoor trial with three or four phones** — also check the live anchor and orientation. So far this is tested only with synthetic calls and a classifier that knows the truth.
-- [ ] **Phones and tetras outdoors** — follow `docs/phone_tetra_session_recipe.md`. The multi-phone chain is tested with simulated audio only; one Pixel 7a recorded and aligned on the bench.
+- [ ] **Phones and tetras outdoors** — follow `docs/phone_tetra_session_recipe.md`. The multi-phone chain is tested with simulated audio only; one Pixel 7a recorded and aligned on the bench. The bench positions were not measured, so its accuracy is unknown.
 - [ ] **Sync-spike matrix** — A2–A5 and A7–A9 not run, A1 partial; needs tape-measured placements (`docs/field_mode_progress/phase1_sync_spike.md`). Then fill the per-model tables in `minimappr-core/src/mesh/config/island_sync.rs` and commit one trimmed fixture under 1 MB.
 - [ ] **On-device checks on the 7a** — build the Android-only code from the December review round and time the solve worker, rescores and 1.5 s window hop. Do a 15-minute screen-locked run and the Android 17 hardening check.
 - [ ] **A03s chirps are never detected by the other phones** in the three-phone mesh. Suspect its power-saving audio path (best clock-probe RTT 904 ms).
