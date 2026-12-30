@@ -62,6 +62,8 @@ class HalfSpaceFold:
     def fold_solve(self, solve: CartesianTdoaSolve) -> CartesianTdoaSolve:
         """``solve``, or its mirror image when the side rules the solver's own pick out."""
         position_m = np.asarray(solve.position_m, dtype=np.float64)
+        # Part of the covariance, so it takes the same reflection.
+        position_term_m2 = solve.node_position_covariance_m2
         if self.tilted_normal is None:
             folded_position_m = reflect_position_into_half_space(position_m, float(self.centroid_m[2]), self.half_space)
             was_reflected = not np.allclose(folded_position_m, position_m)
@@ -69,6 +71,9 @@ class HalfSpaceFold:
                 solve,
                 position_m=folded_position_m,
                 covariance_m2=reflect_covariance_into_half_space(solve.covariance_m2, was_reflected),
+                node_position_covariance_m2=None
+                if position_term_m2 is None
+                else reflect_covariance_into_half_space(position_term_m2, was_reflected),
             )
         offset_m = position_m - self.centroid_m
         if not self.rules_out_one_image(position_m) or self._is_on_kept_side(offset_m):
@@ -78,6 +83,9 @@ class HalfSpaceFold:
             solve,
             position_m=self.centroid_m + self._mirrored(offset_m),
             covariance_m2=reflection @ solve.covariance_m2 @ reflection.T,
+            node_position_covariance_m2=None
+            if position_term_m2 is None
+            else reflection @ position_term_m2 @ reflection.T,
         )
 
     def _mirrored(self, offset_m: np.ndarray) -> np.ndarray:

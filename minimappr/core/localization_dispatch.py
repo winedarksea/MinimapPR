@@ -22,8 +22,8 @@ from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_pair_coverage import SensorPairCoverage
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.core.localization_uncertainty import (
-    apply_frequency_covariance_scaling,
     covariance_to_nested_list,
+    widen_acoustic_covariance_for_low_frequency,
 )
 from minimappr.interfaces import Localizer
 from minimappr.models import LocalizationResult
@@ -552,13 +552,19 @@ class LocalizationDispatcher:
             )
             source_m = np.asarray(result.position_m, dtype=np.float64)
             bearing_vec = source_m - centroid_m
-            scaled_cov = apply_frequency_covariance_scaling(
-                covariance_m2=np.asarray(result.position_covariance_m2, dtype=np.float64),
-                bearing_unit_vec=bearing_vec,
-                dominant_frequency_hz=observability.dominant_frequency_hz,
-                alias_cutoff_hz=observability.alias_cutoff_hz,
+            result.position_covariance_m2 = covariance_to_nested_list(
+                widen_acoustic_covariance_for_low_frequency(
+                    covariance_m2=np.asarray(result.position_covariance_m2, dtype=np.float64),
+                    node_position_covariance_m2=(
+                        None
+                        if result.node_position_covariance_m2 is None
+                        else np.asarray(result.node_position_covariance_m2, dtype=np.float64)
+                    ),
+                    bearing_unit_vec=bearing_vec,
+                    dominant_frequency_hz=observability.dominant_frequency_hz,
+                    alias_cutoff_hz=observability.alias_cutoff_hz,
+                )
             )
-            result.position_covariance_m2 = covariance_to_nested_list(scaled_cov)
         return result
 
     def _compute_wavelength_observability(
@@ -717,14 +723,16 @@ class LocalizationDispatcher:
             )
         ):
             localization_kwargs["half_space"] = half_space
-        if (
-            node_position_std_m is not None
-            and self._localizer_supports_parameter(
-                localizer,
-                parameter_name="node_position_std_m",
-            )
-        ):
-            localization_kwargs["node_position_std_m"] = node_position_std_m
+        if node_position_std_m is not None:
+            if self._localizer_supports_parameter(localizer, parameter_name="node_position_std_m"):
+                localization_kwargs["node_position_std_m"] = node_position_std_m
+            elif any(position_std_m is not None and position_std_m > 0.0 for position_std_m in node_position_std_m.values()):
+                # Solved without it, the region would claim exact node positions.
+                logger.warning(
+                    "Localization algorithm %s does not support node_position_std_m; falling back to gcc_phat",
+                    localizer_name,
+                )
+                raise LocalizationError(f"Localization algorithm '{localizer_name}' does not support node_position_std_m")
         if cross_node_untrusted_sensor_ids:
             # Like timing uncertainty: a localizer that cannot refuse the
             # untrusted cross-node pairs would silently solve with them.
@@ -759,87 +767,53 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
     cross_node_enabled = bool(getattr(settings, "localization_cross_node_tdoa_enabled", True))
     band_policy = band_policy_from_config(cfg)
     compact_array_guard = CompactArrayGuardSettings.from_config(cfg)
-    bearing_observed_obs_floor = float(cfg.localization_obs_factor_bearing_floor)
-    # One cross-node lag policy for every algorithm (core/pair_search_window.py).
-    cross_node_search_kwargs = {
+    # What the shared solve (core/cartesian_localization.py) takes: the same for every algorithm.
+    shared_solve_kwargs = {
+        "max_tau_s": cfg.localization_max_tau_seconds,
+        "node_bearing_strength": cfg.localization_node_bearing_strength,
+        "amplitude_ratio_strength": cfg.localization_amplitude_ratio_strength,
+        "far_field_default_range_m": cfg.localization_far_field_default_range_m,
+        "far_field_max_range_m": cfg.localization_far_field_max_range_m,
         "cross_node_tdoa_enabled": cross_node_enabled,
         "cross_node_clock_search_margin": CrossNodeClockSearchMargin.from_settings(cfg),
+        "bearing_observed_obs_floor": float(cfg.localization_obs_factor_bearing_floor),
+        "band_policy": band_policy,
+        "cone_radial_std_floor_m": cfg.localization_cone_radial_std_floor_m,
+        "tdoa_outlier_scale_seconds": cfg.localization_tdoa_outlier_scale_seconds,
+        "sound_speed_uncertainty_fraction": cfg.localization_sound_speed_uncertainty_fraction,
+        "network_curvature_guard_enabled": cfg.localization_network_curvature_guard_enabled,
     }
-    gcc = LocalizationEngine(
-        max_tau_s=cfg.localization_max_tau_seconds,
-        interp_factor=cfg.gcc_phat_interp_factor,
-        node_bearing_strength=cfg.localization_node_bearing_strength,
-        amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
-        far_field_default_range_m=cfg.localization_far_field_default_range_m,
-        far_field_max_range_m=cfg.localization_far_field_max_range_m,
-        **cross_node_search_kwargs,
-        bearing_observed_obs_floor=bearing_observed_obs_floor,
-        band_policy=band_policy,
-        curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
-        compact_array_minimum_near_field_range_apertures=(
-            cfg.localization_compact_array_minimum_near_field_range_apertures
-        ),
-        cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
-        tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
-        sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
-        network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
-    )
     algorithms: dict[str, Localizer] = {
-        "gcc_phat": gcc,
+        "gcc_phat": LocalizationEngine(
+            interp_factor=cfg.gcc_phat_interp_factor,
+            curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
+            compact_array_minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
+            **shared_solve_kwargs,
+        ),
         "srp_phat": SRPPhatLocalizer(
-            max_tau_s=cfg.localization_max_tau_seconds,
+            interp=cfg.gcc_phat_interp_factor,
+            compact_array_guard=compact_array_guard,
             grid_resolution_m=cfg.localization_srp_grid_resolution_m,
             search_padding_m=cfg.localization_search_padding_m,
-            interp=cfg.gcc_phat_interp_factor,
-            far_field_default_range_m=cfg.localization_far_field_default_range_m,
-            far_field_max_range_m=cfg.localization_far_field_max_range_m,
             far_field_azimuth_step_deg=cfg.localization_music_azimuth_step_deg,
             far_field_elevation_step_deg=cfg.localization_music_elevation_step_deg,
-            node_bearing_strength=cfg.localization_node_bearing_strength,
-            amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
-            band_policy=band_policy,
-            compact_array_guard=compact_array_guard,
-            bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
-            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
-            **cross_node_search_kwargs,
+            **shared_solve_kwargs,
         ),
         "music": MusicLocalizer(
-            max_tau_s=cfg.localization_max_tau_seconds,
+            interp=cfg.gcc_phat_interp_factor,
+            compact_array_guard=compact_array_guard,
             azimuth_step_deg=cfg.localization_music_azimuth_step_deg,
             elevation_step_deg=cfg.localization_music_elevation_step_deg,
             freq_min_hz=cfg.localization_subspace_freq_min_hz,
             freq_max_hz=cfg.localization_subspace_freq_max_hz,
-            interp=cfg.gcc_phat_interp_factor,
-            far_field_default_range_m=cfg.localization_far_field_default_range_m,
-            far_field_max_range_m=cfg.localization_far_field_max_range_m,
-            node_bearing_strength=cfg.localization_node_bearing_strength,
-            amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
-            band_policy=band_policy,
-            compact_array_guard=compact_array_guard,
-            bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
-            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
-            **cross_node_search_kwargs,
+            **shared_solve_kwargs,
         ),
         "esprit": EspritLocalizer(
-            max_tau_s=cfg.localization_max_tau_seconds,
+            interp=cfg.gcc_phat_interp_factor,
+            compact_array_guard=compact_array_guard,
             freq_min_hz=cfg.localization_subspace_freq_min_hz,
             freq_max_hz=cfg.localization_subspace_freq_max_hz,
-            interp=cfg.gcc_phat_interp_factor,
-            far_field_default_range_m=cfg.localization_far_field_default_range_m,
-            far_field_max_range_m=cfg.localization_far_field_max_range_m,
-            node_bearing_strength=cfg.localization_node_bearing_strength,
-            amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
-            band_policy=band_policy,
-            compact_array_guard=compact_array_guard,
-            bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
-            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
-            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
-            **cross_node_search_kwargs,
+            **shared_solve_kwargs,
         ),
     }
     return LocalizationDispatcher(

@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
-from minimappr.core import advanced_localization, cartesian_tdoa, onset_cluster_refinement, onset_srp_localization_stage
+from minimappr.core import cartesian_tdoa, onset_cluster_refinement, onset_srp_localization_stage
 from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer, SRPPhatLocalizer
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
@@ -58,7 +58,6 @@ def test_a_network_on_weak_clocks_states_the_shared_clock_error(monkeypatch: pyt
         return real_solve(**kwargs)
 
     monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", spy)
-    monkeypatch.setattr(advanced_localization, "solve_cartesian_tdoa", spy)
     result = _localize(name, scene, scene.sensor_clock_std_s)
     assert captured[0]["clock_offset_uncertainty"] == SensorClockOffsetUncertainty(
         sensor_clock_ids=scene.sensor_node_ids, clock_offset_std_s=dict.fromkeys(set(scene.sensor_node_ids.values()), NTP_OFFSET_STD_S)

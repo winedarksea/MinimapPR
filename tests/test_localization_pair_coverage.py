@@ -16,7 +16,8 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
-from minimappr.core.advanced_localization import SRPPhatLocalizer, _localize_cartesian
+from minimappr.core import advanced_localization
+from minimappr.core.advanced_localization import EspritLocalizer, SRPPhatLocalizer
 from minimappr.core.audio_buffer import MultiSensorBuffer, SensorStreamBuffer
 from minimappr.core.localization import LocalizationEngine, LocalizationError, gcc_phat
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
@@ -345,6 +346,10 @@ def test_full_coverage_matches_the_pre_coverage_golden() -> None:
             }
             assert all(output[key][field] in (None, 0) for field in added)
             for field, recorded_value in recorded[key].items():
+                if field == "cross_node_pairs_measured" and recorded_value is None:
+                    # Only gcc_phat counted these pairs at the recording; one tetra has none.
+                    assert output[key][field] in (None, 0)
+                    continue
                 assert output[key][field] == _rounding_equal(recorded_value), (key, field)
 
 
@@ -438,25 +443,21 @@ def test_joint_masking_zeroes_every_gap_on_every_channel() -> None:
         assert np.all(masked[sensor_id][4:30] == level) and np.all(masked[sensor_id][36:] == level)
 
 
-def test_subspace_bearing_prior_reads_jointly_masked_windows() -> None:
+def test_subspace_bearing_prior_reads_jointly_masked_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     windows = _conditioned(_bird_call_windows(3, 30.0)[0])
     windows[GAPPED_SENSOR][600:760] = 0.0  # 10 ms: admitted, weighted
     coverage = SensorPairCoverage.from_coverage_masks(DEFAULT_POLICY, {GAPPED_SENSOR: _mask(600, 160)}, SAMPLE_RATE_HZ)
     seen_windows = []
 
-    def recording_prior(positions, prior_windows, sensor_ids, sample_rate_hz, sound_speed_mps):
-        seen_windows.append(prior_windows)
-        return esprit_bearing_prior(
-            sensor_positions=positions, sensor_windows=prior_windows, sensor_ids=sensor_ids,
-            sample_rate_hz=sample_rate_hz, sound_speed_mps=sound_speed_mps,
-            minimum_frequency_hz=300.0, maximum_frequency_hz=3500.0,
-        )
+    def recording_prior(**inputs):
+        seen_windows.append(inputs["sensor_windows"])
+        return esprit_bearing_prior(**inputs)
 
-    result = _localize_cartesian(
+    monkeypatch.setattr(advanced_localization, "esprit_bearing_prior", recording_prior)
+    result = EspritLocalizer(band_policy=LocalizationBandPolicy()).localize(
         sensor_positions=TETRA_POSITIONS, sensor_windows=windows, sample_rate_hz=SAMPLE_RATE_HZ,
-        temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION, max_tau_s=0.02, interpolation_factor=4,
-        sensor_timing_uncertainty_seconds=None, bearing_prior_estimator=recording_prior,
-        sensor_node_ids=TETRA_NODE_IDS, band_policy=LocalizationBandPolicy(), sensor_pair_coverage=coverage,
+        temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION,
+        sensor_node_ids=TETRA_NODE_IDS, sensor_pair_coverage=coverage,
     )
     [prior_windows] = seen_windows
     for sensor_id in TETRA_POSITIONS:

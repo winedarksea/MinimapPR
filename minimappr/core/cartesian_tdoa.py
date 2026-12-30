@@ -120,6 +120,8 @@ class CartesianTdoaSolve:
     radial_observability: float
     range_projection_mode: str
     condition_number: float = float("inf")
+    # The share of covariance_m2 that comes from stated node position errors.
+    node_position_covariance_m2: np.ndarray | None = None
 
 
 def _array_aperture_m(sensor_positions: dict[str, np.ndarray], sensor_ids: list[str]) -> float:
@@ -819,6 +821,7 @@ def solve_cartesian_tdoa(
         radial_observability=radial_observability,
         range_projection_mode=range_projection_mode,
         condition_number=main_cond_num,
+        node_position_covariance_m2=node_position_term_m2,
     )
 
 
@@ -836,6 +839,7 @@ def localization_result_from_cartesian_solve(
         reference_sensor=reference_sensor,
         tdoa_s=reference_tdoa_s,
         position_covariance_m2=covariance_to_nested_list(solve.covariance_m2),
+        node_position_covariance_m2=covariance_to_nested_list(solve.node_position_covariance_m2),
         range_observability=solve.radial_observability,
         residual_rms_seconds=solve.residual_rms_seconds,
         range_projection_mode=solve.range_projection_mode,

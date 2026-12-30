@@ -18,8 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-import minimappr.core.advanced_localization as advanced_localization
 from minimappr.config import Settings
+from minimappr.core import cartesian_tdoa
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.sound_speed import speed_of_sound_mps
 from tests.range_matrix_cells import PLANAR_SENSOR_OFFSETS_BODY_M
@@ -122,17 +122,17 @@ def sensor_windows_for_source(
 def captured_solver_inputs():
     """Record every ``solve_cartesian_tdoa`` call the subspace localizers make."""
     captured: list[dict] = []
-    original = advanced_localization.solve_cartesian_tdoa
+    original = cartesian_tdoa.solve_cartesian_tdoa
 
     def recording(**kwargs):
         captured.append(kwargs)
         return original(**kwargs)
 
-    advanced_localization.solve_cartesian_tdoa = recording
+    cartesian_tdoa.solve_cartesian_tdoa = recording
     try:
         yield captured
     finally:
-        advanced_localization.solve_cartesian_tdoa = original
+        cartesian_tdoa.solve_cartesian_tdoa = original
 
 
 def _oracle_case(solver_kwargs: dict) -> dict:

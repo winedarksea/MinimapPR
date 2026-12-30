@@ -622,6 +622,10 @@ class LocalizationResult(BaseModel):
     reference_sensor: str
     tdoa_s: dict[str, float] = Field(default_factory=dict)
     position_covariance_m2: list[list[float]] | None = None
+    # The share of position_covariance_m2 that comes from stated node position errors, for steps that
+    # widen the acoustic share alone (in-process only, never serialized). None: none stated, or a 2D
+    # solve, which does not report it.
+    node_position_covariance_m2: list[list[float]] | None = Field(default=None, exclude=True)
     range_observability: float | None = Field(default=None, ge=0.0, le=1.0)
     residual_rms_seconds: float | None = Field(default=None, ge=0.0)
     range_projection_mode: str | None = None

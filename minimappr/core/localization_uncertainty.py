@@ -285,6 +285,34 @@ def apply_frequency_covariance_scaling(
     return 0.5 * (result + result.T)
 
 
+def widen_acoustic_covariance_for_low_frequency(
+    *,
+    covariance_m2: np.ndarray,
+    node_position_covariance_m2: np.ndarray | None,
+    bearing_unit_vec: np.ndarray,
+    dominant_frequency_hz: float,
+    alias_cutoff_hz: float,
+) -> np.ndarray:
+    """``apply_frequency_covariance_scaling`` on all but the stated node position error.
+
+    A misplaced node shifts the fix by the same metres whatever the pitch of the
+    sound. Bearing fusion later subtracts that error unscaled, so widening it
+    here would leave the excess behind as bearing error.
+    """
+    acoustic_covariance_m2 = (
+        covariance_m2 if node_position_covariance_m2 is None else covariance_m2 - node_position_covariance_m2
+    )
+    widened_m2 = apply_frequency_covariance_scaling(
+        covariance_m2=acoustic_covariance_m2,
+        bearing_unit_vec=bearing_unit_vec,
+        dominant_frequency_hz=dominant_frequency_hz,
+        alias_cutoff_hz=alias_cutoff_hz,
+    )
+    if node_position_covariance_m2 is None:
+        return widened_m2
+    return covariance_m2 + (widened_m2 - acoustic_covariance_m2)
+
+
 def covariance_to_nested_list(covariance_m2: np.ndarray | None) -> list[list[float]] | None:
     if covariance_m2 is None:
         return None

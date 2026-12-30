@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
-from minimappr.core import advanced_localization, onset_cluster_refinement
+from minimappr.core import advanced_localization, cartesian_tdoa, onset_cluster_refinement
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -72,7 +72,7 @@ def test_settings_reach_every_cartesian_localizer() -> None:
 
 def test_srp_localizer_passes_its_guard_to_the_solver(monkeypatch) -> None:
     captured: dict = {}
-    monkeypatch.setattr(advanced_localization, "solve_cartesian_tdoa", _capturing_solver(captured))
+    monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", _capturing_solver(captured))
     rng = np.random.default_rng(1)
     positions = {f"t:ch{index}": np.asarray(offset) for index, offset in enumerate(regular_tetrahedron_offsets_m(0.05))}
     signal = rng.normal(0.0, 0.3, size=4800)

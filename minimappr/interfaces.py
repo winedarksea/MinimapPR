@@ -84,7 +84,13 @@ class Localizer(Protocol):
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        node_position_std_m: dict[str, float] | None = None,
     ) -> LocalizationResult:
+        """``node_position_std_m`` (sensor -> its node's stated position error) widens the region.
+
+        The dispatcher does not use a localizer that lacks a parameter it needs for an honest
+        region: it solves with ``gcc_phat`` instead.
+        """
         ...
 
 

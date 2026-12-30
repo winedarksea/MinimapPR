@@ -56,8 +56,6 @@ def test_the_sidecar_speed_is_measured_when_it_is_that_of_the_reading() -> None:
 
 @pytest.mark.parametrize("algorithm", ["gcc_phat", "srp_phat", "music", "esprit"])
 def test_the_fraction_of_the_solve_reaches_the_solver(monkeypatch: pytest.MonkeyPatch, algorithm: str) -> None:
-    from minimappr.core import advanced_localization
-
     scene = draw_scene(SceneSpec("tetra x3, 12 m", "near", "strong", 1))
     localizer = build_localizer_from_settings(Settings(localization_algorithm=algorithm))
     seen: list[float] = []
@@ -68,8 +66,6 @@ def test_the_fraction_of_the_solve_reaches_the_solver(monkeypatch: pytest.Monkey
         return solve(**inputs)
 
     monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", spy)
-    if hasattr(advanced_localization, "solve_cartesian_tdoa"):
-        monkeypatch.setattr(advanced_localization, "solve_cartesian_tdoa", spy)
     inputs = dict(
         sensor_positions=scene.sensor_positions, sensor_windows=scene.sensor_windows, sample_rate_hz=SAMPLE_RATE_HZ,
         temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION, sensor_node_ids=scene.sensor_node_ids,

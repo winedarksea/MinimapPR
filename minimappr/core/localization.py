@@ -8,7 +8,13 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from minimappr.core import gcc_phat_quality
-from minimappr.core.array_half_space_fold import half_space_fold
+from minimappr.core.cartesian_localization import (
+    CartesianSolveSettings,
+    LocalizationError,
+    localize_cartesian,
+    node_position_uncertainty_of_sensors,
+    validate_localization_inputs,
+)
 from minimappr.core.gcc_phat_upsampling import upsampled_circular_correlation
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin, pair_search_max_tau_seconds
 from minimappr.core.localization_band_policy import (
@@ -19,7 +25,6 @@ from minimappr.core.localization_band_policy import (
     tukey_taper,
 )
 from minimappr.core.sensor_polarity import GccPhatLobeProbe
-from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.cross_node_timing_trust import (
     admitted_pairs_among,
     cross_node_pair_admitted,
@@ -29,13 +34,12 @@ from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    CompactArrayGuardSettings,
 )
 from minimappr.core.localization_pair_coverage import (
     SensorPairCoverage,
-    coverage_removed_every_pair,
     pair_coverage_result_update,
 )
-from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.planar_tdoa_solve import (
     CompactArrayModelSelection,
     PlanarTdoaMeasurements,
@@ -58,29 +62,6 @@ from minimappr.core.tdoa_measurements import (
 )
 from minimappr.models import LocalizationResult, PairPolarityCheck
 from minimappr.utils.audio import rms
-
-
-class LocalizationError(RuntimeError):
-    pass
-
-
-def _node_position_uncertainty(
-    sensor_ids: list[str],
-    sensor_node_ids: dict[str, str] | None,
-    sensor_position_std_m: dict[str, float] | None,
-) -> NodePositionUncertainty | None:
-    """Per-sensor stated accuracies grouped by node for the solve covariance.
-
-    Without node membership each sensor is its own node, which is exact for
-    point nodes and the only grouping that cannot invent a correlation.
-    """
-    if not sensor_position_std_m:
-        return None
-    node_ids = sensor_node_ids if sensor_node_ids is not None else {sensor_id: sensor_id for sensor_id in sensor_ids}
-    return NodePositionUncertainty.from_sensor_position_std(
-        sensor_node_ids={sensor_id: node_ids[sensor_id] for sensor_id in sensor_ids if sensor_id in node_ids},
-        sensor_position_std_m={sensor_id: sensor_position_std_m.get(sensor_id) for sensor_id in sensor_ids},
-    )
 
 
 def dominant_frequency_hz(window: np.ndarray, sample_rate_hz: int) -> float:
@@ -305,24 +286,27 @@ class LocalizationEngine:
             minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
         )
 
-    def _validate_inputs(
-        self,
-        sensor_positions: dict[str, np.ndarray],
-        sensor_windows: dict[str, np.ndarray],
-    ) -> None:
-        for sensor_id, position in sensor_positions.items():
-            pos = np.asarray(position, dtype=np.float64)
-            if pos.shape != (3,):
-                raise LocalizationError(f"Sensor position for {sensor_id} must be a 3-vector")
-            if not np.all(np.isfinite(pos)):
-                raise LocalizationError(f"Sensor position for {sensor_id} contains non-finite values")
-
-        for sensor_id, window in sensor_windows.items():
-            samples = np.asarray(window, dtype=np.float64)
-            if samples.ndim != 1 or samples.size == 0:
-                raise LocalizationError(f"Sensor window for {sensor_id} must be a non-empty 1-D array")
-            if not np.all(np.isfinite(samples)):
-                raise LocalizationError(f"Sensor window for {sensor_id} contains NaN/Inf values")
+    def _cartesian_solve_settings(self) -> CartesianSolveSettings:
+        return CartesianSolveSettings(
+            max_tau_s=self.max_tau_s,
+            interpolation_factor=self.interp_factor,
+            node_bearing_strength=self.node_bearing_strength,
+            amplitude_ratio_strength=self.amplitude_ratio_strength,
+            far_field_default_range_m=self.far_field_default_range_m,
+            far_field_max_range_m=self.far_field_max_range_m,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
+            band_policy=self.band_policy,
+            compact_array_guard=CompactArrayGuardSettings(
+                curvature_evidence_timing_floor_seconds=self.curvature_evidence_timing_floor_seconds,
+                minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
+            ),
+            bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cone_radial_std_floor_m=self.cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
+            network_curvature_guard_enabled=self.network_curvature_guard_enabled,
+        )
 
     def localize(
         self,
@@ -340,137 +324,23 @@ class LocalizationEngine:
         sensor_pair_coverage: SensorPairCoverage | None = None,
         sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
-        if len(sensor_windows) < 4:
-            raise LocalizationError("Need at least 4 active sensors for 3D TDOA localization")
-        self._validate_inputs(sensor_positions=sensor_positions, sensor_windows=sensor_windows)
-        from minimappr.core.cartesian_tdoa import (
-            localization_result_from_cartesian_solve,
-            measure_pair_tdoas,
-            reference_tdoas,
-            solve_cartesian_tdoa,
-        )
-
-        sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
-        sound_speed = speed_of_sound_mps(
+        return localize_cartesian(
+            settings=self._cartesian_solve_settings(),
+            gcc_phat_function=gcc_phat,
+            sensor_positions=sensor_positions,
+            sensor_windows=sensor_windows,
+            sample_rate_hz=sample_rate_hz,
             temperature_c=temperature_c,
             humidity_fraction=humidity_fraction,
-        )
-        pair_stats = PairMeasurementStats()
-        pair_front_ends = solve_pair_front_ends(
-            self.band_policy, sensor_positions, sensor_ids, sensor_node_ids, sound_speed
-        )
-        measurements = measure_pair_tdoas(
-            sensor_positions=sensor_positions,
-            sensor_windows=sensor_windows,
-            sensor_ids=sensor_ids,
-            sample_rate_hz=sample_rate_hz,
-            sound_speed_mps=sound_speed,
-            max_tau_s=self.max_tau_s,
-            interpolation_factor=self.interp_factor,
             sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
-            gcc_phat_function=gcc_phat,
             sensor_node_ids=sensor_node_ids,
-            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
-            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
-            stats=pair_stats,
-            pair_front_ends=pair_front_ends,
-            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
-            pair_coverage=sensor_pair_coverage,
-        )
-        array_aperture_m = max(
-            (
-                float(np.linalg.norm(sensor_positions[a] - sensor_positions[b]))
-                for index, a in enumerate(sensor_ids)
-                for b in sensor_ids[index + 1 :]
-            ),
-            default=0.0,
-        )
-        from minimappr.core.spatial_constraints import build_node_spatial_constraints
-
-        bearing_constraints, amplitude_constraints = build_node_spatial_constraints(
-            sensor_positions=sensor_positions,
-            sensor_windows=sensor_windows,
-            sensor_node_ids=sensor_node_ids,
-            sample_rate_hz=sample_rate_hz,
-            sound_speed_mps=sound_speed,
-            max_tau_s=self.max_tau_s,
-            interpolation_factor=self.interp_factor,
-            gcc_phat_function=gcc_phat,
-            bearing_strength=self.node_bearing_strength,
-            amplitude_ratio_strength=self.amplitude_ratio_strength,
-            pair_measurements=measurements,
             sensor_gain_offsets_db=sensor_gain_offsets_db,
-            pair_front_ends=pair_front_ends,
-            pair_coverage=sensor_pair_coverage,
-        )
-        if coverage_removed_every_pair(pair_stats, measurements):
-            raise LocalizationError("Every TDOA pair was excluded for zero-filled window coverage")
-        if (
-            len(measurements) < 3
-            and len(bearing_constraints) < 2
-            and len(amplitude_constraints) < 3
-        ):
-            raise LocalizationError("Insufficient TDOA, bearing, or amplitude constraints")
-        reference_sensor, reference_tdoa_s = reference_tdoas(
-            measurements=measurements,
-            sensor_windows=sensor_windows,
-            sensor_ids=sensor_ids,
+            node_position_std_m=node_position_std_m,
+            half_space=half_space,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            sensor_pair_coverage=sensor_pair_coverage,
+            sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
         )
-        fold = half_space_fold([sensor_positions[sensor_id] for sensor_id in sensor_ids], half_space)
-        try:
-            solve = solve_cartesian_tdoa(
-                sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in sensor_ids},
-                measurements=measurements,
-                sound_speed_mps=sound_speed,
-                sample_rate_hz=sample_rate_hz,
-                interpolation_factor=self.interp_factor,
-                reference_sensor=reference_sensor,
-                reference_tdoa_s=reference_tdoa_s,
-                bearing_constraints=bearing_constraints,
-                amplitude_constraints=amplitude_constraints,
-                far_field_initial_range_m=self.far_field_default_range_m,
-                far_field_max_range_m=self.far_field_max_range_m,
-                radial_refinement_enabled=True,
-                bearing_observed_obs_floor=self.bearing_observed_obs_floor,
-                curvature_evidence_timing_floor_seconds=self.curvature_evidence_timing_floor_seconds,
-                minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
-                node_position_uncertainty=_node_position_uncertainty(
-                    sensor_ids, sensor_node_ids, node_position_std_m
-                ),
-                clock_offset_uncertainty=SensorClockOffsetUncertainty.for_solve_sensors(
-                    sensor_ids, sensor_node_ids, sensor_timing_uncertainty_seconds
-                ),
-                # The twin the fold below rules out must not widen the covariance as well.
-                plane_mirror_ruled_out=None if fold is None else fold.rules_out_one_image,
-                sensor_node_ids=sensor_node_ids,
-                cone_radial_std_floor_m=self.cone_radial_std_floor_m,
-                network_curvature_guard_enabled=self.network_curvature_guard_enabled,
-                tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
-                sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction if sound_speed_uncertainty_fraction is None else sound_speed_uncertainty_fraction,
-            )
-        except (ValueError, np.linalg.LinAlgError) as exc:
-            raise LocalizationError(str(exc)) from exc
-        half_space_applied = fold is not None and fold.rules_out_one_image(solve.position_m)
-        if fold is not None:
-            solve = fold.fold_solve(solve)
-        result = localization_result_from_cartesian_solve(
-            solve=solve,
-            reference_sensor=reference_sensor,
-            reference_tdoa_s=reference_tdoa_s,
-        )
-        result = result.model_copy(update={"half_space_applied": half_space_applied, **polarity_check_update(pair_stats)})
-        if sensor_node_ids is not None:
-            result = result.model_copy(
-                update={
-                    "cross_node_pairs_measured": pair_stats.cross_node_pairs_measured,
-                    **cross_node_refusal_result_update(pair_stats),
-                }
-            )
-        coverage_update = pair_coverage_result_update(sensor_pair_coverage, pair_stats)
-        if coverage_update:
-            result = result.model_copy(update=coverage_update)
-        return result
 
     def localize_2d(
         self,
@@ -488,7 +358,7 @@ class LocalizationEngine:
     ) -> LocalizationResult:
         if len(sensor_windows) < 3:
             raise LocalizationError("Need at least 3 active sensors for 2D TDOA localization")
-        self._validate_inputs(sensor_positions=sensor_positions, sensor_windows=sensor_windows)
+        validate_localization_inputs(sensor_positions=sensor_positions, sensor_windows=sensor_windows)
 
         reference_time_std_s = solver_reference_time_std_seconds(sample_rate_hz, self.interp_factor)
         sensor_ids = sorted(sensor_windows.keys())
@@ -623,7 +493,9 @@ class LocalizationEngine:
                 interpolation_factor=self.interp_factor,
                 fixed_z_m=fixed_z_m,
                 model_selection=self._compact_array_model_selection(),
-                node_position_uncertainty=_node_position_uncertainty(sensor_ids, sensor_node_ids, node_position_std_m),
+                node_position_uncertainty=node_position_uncertainty_of_sensors(
+                    sensor_ids, sensor_node_ids, node_position_std_m
+                ),
             )
         except PlanarTdoaSolveError as exc:
             raise LocalizationError(str(exc)) from exc
