@@ -2587,11 +2587,8 @@ class FusionNode:
                 window_seconds=clip_span.seconds,
                 sample_rate_hz=candidate.sample_rate_hz,
             )
-            return {
-                sensor_id: clip_windows.get(sensor_id, fallback_windows.get(sensor_id))
-                for sensor_id in selected_sensor_ids
-                if sensor_id in clip_windows or sensor_id in fallback_windows
-            }
+            # Never mixed with the fallbacks: they cover a different span of time.
+            return clip_windows or fallback_windows
         if (
             self.localization_config.classification_window_seconds
             <= self.localization_config.localization_window_seconds
@@ -2604,17 +2601,11 @@ class FusionNode:
             window_seconds=self.localization_config.classification_window_seconds,
             sample_rate_hz=candidate.sample_rate_hz,
         )
-        # Use trailing windows per-sensor where available so that sensors with
-        # sufficient buffered history give BirdNET longer audio.  Previously the
-        # all-or-nothing count check caused every sensor to fall back to the short
-        # localization window whenever any single sensor lacked a full trailing window.
-        merged: dict[str, np.ndarray] = {}
-        for sensor_id in selected_sensor_ids:
-            if sensor_id in trailing_windows:
-                merged[sensor_id] = trailing_windows[sensor_id]
-            elif sensor_id in fallback_windows:
-                merged[sensor_id] = fallback_windows[sensor_id]
-        return merged
+        # All or nothing between the two window kinds: the fallbacks are short and
+        # centered on the event, so stacked beside trailing windows they would be
+        # beamformed against audio from another time. A sensor with nothing
+        # buffered up to the event leaves the render.
+        return trailing_windows or fallback_windows
 
     async def _classification_quality_for_event(
         self,
@@ -2642,7 +2633,7 @@ class FusionNode:
             if sensor_id in classification_windows and sensor_id in trailing_quality:
                 merged[sensor_id] = trailing_quality[sensor_id]
                 trailing_count += 1
-            elif sensor_id in localization_audio_quality:
+            elif sensor_id in classification_windows and sensor_id in localization_audio_quality:
                 merged[sensor_id] = localization_audio_quality[sensor_id]
         if trailing_count == 0:
             source = "localization_centered"

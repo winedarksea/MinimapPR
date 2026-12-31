@@ -15,6 +15,7 @@ import numpy as np
 from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
 from minimappr.core.captured_node_report import CapturedNodeReport
 from minimappr.core.captured_packet_timing import CapturedFrameTiming
+from minimappr.core.common_end_window_alignment import zero_fill_missing_window_starts
 from minimappr.core.sample_timeline_mapping import (
     NANOSECONDS_PER_SECOND,
     SampleTimelineMapping,
@@ -1264,6 +1265,8 @@ class MultiSensorBuffer:
         window_seconds: float,
         sample_rate_hz: int,
     ) -> dict[str, np.ndarray]:
+        """Equal-length windows ending at ``end_time_ns``; a sensor with less
+        history than its siblings is zero-filled at the start."""
         async with self._lock:
             result: dict[str, np.ndarray] = {}
             for sensor_id in sensor_ids:
@@ -1273,7 +1276,7 @@ class MultiSensorBuffer:
                 window = buffer.get_window_ending_at(end_time_ns=end_time_ns, window_seconds=window_seconds)
                 if window is not None:
                     result[sensor_id] = window
-            return result
+            return zero_fill_missing_window_starts(result)
 
     async def get_synchronized_window_ending_at_with_coverage(
         self,
@@ -1283,7 +1286,7 @@ class MultiSensorBuffer:
         sample_rate_hz: int,
     ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """``{sensor_id: (samples, coverage)}``: coverage marks which samples were
-        received (gaps are zero-filled)."""
+        received (gaps are zero-filled). Lengths as ``get_synchronized_window_ending_at``."""
         async with self._lock:
             result: dict[str, tuple[np.ndarray, np.ndarray]] = {}
             for sensor_id in sensor_ids:
@@ -1293,7 +1296,9 @@ class MultiSensorBuffer:
                 window = buffer.get_window_ending_at_with_coverage(end_time_ns=end_time_ns, window_seconds=window_seconds)
                 if window is not None:
                     result[sensor_id] = window
-            return result
+            samples = zero_fill_missing_window_starts({key: value[0] for key, value in result.items()})
+            coverage = zero_fill_missing_window_starts({key: value[1] for key, value in result.items()})
+            return {sensor_id: (samples[sensor_id], coverage[sensor_id]) for sensor_id in result}
 
     async def get_synchronized_window_ending_at_coverage_stats(
         self,
@@ -1303,18 +1308,18 @@ class MultiSensorBuffer:
         sample_rate_hz: int,
     ) -> dict[str, AudioCoverageStats]:
         async with self._lock:
-            result: dict[str, AudioCoverageStats] = {}
+            masks: dict[str, np.ndarray] = {}
             for sensor_id in sensor_ids:
                 buffer = self._buffer_for_synchronized_read(sensor_id, sample_rate_hz)
                 if buffer is None:
                     continue
-                stats = buffer.get_window_ending_at_coverage_stats(
-                    end_time_ns=end_time_ns,
-                    window_seconds=window_seconds,
-                )
-                if stats is not None:
-                    result[sensor_id] = stats
-            return result
+                mask = buffer._coverage_window_ending_at(end_time_ns=end_time_ns, window_seconds=window_seconds)
+                if mask is not None:
+                    masks[sensor_id] = mask
+        return {
+            sensor_id: _coverage_stats(mask, sample_rate_hz)
+            for sensor_id, mask in zero_fill_missing_window_starts(masks).items()
+        }
 
     async def get_recent_window_for_sensors(
         self,

@@ -428,9 +428,11 @@ class ClassificationOrchestrator:
         localization_position_m: tuple[float, float, float],
         alias_cutoff_hz: float | None = None,
     ) -> _BeamformedClassificationAttempt:
+        # A selected sensor can have no window by classification time; it must
+        # not count toward the array, or one mic would pass as a beamformed render.
         if not self._should_attempt_beamformed_classification(
             capability_tier=capability_tier,
-            selected_sensor_ids=selected_sensor_ids,
+            selected_sensor_ids=[sensor_id for sensor_id in selected_sensor_ids if sensor_id in selected_windows],
         ):
             return _BeamformedClassificationAttempt(candidate=None)
 
